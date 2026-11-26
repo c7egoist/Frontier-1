@@ -1,3 +1,4 @@
+import { ScenePaintHit } from "./ScenePaintHit.js";
 //============================================================================================================================================
 //                                                              VIEWPORT3D.JSX
 //============================================================================================================================================
@@ -503,7 +504,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       const PaintHit = (Event) => {
         Aim(Event);
         const Hit = Sight.intersectObjects(Built?.Group?.children || [], true).find((Each) => Each.object.userData.componentId && Each.uv);
-        return Hit?.object.userData.componentId === Latest.current.WorkspaceId ? { Uv: Hit.uv, Point: Hit.point, Normal: Hit.face.normal } : null;
+        return ScenePaintHit(Hit, Latest.current.WorkspaceId);
       };
       const PaintDown = (Event) => {
         const Paint = Latest.current.SceneBridge?.current?.Painter;
