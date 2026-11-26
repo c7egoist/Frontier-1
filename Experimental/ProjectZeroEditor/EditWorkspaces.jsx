@@ -76,21 +76,33 @@ export function UvViewHeaders({ Split, Mode, SetMode, Editable }) {
   return <div className={'uv-view-headers' + (Split ? ' split' : '')}>{Header('3D VIEWPORT', SceneTools, '3D viewport tools', true)}{Split && Header('UV / UDIM EDITOR', UvTools, 'UV tools', false)}</div>;
 }
 
-export function UvLayerBar({ LayerList, Active, SetActive, Rows, Members, PatchRow, Isolate, SetIsolate }) {
+export function UvLayerBar({ LayerList, Active, SetActive, Rows, Members, PatchRow, Isolate, SetIsolate, Mode = "object-uv" }) {
   const [Open, SetOpen] = useState(false);
-  const ExplicitMembers = Array.isArray(Active?.UvMembers) ? Active.UvMembers : [];
+  const Label = WorkspaceMode(Mode).Label;
+  const Field = Mode === "object-uv" ? "UvMembers" : "WorkspaceMembers";
+  const ExplicitMembers = Array.isArray(Active?.[Field]) ? Active[Field] : [];
   const List = Rows.filter((Row) => Row.Panel !== 'group' && Row.Panel !== 'object-component' && Row.Panel !== 'vehicle-component' && Row.Id !== 'camera');
   return <>
-    <div className="uv-layer-bar"><div className="uv-layer-label"><Layers size={14}/><span>UV LAYER</span></div>
-      <select aria-label="Active UV layer" value={Active?.Id || ''} onChange={(Event) => SetActive(Event.target.value)}>{!LayerList.length && <option value="">No UV layers</option>}{LayerList.map((Layer) => <option key={Layer.Id} value={Layer.Id}>{Layer.Name}</option>)}</select>
-      <button type="button" disabled={!Active} onClick={() => SetOpen(true)} aria-label="Edit active UV layer">Edit objects</button>
+    <div className="uv-layer-bar"><div className="uv-layer-label"><Layers size={14}/><span>{Label.toUpperCase()} LAYER</span></div>
+      <select aria-label={`Active ${Label} layer`} value={Active?.Id || ''} onChange={(Event) => SetActive(Event.target.value)}>{!LayerList.length && <option value="">No {Label} layers</option>}{LayerList.map((Layer) => <option key={Layer.Id} value={Layer.Id}>{Layer.Name}</option>)}</select>
+      <button type="button" disabled={!Active} onClick={() => SetOpen(true)} aria-label={`Edit active ${Label} layer`}>Edit objects</button>
       <button type="button" className={Isolate ? 'active' : ''} aria-label="Isolate workspace in viewport" aria-pressed={Isolate} onClick={() => SetIsolate(!Isolate)}>Isolate</button>
     </div>
     {Open && Active && <div className="layer-modal-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) SetOpen(false); }} onKeyDown={(Event) => { if (Event.key === 'Escape') SetOpen(false); }}>
-      <section className="layer-modal" role="dialog" aria-modal="true" aria-label={`Edit ${Active.Name} objects`}><header><div><small>UV LAYER</small><h2>{Active.Name}</h2></div><button type="button" autoFocus aria-label="Close layer editor" onClick={() => SetOpen(false)}>×</button></header>
-        <p>Choose scene objects for this UV layer. Membership does not move them in the scene. Objects inside this layer's folder are included automatically.</p>
-        <div className="layer-list">{List.map((Row) => { const Explicit = ExplicitMembers.includes(Row.Id); const Inherited = Members.has(Row.Id) && !Explicit; return <label key={Row.Id} className="layer-list-row"><input type="checkbox" aria-label={`Include ${Row.Name} in ${Active.Name}`} checked={Members.has(Row.Id)} disabled={Inherited} onChange={(Event) => PatchRow(Active.Id, { UvMembers: Event.target.checked ? [...ExplicitMembers, Row.Id] : ExplicitMembers.filter((Id) => Id !== Row.Id) })} /><span><b>{Row.Name}</b><small>{Inherited ? 'Included through a folder' : Row.Description || Row.Panel}</small></span></label>; })}</div>
+      <section className="layer-modal" role="dialog" aria-modal="true" aria-label={`Edit ${Active.Name} objects`}><header><div><small>{Label.toUpperCase()} LAYER</small><h2>{Active.Name}</h2></div><button type="button" autoFocus aria-label="Close layer editor" onClick={() => SetOpen(false)}>×</button></header>
+        <p>Choose scene objects for this {Label} layer. Membership does not move them in the scene. Objects inside this layer's folder are included automatically.</p>
+        <div className="layer-list">{List.map((Row) => { const Explicit = ExplicitMembers.includes(Row.Id); const Inherited = Members.has(Row.Id) && !Explicit; return <label key={Row.Id} className="layer-list-row"><input type="checkbox" aria-label={`Include ${Row.Name} in ${Active.Name}`} checked={Members.has(Row.Id)} disabled={Inherited} onChange={(Event) => PatchRow(Active.Id, { [Field]: Event.target.checked ? [...ExplicitMembers, Row.Id] : ExplicitMembers.filter((Id) => Id !== Row.Id) })} /><span><b>{Row.Name}</b><small>{Inherited ? 'Included through a folder' : Row.Description || Row.Panel}</small></span></label>; })}</div>
         <footer><LockKeyhole size={13}/> Saved with the scene <button type="button" onClick={() => SetOpen(false)}>Done</button></footer>
       </section></div>}
   </>;
+}
+
+// Keep the workspace toolbar legible when a selected scene item is not yet
+// supported by the in-scene paint/bake engines. These controls never pretend to work.
+export function SurfaceUnavailableTools({ Tool }) {
+  const PaintTools = [["Brush", Brush], ["Eraser", Eraser], ["Soften", Waves], ["Fill", Paintbrush], ["Pick", MousePointer2]];
+  const BakeTools = [["Select", MousePointer2], ["Orbit", Orbit], ["Frame", Maximize]];
+  const Label = Tool === "paint" ? "Texture paint tools" : "Baking tools";
+  const Tones = ["#75cafa", "#bfa0ff", "#ef9f9e", "#f1bf78", "#9de1ae"];
+  return <div className="uv-view-headers"><div className="uv-view-header"><div className="uv-view-title"><b>{Tool === "paint" ? "TEXTURE PAINT" : "BAKING"}</b><small>SELECT A SUPPORTED OBJECT</small></div><div className="uv-view-tools" role="toolbar" aria-label={Label}>{(Tool === "paint" ? PaintTools : BakeTools).map(([Name, Icon], Index) => <button key={Name} type="button" aria-disabled="true" aria-label={Name} title={`${Name} · select a supported primitive`} style={{ "--tool-color": Tones[Index % Tones.length] }}><Icon size={16}/></button>)}</div></div></div>;
 }

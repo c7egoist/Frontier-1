@@ -89,3 +89,22 @@ export function SeedUvLayers(Rows, Revision) {
     Description: "UV workspace layer", WorkspaceLayerOwner: "object-uv", WorkspaceLayers: ["object-uv"], UvMembers: Demo.Members.filter((Id) => Has.has(Id)),
   }))];
 }
+
+// Surface-workspace layers, like UV layers, reference scene objects rather than
+// stealing them from another workspace's collection. Physical descendants of a
+// layer remain members too. UvMembers stays supported for existing scenes.
+export function NamedLayerObjects(Rows, Layer) {
+  if (!Layer) return new Set();
+  return UvLayerObjects(Rows, { ...Layer, UvMembers: Layer.WorkspaceLayerOwner === 'object-uv' ? Layer.UvMembers : Layer.WorkspaceMembers });
+}
+export function SeedSurfaceLayers(Rows, Revision) {
+  if (Revision >= 1) return Rows;
+  const Has = new Set(Rows.map((Row) => Row.Id));
+  const Members = ['cube','sphere','cylinder','torus','cone'].filter((Id) => Has.has(Id));
+  if (!Members.length) return Rows;
+  const Defaults = [
+    { Id:'group-paint-demo-objects', Name:'Texture Paint Objects', WorkspaceLayerOwner:'object-paint' },
+    { Id:'group-bake-demo-objects', Name:'Baking Objects', WorkspaceLayerOwner:'object-bake' },
+  ];
+  return [...Rows, ...Defaults.filter((Layer) => !Has.has(Layer.Id)).map((Layer) => ({ ...Layer, Panel:'group', Icon:'folder-generic', Parent:null, Description:'Workspace layer', WorkspaceLayers:[Layer.WorkspaceLayerOwner], WorkspaceMembers:Members.slice() }))];
+}

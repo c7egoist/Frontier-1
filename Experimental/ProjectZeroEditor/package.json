@@ -12,7 +12,8 @@
     "test:post-import": "node CheckPostImport.mjs",
     "test:object-workspaces": "node CheckViewportObjectWorkspaces.mjs",
     "test:layers-sdf": "node CheckLayersAndSdf.mjs",
-    "test:uv-layers": "node CheckUvLayers.mjs"
+    "test:uv-layers": "node CheckUvLayers.mjs",
+    "test:surface-layers": "node CheckSurfaceWorkspaceLayers.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

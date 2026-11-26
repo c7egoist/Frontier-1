@@ -16,7 +16,7 @@
 
 import { createPortal } from "react-dom";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Flame, Download, CircleStop, Check } from "lucide-react";
+import { Flame, Download, CircleStop, Check, MousePointer2, Orbit, Maximize } from "lucide-react";
 import * as THREE from "three";
 import ArtworkOutliner from "./ArtworkOutliner.jsx";
 import { DockTabs, ViewportHeader } from "./SurfaceDocks.jsx";
@@ -440,6 +440,11 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
               )
             }
             Tools={
+              <>
+              <span className="sfw-view-family bake-scene-tools" role="toolbar" aria-label="Baking tools">
+                {[["Select", MousePointer2], ["Orbit", Orbit], ["Frame", Maximize]].map(([Name, Icon]) => <button key={Name} type="button" className="sfw-tool" aria-disabled="true" aria-label={Name} title={`${Name} · planned tool`}><Icon size={15}/></button>)}
+              </span>
+              <span className="sfw-view-divider" />
               <span className="sfw-view-family" role="group" aria-label="Resolution">
                 {Resolutions.map((Each) => (
                   <button key={Each} type="button" className={"sfw-tool labelled" + (Settings.resolution === Each ? " on" : "")} aria-pressed={Settings.resolution === Each} onClick={() => Tuner("resolution")(Each)} disabled={!!Progress}>
@@ -447,6 +452,7 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
                   </button>
                 ))}
               </span>
+              </>
             }
             Trailing={
               <>

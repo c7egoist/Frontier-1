@@ -1,8 +1,8 @@
 import { OutlinerStatus } from "./OutlinerStatus.js";
 import { HeldBake, WatchBakes } from "./BakedMaps.js";
-import { WorkspaceToolbar, WorkspaceLayerBar, UvViewHeaders, UvLayerBar } from "./EditWorkspaces.jsx";
+import { WorkspaceToolbar, WorkspaceLayerBar, UvViewHeaders, UvLayerBar, SurfaceUnavailableTools } from "./EditWorkspaces.jsx";
 import { ForcefieldTemplate } from "./ForcefieldPanel.jsx";
-import { WorkspaceMode, WorkspaceMembership, ObjectWorkspaceModes, SeedUvLayers, UvLayerObjects } from "./EditWorkspaces.js";
+import { WorkspaceMode, WorkspaceMembership, ObjectWorkspaceModes, SeedUvLayers, SeedSurfaceLayers, NamedLayerObjects } from "./EditWorkspaces.js";
 import {
   Prefix as FracturePrefix,
   Publish as PublishFracture,
@@ -487,8 +487,9 @@ function App() {
   const [SceneUv, SetSceneUv] = useState(null);
   const ScenePreview = useRef(null);
   const RegisterScenePreview = useCallback((Node) => { ScenePreview.current = Node; if (Node) window.dispatchEvent(new Event("frontier-scene-preview-ready")); }, []);
-  const [UvSceneOutliner, ShowUvSceneOutliner] = useState(false);
+  const [NamedSceneOutliner, ShowNamedSceneOutliner] = useState(false);
   const [UvLayerId, SetUvLayerId] = useState(Saved.UvLayerId || "group-uv-demo-objects");
+  const [SurfaceLayerIds, SetSurfaceLayerIds] = useState(Saved.SurfaceLayerIds || { "object-paint": "group-paint-demo-objects", "object-bake": "group-bake-demo-objects" });
   const [SurfaceLeft, SetSurfaceLeft] = useState(null), [SurfaceRight, SetSurfaceRight] = useState(null), [SurfaceHeader, SetSurfaceHeader] = useState(null);
   const [, RedrawSurface] = useState(0);
   const SceneBridge = useRef({ current: null, Notify: () => RedrawSurface((N) => N + 1) }).current;
@@ -506,7 +507,7 @@ function App() {
     [Alias, ToggleAlias] = useState(true),
     [PatchError, SetPatchError] = useState(1);
   const [Rows, StoreRows] = useState(() =>
-      SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
+      SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
         ArrangeCameraEffects(
           EnsureEditorCamera(
             PrepareLightRows(
@@ -519,7 +520,7 @@ function App() {
           Saved.Rows ? Saved.CameraEffectsRevision : 2,
         ),
         Saved.Rows ? Saved.EnvironmentLightRevision : 0,
-      ), Saved.Rows ? Saved.VehicleRevision : 0), Saved.Rows ? Saved.ComponentRevision : 0)), Saved.UvLayerRevision),
+      ), Saved.Rows ? Saved.VehicleRevision : 0), Saved.Rows ? Saved.ComponentRevision : 0)), Saved.UvLayerRevision), Saved.SurfaceLayerRevision),
     ),
     // An older component address (`cube-mass`) selects the object and opens that entry of its component stack.
     [Selected, Select] = useState(() => {
@@ -1056,7 +1057,7 @@ function App() {
       return;
     }
     const Stamp = new Date();
-    const Kept = { Label: "Saved " + Stamp.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), Time: Stamp.getTime(), Rows, Values, Hidden, UvLayerRevision: 1 };
+    const Kept = { Label: "Saved " + Stamp.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), Time: Stamp.getTime(), Rows, Values, Hidden, UvLayerRevision: 1, SurfaceLayerRevision: 1, UvLayerId, SurfaceLayerIds };
     const Next = {
       ...Catalogue,
       Active: Project.Token,
@@ -1067,11 +1068,13 @@ function App() {
     const Blank = !Version && Project.Token !== "default";
     AssignRows(
       Version
-        ? SeedUvLayers(ArrangeCameraEffects(Version.Rows, 1), Version.UvLayerRevision)
+        ? SeedSurfaceLayers(SeedUvLayers(ArrangeCameraEffects(Version.Rows, 1), Version.UvLayerRevision), Version.SurfaceLayerRevision)
         : Blank
           ? BlankSceneRows.map((Row) => ({ ...Row }))
-          : SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(ArrangeCameraEffects(PrepareLightRows(EnsureReferenceLights(InitialRows)), 2), 0), 0), 0))),
+          : SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(ArrangeCameraEffects(PrepareLightRows(EnsureReferenceLights(InitialRows)), 2), 0), 0), 0)))),
     );
+    SetUvLayerId(Version?.UvLayerId || "group-uv-demo-objects");
+    SetSurfaceLayerIds(Version?.SurfaceLayerIds || { "object-paint": "group-paint-demo-objects", "object-bake": "group-bake-demo-objects" });
     AssignValues(Version ? Version.Values : Blank ? { ...BlankSceneValues } : {});
     AssignHidden(Version ? { ...Version.Hidden, camera: false } : { camera: false });
     Select("sun");
@@ -1100,7 +1103,9 @@ function App() {
           VehicleRevision,
           ComponentRevision,
           UvLayerRevision: 1,
+          SurfaceLayerRevision: 1,
           UvLayerId,
+          SurfaceLayerIds,
           Assets: AssetRecords,
           Selected,
           Values,
@@ -1118,7 +1123,7 @@ function App() {
         "Browser storage is full or unavailable. Export the scene to keep your material drafts.",
       );
     }
-  }, [Rows, Selected, Values, Hidden, Collapsed, Settings, Name, AssetRecords, ToolWorkspace, IsolateLayers, UvLayerId]);
+  }, [Rows, Selected, Values, Hidden, Collapsed, Settings, Name, AssetRecords, ToolWorkspace, IsolateLayers, UvLayerId, SurfaceLayerIds]);
   useEffect(() => {
     const Key = (Event) => {
       if (
@@ -1320,7 +1325,7 @@ function App() {
     />
   );
   const OpenWorkspace = (Tool) => {
-    if (Tool === "uv" && Workspace?.Tool !== "uv") ShowUvSceneOutliner(false);
+    if (["uv", "paint", "bake"].includes(Tool) && Workspace?.Tool !== Tool) ShowNamedSceneOutliner(false);
     SetRunMode("EDIT");
     SetWorkspace((Previous) => ({ ...(Previous?.Id === Selected ? Previous : {}), Id: Selected, Tool, Selection: [] }));
   };
@@ -1333,24 +1338,30 @@ function App() {
   const IsolateLayer = !!IsolateLayers[ActiveToolWorkspace];
   const SetIsolateLayer = (Next) => SetIsolateLayers((Previous) => ({ ...Previous, [ActiveToolWorkspace]: Next }));
   const LayerMembers = useMemo(() => WorkspaceMembership(Rows, ActiveToolWorkspace), [Rows, ActiveToolWorkspace]);
+  // UV, Texture Paint and Baking each have their own named, saved collection.
+  // Their membership may reference the same scene object without reparenting it.
   const UvActive = ActiveToolWorkspace === "object-uv";
-  const UvLayers = Rows.filter((Row) => Row.Panel === "group" && Row.WorkspaceLayerOwner === "object-uv");
-  const ActiveUvLayer = UvLayers.find((Row) => Row.Id === UvLayerId) || UvLayers[0];
-  const UvMembers = useMemo(() => UvLayerObjects(Rows, ActiveUvLayer), [Rows, ActiveUvLayer]);
-  const UvFocused = UvActive && !UvSceneOutliner;
-  const ChooseUvLayer = (Id) => {
-    SetUvLayerId(Id);
-    const Members = UvLayerObjects(Rows, UvLayers.find((Layer) => Layer.Id === Id));
+  const NamedActive = ["object-uv", "object-paint", "object-bake"].includes(ActiveToolWorkspace);
+  const NamedLabel = WorkspaceMode(ActiveToolWorkspace).Label;
+  const NamedLayers = Rows.filter((Row) => Row.Panel === "group" && Row.WorkspaceLayerOwner === ActiveToolWorkspace);
+  const NamedId = UvActive ? UvLayerId : SurfaceLayerIds[ActiveToolWorkspace];
+  const ActiveNamedLayer = NamedLayers.find((Row) => Row.Id === NamedId) || NamedLayers[0];
+  const NamedMembers = useMemo(() => NamedLayerObjects(Rows, ActiveNamedLayer), [Rows, ActiveNamedLayer]);
+  const NamedFocused = NamedActive && !NamedSceneOutliner;
+  const UvFocused = UvActive && NamedFocused;
+  const SetNamedId = (Id) => UvActive ? SetUvLayerId(Id) : SetSurfaceLayerIds((Previous) => ({ ...Previous, [ActiveToolWorkspace]: Id }));
+  const ChooseNamedLayer = (Id) => {
+    SetNamedId(Id);
+    const Members = NamedLayerObjects(Rows, NamedLayers.find((Layer) => Layer.Id === Id));
     if (!Members.has(Selected)) {
       const First = Rows.find((Row) => Members.has(Row.Id) && Row.Panel !== "group" && Row.Panel !== ComponentPanel && Row.Panel !== VehiclePanel && !IsEditorCamera(Row));
       SelectRow(First?.Id || Id);
     }
   };
-  const UvVisible = new Set([...UvMembers, "camera"]);
-  for (const Id of [...UvVisible]) { let At = SceneInventory.ById.get(Id); const Seen = new Set(); while (At?.Parent && !Seen.has(At.Parent)) { Seen.add(At.Parent); UvVisible.add(At.Parent); At = SceneInventory.ById.get(At.Parent); } }
-
+  const NamedVisible = new Set([...NamedMembers, "camera"]);
+  for (const Id of [...NamedVisible]) { let At = SceneInventory.ById.get(Id); const Seen = new Set(); while (At?.Parent && !Seen.has(At.Parent)) { Seen.add(At.Parent); NamedVisible.add(At.Parent); At = SceneInventory.ById.get(At.Parent); } }
   const ViewHidden = IsolateLayer && ActiveToolWorkspace !== "scene"
-    ? { ...Hidden, ...Object.fromEntries(Rows.filter((Row) => !(UvActive ? UvVisible : LayerMembers).has(Row.Id)).map((Row) => [Row.Id, true])) }
+    ? { ...Hidden, ...Object.fromEntries(Rows.filter((Row) => !(NamedActive ? NamedVisible : LayerMembers).has(Row.Id)).map((Row) => [Row.Id, true])) }
     : Hidden;
   const ExpandLayer = (Mode, CurrentRows = Rows) => {
     const Members = WorkspaceMembership(CurrentRows, Mode);
@@ -1370,7 +1381,7 @@ function App() {
   };
   const ObjectModeActive = ObjectWorkspaceModes.some((Mode) => Mode.Id === ActiveToolWorkspace);
   const ObjectLayerOnly = !!LayerFilters[ActiveToolWorkspace];
-  const OutlinerShows = (Row) => (UvActive && UvSceneOutliner || ObjectModeActive && !ObjectLayerOnly ? true : LayerMembers.has(Row.Id)) && !(Row.Panel === VehiclePanel && InVehicleTree(Rows, Row));
+  const OutlinerShows = (Row) => (NamedActive && NamedSceneOutliner || ObjectModeActive && !ObjectLayerOnly ? true : LayerMembers.has(Row.Id)) && !(Row.Panel === VehiclePanel && InVehicleTree(Rows, Row));
   // The navigation camera is pinned independently of the Cameras folder, so
   // collapsing, filtering or isolating a workspace never makes it inaccessible.
   const ShownUnder = (Id) => {
@@ -1378,11 +1389,11 @@ function App() {
     const EditorCamera = SceneInventory.ById.get("camera");
     return Id === null && EditorCamera ? [EditorCamera, ...Children] : Children;
   };
-  const HasChildren = (Id) => !UvFocused && ShownUnder(Id).length > 0;
+  const HasChildren = (Id) => !NamedFocused && ShownUnder(Id).length > 0;
   const DisplayRows = () => {
     const Result = [];
     const Seen = new Set(),
-      Stack = (UvFocused ? [SceneInventory.ById.get("camera"), ...Rows.filter((Row) => UvMembers.has(Row.Id) && Row.Id !== "camera" && Row.Panel !== "group" && Row.Panel !== ComponentPanel && Row.Panel !== VehiclePanel)] .filter(Boolean) : [...ShownUnder(null)])
+      Stack = (NamedFocused ? [SceneInventory.ById.get("camera"), ...Rows.filter((Row) => NamedMembers.has(Row.Id) && Row.Id !== "camera" && Row.Panel !== "group" && Row.Panel !== ComponentPanel && Row.Panel !== VehiclePanel)] .filter(Boolean) : [...ShownUnder(null)])
         .reverse()
         .map((Row) => ({ Row, Depth: 0 }));
     while (Stack.length) {
@@ -1418,7 +1429,7 @@ function App() {
                       ].includes(Row.Panel),
           ));
       if (Match || IsEditorCamera(Row)) Result.push({ ...Row, Depth });
-      if (!UvFocused && (!Collapsed[Row.Id] || Query || Filters.length)) {
+      if (!NamedFocused && (!Collapsed[Row.Id] || Query || Filters.length)) {
         const Children = ShownUnder(Row.Id);
         for (let I = Children.length - 1; I >= 0; I--)
           Stack.push({ Row: Children[I], Depth: Depth + 1 });
@@ -1435,6 +1446,9 @@ function App() {
             Rows,
             ReferenceDesignRevision: 1,
             UvLayerRevision: 1,
+            SurfaceLayerRevision: 1,
+            UvLayerId,
+            SurfaceLayerIds,
             LightDesignRevision: 1,
             CameraEffectsRevision: 2,
             EnvironmentLightRevision: 1,
@@ -1482,7 +1496,7 @@ function App() {
       SetWorkspace(null);
       SurfaceSessions.current.clear();
       AssignRows(
-        SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
+        SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
           ArrangeCameraEffects(
             PrepareLightRows(
               Loaded.ReferenceDesignRevision === 1
@@ -1493,8 +1507,10 @@ function App() {
             Loaded.CameraEffectsRevision,
           ),
           Loaded.EnvironmentLightRevision,
-        ), Loaded.VehicleRevision), Loaded.ComponentRevision)), Loaded.UvLayerRevision),
+        ), Loaded.VehicleRevision), Loaded.ComponentRevision)), Loaded.UvLayerRevision), Loaded.SurfaceLayerRevision),
       );
+      SetUvLayerId(Loaded.UvLayerId || "group-uv-demo-objects");
+      SetSurfaceLayerIds(Loaded.SurfaceLayerIds || { "object-paint": "group-paint-demo-objects", "object-bake": "group-bake-demo-objects" });
       Collapse(ConsolidateAtmosphereFlags(Loaded.Collapsed, Loaded.Rows));
       const ImportedValues = NormalizeHeightFogValues(
         ConsolidateAtmosphereValues(Loaded.Values, Loaded.Rows),
@@ -1871,7 +1887,7 @@ function App() {
     const Folder = { Id: "group-" + crypto.randomUUID(), Name, Panel: "group", Icon: "folder-generic", Parent, Description: Layer ? "Workspace layer" : "Collection", ...(Layer ? { WorkspaceLayerOwner: WorkspaceId, WorkspaceLayers: WorkspaceId === "scene" ? [] : [WorkspaceId] } : {}) };
     AssignRows((Previous) => [...Previous.map((Row) => Top.some((Item) => Item.Id === Row.Id) ? { ...Row, Parent: Folder.Id, ...(["geometry", "fern"].includes(Row.Panel) && (Row.Parent === "showcase" || Row.ShowcaseOrigin) ? { ShowcaseOrigin: true } : {}) } : Row), Folder]);
     if (Parent) Collapse((Previous) => ({ ...Previous, [Parent]: false }));
-    if (Layer && WorkspaceId === "object-uv") { SetUvLayerId(Folder.Id); ShowUvSceneOutliner(true); }
+    if (Layer && NamedActive) { SetNamedId(Folder.Id); ShowNamedSceneOutliner(true); }
     AssignPicked([]); Select(Folder.Id); ShowMenu(null); RenameRow(Folder.Id);
     Toast(`${Layer ? "Layer" : "Folder"} created${Top.length ? ` · ${Top.length} moved` : ""}`);
   };
@@ -1978,7 +1994,7 @@ function App() {
           ))}
         </div>
       )}
-      {UvActive ? (UvFocused ? <UvLayerBar LayerList={UvLayers} Active={ActiveUvLayer} SetActive={ChooseUvLayer} Rows={Rows} Members={UvMembers} PatchRow={PatchRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} /> : <div className="layer-bar"><span>Scene outliner · add UV layers with +</span></div>) : <WorkspaceLayerBar Mode={ActiveToolWorkspace} Rows={Rows} PatchRow={PatchLayerRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} ShowAll={ObjectModeActive && !ObjectLayerOnly} SetShowAll={ObjectModeActive ? (All) => SetLayerFilters((Previous) => ({ ...Previous, [ActiveToolWorkspace]: !All })) : null} />}
+      {NamedActive ? (NamedFocused ? <UvLayerBar Mode={ActiveToolWorkspace} LayerList={NamedLayers} Active={ActiveNamedLayer} SetActive={ChooseNamedLayer} Rows={Rows} Members={NamedMembers} PatchRow={PatchRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} /> : <div className="layer-bar"><span>Scene outliner · add {NamedLabel} layers with +</span></div>) : <WorkspaceLayerBar Mode={ActiveToolWorkspace} Rows={Rows} PatchRow={PatchLayerRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} ShowAll={ObjectModeActive && !ObjectLayerOnly} SetShowAll={ObjectModeActive ? (All) => SetLayerFilters((Previous) => ({ ...Previous, [ActiveToolWorkspace]: !All })) : null} />}
       {ActiveToolWorkspace !== "scene" && <div className="outliner-scene-preview"><div><b>SCENE VIEW</b><span>LIVE · {Subject.Name}</span></div><canvas ref={RegisterScenePreview} width="280" height="122" role="img" aria-label="Live scene view" /></div>}
       <div className="outliner-rows" role="tree" aria-label="Scene outliner">
         {DisplayRows().map((Row) => (
@@ -2448,6 +2464,7 @@ function App() {
         </section>
       )}
       {Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <div ref={SetSurfaceHeader} className="workspace-surface-header" />}
+      {Workspace && !WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <SurfaceUnavailableTools Tool={Workspace.Tool} />}
       {Workspace?.Tool === "uv" && <UvViewHeaders Split={ObjectSplitView} Mode={UvMode} SetMode={SetUvMode} Editable={WorkspaceSupported} />}
       <div
         className={"scene-image " + ((!Workspace && SplitView) || (HasObjectSplit && ObjectSplitView && (WorkspaceSupported || Workspace?.Tool === "uv")) ? "split-view " : "") + (HasObjectSplit && ObjectSplitView && WorkspaceSupported ? "object-split-view" : "")}
@@ -2571,7 +2588,7 @@ function App() {
     Tab === "Outliner" ? (
       Workspace?.Tool === "uv" && FollowObjectWorkspace ? <>
         <div className="workspace-dock-carousel"><div className="uv-outliner-page">{Outliner()}</div></div>
-        <footer className="workspace-dock-footer" aria-label="UV outliner navigation"><span>{UvFocused ? "UV LAYER" : "SCENE OUTLINER"}</span><button type="button" onClick={() => ShowUvSceneOutliner(!UvSceneOutliner)}>{UvFocused ? "Scene Outliner →" : "← UV layers"}</button></footer>
+        <footer className="workspace-dock-footer" aria-label="UV outliner navigation"><span>{UvFocused ? "UV LAYER" : "SCENE OUTLINER"}</span><button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{UvFocused ? "Scene Outliner →" : "← UV layers"}</button></footer>
       </> : Workspace && FollowObjectWorkspace ? <>
         <div className="workspace-dock-carousel">
           <div className="workspace-dock-track" style={{ transform: ChannelPage ? "translateX(-50%)" : "translateX(0)" }}>
@@ -2582,7 +2599,8 @@ function App() {
           </div>
         </div>
         <footer className="workspace-dock-footer" aria-label="Outliner workspace navigation">
-          <span>{ChannelPage ? (Workspace.Tool === "bake" ? "MAPS" : "CHANNELS") : "OUTLINER"}</span>
+          <span>{ChannelPage ? (Workspace.Tool === "bake" ? "MAPS" : "CHANNELS") : NamedFocused ? `${NamedLabel.toUpperCase()} LAYER` : "OUTLINER"}</span>
+          {!ChannelPage && NamedActive && <button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{NamedFocused ? "Scene Outliner →" : `← ${NamedLabel} layers`}</button>}
           <button type="button" aria-label={ChannelPage ? "Show Outliner" : (Workspace.Tool === "bake" ? "Show Maps" : "Show Channels")} onClick={() => ShowChannelPage(!ChannelPage)}>
             {ChannelPage ? "← Outliner" : (Workspace.Tool === "bake" ? "Maps →" : "Channels →")}
           </button>
