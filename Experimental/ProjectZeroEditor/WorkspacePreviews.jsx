@@ -31,8 +31,7 @@ function IslandTiles(Layout, Uvs) {
   });
 }
 
-// Follow-up 75: Studio opens the object in its dedicated ShaderEditor workspace (UV, Fracture, Nanite, or Baking's distance field);
-// that is the main button, and the in-viewport edit workspace stays beside it as the quieter one.
+// Older studios can still be offered for fracture/capture; UV, SDF and LOD now launch directly in the viewport.
 const StudioNames = { uv: "UV editor", fracture: "Fracture editor", sdf: "Baking · distance field", lod: "Nanite workspace", capture: "Icon capture workspace" };
 function OpenButton({ Tool, Label, Open, Studio = null }) {
   return (

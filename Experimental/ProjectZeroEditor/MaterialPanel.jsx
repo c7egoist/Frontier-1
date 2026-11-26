@@ -757,6 +757,7 @@ export default function MaterialPanel({
   SavePreset = null,
   Studio = null,
   ChooseStudio = null,
+  StudioCache = null,
 }) {
   // Follow-up 68: material slots. Slot 0 is Values.Material; slots 1+ are Values.MaterialSlots. Each section of the shape (box face,
   // cylinder cap, …) is drawn by one slot (Values.MaterialSections).
@@ -979,7 +980,7 @@ export default function MaterialPanel({
             );
   if (!Compact)
     return (
-      <ShaderStudios {...{ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape }}>
+      <ShaderStudios {...{ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape, StudioCache }}>
         <ShaderWorkspace
           {...{ Subject, Material, Slot, Slots, ShowSlots, SlotCard, ChannelAdder, Apply, Assign, Select, Current, Library, SavePreset, ReplaceSlot, Bound, PreviewShape, ChoosePreviewShape }}
           Expand={Expand}
@@ -1430,7 +1431,7 @@ const StudioTabs = [
   // Follow-up 84: Icon capture, opened from the object's ninth inspector page.
   { Id: "capture", Label: "Icon capture", Glyph: "M4 8.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3M12 8.2 15.3 10v3.9L12 15.8 8.7 13.9V10z", Scene: true },
 ];
-function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape, children }) {
+function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape, StudioCache, children }) {
   const [OwnStudio, ChooseOwnStudio] = useState("material");
   // "sdf" is the Baking tab opened on its distance field (the inspector's SDF page opens it so).
   const Asked = (ChooseStudio ? Studio : OwnStudio) || "material",
@@ -1445,8 +1446,14 @@ function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply,
   const Where = Subject.Name + (ShowSlots ? " · slot " + String(Slot).padStart(2, "0") : "");
   // Texture paint keeps its canvases per object and slot; Baking keeps its maps (Texture paint paints through them). Both share the
   // preview shape, since a bake and its mask must be read through the same UVs.
-  const Sessions = useRef(new Map());
-  const [Bakes, KeepBakes] = useState({});
+  const LocalSessions = useRef(new Map());
+  const Sessions = StudioCache?.Sessions || LocalSessions;
+  const [Bakes, SetBakes] = useState(() => StudioCache?.Bakes || {});
+  const KeepBakes = (Next) => SetBakes((Previous) => {
+    const Value = typeof Next === "function" ? Next(Previous) : Next;
+    if (StudioCache) StudioCache.Bakes = Value;
+    return Value;
+  });
   return (
     <div className="shader-studios" data-studio={Shown}>
       <nav className="shader-studio-tabs" role="tablist" aria-label="ShaderEditor workspaces">

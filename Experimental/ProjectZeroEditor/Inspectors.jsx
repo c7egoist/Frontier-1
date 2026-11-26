@@ -861,7 +861,7 @@ export function Inspector({
   );
   const Showcase = () => (
     <>
-      {Header("Geometry")}
+      {Header(Workspace ? "Object workspace / " + Subject.Name : "Geometry", Workspace ? ({ uv: "UV inspector", sdf: "SDF inspector", lod: "LOD inspector", paint: "Texture paint", bake: "Baking inspector" }[Workspace.Tool] || Subject.Name) : Subject.Name)}
       {Workspace && SetWorkspace ? (
         <WorkspacePanel
           Subject={Subject}
@@ -893,7 +893,7 @@ export function Inspector({
             Subject={Subject}
             Values={Values}
             Open={OpenWorkspace && (() => OpenWorkspace("uv"))}
-            Studio={OpenStudio && (() => OpenStudio("uv"))}
+            Studio={null}
             Kit={{ Card, Control, Metric }}
           />
         }
@@ -902,7 +902,7 @@ export function Inspector({
             Subject={Subject}
             Values={Values}
             Open={OpenWorkspace && (() => OpenWorkspace("sdf"))}
-            Studio={OpenStudio && (() => OpenStudio("sdf"))}
+            Studio={null}
             Kit={{ Card, Control, Metric }}
           />
         }
@@ -911,7 +911,7 @@ export function Inspector({
             Subject={Subject}
             Values={Values}
             Open={OpenWorkspace && (() => OpenWorkspace("lod"))}
-            Studio={OpenStudio && (() => OpenStudio("nanite"))}
+            Studio={null}
             Kit={{ Card, Control, Metric }}
           />
         }

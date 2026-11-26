@@ -39,6 +39,8 @@ import "./Workspaces.css";
 
 export const WorkspaceTools = [
   { Tool: "uv", Name: "UV", Caption: "Unwrap islands, move and pack them; the object shows the checker." },
+  { Tool: "paint", Name: "Texture paint", Caption: "Paint the selected primitive’s material in the viewport." },
+  { Tool: "bake", Name: "Baking", Caption: "Bake maps from the selected primitive in the viewport." },
   { Tool: "fracture", Name: "Fracture", Caption: "Shatter with a recipe; click the object to place the impact." },
   { Tool: "sdf", Name: "SDF Bake", Caption: "Bake a sparse signed distance field from the surface and read it slice by slice." },
   { Tool: "lod", Name: "LOD Clusters", Caption: "Split the surface into clusters, simplify them into a level DAG and pick a cut by screen error." },
@@ -312,6 +314,8 @@ export function UvPanel({ Subject, Values, Change, Workspace, SetWorkspace, Kit 
         </div>
       </Card>
       <Card Title="Display & export" Class="ws-card">
+        <Control Field={{ Label: "Use this layout for paint and baking", Control: "Switch" }} Value={!!Values["Unwrapped UVs"]} Change={(Next) => Change("Unwrapped UVs", !!Next)} />
+        <p className="ws-note">Uses this unwrap in Texture paint and Baking. The normal scene viewport keeps its own geometry UVs.</p>
         <Control Field={{ Label: "Checker on object", Control: "Switch" }} Value={Workspace.Checker !== false} Change={(Next) => SetWorkspace((Previous) => ({ ...Previous, Checker: Next }))} />
         <Control Field={{ Label: "Show seams", Control: "Switch" }} Value={Workspace.Seams !== false} Change={(Next) => SetWorkspace((Previous) => ({ ...Previous, Seams: Next }))} />
         <Control
@@ -699,7 +703,7 @@ export function FracturePanelBody({ Subject, Values, Change, Workspace, SetWorks
 
 // The viewport while a workspace is open: the selection alone, with the workspace's own view.
 export function WorkspaceView(Props) {
-  const { Subject, Workspace, SetWorkspace } = Props;
+  const { Subject, Workspace, SetWorkspace, SplitView } = Props;
   const Tool = WorkspaceTools.find((Each) => Each.Tool === Workspace.Tool);
   return (
     <div className="ws-viewport" role="region" aria-label={`${Tool?.Name} workspace viewport`}>
@@ -712,7 +716,7 @@ export function WorkspaceView(Props) {
           Leave <kbd>Esc</kbd>
         </button>
       </div>
-      {React.createElement(ToolViews[Workspace.Tool] || FractureView, Props)}
+      {React.createElement(ToolViews[Workspace.Tool] || FractureView, { ...Props, ...(Workspace.Tool === "uv" ? { Panes: SplitView ? "both" : "object" } : {}) })}
     </div>
   );
 }
@@ -731,7 +735,11 @@ export function WorkspacePanel(Props) {
           <button type="button" onClick={() => SetWorkspace(null)}>Done</button>
         </header>
       </section>
-      {React.createElement(ToolPanels[Workspace.Tool] || FracturePanelBody, Props)}
+      {["paint", "bake"].includes(Workspace.Tool) ? (
+        <section className="generic-card ws-card"><h3>{Workspace.Tool === "paint" ? "Texture paint" : "Baking"}</h3>
+          <p className="ws-note">{Workspace.Tool === "paint" ? "Paint and apply channels using the tools and inspector inside the viewport." : "Select maps, bake and inspect the results using the controls inside the viewport."}</p>
+          <p className="ws-note">Browser authoring preview · native asset processing is not connected.</p></section>
+      ) : React.createElement(ToolPanels[Workspace.Tool] || FracturePanelBody, Props)}
     </div>
   );
 }

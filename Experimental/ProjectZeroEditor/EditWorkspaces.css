@@ -8,7 +8,7 @@
 .ew-mode-copy small { color:#72767b; font-size:8px; letter-spacing:.1em; }.ew-mode-copy b { color:#e8e8e8; font-size:12px; font-weight:500; }
 .ew-select { flex:none; }.ew-select span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }.ew-select select { max-width:125px; background:#252628; border:1px solid #ffffff12; border-radius:9px; padding:6px 8px; color:#c6c8ca; font-size:10px; }
 .ew-divider { width:1px; height:28px; background:#ffffff16; flex:none; }
-.ew-tool-rail { min-width:0; display:flex; align-items:center; gap:5px; overflow-x:auto; scrollbar-width:none; animation:workspace-next .3s cubic-bezier(.22,.8,.24,1) both; }
+.ew-tool-rail { min-width:0; display:flex; align-items:center; gap:5px; overflow-x:auto; scrollbar-width:thin; animation:workspace-next .3s cubic-bezier(.22,.8,.24,1) both; }
 .ew-tool-rail button { flex:none; min-height:31px; padding:6px 9px; border-radius:9px; background:#242628; color:#8d9394; font-size:10px; opacity:.55; }
 .ew-tool-rail button:not(:disabled) { opacity:1; color:var(--workspace-tone); border-color:color-mix(in srgb, var(--workspace-tone) 35%, transparent); }.ew-tool-rail button:disabled { cursor:not-allowed; }.ew-hint { display:flex; align-items:center; gap:6px; color:#aeb2b2; font-size:11px; white-space:nowrap; }.ew-hint small { color:#6f7374; font-size:10px; }.ew-planned { color:#7c8081; font-size:8px; white-space:nowrap; letter-spacing:.08em; padding:0 4px; }
 @keyframes workspace-next { from { opacity:0; transform:translateX(18px); } to { opacity:1; transform:translateX(0); } }

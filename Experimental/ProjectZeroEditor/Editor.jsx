@@ -2,7 +2,7 @@ import { OutlinerStatus } from "./OutlinerStatus.js";
 import { HeldBake, WatchBakes } from "./BakedMaps.js";
 import { WorkspaceToolbar, WorkspaceLayerBar } from "./EditWorkspaces.jsx";
 import { ForcefieldTemplate } from "./ForcefieldPanel.jsx";
-import { WorkspaceMode, WorkspaceMembership } from "./EditWorkspaces.js";
+import { WorkspaceMode, WorkspaceMembership, ObjectWorkspaceModes } from "./EditWorkspaces.js";
 import {
   Prefix as FracturePrefix,
   Publish as PublishFracture,
@@ -478,8 +478,10 @@ function App() {
   useEffect(() => WatchBakes((Name) => {
     if (Name === "Sky-view map" || Name === "Transmittance LUT") UpdateBakeStatus((Revision) => Revision + 1);
   }), []);
-  // The open edit workspace ({ Id, Tool, …view }) or null. It belongs to one selection and closes when the selection changes.
+  // Object workspace modes follow selection; the older fracture, collision and capture views remain bound to their owner.
   const [WorkspaceState, StoreWorkspace] = useState(null);
+  // Paint strokes and geometry-map bakes stay in memory when changing viewport workspaces.
+  const SurfaceSessions = useRef(new Map());
   const SetWorkspace = (Next) =>
     StoreWorkspace((Previous) => {
       const Value = typeof Next === "function" ? Next(Previous) : Next;
@@ -558,6 +560,7 @@ function App() {
     [Construct, OpenConstruct] = useState(false),
     [Projection, SetProjection] = useState("PERSP"),
     [SplitView, SetSplitView] = useState(false),
+    [UvSplitView, SetUvSplitView] = useState(false),
     // Outliner multi-select: rows chosen alongside Selected (Ctrl or Shift click). Selected stays the one the Inspector shows.
     [Picked, AssignPicked] = useState([]),
     // The last outliner delete, so it can be undone once (Ctrl+Z or the row menu).
@@ -1063,6 +1066,7 @@ function App() {
     AssignHidden(Version ? { ...Version.Hidden, camera: false } : { camera: false });
     Select("sun");
     SetWorkspace(null);
+    SurfaceSessions.current.clear();
     StoreProjectCatalogue(Next);
     if (!StoreProjects(Next)) Toast("Browser storage is full; older project versions were not kept");
     OpenProjects(false);
@@ -1116,6 +1120,16 @@ function App() {
       if (Construct || Shade || AssetsOpen || WindSubject) return;
       if (Event.key === "F3") {
         Event.preventDefault();
+        if (RunMode === "EDIT" && WorkspaceState?.Tool === "uv") {
+          SetWorkspace((Before) => {
+            if (!Before) return Before;
+            const Modes = ["checker", "islands", "seams"];
+            const Current = Before.Checker === false ? "islands" : Before.Seams === false ? "checker" : "seams";
+            const Next = Modes[(Modes.indexOf(Current) + (Event.shiftKey ? 2 : 1)) % 3];
+            return { ...Before, Checker: Next !== "islands", Seams: Next === "seams" };
+          });
+          return;
+        }
         SetDebug((Previous) => (Previous + (Event.shiftKey ? DebugViews.length - 1 : 1)) % DebugViews.length);
         // F3 also opens the diagnostics overlay, as before; its Close button hides the overlay without resetting the view.
         ShowDiagnostics(true);
@@ -1165,7 +1179,7 @@ function App() {
     };
     window.addEventListener("keydown", Key);
     return () => window.removeEventListener("keydown", Key);
-  }, [Selected, Construct, Shade, AssetsOpen, WindSubject, LastDeleted]);
+  }, [Selected, Construct, Shade, AssetsOpen, WindSubject, LastDeleted, WorkspaceState?.Tool, RunMode]);
   useEffect(() => {
     const Move = (Event) => {
       if (!Divider.current) return;
@@ -1212,7 +1226,22 @@ function App() {
     if (ComponentFocus && ComponentFocus.Owner !== Selected) FocusComponent(null);
   }, [Selected]);
   const PatchRow = (Id, Patch) => AssignRows((Previous) => Previous.map((Row) => (Row.Id === Id ? { ...Row, ...Patch } : Row)));
-  const Workspace = WorkspaceState && WorkspaceState.Id === Selected ? WorkspaceState : null;
+  const FollowObjectWorkspace = !!WorkspaceState && ObjectWorkspaceModes.some((Mode) => Mode.Tool === WorkspaceState.Tool);
+  const Workspace = RunMode === "EDIT" && WorkspaceState && (FollowObjectWorkspace || WorkspaceState.Id === Selected)
+    ? (WorkspaceState.Id === Selected ? WorkspaceState : { ...WorkspaceState, Id: Selected, Selection: [] }) : null;
+  useEffect(() => {
+    if (FollowObjectWorkspace && WorkspaceState.Id !== Selected)
+      StoreWorkspace((Previous) => Previous ? { ...Previous, Id: Selected, Selection: [] } : null);
+  }, [Selected, FollowObjectWorkspace, WorkspaceState?.Id]);
+  const WorkspaceSupported = Subject?.Panel === "geometry" && Subject.Parent === "showcase" && !Subject.Mesh &&
+    ["editor-cube", "editor-sphere", "editor-cylinder", "editor-cone", "editor-torus"].includes(Subject.Icon);
+  const SurfaceCache = (() => {
+    if (!WorkspaceSupported || !Workspace || !["paint", "bake"].includes(Workspace.Tool)) return null;
+    if (!SurfaceSessions.current.has(Selected)) SurfaceSessions.current.set(Selected, { Sessions: { current: new Map() }, Bakes: {} });
+    return SurfaceSessions.current.get(Selected);
+  })();
+  const UvMode = Workspace?.Checker === false ? "islands" : Workspace?.Seams === false ? "checker" : "seams";
+  const SetUvMode = (Mode) => SetWorkspace((Before) => Before ? { ...Before, Checker: Mode !== "islands", Seams: Mode === "seams" } : null);
   // Follow-up 62: the Controlled Vehicle's components are inspected in its Component Viewer panel, not here. Follow-up 65: the panel
   // opens only from the vehicle inspector's Component Viewer button; choosing one of its components elsewhere (a search, a link,
   // ?inspect=) selects the vehicle, and the button then opens the panel on that component.
@@ -1294,7 +1323,13 @@ function App() {
     const Members = WorkspaceMembership(CurrentRows, Mode);
     Collapse((Previous) => ({ ...Previous, ...Object.fromEntries(CurrentRows.filter((Row) => Members.has(Row.Id) && Row.Panel === "group").map((Row) => [Row.Id, false])) }));
   };
-  const ChangeToolWorkspace = (Mode) => { SetToolWorkspace(Mode); if (Mode !== "scene") ExpandLayer(Mode); };
+  const ChangeToolWorkspace = (Mode) => {
+    const ObjectMode = ObjectWorkspaceModes.find((Entry) => Entry.Id === Mode);
+    if (ObjectMode) { OpenWorkspace(ObjectMode.Tool); return; }
+    SetWorkspace(null);
+    SetToolWorkspace(Mode);
+    if (Mode !== "scene") ExpandLayer(Mode);
+  };
   const PatchLayerRow = (Id, Patch) => {
     const Next = Rows.map((Row) => Row.Id === Id ? { ...Row, ...Patch } : Row);
     PatchRow(Id, Patch);
@@ -1402,6 +1437,8 @@ function App() {
         )
       )
         throw Error();
+      SetWorkspace(null);
+      SurfaceSessions.current.clear();
       AssignRows(
         EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
           ArrangeCameraEffects(
@@ -2179,9 +2216,10 @@ function App() {
             <button
               className="viewport-icon-button"
               aria-label="Split viewport"
-              aria-pressed={SplitView}
-              title={SplitView ? "Return to single view" : "Split viewport"}
-              onClick={() => SetSplitView((Previous) => !Previous)}
+              aria-pressed={Workspace?.Tool === "uv" ? UvSplitView : SplitView}
+              disabled={!!Workspace && Workspace.Tool !== "uv"}
+              title={Workspace && Workspace.Tool !== "uv" ? "Split view is available in the UV workspace or scene" : (Workspace?.Tool === "uv" ? UvSplitView : SplitView) ? "Return to single view" : "Split viewport"}
+              onClick={() => Workspace?.Tool === "uv" ? SetUvSplitView((Previous) => !Previous) : SetSplitView((Previous) => !Previous)}
             >
               <ActionIcon Name="split" Size={17} />
             </button>
@@ -2200,7 +2238,7 @@ function App() {
               className="viewport-icon-button"
               aria-label="Grid and debug"
               aria-expanded={ViewportSettings}
-              title="Viewport grid and debug views (centre of mass, centroid, sockets, buffers)"
+              title={Workspace?.Tool === "uv" ? "UV debug views · checker, islands and seams" : "Viewport grid and debug views (centre of mass, centroid, sockets, buffers)"}
               onClick={() => ShowViewportSettings(!ViewportSettings)}
             >
               <ActionIcon Name="debug" Size={17} />
@@ -2208,7 +2246,7 @@ function App() {
           </div>
         </div>
       </div>
-      {RunMode === "EDIT" && <WorkspaceToolbar Mode={ToolWorkspace} SetMode={ChangeToolWorkspace} CreateForcefield={() => AddRow(ForcefieldTemplate, {})} />}
+      {RunMode === "EDIT" && <WorkspaceToolbar Mode={ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace} SetMode={ChangeToolWorkspace} CreateForcefield={() => AddRow(ForcefieldTemplate, {})} />}
       {ViewportSettings && (
         <section
           className="viewport-settings"
@@ -2222,7 +2260,7 @@ function App() {
           }}
         >
           <header>
-            Grid and debug
+            {Workspace?.Tool === "uv" ? "UV debug" : "Grid and debug"}
             <button
               aria-label="Close grid and debug"
               onClick={() => ShowViewportSettings(false)}
@@ -2230,6 +2268,13 @@ function App() {
               ×
             </button>
           </header>
+          {Workspace?.Tool === "uv" ? <>
+            <h4 className="viewport-settings-group">UV debug views</h4>
+            <label>UV display <select aria-label="UV debug view" value={UvMode} onChange={(Event) => SetUvMode(Event.target.value)}>
+              <option value="checker">Checker</option><option value="islands">Island colours</option><option value="seams">Checker + seams</option>
+            </select></label>
+            <p>F3 / Shift+F3 cycles UV displays. These affect the selected primitive preview.</p>
+          </> : <>
           <h4 className="viewport-settings-group">Grid</h4>
           <label className="viewport-setting-toggle" title="The ground grid under the scene">
             Show grid
@@ -2329,21 +2374,29 @@ function App() {
             F3 / Shift+F3 cycle debug views (00–16, then the earlier 📝 views).
             HTML selections only; no native render buffers are connected.
           </p>
+          </>}
         </section>
       )}
       <div
-        className={"scene-image " + (SplitView ? "split-view" : "")}
+        className={"scene-image " + ((!Workspace && SplitView) || (Workspace?.Tool === "uv" && UvSplitView) ? "split-view" : "")}
         data-viewport={Settings.Viewport === "markers" ? "markers" : "3d"}
         title={Settings.Viewport === "markers" ? "Checkerboard authoring preview. Symbols represent constructed entities, not engine rendering." : undefined}
       >
-        {/* Follow-up 66: no EDIT rail over the viewport; the UV, Fracture, SDF and LOD workspaces open from the shape's inspector pages. */}
-        {Workspace ? (
+        {/* Object workspaces replace the viewport contents without opening a separate editor window. */}
+        {Workspace && FollowObjectWorkspace && !WorkspaceSupported ? (
+          <div className="object-workspace-empty" role="status"><b>Select a supported primitive</b><p>UV, SDF, texture paint, baking and LOD currently work on Showcase cube, sphere, cylinder, cone and torus objects. Imported meshes and other scene items are not supported yet.</p></div>
+        ) : Workspace && ["paint", "bake"].includes(Workspace.Tool) ? (
+          <div className="embedded-surface-workspace" data-viewport-workspace={Workspace.Tool}>
+            <MaterialPanel key={Subject.Id} Subject={Subject} Values={Values[Selected] || {}} Change={Change} Studio={Workspace.Tool} ChooseStudio={(Tool) => { if (["uv", "sdf", "paint", "bake", "lod"].includes(Tool)) OpenWorkspace(Tool); }} StudioCache={SurfaceCache} />
+          </div>
+        ) : Workspace ? (
           <WorkspaceView
             Subject={Subject}
             Values={Values[Selected] || {}}
             Change={Change}
             Workspace={Workspace}
             SetWorkspace={SetWorkspace}
+            SplitView={Workspace.Tool === "uv" && UvSplitView}
           />
         ) : Settings.Viewport === "markers" ? (
           <MeasuredViewport
@@ -2481,7 +2534,9 @@ function App() {
     ) : Tab === "Inspector" ? (
       <>
         <div className="inspector-scroll" key={Subject.Id}>
-          {Subject.Panel === "group" ? (
+          {Workspace && FollowObjectWorkspace && !WorkspaceSupported ? (
+            <div className="generic-inspector ws-panel object-workspace-help" data-panel="object-workspace"><header className="inspector-heading"><div className="breadcrumbs">Inspector / Workspace</div><h1>{Workspace.Tool.toUpperCase()}</h1></header><section className="generic-card"><h3>Choose a supported primitive</h3><p>The selected item is not supported in this workspace. Select a Showcase primitive in the Outliner, or leave the workspace.</p><button type="button" onClick={() => SetWorkspace(null)}>Done</button></section></div>
+          ) : Subject.Panel === "group" ? (
             <FolderInspector
               Subject={Subject}
               Rows={Rows}

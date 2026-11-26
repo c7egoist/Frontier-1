@@ -140,6 +140,8 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
   const [Progress, Report] = useState(null); // { Phase, Done, Total } while baking
   const [Status, Say] = useState("");
   const Stop = useRef(null);
+  // The viewport workspace can unmount while a bake is running; cancel instead of finishing into a detached session.
+  useEffect(() => () => Stop.current?.abort(), []);
 
   const Bake = async () => {
     const Channels = BakeMaps.filter((Id) => Chosen.has(Id));
