@@ -16,6 +16,7 @@
 // Pictures are 512 × 512 (SurfaceTextures.js TextureEdge). Apply to material writes every painted channel into the material as a
 // picture. The canvases live in Sessions (held by the ShaderEditor), so leaving the tab keeps the work.
 
+import { createPortal } from "react-dom";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Brush, Eraser, Droplet, PaintBucket, Pipette, FlipHorizontal2, Undo2, Redo2, Paintbrush, Download, RotateCcw, Grid3x3, MoreHorizontal, SlidersHorizontal } from "lucide-react";
 import ArtworkOutliner from "./ArtworkOutliner.jsx";
@@ -315,7 +316,7 @@ function UvSheet({ Canvas, Revision, Layout, ShowLayout, Radius, Paint }) {
   );
 }
 
-export default function PaintWorkspace({ Material, Owner, Apply, Sessions, SessionKey, Bakes = {}, Shape, ChooseShape, Bound = null }) {
+export default function PaintWorkspace({ Material, Owner, Apply, Sessions, SessionKey, Bakes = {}, Shape, ChooseShape, Bound = null, DockTargets = null, SceneBridge = null }) {
   const Shapes = Bound ? [...PreviewShapes, BoundShape] : PreviewShapes;
   const ShapeName = (Name) => (Name === BoundShape ? Bound?.Name || "bound object" : Name);
   // ── The session: one canvas per channel (and what it showed before painting), kept by the ShaderEditor between visits ──────────
@@ -536,7 +537,7 @@ export default function PaintWorkspace({ Material, Owner, Apply, Sessions, Sessi
   const Root = useRef(null);
   useEffect(() => {
     const Keys = (Event) => {
-      if (!Root.current?.matches(":hover") || /input|select|textarea/i.test(Event.target.tagName)) return;
+      if (!(DockTargets ? document.querySelector(".scene-image:hover") : Root.current?.matches(":hover")) || /input|select|textarea/i.test(Event.target.tagName)) return;
       const Key = Event.key.toLowerCase();
       if ((Event.ctrlKey || Event.metaKey) && Key === "z") {
         Event.preventDefault();
@@ -613,6 +614,9 @@ export default function PaintWorkspace({ Material, Owner, Apply, Sessions, Sessi
       Lock: () => Toggle(Unlock, Id),
     }));
   const Live = useMemo(() => (Ready ? Object.fromEntries(PaintChannels.filter((Id) => !HiddenPaint.has(Id)).map((Id) => [Id, Session.Canvases[Id]])) : undefined), [Ready, HiddenPaint, Session, Generation]);
+
+  if (SceneBridge) SceneBridge.current = { Painter, Live, Revision, Mode };
+  useEffect(() => { if (SceneBridge) SceneBridge.Notify(); }, [SceneBridge, Live, Revision, Mode, Painter.Active]);
 
   // ── Inspector pages ───────────────────────────────────────────────────────────────────────────────────────────────────────────
   const [Page, TurnTo] = useState(0);
@@ -738,14 +742,24 @@ export default function PaintWorkspace({ Material, Owner, Apply, Sessions, Sessi
         </div>
       </Card>
       <Card Title="Preview shape">
-        <Control Field={{ Label: "Shape", Control: "Select", Options: Shapes.map(ShapeName) }} Value={Math.max(0, Shapes.indexOf(Shape))} Change={(At) => ChooseShape(Shapes[At])} />
+        {DockTargets ? <p>Painting on the selected scene object.</p> : <Control Field={{ Label: "Shape", Control: "Select", Options: Shapes.map(ShapeName) }} Value={Math.max(0, Shapes.indexOf(Shape))} Change={(At) => ChooseShape(Shapes[At])} />}
         <p className="card-foot">Painting follows the shape's UVs. The rounded cube repeats one square on every face; {Bound ? `${Bound.Name} paints through ${Bound.Unwrapped ? "the UV tab's layout" : "its primitive's own UVs"}.` : "bind a scene object to paint on it."}</p>
       </Card>
     </>,
   ];
 
   // ── The Brush inspector (the remastered Texture Studio's tool menu): right-click the viewport, press Q, or the rail's Brush pill ────────
-  const Menu = useQuickMenu(Root);
+  const MenuRoot = DockTargets ? { get current() { return document.querySelector(".scene-image"); } } : Root;
+  const Menu = useQuickMenu(MenuRoot);
+  useEffect(() => {
+    if (!DockTargets) return;
+    const Area = document.querySelector(".scene-image");
+    if (!Area) return;
+    Menu.Viewport.ref.current = Area;
+    const Events = [["pointermove", Menu.Viewport.onPointerMoveCapture], ["pointerleave", Menu.Viewport.onPointerLeave], ["pointerdown", Menu.Viewport.onPointerDownCapture], ["contextmenu", Menu.Viewport.onContextMenuCapture]];
+    Events.forEach(([Name, Handler]) => Area.addEventListener(Name, Handler, true));
+    return () => Events.forEach(([Name, Handler]) => Area.removeEventListener(Name, Handler, true));
+  });
   const [, ToolCaption, , ToolGlyph] = Tools.find(([Id]) => Id === Tool);
   const ChannelChips = (
     <>
@@ -918,9 +932,9 @@ export default function PaintWorkspace({ Material, Owner, Apply, Sessions, Sessi
         <button data-closes onClick={() => Reflect(!Mirror)}>
           <FlipHorizontal2 size={13} /> {Mirror ? "Stop mirroring across U" : "Mirror across U"}
         </button>
-        <button data-closes onClick={() => ChooseMode(Mode === "3d" ? "uv" : "3d")}>
+        {!DockTargets && <button data-closes onClick={() => ChooseMode(Mode === "3d" ? "uv" : "3d")}>
           <Grid3x3 size={13} /> {Mode === "3d" ? "Paint on the UV sheet" : "Paint on the model"}
-        </button>
+        </button>}
         <span className="sfw-menu-title">Tip</span>
         {Nibs.map(([Id, Caption]) => (
           <button key={Id} data-closes aria-pressed={Nib === Id} onClick={() => ChooseNib(Id)}>
@@ -952,6 +966,78 @@ export default function PaintWorkspace({ Material, Owner, Apply, Sessions, Sessi
       </span>
     </>
   );
+
+  if (DockTargets) return <div className="workspace-studio-controller" data-surface-workspace="paint" ref={Root}>
+    {BrushInspector}
+    {DockTargets.Left && createPortal(<div className="surface-workspace dock-surface">          <section className="sfw-rail ao-rail sfw-pane left" aria-label="LayerStack dock">
+
+            <ArtworkOutliner
+              Title="Channels"
+              Detail={`${Unlocked.size} in the brush · ${Painted.length} painted`}
+              Visible={PaintChannels.length - HiddenPaint.size}
+              Hidden={HiddenPaint.size}
+              ShowAll={() => HidePaint(new Set())}
+              HideAll={() => HidePaint(new Set(PaintChannels))}
+              Query={Query}
+              Search={Search}
+              Filter={Filter}
+              Sift={Sift}
+              Label="Paint channels"
+              Rows={Rows}
+              Empty="No channel matches"
+              Footer={
+                <>
+                  <span>
+                    <small>Brush</small>
+                    <b>{Unlocked.size} / {PaintChannels.length}</b>
+                  </span>
+                  <span>
+                    <small>Lock</small>Keeps the brush off a channel
+                  </span>
+                </>
+              }
+            />
+          </section></div>, DockTargets.Left)}
+    {DockTargets.Right && createPortal(<div className="surface-workspace dock-surface">          <section className="sfw-inspector sfw-pane right" aria-label="Inspector dock">
+
+            <PageStrip Owner="Texture paint" Pages={Pages} Index={Page} Pick={Turn} />
+            <div className="sfw-pages pw-pages">
+              {PageBodies.map((Body, At) => (
+                <div key={Pages[At].Id} {...PageLook(At, Page, Motion)} data-page={Pages[At].Id}>
+                  {Body}
+                </div>
+              ))}
+            </div>
+          </section></div>, DockTargets.Right)}
+    {DockTargets.Header && createPortal(<div className="surface-workspace dock-surface-header">          <ViewportHeader
+            Picture={
+              <span className="sfw-view-picture">
+                <Paintbrush size={15} />
+              </span>
+            }
+            Name={<span className="sfw-view-name pw-name">{Material.Name}</span>}
+            Detail={<span role="status">{Status || (Ready ? (Painted.length ? `${Painted.length} channel${Painted.length === 1 ? "" : "s"} painted · not applied` : "Texture paint · ready") : "Preparing the channel pictures…")}</span>}
+            ModesLabel="Paint view"
+            Modes={[] }
+            Actions={
+              <>
+                <button type="button" className="sfw-icon-button" aria-label="Undo" title="Undo · Ctrl/⌘ Z" disabled={!Session.Back.length} onClick={Undo}>
+                  <Undo2 size={14} />
+                </button>
+                <button type="button" className="sfw-icon-button" aria-label="Redo" title="Redo · Ctrl/⌘ Shift Z" disabled={!Session.Ahead.length} onClick={Redo}>
+                  <Redo2 size={14} />
+                </button>
+              </>
+            }
+            Primary={
+              <button type="button" className="sfw-apply" disabled={!Painted.length || Applying} onClick={ApplyToMaterial} title={`Write the painted channels into ${Owner}`}>
+                <Paintbrush size={14} /> {Applying ? "Applying…" : "Apply to material"}
+              </button>
+            }
+            Tools={ToolKeys}
+            Trailing={Trailing}
+          /></div>, DockTargets.Header)}
+  </div>;
 
   return (
     <div className="surface-workspace paint-workspace" data-surface-workspace="paint" ref={Root}>

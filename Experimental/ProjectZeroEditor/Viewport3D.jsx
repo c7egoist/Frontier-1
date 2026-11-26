@@ -27,6 +27,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { THREE, Stage } from "../Shared/Studio/Render.js";
 import { ShapeOf } from "./PrimitiveInspector.jsx";
+import { UvLayoutOf } from "./Workspaces.jsx";
+import { UnwrapGeometry } from "./BoundSurface.js";
+import { CheckerTexture } from "./WorkspaceGeometry.js";
+import { Hue } from "./WorkspaceSurface.jsx";
 import { ArrayTransforms } from "./ArrayModifier.js";
 import { ForcefieldSettings } from "./ForcefieldPanel.jsx";
 import { FernGeometry } from "./FernGeometry.js";
@@ -187,7 +191,7 @@ function StarField() {
   return Stars;
 }
 
-export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = [], Select, Air, Sun, Stars = () => undefined, Flare = () => undefined, StarsOff = false, FlareOff = false, FrameToken = 0, Grid = true, ShowCentres = true, ShowCentroids = true, Anemometer = true, AnemometerAt = [3.2, 4.2], MoveAnemometer = () => undefined }) {
+export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = [], Select, Air, Sun, Stars = () => undefined, Flare = () => undefined, StarsOff = false, FlareOff = false, FrameToken = 0, Grid = true, ShowCentres = true, ShowCentroids = true, Anemometer = true, AnemometerAt = [3.2, 4.2], MoveAnemometer = () => undefined, ObjectWorkspace = null, SceneBridge = null }) {
   const Host = useRef(null), Scene = useRef(null), Latest = useRef({}), Readout = useRef(null);
   const [Failed, Fail] = useState("");
   const Medium = SkyMedium(Air);
@@ -493,6 +497,28 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         Pointer.set(((Event.clientX - Box.left) / Box.width) * 2 - 1, -((Event.clientY - Box.top) / Box.height) * 2 + 1);
         Sight.setFromCamera(Pointer, View.camera);
       };
+      let PaintStroke = null;
+      const PaintHit = (Event) => {
+        Aim(Event);
+        const Hit = Sight.intersectObjects(Built?.Group?.children || [], true).find((Each) => Each.object.userData.componentId && Each.uv);
+        return Hit?.object.userData.componentId === Latest.current.WorkspaceId ? { Uv: Hit.uv, Point: Hit.point, Normal: Hit.face.normal } : null;
+      };
+      const PaintDown = (Event) => {
+        const Paint = Latest.current.SceneBridge?.current?.Painter;
+        if (!Paint?.Active || Event.button !== 0 || Event.altKey || Event.shiftKey) return;
+        const Hit = PaintHit(Event);
+        if (!Hit) return;
+        Event.stopImmediatePropagation(); Event.preventDefault();
+        Canvas.setPointerCapture?.(Event.pointerId);
+        PaintStroke = Event.pointerId;
+        Paint.Down(Hit, Event);
+      };
+      const PaintMove = (Event) => { if (PaintStroke === Event.pointerId) Latest.current.SceneBridge?.current?.Painter?.Move(PaintHit(Event), Event); };
+      const PaintUp = (Event) => { if (PaintStroke !== Event.pointerId) return; PaintStroke = null; Latest.current.SceneBridge?.current?.Painter?.Up(); Event.stopPropagation(); };
+      Host.current.addEventListener("pointerdown", PaintDown, true);
+      window.addEventListener("pointermove", PaintMove);
+      window.addEventListener("pointerup", PaintUp, true);
+      window.addEventListener("pointercancel", PaintUp, true);
       let Carry = null;
       const Grab = (Event) => {
         if (Event.button !== 0 || !Station.visible || Event.target !== Canvas) return;
@@ -610,10 +636,14 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         if (Hit) Latest.current.Select?.(Hit.componentId, { Add: Event.ctrlKey || Event.metaKey || Event.shiftKey });
       });
       Canvas.addEventListener("keydown", (Event) => {
-        if (Event.key.toLowerCase() === "f") Scene.current?.FrameChosen?.();
+        if (Event.key.toLowerCase() === "f" && !Latest.current.SceneBridge?.current?.Painter?.Active) Scene.current?.FrameChosen?.();
       });
       Built = { View, Canvas, Layer, SkyImage, SkyTexture, Hemisphere, Ground, AimSun, Stars, Marks, Station, Touch: () => (Dirty = true), Framed: false, Moved: false, Carrying: () => !!Carry };
       Built.Unhook = () => {
+        Holder.removeEventListener("pointerdown", PaintDown, true);
+        window.removeEventListener("pointermove", PaintMove);
+        window.removeEventListener("pointerup", PaintUp, true);
+        window.removeEventListener("pointercancel", PaintUp, true);
         Holder.removeEventListener("pointerdown", Grab, true);
         Holder.removeEventListener("pointerup", Drop, true);
         window.removeEventListener("pointermove", Carrying);
@@ -651,6 +681,8 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
 
   // The renderer's listeners read the latest props from here (the renderer itself is built once).
   Latest.current.Select = Select;
+  Latest.current.SceneBridge = ObjectWorkspace?.Tool === "paint" ? SceneBridge : null;
+  Latest.current.WorkspaceId = ObjectWorkspace?.Id;
   Latest.current.SunDirection = Light.Direction;
   Latest.current.SunElevation = Light.Elevation;
   Latest.current.SunStrength = Light.Strength;
@@ -729,7 +761,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       const Own = Values[Row.Id] || {};
       const Slots = ResolveSlots(Own).map(({ Channels }) => [Channels.colour?.Fill, Channels.colour?.Source, Channels.colour?.Texture?.Data?.length, Channels.roughness?.Fill, Channels.metallic?.Fill]);
       return [Row.Id, Row.Components, Own.Array, Row.Mesh ? MeshRevision + ":" + !!RetrieveMesh(Row.Mesh, Row.MeshName) : 0, Along, Position, Rotation, Scale, Object.entries(Own).filter(([Key]) => Key.startsWith("Geometry ")), Slots, SectionSlots(Own, ShapeOf(Row))];
-    }).concat(Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]])),
+    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]])),
   );
   useEffect(() => {
     const Built = Scene.current;
@@ -739,7 +771,17 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     for (const { Row, Shape, Along, Position, Rotation, Scale } of Placed) {
       const Own = Values[Row.Id] || {};
       const Imported = Row.Mesh ? RetrieveMesh(Row.Mesh, Row.MeshName) : null;
-      const { Geometry, Lift } = Imported ? ConstructMeshGeometry(Imported, (Key, Initial) => (Own[Key] === undefined ? Initial : Own[Key])) : ShapeGeometry(Shape, (Key) => Own[Key]);
+      let { Geometry, Lift } = Imported ? ConstructMeshGeometry(Imported, (Key, Initial) => (Own[Key] === undefined ? Initial : Own[Key])) : ShapeGeometry(Shape, (Key) => Own[Key]);
+      const Active = ObjectWorkspace?.Id === Row.Id && !Imported;
+      const UvPreview = Active && ObjectWorkspace.Tool === "uv";
+      const SurfacePreview = Active && ["paint", "bake"].includes(ObjectWorkspace.Tool);
+      let Unwrap = null;
+      if (UvPreview || (SurfacePreview && Own["Unwrapped UVs"])) {
+        Unwrap = UvLayoutOf(Row, Own);
+        Geometry.dispose(); Geometry = UnwrapGeometry(Unwrap);
+        // The unwrap is generated with absolute object scale baked in; the scene transform applies scale itself.
+        Geometry.scale(...Scale.map((Each) => 1 / (Math.abs(Each) || 1)));
+      }
       // Follow-up 68: one three.js material per slot; each section (box face, cylinder cap, …) draws with the slot it is assigned to.
       const Drawn = ResolveSlots(Own).map(({ Channels: Material }) => {
         const Colour = /^#[\da-f]{6}$/i.test(Material.colour?.Fill || "") ? Material.colour.Fill : "#c7ada0";
@@ -753,6 +795,18 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
           metalness: Math.max(0, Math.min(1, +Material.metallic?.Fill || 0)),
         });
       });
+      if (UvPreview || SurfacePreview) {
+        let Canvas = UvPreview && ObjectWorkspace.Checker !== false ? CheckerTexture(ObjectWorkspace.Cells || 8) : SurfacePreview ? (ObjectWorkspace.Tool === "paint" ? SceneBridge?.current?.Live?.colour : SceneBridge?.current?.Showing) : null;
+        if (UvPreview && ObjectWorkspace.Checker === false && Unwrap) {
+          Canvas = document.createElement("canvas"); Canvas.width = Canvas.height = 512;
+          const C = Canvas.getContext("2d"); C.fillStyle = "#222"; C.fillRect(0, 0, 512, 512);
+          Unwrap.Layout.charts.forEach((Chart, Id) => { C.fillStyle = `hsl(${Hue(Id)} 45% 58%)`; C.beginPath(); for (const T of Chart.triangles) { const A=T*6; C.moveTo(Unwrap.Uvs[A]*512,(1-Unwrap.Uvs[A+1])*512); C.lineTo(Unwrap.Uvs[A+2]*512,(1-Unwrap.Uvs[A+3])*512); C.lineTo(Unwrap.Uvs[A+4]*512,(1-Unwrap.Uvs[A+5])*512); C.closePath(); } C.fill(); });
+        }
+        if (Canvas) {
+          const Texture = new THREE.CanvasTexture(Canvas); Texture.colorSpace = THREE.SRGBColorSpace;
+          Drawn.forEach((Mat) => { Mat.map?.dispose(); Mat.map = Texture; Mat.color.set("#ffffff"); });
+        }
+      }
       const Sections = SectionSlots(Own, Shape);
       Geometry.groups.forEach((Part, Index) => (Part.materialIndex = Index)); // cones skip the top cap's index
       const Mesh = new THREE.Mesh(
@@ -764,6 +818,12 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Mesh.rotation.set(Rotation[0] * Rad, Rotation[1] * Rad, Rotation[2] * Rad);
       Mesh.scale.set(...Scale);
       Mesh.userData.componentId = Row.Id;
+      if (UvPreview && ObjectWorkspace.Seams !== false && Unwrap) {
+        const Points = [], P = Unwrap.Mesh.Positions, I = Unwrap.Mesh.Indices;
+        for (const Slot of Unwrap.Layout.seams) { const T = (Slot / 3) | 0, K = Slot % 3; for (const V of [I[T*3+K], I[T*3+(K+1)%3]]) Points.push(P[V*3] / (Math.abs(Scale[0]) || 1), P[V*3+1] / (Math.abs(Scale[1]) || 1), P[V*3+2] / (Math.abs(Scale[2]) || 1)); }
+        const Lines = new THREE.BufferGeometry(); Lines.setAttribute("position", new THREE.Float32BufferAttribute(Points, 3));
+        const Seam = new THREE.LineSegments(Lines, new THREE.LineBasicMaterial({ color: 0xffb15a, depthTest: true })); Seam.raycast = () => {}; Mesh.add(Seam);
+      }
       const ArrayOn = Array.isArray(Row.Components) && Row.Components.some((Item) => Item.Component === "Array" && Item.Enabled !== false);
       const Copies = ArrayOn ? ArrayTransforms(Own.Array) : [{ Offset: [0, 0, 0], Turn: 0 }];
       Copies.forEach(({ Offset, Turn }, Index) => {
@@ -921,6 +981,15 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     Built.Touch();
     Built.Canvas.dataset.chosen = Built.Group.children.map((Mesh) => Mesh.userData.componentId).filter((Id) => Chosen.has(Id)).join(" ");
   }, [ChosenKey, ShapeKey, SkyKey]);
+
+  useEffect(() => {
+    const Built = Scene.current, Paint = SceneBridge?.current;
+    if (!Built || ObjectWorkspace?.Tool !== "paint") return;
+    for (const Mesh of Built.Group?.children || []) if (Mesh.userData.componentId === ObjectWorkspace.Id) {
+      for (const Mat of Array.isArray(Mesh.material) ? Mesh.material : [Mesh.material]) if (Mat?.map && Paint?.Live?.colour && Mat.map.image === Paint.Live.colour) Mat.map.needsUpdate = true;
+    }
+    Built.Touch();
+  });
 
   // Follow-up 66: centre of mass (the checkered ball) and centroid (the hollow diamond) for every physical object (the Showcase's shapes
   // and the parked vehicles) and for whatever is chosen; the selected object's are in the accent colour.

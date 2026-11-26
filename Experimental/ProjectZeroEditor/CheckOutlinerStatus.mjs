@@ -74,10 +74,11 @@ try {
   await Page.waitForFunction(() => !!document.querySelector('[data-outliner-row="cube"] .row-status.ok'));
   await Page.goto(`${URL}?inspect=camera`, { waitUntil: "domcontentloaded" });
   await Page.getByRole("tab", { name: "Render", exact: true }).first().click();
-  const Icon = Page.locator('.pi-components-card img[data-native-icon="render-settings"]');
+  const Icon = Page.locator('.pi-components-card [data-native-icon="render-settings"] img:first-child');
   await Icon.waitFor();
   assert((await Icon.evaluate((Img) => Img.naturalWidth)) > 0);
-  assert.match(await Icon.getAttribute('src'), /^data:image\/svg\+xml;base64,/);
+  assert.match(await Icon.getAttribute('src'), /^data:image\/png;base64,/);
+  assert.equal(await Page.locator('.pi-components-card .camera-settings-badge').count(), 1);
   if (Proof) await Page.locator('.pi-components-card').screenshot({ path: path.join(Proof, 'camera-settings-icon.png'), timeout: 60000 });
   assert.deepEqual(Errors, []);
   console.log('PASS: truthful caution/warning/error, scoped green checks, source UV load, texture and session bake state, rebake notifications and camera icon.');

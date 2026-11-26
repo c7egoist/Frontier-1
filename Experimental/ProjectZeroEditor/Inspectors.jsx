@@ -214,6 +214,12 @@ export function Glyph({ Name, Size = 18 }) {
   );
 }
 export function Icon({ Name, Size = 24 }) {
+  if (Name === "render-settings" && window.NativeAssets?.Icons?.["asset-camera-mirrorless"]) return (
+    <span className="camera-settings-composite" data-native-icon="render-settings" style={{ width: Size, height: Size }}>
+      <img src={window.NativeAssets.Icons["asset-camera-mirrorless"]} alt="" />
+      <img className="camera-settings-badge" src={window.NativeAssets.Icons["render-settings"]} alt="" />
+    </span>
+  );
   if (Name === "fern") Name = "asset-fern"; // compatibility with fern rows saved by the earlier study
   if (Name === "outliner-precipitation")
     return (

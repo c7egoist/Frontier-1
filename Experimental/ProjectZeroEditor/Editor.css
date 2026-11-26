@@ -3882,3 +3882,42 @@ img {
 .object-workspace-empty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; background:#151719; color:#d6dadd; padding:30px; }
 .object-workspace-empty b { font-size:16px; font-weight:500; }
 .object-workspace-empty p, .object-workspace-help p { max-width:380px; color:#949da4; font-size:11px; line-height:1.6; }
+
+/* Object tools share the real scene and the outer editor docks. */
+.workspace-dock-switch { display:flex; flex-shrink:0; padding:8px; gap:5px; border-bottom:1px solid #303136; }
+.workspace-dock-switch button { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:#242528; border:1px solid #383a3d; border-radius:8px; color:#aaa; padding:7px 4px; font:inherit; font-size:10px; cursor:pointer; }
+.workspace-dock-switch button[aria-pressed="true"] { color:#f1d9aa; border-color:#987441; }
+.workspace-dock-page { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; }
+.workspace-dock-page[hidden] { display:none; }
+.workspace-channel-page > p { padding:15px; color:#999; font-size:11px; line-height:1.5; }
+.workspace-studio-controller { display:none; }
+.dock-surface { flex:1; overflow:visible; }
+.dock-surface .sfw-pane { border:0; width:100%; min-width:0; }
+.workspace-inspector-dock .inspector-heading button { margin-top:8px; }
+.workspace-inspector-dock .dock-surface { min-height:650px; }
+.workspace-surface-header { flex:0 0 auto; min-width:0; }
+.dock-surface-header { display:block; }
+.dock-surface-header .sfw-view-head { width:100%; }
+.scene-bake-refusal { padding:6px 12px; background:#453522; color:#f3d5a2; }
+.scene-bake-refusal button { color:inherit; margin-left:8px; }
+.scene-uv-sheet { flex:1; min-width:0; min-height:0; background:#131416; }
+.scene-uv-sheet .ws-uv-split { height:100%; }
+.workspace-scene-notice { position:absolute; top:10px; left:50%; transform:translateX(-50%); padding:8px 12px; background:#242529e8; border:1px solid #52545a; border-radius:8px; color:#ddd; font-size:11px; z-index:2; }
+.camera-settings-composite { position:relative; display:inline-block; flex:none; }
+.camera-settings-composite > img:first-child { display:block; width:100%; height:100%; object-fit:contain; }
+.camera-settings-composite .camera-settings-badge { position:absolute; width:58%; height:58%; right:-2%; bottom:-2%; object-fit:contain; }
+.scene-uv-sheet .ws-view { height:100%; box-sizing:border-box; }
+.scene-image.split-view > .viewport-3d { position:relative; inset:auto; flex:1; min-width:0; }
+.workspace-channel-summary { padding:18px; color:#c9c9c9; font-size:11px; }
+.workspace-channel-summary h2 { font-size:16px; font-weight:500; }
+.workspace-channel-summary p { color:#999; line-height:1.5; }
+.workspace-channel-summary div { padding:10px 0; border-bottom:1px solid #ffffff12; }
+.scene-uv-sheet { position:relative; }
+/* The studio is a state controller here; only its portaled dock controls are visible. */
+.scene-image > .shader-studios { display:none; }
+.workspace-inspector-dock > .ws-switcher { margin: 0 14px 12px; }
+.workspace-dock-carousel { flex:1; min-height:0; overflow:hidden; }
+.workspace-dock-track { display:flex; width:200%; height:100%; transition:transform 220ms ease; }
+.workspace-dock-track > .workspace-dock-page { flex:0 0 50%; width:50%; }
+@media (prefers-reduced-motion: reduce) { .workspace-dock-track { transition:none; } }
+.surface-workspace.dock-surface .sfw-rail.ao-rail { height:100%; flex:1; }
