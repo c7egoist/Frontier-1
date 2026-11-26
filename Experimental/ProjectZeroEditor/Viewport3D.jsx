@@ -27,6 +27,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { THREE, Stage } from "../Shared/Studio/Render.js";
 import { ShapeOf } from "./PrimitiveInspector.jsx";
+import { AnalyticSdfMaterial, BindSdfCamera } from "./AnalyticSdfScene.js";
 import { UvLayoutOf } from "./Workspaces.jsx";
 import { UnwrapGeometry } from "./BoundSurface.js";
 import { CheckerTexture } from "./WorkspaceGeometry.js";
@@ -93,7 +94,7 @@ export function HiddenUp(Rows, Hidden, Row) {
 }
 export function Placements(Rows, Values, Hidden) {
   const Shapes = Rows.filter((Row) => Row.Panel === "geometry" && ShapeOf(Row));
-  const Showcase = Shapes.filter((Row) => Row.Parent === "showcase");
+  const Showcase = Shapes.filter((Row) => Row.Parent === "showcase" || Row.ShowcaseOrigin);
   return Shapes.filter((Row) => !HiddenUp(Rows, Hidden, Row)).map((Row) => {
     const Slot = Showcase.indexOf(Row);
     const Along = Slot >= 0 ? (Slot - (Showcase.length - 1) / 2) * ShowcaseSpacing : 0;
@@ -761,7 +762,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       const Own = Values[Row.Id] || {};
       const Slots = ResolveSlots(Own).map(({ Channels }) => [Channels.colour?.Fill, Channels.colour?.Source, Channels.colour?.Texture?.Data?.length, Channels.roughness?.Fill, Channels.metallic?.Fill]);
       return [Row.Id, Row.Components, Own.Array, Row.Mesh ? MeshRevision + ":" + !!RetrieveMesh(Row.Mesh, Row.MeshName) : 0, Along, Position, Rotation, Scale, Object.entries(Own).filter(([Key]) => Key.startsWith("Geometry ")), Slots, SectionSlots(Own, ShapeOf(Row))];
-    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]])),
+    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Tool === "sdf" ? Selected : null, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]])),
   );
   useEffect(() => {
     const Built = Scene.current;
@@ -807,13 +808,16 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
           Drawn.forEach((Mat) => { Mat.map?.dispose(); Mat.map = Texture; Mat.color.set("#ffffff"); });
         }
       }
+      const SdfScene = ObjectWorkspace?.Tool === "sdf" && !Imported && ["cube", "sphere", "cylinder", "cone", "torus"].includes(Shape);
+      const Sdf = SdfScene ? AnalyticSdfMaterial(Shape, Geometry, /^#[\da-f]{6}$/i.test(ResolveSlots(Own)[0].Channels.colour?.Fill || "") ? ResolveSlots(Own)[0].Channels.colour.Fill : "#c7ada0", Row.Id === Selected) : null;
+      if (Sdf) { Geometry.dispose(); Geometry = Sdf.Proxy; Drawn.forEach((Material) => { Material.map?.dispose(); Material.dispose(); }); }
       const Sections = SectionSlots(Own, Shape);
       Geometry.groups.forEach((Part, Index) => (Part.materialIndex = Index)); // cones skip the top cap's index
       const Mesh = new THREE.Mesh(
         Geometry,
-        Geometry.groups.length && Drawn.length > 1 ? Geometry.groups.map((_, Index) => Drawn[Sections[Index] ?? 0]) : Drawn[Sections[0] ?? 0],
+        Sdf ? Sdf.Material : Geometry.groups.length && Drawn.length > 1 ? Geometry.groups.map((_, Index) => Drawn[Sections[Index] ?? 0]) : Drawn[Sections[0] ?? 0],
       );
-      Mesh.castShadow = Mesh.receiveShadow = true;
+      Mesh.castShadow = Mesh.receiveShadow = !Sdf;
       Mesh.position.set(Along + Position[0], Lift * Scale[1] + Position[1], Position[2]);
       Mesh.rotation.set(Rotation[0] * Rad, Rotation[1] * Rad, Rotation[2] * Rad);
       Mesh.scale.set(...Scale);
@@ -831,6 +835,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         Copy.position.set(Along + Position[0] + Offset[0], Lift * Scale[1] + Position[1] + Offset[1], Position[2] + Offset[2]);
         Copy.rotation.y += Turn;
         Copy.userData.componentId = Row.Id;
+        if (Sdf) BindSdfCamera(Copy, Sdf.Material);
         Group.add(Copy);
         Copy.updateMatrixWorld(true);
         Bounds.expandByObject(Copy);
@@ -842,7 +847,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       const Triple = (Key, Fallback) => Array.isArray(Own[Key]) && Own[Key].length === 3 && Own[Key].every((V) => Number.isFinite(+V)) ? Own[Key].map(Number) : Fallback;
       const Position = Triple("Position", [0, 0, 0]), Rotation = Triple("Rotation", [0, 0, 0]), Scale = Triple("Scale", [1, 1, 1]);
       const Plant = FernGeometry(Own);
-      const Along = Row.Parent === "showcase" ? (Rows.filter((Each) => Each.Panel === "geometry" && Each.Parent === "showcase").length - 1) * ShowcaseSpacing / 2 + (FernRows.indexOf(Row) + 1) * ShowcaseSpacing : FernRows.indexOf(Row) * ShowcaseSpacing;
+      const Along = (Row.Parent === "showcase" || Row.ShowcaseOrigin) ? (Rows.filter((Each) => Each.Panel === "geometry" && (Each.Parent === "showcase" || Each.ShowcaseOrigin)).length - 1) * ShowcaseSpacing / 2 + (FernRows.indexOf(Row) + 1) * ShowcaseSpacing : FernRows.indexOf(Row) * ShowcaseSpacing;
       Plant.position.set(Along + Position[0], Position[1], Position[2]);
       Plant.rotation.set(...Rotation.map((Angle) => Angle * Rad));
       Plant.scale.set(...Scale);
@@ -950,6 +955,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Built.AimSun(Sphere);
     };
     Built.Touch();
+    Built.Canvas.dataset.sdfObjects = ObjectWorkspace?.Tool === "sdf" ? Placed.filter(({ Row, Shape }) => !Row.Mesh && ["cube", "sphere", "cylinder", "cone", "torus"].includes(Shape)).map(({ Row }) => Row.Id).join(" ") : "";
     Built.Canvas.dataset.objects = String(Placed.length + Ferns.length);
     Built.Canvas.dataset.arrayCopies = String(Group.children.filter((Each) => Each.isMesh && Each.userData.componentId && Placed.some(({ Row }) => Row.Id === Each.userData.componentId)).length);
     Built.Canvas.dataset.ferns = Ferns.map((Row) => Row.Id).join(" ");
@@ -973,7 +979,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         Part.layers.disable(5);
         Part.layers.disable(6);
       });
-      if (!Chosen.has(Id)) continue;
+      if (!Chosen.has(Id) || ObjectWorkspace?.Tool === "sdf") continue;
       for (const Part of SolidParts(Root)) Part.layers.enable(Id === Selected ? 5 : 6);
       Outlined = true;
     }
@@ -1043,7 +1049,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   return (
     <div className="viewport-3d" ref={Host} role="region" aria-label="3D viewport region">
       {Failed && <p className="viewport-3d-failed">The 3D viewport could not start: {Failed}</p>}
-      <span className="viewport-3d-caption">3D PREVIEW · THREE.JS · SHOWCASE LINE {ShowcaseSpacing} M APART</span>
+      <span className="viewport-3d-caption">{ObjectWorkspace?.Tool === "sdf" ? "SDF PREVIEW · RAYMARCHED ANALYTIC PRIMITIVES · OTHER OBJECTS RASTERIZED" : <>3D PREVIEW · THREE.JS · SHOWCASE LINE {ShowcaseSpacing} M APART</>}</span>
       {/* Follow-up 69: the anemometer's readout, riding above the instrument (filled in by the render loop, four times a second). */}
       <div className="anemo-card" ref={Readout} hidden data-anemometer-card aria-label="Anemometer reading">
         <div className="anemo-top">

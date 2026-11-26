@@ -213,10 +213,10 @@ export function Glyph({ Name, Size = 18 }) {
     </svg>
   );
 }
-export function Icon({ Name, Size = 24 }) {
-  if (Name === "render-settings" && window.NativeAssets?.Icons?.["asset-camera-mirrorless"]) return (
+export function Icon({ Name, Size = 24, CameraIcon = "asset-camera-mirrorless" }) {
+  if (Name === "render-settings" && window.NativeAssets?.Icons?.[CameraIcon]) return (
     <span className="camera-settings-composite" data-native-icon="render-settings" style={{ width: Size, height: Size }}>
-      <img src={window.NativeAssets.Icons["asset-camera-mirrorless"]} alt="" />
+      <img src={window.NativeAssets.Icons[CameraIcon]} alt="" />
       <img className="camera-settings-badge" src={window.NativeAssets.Icons["render-settings"]} alt="" />
     </span>
   );
@@ -799,7 +799,7 @@ export function Inspector({
       <h1 title={Title}>{Title}</h1>
       <p className="eyebrow">{Subject.Description}</p>
       {/* Inspectors with a Notes card on their first page (Follow-up 65) leave the header's Add notes out. */}
-      {!NotesInPage(Subject.Panel) && !(Subject.Panel === "geometry" && Subject.Parent === "showcase") && (
+      {!NotesInPage(Subject.Panel) && !(Subject.Panel === "geometry" && (Subject.Parent === "showcase" || Subject.ShowcaseOrigin)) && (
         <EntityNotes
           Value={Values.Notes || ""}
           Change={(Next) => Change("Notes", Next)}
@@ -1008,7 +1008,7 @@ export function Inspector({
     </>
   );
   const Generic = () =>
-    Subject.Panel === "geometry" && Subject.Parent === "showcase" ? (
+    Subject.Panel === "geometry" && (Subject.Parent === "showcase" || Subject.ShowcaseOrigin) ? (
       Showcase()
     ) : Subject.Panel === "light" ? (
       LightPages()
@@ -1118,7 +1118,7 @@ export function Inspector({
         {Owner ? (
           <>
             <button type="button" className="vc-asset-link oc-owner" onClick={() => Scene?.SelectRow?.(Owner.Id)} title={`Select ${Owner.Name}`}>
-              <Icon Name={Owner.Icon} Size={22} />
+              <Icon Name={OwnerKind(Owner) === "camera" ? CameraBodies.find((Body) => Body.Id === CameraBodyOf(Owner.Id, Scene?.Values?.[Owner.Id]?.["Camera body"]))?.Icon || Owner.Icon : Owner.Icon} Size={22} />
               <span>
                 <b>{Owner.Name}</b>
                 <small>Component of this {OwnerKind(Owner) === "camera" ? "camera" : "object"} · values are stored on it</small>

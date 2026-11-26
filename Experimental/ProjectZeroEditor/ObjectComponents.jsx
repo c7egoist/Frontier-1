@@ -1,3 +1,4 @@
+import { CameraBodies, CameraBodyOf } from "./EditorAssets.js";
 //============================================================================================================================================
 //                                                          OBJECTCOMPONENTS.JSX
 //============================================================================================================================================
@@ -34,7 +35,7 @@ const StackArrival = 4;
 export const ComponentRevision = 4;
 
 const Slug = (Component) => Component.toLowerCase().replace(/\s+/g, "-");
-export const OwnerKind = (Row) => (Row?.Panel === "geometry" && Row.Parent === "showcase" ? "object" : Row?.Panel === "camera" ? "camera" : null);
+export const OwnerKind = (Row) => (Row?.Panel === "geometry" && (Row.Parent === "showcase" || Row.ShowcaseOrigin) ? "object" : Row?.Panel === "camera" ? "camera" : null);
 const TypesOf = (Row) => ComponentTypes[OwnerKind(Row)] || [];
 export const TypeOf = (Component) => ComponentTypes.object.find(([Name]) => Name === Component) || ComponentTypes.object[0];
 
@@ -178,7 +179,7 @@ export function ComponentsCard({ Owner, Values, Scene, Kit, Title = "Components"
       <div className="oc-list">
         {Present.map((Each) => (
           <button key={Each.Key} type="button" className={"oc-link" + (Each.Enabled ? "" : " is-off")} data-component={Each.Component} onClick={Each.Open} title={`Open ${Each.Name}`}>
-            {Icon && <Icon Name={Each.Icon} Size={22} />}
+            {Icon && <Icon Name={Each.Icon} Size={22} CameraIcon={OwnerKind(Owner) === "camera" ? CameraBodies.find((Body) => Body.Id === CameraBodyOf(Owner.Id, Values?.["Camera body"]))?.Icon : undefined} />}
             <span>
               <b>{Each.Name}</b>
               <small>{Each.Enabled ? (Stacked ? StackSummary(Each.Component, Owner, Values) : ComponentSummary({ Component: Each.Component }, Owner, Values)) : "Switched off"}</small>

@@ -7,6 +7,7 @@
 // Closing the list leaves the open component's inspector on the page, with a strip to switch component.
 
 import React, { useState } from "react";
+import { CameraBodies, CameraBodyOf } from "./EditorAssets.js";
 import { ComponentPanel, ComponentSummary } from "./ObjectComponents.jsx";
 import "./CameraComponents.css";
 
@@ -38,6 +39,7 @@ export const ComponentValueOwner = (Row) => (Row.Panel === ComponentPanel ? Row.
 export function CameraComponentPage({ Owner, Scene, Kit, Inspect }) {
   const { Icon } = Kit;
   const Rows = CameraComponentRows(Owner, Scene?.Rows || []);
+  const CameraIcon = CameraBodies.find((Body) => Body.Id === CameraBodyOf(Owner.Id, Scene?.Values?.[Owner.Id]?.["Camera body"]))?.Icon;
   const [Opened, Open] = useState(null);
   const [Closed, Close] = useState(false);
   const Current = Rows.find((Row) => Row.Id === Opened) || null;
@@ -64,7 +66,7 @@ export function CameraComponentPage({ Owner, Scene, Kit, Inspect }) {
           </button>
           {Rows.map((Row) => (
             <button key={Row.Id} type="button" className={"cc-strip-item" + (Row.Id === Shown.Id ? " on" : "")} aria-pressed={Row.Id === Shown.Id} onClick={() => Open(Row.Id)} title={Row.Name}>
-              {Icon && <Icon Name={Row.Icon} Size={16} />}
+              {Icon && <Icon Name={Row.Icon} Size={16} CameraIcon={CameraIcon} />}
               <span>{Row.Name}</span>
             </button>
           ))}
@@ -91,7 +93,7 @@ export function CameraComponentPage({ Owner, Scene, Kit, Inspect }) {
                 return (
                   <li key={Row.Id} className={"oc-entry cc-entry" + (Off ? " is-off" : "")} data-component={Row.Name}>
                     <button type="button" className="oc-open cc-open" onClick={() => Open(Row.Id)} title={`Open ${Row.Name}`}>
-                      {Icon && <Icon Name={Row.Icon} Size={24} />}
+                      {Icon && <Icon Name={Row.Icon} Size={24} CameraIcon={CameraIcon} />}
                       <span>
                         <b>{Row.Name}</b>
                         <small>{Summary(Row)}</small>

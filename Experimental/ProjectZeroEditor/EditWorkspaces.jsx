@@ -41,13 +41,14 @@ export function WorkspaceToolbar({ Mode, SetMode, CreateForcefield }) {
   </div>;
 }
 
-export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate }) {
+export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate, ShowAll = false, SetShowAll = null }) {
   const [Open, SetOpen] = useState(false);
   const Selected = WorkspaceMode(Mode);
   const ById = new Map(Rows.map((Row) => [Row.Id, Row]));
   if (Selected.Id === "scene") return <div className="layer-bar"><Layers size={14} /><span>All scene layers</span><small>Full outliner</small></div>;
   return <>
     <div className="layer-bar" style={{ "--workspace-tone": Selected.Tone }}><Layers size={14} /><span>{Selected.Label} layer</span>
+      {SetShowAll && <button type="button" className="layer-edit" aria-label="Show only this workspace layer" aria-pressed={!ShowAll} onClick={() => SetShowAll(!ShowAll)}>{ShowAll ? "All objects" : "Layer only"}</button>}
       <button type="button" className="layer-edit" onClick={() => SetOpen(true)} aria-label={`Edit ${Selected.Label} layer`}>Edit layer</button>
       <button type="button" className={"layer-isolate" + (Isolate ? " active" : "")} aria-label="Isolate workspace in viewport" aria-pressed={Isolate} onClick={() => SetIsolate(!Isolate)}>Isolate</button>
     </div>
@@ -55,10 +56,12 @@ export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate })
       <section className="layer-modal" role="dialog" aria-modal="true" aria-label={`${Selected.Label} layer objects`}>
         <header><div><small>WORKSPACE LAYER</small><h2>{Selected.Label}</h2></div><button type="button" autoFocus aria-label="Close layer editor" onClick={() => SetOpen(false)}>×</button></header>
         <p>Choose objects or folders to keep in this workspace. A folder includes its descendants. World, cameras and force fields stay as shared context.</p>
-        <div className="layer-list">{Rows.filter((Row) => Row.Panel !== "object-component" && Row.Panel !== "vehicle-component").map((Row) => {
+        <div className="layer-list">{Rows.filter((Row) => Row.Panel !== "object-component" && Row.Panel !== "vehicle-component" && (!Row.WorkspaceLayerOwner || Row.WorkspaceLayerOwner === Selected.Id)).map((Row) => {
           const Layers = DirectLayers(Row), Reason = WorkspaceReason(Rows, Row, Selected.Id, ById);
           const Shared = Reason === "context", Inherited = Reason === "inherited";
-          return <label key={Row.Id} className="layer-list-row"><input type="checkbox" aria-label={`Include ${Row.Name} in ${Selected.Label} layer`} checked={!!Reason} disabled={Shared || Inherited} onChange={(Event) => PatchRow(Row.Id, { WorkspaceLayers: Event.target.checked ? [...Layers, Selected.Id] : Layers.filter((Id) => Id !== Selected.Id) })} /><span><b>{Row.Name}</b><small>{Shared ? "Shared context" : Inherited ? "Included through a folder" : Row.Panel === "group" ? "Folder · includes children" : Row.Description || Row.Panel}</small></span></label>;
+          let Owner = Row, Foreign = false; const Seen = new Set();
+          while (Owner && !Seen.has(Owner.Id)) { Seen.add(Owner.Id); if (Owner.WorkspaceLayerOwner && Owner.WorkspaceLayerOwner !== Selected.Id) { Foreign = true; break; } Owner = ById.get(Owner.Parent); }
+          return <label key={Row.Id} className="layer-list-row"><input type="checkbox" aria-label={`Include ${Row.Name} in ${Selected.Label} layer`} checked={!!Reason} disabled={Shared || Inherited || Foreign} onChange={(Event) => PatchRow(Row.Id, { WorkspaceLayers: Event.target.checked ? [...Layers, Selected.Id] : Layers.filter((Id) => Id !== Selected.Id) })} /><span><b>{Row.Name}</b><small>{Foreign ? "Owned by another workspace layer" : Shared ? "Shared context" : Inherited ? "Included through a folder" : Row.Panel === "group" ? "Folder · includes children" : Row.Description || Row.Panel}</small></span></label>;
         })}</div>
         <footer><LockKeyhole size={13} /> Layer membership is saved with the scene; it doesn't move objects. <button type="button" onClick={() => SetOpen(false)}>Done</button></footer>
       </section>

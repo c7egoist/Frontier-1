@@ -3921,3 +3921,4 @@ img {
 .workspace-dock-track > .workspace-dock-page { flex:0 0 50%; width:50%; }
 @media (prefers-reduced-motion: reduce) { .workspace-dock-track { transition:none; } }
 .surface-workspace.dock-surface .sfw-rail.ao-rail { height:100%; flex:1; }
+.popup-menu { max-height: calc(100vh - 12px); overflow-y: auto; }

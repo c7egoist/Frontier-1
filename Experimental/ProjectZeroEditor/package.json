@@ -10,7 +10,8 @@
     "test:workspaces": "node CheckEditWorkspaces.mjs",
     "test:outliner-status": "node CheckOutlinerStatus.mjs",
     "test:post-import": "node CheckPostImport.mjs",
-    "test:object-workspaces": "node CheckViewportObjectWorkspaces.mjs"
+    "test:object-workspaces": "node CheckViewportObjectWorkspaces.mjs",
+    "test:layers-sdf": "node CheckLayersAndSdf.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

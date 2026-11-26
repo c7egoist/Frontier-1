@@ -7,9 +7,18 @@ export const WorkspaceModes = [
   { Id: "spline", Label: "Spline", Tone: "#80c4f3", Tools: ["Draw", "Points", "Tangent", "Split"] },
   { Id: "forcefield", Label: "Force fields", Tone: "#e598a9", Tools: ["Create", "Shape", "Strength", "Falloff"] },
 ];
-const Valid = new Set(WorkspaceModes.map((Mode) => Mode.Id));
+// Object tools have separate workspace memberships while editing a selected scene object.
+export const ObjectWorkspaceModes = [
+  { Id: "object-uv", Tool: "uv", Label: "UV", Tone: "#80c4f3" },
+  { Id: "object-sdf", Tool: "sdf", Label: "SDF", Tone: "#96d8ba" },
+  { Id: "object-paint", Tool: "paint", Label: "Texture paint", Tone: "#e9a9cf" },
+  { Id: "object-bake", Tool: "bake", Label: "Baking", Tone: "#f0bf7b" },
+  { Id: "object-lod", Tool: "lod", Label: "LOD", Tone: "#d2adf0" },
+];
+
+const Valid = new Set([...WorkspaceModes, ...ObjectWorkspaceModes].map((Mode) => Mode.Id));
 const EnvironmentPanels = new Set(["atmosphere", "sun", "moon", "stars", "wind", "height-fog", "aerial-fog", "local-fog", "clouds", "local-cloud", "precipitation", "rainbow", "god-rays", "environment-light"]);
-export const WorkspaceMode = (Id) => WorkspaceModes.find((Mode) => Mode.Id === Id) || WorkspaceModes[0];
+export const WorkspaceMode = (Id) => [...WorkspaceModes, ...ObjectWorkspaceModes].find((Mode) => Mode.Id === Id) || WorkspaceModes[0];
 export function DirectLayers(Row) {
   if (Array.isArray(Row.WorkspaceLayers)) return Row.WorkspaceLayers.filter((Id) => Valid.has(Id) && Id !== "scene");
   const Name = `${Row.Panel || ""} ${Row.Name || ""}`.toLowerCase();
@@ -21,6 +30,12 @@ export function DirectLayers(Row) {
   ];
 }
 export function WorkspaceReason(Rows, Row, Id, ById = new Map(Rows.map((Each) => [Each.Id, Each]))) {
+  // An owned layer is a real collection boundary: its children never leak into
+  // another workspace merely because they are usually shared scene context.
+  for (let Owner = Row, Trail = new Set(); Owner && !Trail.has(Owner.Id); Owner = ById.get(Owner.Parent)) {
+    Trail.add(Owner.Id);
+    if (Owner.WorkspaceLayerOwner && Owner.WorkspaceLayerOwner !== Id) return null;
+  }
   let At = Row;
   const Seen = new Set();
   while (At && !Seen.has(At.Id)) {
@@ -43,12 +58,3 @@ export function WorkspaceMembership(Rows, Id) {
   }
   return Members;
 }
-
-// Object tools use the selected primitive and do not change the scene layer filter.
-export const ObjectWorkspaceModes = [
-  { Id: "object-uv", Tool: "uv", Label: "UV", Tone: "#80c4f3" },
-  { Id: "object-sdf", Tool: "sdf", Label: "SDF", Tone: "#96d8ba" },
-  { Id: "object-paint", Tool: "paint", Label: "Texture paint", Tone: "#e9a9cf" },
-  { Id: "object-bake", Tool: "bake", Label: "Baking", Tone: "#f0bf7b" },
-  { Id: "object-lod", Tool: "lod", Label: "LOD", Tone: "#d2adf0" },
-];

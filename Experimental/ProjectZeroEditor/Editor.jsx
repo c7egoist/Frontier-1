@@ -284,7 +284,7 @@ function OutlinerMetadata(Row, Record = {}, Rows = []) {
   if (Row.Panel === ComponentPanel) return ComponentSummary(Row, Rows.find((Each) => Each.Id === Row.Parent), Record);
   if (Row.Panel === "group") {
     const Count = Rows.filter((Item) => Item.Parent === Row.Id).length;
-    return Count + (Count === 1 ? " item" : " items");
+    return (Row.WorkspaceLayerOwner ? WorkspaceMode(Row.WorkspaceLayerOwner).Label + " layer · " : "") + Count + (Count === 1 ? " item" : " items");
   }
   if (Row.Panel === "fern") return FERN_ARCH_NAMES[FernParameters(Record).architecture].split(" (")[0] + " · plant";
   if (Row.Panel === "geometry")
@@ -573,7 +573,8 @@ function App() {
     [FrameToken, AskFrame] = useState(0),
     [RunMode, SetRunMode] = useState("EDIT"),
     [ToolWorkspace, SetToolWorkspace] = useState(() => WorkspaceMode(Saved.ToolWorkspace).Id),
-    [IsolateLayer, SetIsolateLayer] = useState(!!Saved.IsolateLayer),
+    [IsolateLayers, SetIsolateLayers] = useState(() => Saved.IsolateLayers || (Saved.IsolateLayer ? { [Saved.ToolWorkspace || "scene"]: true } : {})),
+    [LayerFilters, SetLayerFilters] = useState({}),
     [Message, Notify] = useState(""),
     [Console, ShowConsole] = useState(false),
     [PaneTabs, AssignTabs] = useState({
@@ -1102,7 +1103,7 @@ function App() {
           OutlinerRevision,
           Settings,
           ToolWorkspace,
-          IsolateLayer,
+          IsolateLayers,
           Name,
         }),
       );
@@ -1111,7 +1112,7 @@ function App() {
         "Browser storage is full or unavailable. Export the scene to keep your material drafts.",
       );
     }
-  }, [Rows, Selected, Values, Hidden, Collapsed, Settings, Name, AssetRecords, ToolWorkspace, IsolateLayer]);
+  }, [Rows, Selected, Values, Hidden, Collapsed, Settings, Name, AssetRecords, ToolWorkspace, IsolateLayers]);
   useEffect(() => {
     const Key = (Event) => {
       if (
@@ -1238,7 +1239,7 @@ function App() {
     if (FollowObjectWorkspace && WorkspaceState.Id !== Selected)
       StoreWorkspace((Previous) => Previous ? { ...Previous, Id: Selected, Selection: [] } : null);
   }, [Selected, FollowObjectWorkspace, WorkspaceState?.Id]);
-  const WorkspaceSupported = Subject?.Panel === "geometry" && Subject.Parent === "showcase" && !Subject.Mesh &&
+  const WorkspaceSupported = Subject?.Panel === "geometry" && (Subject.Parent === "showcase" || Subject.ShowcaseOrigin) && !Subject.Mesh &&
     ["editor-cube", "editor-sphere", "editor-cylinder", "editor-cone", "editor-torus"].includes(Subject.Icon);
   const SurfaceCache = (() => {
     if (!WorkspaceSupported || !Workspace || !["paint", "bake"].includes(Workspace.Tool)) return null;
@@ -1321,7 +1322,9 @@ function App() {
     [Rows, Hidden],
   );
   // Follow-up 65: the Controlled Vehicle's components live in its Component Viewer only; the scene outliner lists the vehicle alone.
-  const ActiveToolWorkspace = RunMode === "EDIT" ? ToolWorkspace : "scene";
+  const ActiveToolWorkspace = RunMode === "EDIT" ? (ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace) : "scene";
+  const IsolateLayer = !!IsolateLayers[ActiveToolWorkspace];
+  const SetIsolateLayer = (Next) => SetIsolateLayers((Previous) => ({ ...Previous, [ActiveToolWorkspace]: Next }));
   const LayerMembers = useMemo(() => WorkspaceMembership(Rows, ActiveToolWorkspace), [Rows, ActiveToolWorkspace]);
   const ViewHidden = IsolateLayer && ActiveToolWorkspace !== "scene"
     ? { ...Hidden, ...Object.fromEntries(Rows.filter((Row) => !LayerMembers.has(Row.Id)).map((Row) => [Row.Id, true])) }
@@ -1342,7 +1345,9 @@ function App() {
     PatchRow(Id, Patch);
     ExpandLayer(ActiveToolWorkspace, Next);
   };
-  const OutlinerShows = (Row) => LayerMembers.has(Row.Id) && !(Row.Panel === VehiclePanel && InVehicleTree(Rows, Row));
+  const ObjectModeActive = ObjectWorkspaceModes.some((Mode) => Mode.Id === ActiveToolWorkspace);
+  const ObjectLayerOnly = !!LayerFilters[ActiveToolWorkspace];
+  const OutlinerShows = (Row) => (ObjectModeActive && !ObjectLayerOnly ? true : LayerMembers.has(Row.Id)) && !(Row.Panel === VehiclePanel && InVehicleTree(Rows, Row));
   const ShownUnder = (Id) => (SceneInventory.Children.get(Id) || []).filter(OutlinerShows);
   const HasChildren = (Id) => ShownUnder(Id).length > 0;
   const DisplayRows = () => {
@@ -1794,7 +1799,7 @@ function App() {
   // Group: a new collection where the first chosen row was, holding all the chosen rows (collections that are already holding
   // a chosen row keep it inside them).
   const GroupChosen = () => {
-    const Moving = Chosen.map((Id) => Rows.find((Row) => Row.Id === Id)).filter((Row) => Row && !IsEditorCamera(Row) && Row.Panel !== ComponentPanel);
+    const Moving = Chosen.map((Id) => Rows.find((Row) => Row.Id === Id)).filter(Movable);
     if (!Moving.length) return;
     const Moved = new Set(Moving.map((Row) => Row.Id));
     const Top = Moving.filter((Row) => !Moving.some((Other) => Other !== Row && Descendants([Other.Id]).has(Row.Id)));
@@ -1804,13 +1809,48 @@ function App() {
     const Folder = { Id: "group-" + crypto.randomUUID(), Name, Panel: "group", Icon: "folder-generic", Parent: Top[0].Parent ?? null, Description: "Collection" };
     AssignRows((Previous) => {
       const At = Previous.findIndex((Row) => Row.Id === Top[0].Id);
-      const Placed = Previous.map((Row) => (Top.some((Each) => Each.Id === Row.Id) ? { ...Row, Parent: Folder.Id } : Row));
+      const Placed = Previous.map((Row) => (Top.some((Each) => Each.Id === Row.Id) ? { ...Row, Parent: Folder.Id, ...(["geometry", "fern"].includes(Row.Panel) && (Row.Parent === "showcase" || Row.ShowcaseOrigin) ? { ShowcaseOrigin: true } : {}) } : Row));
       return [...Placed.slice(0, At), Folder, ...Placed.slice(At)];
     });
     AssignPicked([]);
     Select(Folder.Id);
     ShowMenu(null);
     Toast(`Grouped ${Moved.size} into ${Name}`);
+  };
+  // Layers are real folder-like collections, owned by one workspace. Reparenting
+  // preserves the identity, values and scene placement of Showcase primitives.
+  const LayerOwnerOf = (Row) => {
+    const Seen = new Set();
+    for (let At = Row; At && !Seen.has(At.Id); At = Rows.find((Each) => Each.Id === At.Parent)) {
+      Seen.add(At.Id);
+      if (At.WorkspaceLayerOwner) return At.WorkspaceLayerOwner;
+    }
+    return null;
+  };
+  const Movable = (Row) => Row && !IsEditorCamera(Row) && Row.Panel !== ComponentPanel && Row.Panel !== "vehicle-component" && !Row.WorkspaceLayerOwner && (Row.Panel !== "group" || Row.Id.startsWith("group-")) && !IsEffectPanel(Row.Panel) && Row.Panel !== "post";
+  const NewCollection = (Layer, WithSelection = false) => {
+    const WorkspaceId = ActiveToolWorkspace;
+    const Candidates = WithSelection ? Chosen.map((Id) => Rows.find((Row) => Row.Id === Id)).filter(Movable) : [];
+    const Top = Candidates.filter((Row) => !Candidates.some((Other) => Other !== Row && Descendants([Other.Id]).has(Row.Id)));
+    let Parent = Layer ? null : (WithSelection ? Top[0]?.Parent || null : Subject.Panel === "group" ? Subject.Id : Subject.Parent || null);
+    const ParentOwner = LayerOwnerOf(Rows.find((Row) => Row.Id === Parent));
+    if (ActiveToolWorkspace !== "scene" && ParentOwner && ParentOwner !== ActiveToolWorkspace) Parent = null;
+    const Stem = Layer ? WorkspaceMode(WorkspaceId).Label + " layer" : "Folder";
+    const Names = new Set(Rows.map((Row) => Row.Name));
+    let Name = Stem, Suffix = 2; while (Names.has(Name)) Name = `${Stem} ${Suffix++}`;
+    const Folder = { Id: "group-" + crypto.randomUUID(), Name, Panel: "group", Icon: "folder-generic", Parent, Description: Layer ? "Workspace layer" : "Collection", ...(Layer ? { WorkspaceLayerOwner: WorkspaceId, WorkspaceLayers: WorkspaceId === "scene" ? [] : [WorkspaceId] } : {}) };
+    AssignRows((Previous) => [...Previous.map((Row) => Top.some((Item) => Item.Id === Row.Id) ? { ...Row, Parent: Folder.Id, ...(["geometry", "fern"].includes(Row.Panel) && (Row.Parent === "showcase" || Row.ShowcaseOrigin) ? { ShowcaseOrigin: true } : {}) } : Row), Folder]);
+    if (Parent) Collapse((Previous) => ({ ...Previous, [Parent]: false }));
+    AssignPicked([]); Select(Folder.Id); ShowMenu(null); RenameRow(Folder.Id);
+    Toast(`${Layer ? "Layer" : "Folder"} created${Top.length ? ` · ${Top.length} moved` : ""}`);
+  };
+  const MoveChosenTo = (Target) => {
+    const Candidates = Chosen.map((Id) => Rows.find((Row) => Row.Id === Id)).filter(Movable);
+    const Top = Candidates.filter((Row) => !Candidates.some((Other) => Other !== Row && Descendants([Other.Id]).has(Row.Id)));
+    if (!Target || !Top.length || Top.some((Row) => Descendants([Row.Id]).has(Target.Id))) return;
+    AssignRows((Previous) => Previous.map((Row) => Top.some((Item) => Item.Id === Row.Id) ? { ...Row, Parent: Target.Id, ...(["geometry", "fern"].includes(Row.Panel) && (Row.Parent === "showcase" || Row.ShowcaseOrigin) ? { ShowcaseOrigin: true } : {}) } : Row));
+    Collapse((Previous) => ({ ...Previous, [Target.Id]: false }));
+    ShowMenu(null); Toast(`Moved ${Top.length} into ${Target.Name}`);
   };
   const SelectChildren = () => {
     const All = [...Descendants(Chosen)].filter((Id) => !Chosen.includes(Id));
@@ -1843,13 +1883,13 @@ function App() {
         <h1>Outliner</h1>
         <small>{ProjectCatalogue.Projects.find((Each) => Each.Token === ProjectCatalogue.Active)?.Name || "Default Project"} · {Rows.length} nodes</small>
         <button
-          aria-label="Outliner menu"
+          aria-label="Add folder or layer"
           onClick={(Event) => {
             const Rect = Event.currentTarget.getBoundingClientRect();
-            ShowMenu({ Type: "File", X: Rect.left, Y: Rect.bottom });
+            ShowMenu({ Type: "OutlinerAdd", X: Rect.left, Y: Rect.bottom });
           }}
         >
-          <Glyph Name="filter" Size={15} />
+          <Glyph Name="plus" Size={15} />
         </button>
       </div>
       <div className="stats">
@@ -1907,7 +1947,7 @@ function App() {
           ))}
         </div>
       )}
-      <WorkspaceLayerBar Mode={ActiveToolWorkspace} Rows={Rows} PatchRow={PatchLayerRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} />
+      <WorkspaceLayerBar Mode={ActiveToolWorkspace} Rows={Rows} PatchRow={PatchLayerRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} ShowAll={ObjectModeActive && !ObjectLayerOnly} SetShowAll={ObjectModeActive ? (All) => SetLayerFilters((Previous) => ({ ...Previous, [ActiveToolWorkspace]: !All })) : null} />
       <div className="outliner-rows" role="tree" aria-label="Scene outliner">
         {DisplayRows().map((Row) => (
           <div
@@ -1964,7 +2004,7 @@ function App() {
             >
               <Glyph Name="chevron" Size={12} />
             </button>
-            <Icon Name={OutlinerIcon(Row, Values)} Size={24} />
+            <Icon Name={OutlinerIcon(Row, Values)} Size={24} CameraIcon={Row.Icon === "render-settings" && Row.Parent ? CameraBodies.find((Body) => Body.Id === CameraBodyOf(Row.Parent, Values[Row.Parent]?.["Camera body"]))?.Icon : undefined} />
             {Rename === Row.Id && !IsEditorCamera(Row) ? (
               <input
                 autoFocus
@@ -2065,13 +2105,13 @@ function App() {
   // Follow-up 66: the render settings (engine, quality, shadows, reflections and the render toggles) live on the Camera's Render page.
   const RenderSettingsCard = () => (
     <ViewportRenderHeader
-      Render={ResolveRenderSettings(Values.camera?.[RenderSettingsKey])}
+      Render={ResolveRenderSettings(Values[Subject.Id]?.[RenderSettingsKey])}
       AssignRender={(Patch) =>
         AssignValues((Previous) => ({
           ...Previous,
-          camera: {
-            ...Previous.camera,
-            [RenderSettingsKey]: { ...ResolveRenderSettings(Previous.camera?.[RenderSettingsKey]), ...Patch },
+          [Subject.Id]: {
+            ...Previous[Subject.Id],
+            [RenderSettingsKey]: { ...ResolveRenderSettings(Previous[Subject.Id]?.[RenderSettingsKey]), ...Patch },
           },
         }))
       }
@@ -2401,7 +2441,7 @@ function App() {
             FlareOff={!Rows.some((Row) => Row.Id === "flare") || !PreviewVisible(Rows.find((Row) => Row.Id === "flare"), Rows, Hidden)}
             Grid={Settings.Grid !== false} ShowCentres={Settings["Centre of mass debug"] !== false} ShowCentroids={Settings["Centroid debug"] !== false}
             Anemometer={Settings.Anemometer !== false} AnemometerAt={Settings["Anemometer position"]} MoveAnemometer={(At) => Assign("Anemometer position", At)}
-            ObjectWorkspace={WorkspaceSupported ? Workspace : null} SceneBridge={SceneBridge}
+            ObjectWorkspace={WorkspaceSupported || Workspace?.Tool === "sdf" ? Workspace : null} SceneBridge={SceneBridge}
           />}
           {Workspace?.Tool === "uv" && WorkspaceSupported && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="UV layout workspace"><UvView Subject={Subject} Values={Values[Selected] || {}} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} Panes="uv" /></div>}
           {WorkspaceSupported && ["sdf", "lod"].includes(Workspace?.Tool) && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="Workspace visualization"><WorkspaceView Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} /></div>}
@@ -2977,6 +3017,22 @@ function App() {
                   Clear filters
                 </button>
               </>
+            ) : Menu.Type === "OutlinerAdd" ? (
+              <>
+                <label>ADD TO OUTLINER</label>
+                <button onClick={() => NewCollection(false)}>New folder</button>
+                <button onClick={() => NewCollection(true)}>New {WorkspaceMode(ActiveToolWorkspace).Label} layer</button>
+                <hr />
+                <button onClick={() => ShowMenu({ ...Menu, Type: "File" })}>More outliner options…</button>
+              </>
+            ) : Menu.Type === "MoveFolder" || Menu.Type === "MoveLayer" ? (
+              <>
+                <label>{Menu.Type === "MoveLayer" ? "ADD TO LAYER" : "ADD TO FOLDER"}</label>
+                <button onClick={() => NewCollection(Menu.Type === "MoveLayer", true)}>New {Menu.Type === "MoveLayer" ? "layer" : "folder"} with selection</button>
+                <hr />
+                {Rows.filter((Row) => Row.Panel === "group" && (Menu.Type === "MoveLayer" ? Row.WorkspaceLayerOwner && (ActiveToolWorkspace === "scene" || Row.WorkspaceLayerOwner === ActiveToolWorkspace) : !Row.WorkspaceLayerOwner && (ActiveToolWorkspace === "scene" || !LayerOwnerOf(Row) || LayerOwnerOf(Row) === ActiveToolWorkspace)) && !Chosen.some((Id) => Descendants([Id]).has(Row.Id))).map((Row) => <button key={Row.Id} onClick={() => MoveChosenTo(Row)}>{Row.Name}{Row.WorkspaceLayerOwner ? ` · ${WorkspaceMode(Row.WorkspaceLayerOwner).Label}` : ""}</button>)}
+                <hr /><button onClick={() => ShowMenu({ ...Menu, Type: "Row" })}>Back</button>
+              </>
             ) : Menu.Type === "File" ? (
               <>
                 <button onClick={SaveFile}>Export HTML UI state…</button>
@@ -3087,9 +3143,11 @@ function App() {
                 )}
                 <hr />
                 {Chosen.some((Id) => Rows.some((Row) => Row.Parent === Id)) && <button onClick={SelectChildren}>Select children</button>}
-                {Chosen.some((Id) => { const Row = Rows.find((Each) => Each.Id === Id); return Row && !IsEditorCamera(Row) && Row.Panel !== ComponentPanel; }) && (
+                {Chosen.some((Id) => Movable(Rows.find((Row) => Row.Id === Id))) && <>
+                  <button onClick={() => ShowMenu({ ...Menu, Type: "MoveFolder" })}>Add to folder…</button>
+                  <button onClick={() => ShowMenu({ ...Menu, Type: "MoveLayer" })}>Add to layer…</button>
                   <button onClick={GroupChosen}>{Chosen.length > 1 ? "Group into collection" : "Move into new collection"}</button>
-                )}
+                </>}
                 {Chosen.some((Id) => Rows.find((Row) => Row.Id === Id)?.Panel !== ComponentPanel) && (
                   <button
                     onClick={() => {
