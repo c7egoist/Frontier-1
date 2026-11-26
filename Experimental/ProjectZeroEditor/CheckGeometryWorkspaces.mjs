@@ -172,24 +172,10 @@ try {
   await Page.screenshot({ path: path.join(Proof, "LodParts.png") });
   Checks.push(`LOD Clusters cube: 6 parts kept apart; forced L0 ${AllL0} triangles, back-face culling drops ${Dropped} clusters to ${Culled} (auto cut before ${Before})`);
 
-  // Component Viewer opens over the editor and closes with Esc.
+  // The viewport no longer exposes the standalone Component Viewer; vehicle inspectors retain their own viewer.
   await Page.keyboard.press("Escape");
-  await Click(Page.locator('button[aria-label="Component Viewer"]'));
-  await Page.locator('.cv-host[role="dialog"]').waitFor();
-  const Viewer = Page.frameLocator(".cv-host-view");
-  await Page.waitForFunction(() => document.querySelector(".cv-host-view")?.contentDocument?.title === "Component Viewer · Frontier");
-  // The viewer compiles its ControlVehicle sample on boot; the boot screen is removed once that is done (or after a failure).
-  await Page.waitForFunction(() => {
-    const Inner = document.querySelector(".cv-host-view")?.contentDocument;
-    return Inner && !Inner.getElementById("Boot");
-  }, null, { timeout: 180000 });
-  const Failed = await Viewer.locator("body").innerText().then((Text) => /Could not load the ControlVehicle sample/.test(Text));
-  assert.equal(Failed, false);
-  await Page.waitForTimeout(1500);
-  await Page.screenshot({ path: path.join(Proof, "ComponentViewer.png") });
-  await Page.keyboard.press("Escape");
-  await Page.locator(".cv-host").waitFor({ state: "detached" });
-  Checks.push("Component Viewer: opens over the editor, compiles its ControlVehicle sample (boot screen cleared), Esc closes it");
+  assert.equal(await Page.locator('button[aria-label="Component Viewer"]').count(), 0);
+  Checks.push("The viewport header no longer opens the standalone Component Viewer");
 } catch (Error) {
   Errors.push(Error.stack);
 } finally {

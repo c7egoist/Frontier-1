@@ -1,6 +1,7 @@
 import React from "react";
 
 export function PreviewVisible(Subject, Rows, Hidden) {
+  if (Subject?.Id === "camera") return true;
   const Seen = new Set();
   let Current = Subject;
   while (Current) {

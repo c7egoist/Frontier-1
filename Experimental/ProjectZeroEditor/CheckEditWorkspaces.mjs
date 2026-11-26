@@ -16,6 +16,7 @@ const Rows = [{ Id: "root", Panel: "group" }, { Id: "fern", Parent: "root", Pane
 let Members = WorkspaceMembership(Rows, "foliage");
 assert(Members.has("fern") && Members.has("root") && Members.has("sun") && Members.has("camera") && Members.has("field") && !Members.has("cube"));
 assert.deepEqual(DirectLayers({ Panel: "fern", WorkspaceLayers: [] }), []);
+assert(WorkspaceMembership([{ Id: "foreign", Panel: "group", WorkspaceLayerOwner: "object-uv" }, { Id: "camera", Parent: "foreign", Panel: "camera" }], "object-sdf").has("camera"), "the permanent editor camera survives foreign collection boundaries");
 Rows[0].WorkspaceLayers = ["foliage"];
 assert(WorkspaceMembership(Rows, "foliage").has("cube"), "folder membership includes children");
 
@@ -35,6 +36,26 @@ try {
   const Canvas = Page.locator(".viewport-3d-canvas");
   await Canvas.waitFor();
   await Page.waitForFunction(() => document.querySelector('.viewport-3d-canvas')?.dataset.arrayCopies === '5');
+  const Camera = Page.locator('[data-outliner-row="camera"]');
+  await Page.getByLabel("Toggle Cameras visibility").click();
+  await Page.getByLabel("Search outliner").fill("not a camera");
+  assert.equal(await Camera.count(), 1, "editor camera is pinned even during search");
+  await Page.getByLabel("Search outliner").clear();
+  for (const Id of ["scene", "foliage", "hair", "landscape", "spline", "forcefield", "object-uv", "object-sdf", "object-paint", "object-bake", "object-lod"]) {
+    await Page.getByLabel("Edit workspace").selectOption(Id);
+    assert.equal(await Camera.count(), 1, `editor camera is present in ${Id}`);
+    assert.equal(await Camera.getByLabel("Toggle Editor Camera visibility").isDisabled(), true);
+    if (Id !== "scene") {
+      await Page.getByRole("button", { name: "Isolate workspace in viewport" }).click();
+      assert.equal(await Camera.count(), 1, `editor camera is present in isolated ${Id}`);
+      await Page.getByRole("button", { name: "Isolate workspace in viewport" }).click();
+    }
+  }
+  await Page.getByLabel("Edit workspace").selectOption("scene");
+  await Page.getByLabel("Toggle Cameras visibility").click();
+  await Page.locator('.stats button').nth(1).click();
+  assert.equal(await Camera.evaluate((Node) => Node.classList.contains("hidden-row")), false, "hide all keeps the editor camera visible");
+  await Page.locator('.stats button').first().click();
   await Page.getByRole("tab", { name: "Components", exact: true }).first().click();
   await Page.getByRole("button", { name: "+ Array", exact: true }).last().click();
   await Page.waitForFunction(() => document.querySelector('.viewport-3d-canvas')?.dataset.arrayCopies === '8');

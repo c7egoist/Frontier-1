@@ -98,7 +98,7 @@ function IslandOf(Layout, Uvs, U, V) {
 }
 
 // Panes: "both" (object and UV space side by side), "uv" or "object" alone (the ShaderEditor's UV tab picks one).
-export function UvView({ Subject, Values, Change, Workspace, SetWorkspace, Panes = "both" }) {
+export function UvView({ Subject, Values, Change, Workspace, SetWorkspace, Panes = "both", Udim = false }) {
   const Unwrap = useUvLayout(Subject, Values);
   const { Mesh, Layout, Uvs } = Unwrap;
   const Selection = new Set(Workspace.Selection || []);
@@ -167,19 +167,30 @@ export function UvView({ Subject, Values, Change, Workspace, SetWorkspace, Panes
     }
   };
 
-  // UV square: checker, island fills, outlines, selection.
+  // The scene workspace shows four UDIM tiles; the older standalone studio
+  // keeps its single 0–1 tile. Both share the same island editing coordinates.
   const Square = (Width, Height) => {
-    const Side = Math.min(Width, Height) - 28;
-    return { Left: (Width - Side) / 2, Top: (Height - Side) / 2, Side };
+    const Count = Udim ? 2 : 1;
+    const Side = Math.max(1, Math.min(Width - 28, Height - 52) / Count);
+    return { Left: (Width - Side * Count) / 2, Top: (Height - Side * Count) / 2, Side, Count };
   };
   const PaintUv = (Brush, Width, Height) => {
-    const { Left, Top, Side } = Square(Width, Height);
-    Brush.globalAlpha = Workspace.Checker !== false ? 0.35 : 0.08;
-    Brush.drawImage(Checker, Left, Top, Side, Side);
-    Brush.globalAlpha = 1;
-    Brush.strokeStyle = "#ffffff30";
-    Brush.strokeRect(Left + 0.5, Top + 0.5, Side, Side);
-    const X = (U) => Left + U * Side, Y = (V) => Top + (1 - V) * Side;
+    const { Left, Top, Side, Count } = Square(Width, Height);
+    for (let V = 0; V < Count; V++) for (let U = 0; U < Count; U++) {
+      const X = Left + U * Side, Y = Top + (Count - V - 1) * Side;
+      Brush.globalAlpha = Workspace.Checker !== false ? 0.35 : 0.08;
+      Brush.drawImage(Checker, X, Y, Side, Side);
+      Brush.globalAlpha = 1;
+      Brush.strokeStyle = U === 0 && V === 0 ? "#e9ba78a0" : "#ffffff30";
+      Brush.strokeRect(X + 0.5, Y + 0.5, Side, Side);
+      if (Udim) {
+        const Text = String(1001 + U + 10 * V);
+        Brush.font = "10px sans-serif"; Brush.textAlign = "left";
+        Brush.fillStyle = "#0e0f10cc"; Brush.fillRect(X + 5, Y + 5, 37, 16);
+        Brush.fillStyle = "#ddd"; Brush.fillText(Text, X + 9, Y + 17);
+      }
+    }
+    const X = (U) => Left + U * Side, Y = (V) => Top + (Count - V) * Side;
     Layout.charts.forEach((Chart, Index) => {
       const Selected = Selection.has(Index);
       Brush.beginPath();
@@ -210,15 +221,16 @@ export function UvView({ Subject, Values, Change, Workspace, SetWorkspace, Panes
     }
     Brush.fillStyle = "#8a8a8a";
     Brush.font = "9px sans-serif";
-    Brush.fillText("0,0", Left, Top + Side + 12);
+    Brush.textAlign = "left";
+    Brush.fillText("0,0", Left, Top + Count * Side + 12);
     Brush.textAlign = "right";
-    Brush.fillText("1,1", Left + Side, Top - 4);
+    Brush.fillText(`${Count},${Count}`, Left + Count * Side, Top - 4);
   };
   const UvDrag = useRef(null);
   const UvAt = (Event) => {
     const Rect = Event.currentTarget.getBoundingClientRect();
-    const { Left, Top, Side } = Square(Rect.width, Rect.height);
-    return [(Event.clientX - Rect.left - Left) / Side, 1 - (Event.clientY - Rect.top - Top) / Side];
+    const { Left, Top, Side, Count } = Square(Rect.width, Rect.height);
+    return [(Event.clientX - Rect.left - Left) / Side, Count - (Event.clientY - Rect.top - Top) / Side];
   };
   const WriteEdits = (Charts) => Change("UV Layout", { Key: Unwrap.Key, Angle: Unwrap.Angle, Charts });
   const UvHandlers = {
@@ -254,7 +266,7 @@ export function UvView({ Subject, Values, Change, Workspace, SetWorkspace, Panes
       )}
       {Panes !== "object" && (
         <div className="ws-pane">
-          <span className="ws-pane-label">UV space · {Layout.charts.length} islands · drag to move</span>
+          <span className="ws-pane-label">{Udim ? "UV / UDIM · tiles 1001, 1002, 1011, 1012" : "UV space"} · {Layout.charts.length} islands · drag to move</span>
           <Surface Paint={PaintUv} Label="UV layout" Class="ws-uv" Handlers={UvHandlers} />
         </div>
       )}

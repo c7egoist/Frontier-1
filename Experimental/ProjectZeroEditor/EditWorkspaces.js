@@ -30,6 +30,7 @@ export function DirectLayers(Row) {
   ];
 }
 export function WorkspaceReason(Rows, Row, Id, ById = new Map(Rows.map((Each) => [Each.Id, Each]))) {
+  if (Row.Id === "camera") return "context";
   // An owned layer is a real collection boundary: its children never leak into
   // another workspace merely because they are usually shared scene context.
   for (let Owner = Row, Trail = new Set(); Owner && !Trail.has(Owner.Id); Owner = ById.get(Owner.Parent)) {

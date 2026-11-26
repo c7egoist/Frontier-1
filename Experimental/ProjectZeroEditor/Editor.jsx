@@ -87,7 +87,6 @@ import {
   EnvironmentSummary,
 } from "./EnvironmentLight.jsx";
 import CheckerViewport, { PreviewVisible } from "./CheckerViewport.jsx";
-import ComponentViewerPanel from "./ComponentViewerPanel.jsx";
 import "./Editor.css";
 import "./ProjectZeroSpecification.css";
 const InitialRows = [
@@ -280,7 +279,7 @@ function OutlinerMetadata(Row, Record = {}, Rows = []) {
     ...(Record.ReferenceInspector?.Properties || {}),
   };
   const Position = LightProperties.pos || Record.Position || [0, 0, 0];
-  if (IsEditorCamera(Row)) return "Editor · permanent";
+  if (IsEditorCamera(Row)) return "Editor · pinned in every workspace";
   if (Row.Panel === ComponentPanel) return ComponentSummary(Row, Rows.find((Each) => Each.Id === Row.Parent), Record);
   if (Row.Panel === "group") {
     const Count = Rows.filter((Item) => Item.Parent === Row.Id).length;
@@ -496,7 +495,6 @@ function App() {
   const [Debug, SetDebug] = useState(0),
     [Diagnostics, ShowDiagnostics] = useState(false),
     [ProjectsOpen, OpenProjects] = useState(false),
-    [ComponentViewerOpen, OpenComponentViewer] = useState(false),
     [ProjectCatalogue, StoreProjectCatalogue] = useState(RestoreProjects),
     [HiZ, ToggleHiZ] = useState(true),
     [Alias, ToggleAlias] = useState(true),
@@ -565,7 +563,7 @@ function App() {
     [Construct, OpenConstruct] = useState(false),
     [Projection, SetProjection] = useState("PERSP"),
     [SplitView, SetSplitView] = useState(false),
-    [ObjectSplitViews, SetObjectSplitViews] = useState({}),
+    [ObjectSplitViews, SetObjectSplitViews] = useState({ uv: true }),
     // Outliner multi-select: rows chosen alongside Selected (Ctrl or Shift click). Selected stays the one the Inspector shows.
     [Picked, AssignPicked] = useState([]),
     // The last outliner delete, so it can be undone once (Ctrl+Z or the row menu).
@@ -1348,7 +1346,13 @@ function App() {
   const ObjectModeActive = ObjectWorkspaceModes.some((Mode) => Mode.Id === ActiveToolWorkspace);
   const ObjectLayerOnly = !!LayerFilters[ActiveToolWorkspace];
   const OutlinerShows = (Row) => (ObjectModeActive && !ObjectLayerOnly ? true : LayerMembers.has(Row.Id)) && !(Row.Panel === VehiclePanel && InVehicleTree(Rows, Row));
-  const ShownUnder = (Id) => (SceneInventory.Children.get(Id) || []).filter(OutlinerShows);
+  // The navigation camera is pinned independently of the Cameras folder, so
+  // collapsing, filtering or isolating a workspace never makes it inaccessible.
+  const ShownUnder = (Id) => {
+    const Children = (SceneInventory.Children.get(Id) || []).filter((Row) => !IsEditorCamera(Row) && OutlinerShows(Row));
+    const EditorCamera = SceneInventory.ById.get("camera");
+    return Id === null && EditorCamera ? [EditorCamera, ...Children] : Children;
+  };
   const HasChildren = (Id) => ShownUnder(Id).length > 0;
   const DisplayRows = () => {
     const Result = [];
@@ -1388,7 +1392,7 @@ function App() {
                         "precipitation",
                       ].includes(Row.Panel),
           ));
-      if (Match) Result.push({ ...Row, Depth });
+      if (Match || IsEditorCamera(Row)) Result.push({ ...Row, Depth });
       if (!Collapsed[Row.Id] || Query || Filters.length) {
         const Children = ShownUnder(Row.Id);
         for (let I = Children.length - 1; I >= 0; I--)
@@ -1902,7 +1906,7 @@ function App() {
         </button>
         <button
           onClick={() => {
-            AssignHidden(Object.fromEntries(Rows.map((Row) => [Row.Id, true])));
+            AssignHidden(Object.fromEntries(Rows.filter((Row) => !IsEditorCamera(Row)).map((Row) => [Row.Id, true])));
           }}
         >
           <span className="muted-disc">△</span>
@@ -2203,15 +2207,6 @@ function App() {
             <Icon Name="folder-scene" Size={18} />
           </button>
           <button
-            className="viewport-icon-button viewport-component-viewer"
-            aria-label="Component Viewer"
-            aria-pressed={ComponentViewerOpen}
-            title="Component Viewer · inspect, compile and bake components"
-            onClick={() => OpenComponentViewer((Previous) => !Previous)}
-          >
-            <Icon Name="component-viewer" Size={18} />
-          </button>
-          <button
             className="viewport-icon-button"
             aria-label="Frame selected"
             title={
@@ -2426,7 +2421,7 @@ function App() {
       )}
       {Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <div ref={SetSurfaceHeader} className="workspace-surface-header" />}
       <div
-        className={"scene-image " + ((!Workspace && SplitView) || (HasObjectSplit && ObjectSplitView) ? "split-view" : "")}
+        className={"scene-image " + ((!Workspace && SplitView) || (HasObjectSplit && ObjectSplitView && WorkspaceSupported) ? "split-view " : "") + (HasObjectSplit && ObjectSplitView && WorkspaceSupported ? "object-split-view" : "")}
         data-viewport={Settings.Viewport === "markers" ? "markers" : "3d"}
         title={Settings.Viewport === "markers" ? "Checkerboard authoring preview. Symbols represent constructed entities, not engine rendering." : undefined}
       >
@@ -2443,7 +2438,7 @@ function App() {
             Anemometer={Settings.Anemometer !== false} AnemometerAt={Settings["Anemometer position"]} MoveAnemometer={(At) => Assign("Anemometer position", At)}
             ObjectWorkspace={WorkspaceSupported || Workspace?.Tool === "sdf" ? Workspace : null} SceneBridge={SceneBridge}
           />}
-          {Workspace?.Tool === "uv" && WorkspaceSupported && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="UV layout workspace"><UvView Subject={Subject} Values={Values[Selected] || {}} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} Panes="uv" /></div>}
+          {Workspace?.Tool === "uv" && WorkspaceSupported && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="UV layout workspace"><UvView Subject={Subject} Values={Values[Selected] || {}} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} Panes="uv" Udim /></div>}
           {WorkspaceSupported && ["sdf", "lod"].includes(Workspace?.Tool) && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="Workspace visualization"><WorkspaceView Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} /></div>}
           {Workspace && !WorkspaceSupported && <div className="workspace-scene-notice" role="status">Select a supported Showcase primitive to use {Workspace.Tool}. The scene remains visible.</div>}
           {WorkspaceSupported && ["paint", "bake"].includes(Workspace?.Tool) && <MaterialPanel key={Subject.Id} Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Studio={Workspace.Tool} ChooseStudio={(Tool) => { if (["uv", "sdf", "paint", "bake", "lod"].includes(Tool)) OpenWorkspace(Tool); }} StudioCache={SurfaceCache} DockTargets={{ Left: SurfaceLeft, Right: SurfaceRight, Header: SurfaceHeader }} SceneBridge={SceneBridge} />}
@@ -2457,7 +2452,6 @@ function App() {
             View={2}
           />
         )}
-        {ComponentViewerOpen && <ComponentViewerPanel Close={() => OpenComponentViewer(false)} Icon={Icon} />}
         {ProjectsOpen && (
           <ProjectBrowser
             Catalogue={ProjectCatalogue}
@@ -2547,10 +2541,6 @@ function App() {
   const PanelBody = (Tab) =>
     Tab === "Outliner" ? (
       Workspace && FollowObjectWorkspace ? <>
-        <div className="workspace-dock-switch" role="group" aria-label="Outliner and workspace channels">
-          <button type="button" aria-pressed={!ChannelPage} onClick={() => ShowChannelPage(false)}>Outliner</button>
-          <button type="button" aria-pressed={ChannelPage} onClick={() => ShowChannelPage(true)}>{Workspace.Tool === "bake" ? "Maps" : "Channels"} · {Subject.Name}</button>
-        </div>
         <div className="workspace-dock-carousel">
           <div className="workspace-dock-track" style={{ transform: ChannelPage ? "translateX(-50%)" : "translateX(0)" }}>
             <div className="workspace-dock-page" aria-hidden={ChannelPage} inert={ChannelPage ? "" : undefined}>{Outliner()}</div>
@@ -2559,6 +2549,12 @@ function App() {
             </div>
           </div>
         </div>
+        <footer className="workspace-dock-footer" aria-label="Outliner workspace navigation">
+          <span>{ChannelPage ? (Workspace.Tool === "bake" ? "MAPS" : "CHANNELS") : "OUTLINER"}</span>
+          <button type="button" aria-label={ChannelPage ? "Show Outliner" : (Workspace.Tool === "bake" ? "Show Maps" : "Show Channels")} onClick={() => ShowChannelPage(!ChannelPage)}>
+            {ChannelPage ? "← Outliner" : (Workspace.Tool === "bake" ? "Maps →" : "Channels →")}
+          </button>
+        </footer>
       </> : Outliner()
     ) : Tab === "Viewport" ? (
       Viewport()

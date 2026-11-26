@@ -24,10 +24,20 @@ try {
   await SameScene();
   assert.equal(await Page.locator('.shader-window').count(), 0);
   for (const Name of ['Select', 'Box select', 'Lasso', 'Move', 'Rotate', 'Scale', 'Unwrap', 'Pack', 'Mark seam', 'Pin', 'Stitch', 'Mirror', 'Relax', 'Align']) assert(await Page.getByRole('toolbar', { name: 'UV tools' }).getByRole('button', { name: Name, exact: true }).isDisabled());
-  await Page.getByRole('button', { name: 'Split viewport' }).click();
+  assert.equal(await Page.getByRole('button', { name: 'Component Viewer', exact: true }).count(), 0);
+  assert.equal(await Page.getByRole('button', { name: 'Split viewport' }).getAttribute('aria-pressed'), 'true');
   await Page.getByRole('img', { name: 'UV layout', exact: true }).waitFor();
+  assert.match(await Page.getByRole('region', { name: 'UV layout workspace' }).innerText(), /UDIM/);
+  const SceneBox = await Canvas.boundingBox();
+  const UdimBox = await Page.getByRole('img', { name: 'UV layout', exact: true }).boundingBox();
+  assert(SceneBox.x + SceneBox.width <= UdimBox.x + 1, 'UV sheet is beside the scene, not over it');
+  assert(SceneBox.width > 100 && UdimBox.width > 100);
   await SameScene();
   if (Proof) await Page.screenshot({ path: path.join(Proof, 'scene-uv-split.png'), timeout: 90000 });
+  await Page.getByRole('button', { name: 'Split viewport' }).click();
+  assert.equal(await Page.getByRole('img', { name: 'UV layout', exact: true }).count(), 0);
+  await Page.getByRole('button', { name: 'Split viewport' }).click();
+  await Page.getByRole('img', { name: 'UV layout', exact: true }).waitFor();
   await Page.getByRole('button', { name: 'Grid and debug' }).click();
   await Page.getByLabel('UV debug view').selectOption('islands');
   await Page.getByRole('button', { name: 'Close grid and debug' }).click();
@@ -44,7 +54,7 @@ try {
   await Mode.selectOption('object-paint');
   await Page.getByRole('button', { name: 'Apply to material' }).waitFor();
   await SameScene();
-  await Page.getByRole('button', { name: 'Channels · Cube' }).click();
+  await Page.getByRole('button', { name: 'Show Channels' }).click();
   await Page.getByLabel('Paint channels').waitFor();
   assert.equal(await Page.locator('.workspace-inspector-dock').getByText('Brush', { exact: true }).count() > 0, true);
   await Page.getByRole('button', { name: 'Brush inspector', exact: true }).click();
@@ -80,7 +90,7 @@ try {
     await Page.getByRole('button', { name: 'Split viewport' }).click();
   }
   await Mode.selectOption('object-uv');
-  await Page.getByRole('button', { name: 'Outliner', exact: true }).click();
+  await Page.getByRole('button', { name: 'Show Outliner', exact: true }).click();
   await Page.locator('[data-outliner-row="sphere"] .row-name').click();
   assert.match(await Page.locator('.ws-switcher').innerText(), /Sphere/);
   await Page.locator('[data-outliner-row="sun"] .row-name').click();

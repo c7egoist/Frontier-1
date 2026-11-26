@@ -24,9 +24,14 @@ try {
   await Page.goto(URL); await Page.evaluate(() => localStorage.clear()); await Page.goto(URL + '?inspect=cube');
   const Canvas = Page.locator('.viewport-3d-canvas'); await Canvas.waitFor();
   await Page.waitForFunction(() => !!document.querySelector('.viewport-3d-canvas')?.dataset.centres);
-  const Before = JSON.parse(await Canvas.getAttribute('data-centres')).cube;
+  const OldWidth = await Canvas.evaluate((N) => N.clientWidth);
   await Mode.selectOption('object-uv');
   await Page.getByRole('button', { name:'Edit UV layer' }).waitFor();
+  // The UV workspace starts split, so compare placement only after its scene
+  // canvas and camera have settled into the new aspect ratio.
+  await Page.waitForFunction((Width) => { const N = document.querySelector('.viewport-3d-canvas'); return N?.clientWidth < Width && N.width === Math.round(N.clientWidth * Math.min(devicePixelRatio || 1, 2)); }, OldWidth);
+  await Page.waitForTimeout(500);
+  const Before = JSON.parse(await Canvas.getAttribute('data-centres')).cube;
   await Row('sphere').locator('.row-name').click({ modifiers:['Control'] });
   await Row('cube').click({ button:'right' });
   assert.match(await Page.locator('[data-row-menu-count]').innerText(), /2 selected/);
