@@ -56,6 +56,7 @@ try {
   await Row('cube').locator('.row-name').click();
   await Page.getByRole('heading',{name:'UV inspector'}).waitFor();
   await Mode.selectOption('object-paint');
+  await Page.getByRole('button',{name:'Scene painter',exact:true}).click();
   await Page.getByRole('button',{name:'Apply to material'}).waitFor();
   await Mode.selectOption('object-sdf');
   await Page.getByRole('button', { name:'Edit SDF layer' }).waitFor();

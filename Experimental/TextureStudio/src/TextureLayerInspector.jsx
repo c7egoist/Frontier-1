@@ -45,6 +45,7 @@ function Amount(props) {
 export default function TextureLayerInspector({
   layer,
   doc,
+  objectName = "Teapot",
   thumbs = {},
   maskSelected,
   index,
@@ -87,7 +88,7 @@ export default function TextureLayerInspector({
           <>
             <div className="tp-inspector-trail">
               <Layers3 size={11} />
-              <span>Teapot</span>
+              <span>{objectName}</span>
               <span>/</span>
               <span>
                 {maskSelected

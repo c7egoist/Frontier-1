@@ -3913,7 +3913,7 @@ img {
 /* The studio is a state controller here; only its portaled dock controls are visible. */
 .scene-image > .shader-studios { display:none; }
 .workspace-inspector-dock > .ws-switcher { margin: 0 14px 12px; }
-.workspace-dock-carousel { flex:1; min-height:0; overflow:hidden; }
+.workspace-dock-carousel { flex:1; min-height:0; overflow:hidden; overflow:clip; }
 .workspace-dock-track { display:flex; width:200%; height:100%; transition:transform 220ms ease; }
 .workspace-dock-track > .workspace-dock-page { flex:0 0 50%; width:50%; }
 @media (prefers-reduced-motion: reduce) { .workspace-dock-track { transition:none; } }
@@ -3949,3 +3949,32 @@ img {
 .dock-surface-header .sfw-view-actions [aria-label="Paint tools"] .sfw-tool.on { background:#394046; box-shadow:0 0 0 1px currentColor; }
 .dock-surface-header .sfw-view-actions [aria-label="Paint tools"] .sfw-tool kbd { display:none; }
 .dock-surface-header .bake-scene-tools .sfw-tool[aria-disabled="true"] { cursor:not-allowed; }
+
+/* Texture Studio's original dock content, fitted into Project Zero's docks. */
+.paint-ui-switch { display:flex; align-items:center; gap:4px; padding:4px 10px; border-bottom:1px solid #303030; }
+.paint-ui-switch button { background:transparent; border:1px solid #383838; color:#aaa; border-radius:14px; font-size:10px; padding:4px 10px; cursor:pointer; }
+.paint-ui-switch button[aria-pressed="true"] { color:#f3d7ad; border-color:#ad8a62; background:#392c20; }
+.alloy-embedded { min-width:0; min-height:0; }
+.alloy-embedded .tp-studio.tp-embedded { position:relative; inset:auto; z-index:auto; width:100%; height:auto; min-height:0; overflow:visible; background:#121212; }
+.alloy-embedded .tp-embedded .tp-dock-divider { display:none; }
+.alloy-embedded-layers { flex:1; display:flex; flex-direction:column; }
+.alloy-embedded-layers .tp-studio.tp-embedded { flex:1; }
+.alloy-embedded-layers .tp-layers-dock { flex:1; min-height:450px; }
+.alloy-embedded-inspector .tp-inspector-dock { min-height:550px; }
+.alloy-embedded-inspector .tp-inspector-content { min-height:0; }
+.alloy-embed-note { padding:10px; border-top:1px solid #34302b; color:#d7b07e; font-size:10px; line-height:1.45; }
+.alloy-embedded-header .tp-studio.tp-embedded { background:#161616; }
+.alloy-embed-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 10px; }
+.alloy-embed-toolbar strong { font-size:10px; letter-spacing:.08em; color:#d7b07e; margin-right:4px; }
+.alloy-embed-toolbar > span { font-size:10px; color:#d7b07e; }
+.alloy-embed-toolbar .digital-viewport-tools { display:flex; gap:4px; }
+.alloy-embed-toolbar .digital-viewport-tools button { border-radius:50%; min-width:30px; min-height:30px; padding:6px; font-size:0; color:#f0bf88; }
+.alloy-embed-toolbar .digital-viewport-tools button svg { width:15px; height:15px; }
+.alloy-embed-toolbar .digital-viewport-tools button[aria-pressed="true"] { background:#5c4530; }
+.alloy-embed-error { position:fixed; z-index:100; bottom:28px; right:20px; background:#692f2f; color:white; padding:12px; }
+
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button { border-radius:50%; width:30px; height:30px; min-width:30px; min-height:30px; padding:6px; font-size:0; color:#f0bf88; }
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button:nth-child(1) { color:#75cafa; }
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button:nth-child(2) { color:#bfa0ff; }
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button:nth-child(3) { color:#f1bf78; }
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button:nth-child(4) { color:#9de1ae; }

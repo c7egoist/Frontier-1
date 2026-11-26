@@ -52,6 +52,7 @@ try {
   assert.equal(await Mode.inputValue(), 'object-uv');
   await Page.locator('.ws-panel').getByRole('switch', { name: 'Use this layout for paint and baking' }).click();
   await Mode.selectOption('object-paint');
+  await Page.getByRole('button', { name: 'Scene painter', exact: true }).click();
   await Page.getByRole('button', { name: 'Apply to material' }).waitFor();
   await SameScene();
   await Page.getByRole('button', { name: 'Show Channels' }).click();

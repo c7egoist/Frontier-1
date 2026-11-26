@@ -21,6 +21,7 @@ try {
   await Page.goto(URL); await Page.evaluate(()=>localStorage.clear()); await Page.goto(URL+'?inspect=cube');
   await Canvas.waitFor(); await Canvas.evaluate(N=>N.dataset.identity='retained');
   await Mode.selectOption('object-paint');
+  await Page.getByRole('button',{name:'Scene painter',exact:true}).click();
   assert.deepEqual(await Layer('Texture paint').locator('option').allTextContents(),['Texture Paint Objects']);
   for(const Id of ['camera','cube','sphere','cylinder','torus','cone']) assert.equal(await Row(Id).count(),1);
   assert.equal(await Row('sun').count(),0);
@@ -87,6 +88,7 @@ try {
   assert.match(await Page.locator('.object-workspace-help').innerText(),/not supported/);
   assert(await Page.getByRole('toolbar',{name:'Texture paint tools'}).getByRole('button',{name:'Brush'}).isDisabled());
   await Row('cube').locator('.row-name').click();
+  await Page.getByRole('button',{name:'Scene painter',exact:true}).click();
   await Page.getByRole('group',{name:'Paint tools'}).getByRole('button',{name:'Brush'}).waitFor();
   await Page.getByRole('button',{name:'Show Channels'}).click();
   await Page.getByLabel('Paint channels').waitFor();

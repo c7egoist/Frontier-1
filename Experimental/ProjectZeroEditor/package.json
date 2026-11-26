@@ -14,7 +14,8 @@
     "test:layers-sdf": "node CheckLayersAndSdf.mjs",
     "test:uv-layers": "node CheckUvLayers.mjs",
     "test:surface-layers": "node CheckSurfaceWorkspaceLayers.mjs",
-    "test:scene-paint-hit": "node CheckScenePaintHit.mjs"
+    "test:scene-paint-hit": "node CheckScenePaintHit.mjs",
+    "test:texture-studio-embed": "node CheckTextureStudioEmbed.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

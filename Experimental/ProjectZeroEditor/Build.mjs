@@ -394,6 +394,9 @@ const TextureStudioBridge = {
       const Wanted = path.resolve(Args.resolveDir, Args.path.endsWith(".jsx") ? Args.path : Args.path + ".jsx");
       return Wanted === Controls ? { path: Drawn } : undefined;
     });
+    // Vite's ?raw imports are used by the studio's material export helpers.
+    Build.onResolve({ filter: /\?raw$/ }, (Args) => ({ path: path.resolve(Args.resolveDir, Args.path.slice(0, -4)), namespace: "studio-raw" }));
+    Build.onLoad({ filter: /.*/, namespace: "studio-raw" }, (Args) => ({ loader: "js", contents: "export default " + JSON.stringify(fs.readFileSync(Args.path, "utf8").replace(/[\t ]+$/gm, "")) }));
     Build.onResolve({ filter: /\?url$/ }, (Args) => ({
       path: Require.resolve(Args.path.replace(/\?url$/, "")),
       namespace: "font-url",

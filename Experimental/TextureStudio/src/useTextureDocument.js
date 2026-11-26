@@ -12,9 +12,9 @@ import {
   textureHistoryTimeline,
   restoreTextureHistory,
 } from "./textureHistory.js";
-function restore() {
+function restore(draftKey) {
   try {
-    const saved = localStorage.getItem(TEXTURE_DRAFT_KEY);
+    const saved = localStorage.getItem(draftKey);
     return {
       doc: saved ? parseTextureDocument(saved) : createTextureDocument(),
       error: "",
@@ -37,8 +37,8 @@ function validSelection(doc, selection) {
     mask: !!(layer?.mask && selection?.id === layer.id && selection?.mask),
   };
 }
-export default function useTextureDocument() {
-  const [initial] = useState(restore);
+export default function useTextureDocument({ draftKey = TEXTURE_DRAFT_KEY, authoringKey = "alloy-texture-authoring-v1" } = {}) {
+  const [initial] = useState(() => restore(draftKey));
   const [state, setState] = useState(() =>
     createTextureHistory(
       {
@@ -48,7 +48,7 @@ export default function useTextureDocument() {
           (() => {
             try {
               return JSON.parse(
-                localStorage.getItem("alloy-texture-authoring-v1"),
+                localStorage.getItem(authoringKey),
               )?.selection;
             } catch {
               return null;
@@ -125,7 +125,7 @@ export default function useTextureDocument() {
   function save() {
     try {
       localStorage.setItem(
-        TEXTURE_DRAFT_KEY,
+        draftKey,
         JSON.stringify(current.current.present.doc),
       );
       setStatus("Layer draft saved locally");
@@ -146,7 +146,7 @@ export default function useTextureDocument() {
     () => () => {
       try {
         localStorage.setItem(
-          TEXTURE_DRAFT_KEY,
+          draftKey,
           JSON.stringify(current.current.present.doc),
         );
       } catch {

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Leaf, Scissors, Mountain, Spline, Orbit, MousePointer2, Brush, Eraser, Grid2X2, Move, Wind, ChevronLeft, ChevronRight, Layers, LockKeyhole, Box, Paintbrush, Flame, ScanLine, Combine, RotateCw, Maximize, Pin, Link, Lasso, FlipHorizontal2, AlignHorizontalDistributeCenter, Waves, SquareDashedMousePointer, Scissors as CutIcon } from "lucide-react";
 import { WorkspaceModes, WorkspaceMode, ObjectWorkspaceModes, DirectLayers, WorkspaceReason } from "./EditWorkspaces.js";
 import "./EditWorkspaces.css";
@@ -50,7 +51,7 @@ export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate, S
       <button type="button" className="layer-edit" onClick={() => SetOpen(true)} aria-label={`Edit ${Selected.Label} layer`}>Edit layer</button>
       <button type="button" className={"layer-isolate" + (Isolate ? " active" : "")} aria-label="Isolate workspace in viewport" aria-pressed={Isolate} onClick={() => SetIsolate(!Isolate)}>Isolate</button>
     </div>
-    {Open && <div className="layer-modal-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) SetOpen(false); }} onKeyDown={(Event) => { if (Event.key === "Escape") SetOpen(false); }}>
+    {Open && createPortal(<div className="layer-modal-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) SetOpen(false); }} onKeyDown={(Event) => { if (Event.key === "Escape") SetOpen(false); }}>
       <section className="layer-modal" role="dialog" aria-modal="true" aria-label={`${Selected.Label} layer objects`}>
         <header><div><small>WORKSPACE LAYER</small><h2>{Selected.Label}</h2></div><button type="button" autoFocus aria-label="Close layer editor" onClick={() => SetOpen(false)}>×</button></header>
         <p>Choose objects or folders to keep in this workspace. A folder includes its descendants. World, cameras and force fields stay as shared context.</p>
@@ -63,7 +64,7 @@ export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate, S
         })}</div>
         <footer><LockKeyhole size={13} /> Layer membership is saved with the scene; it doesn't move objects. <button type="button" onClick={() => SetOpen(false)}>Done</button></footer>
       </section>
-    </div>}
+    </div>, document.body)}
   </>;
 }
 
@@ -88,12 +89,12 @@ export function UvLayerBar({ LayerList, Active, SetActive, Rows, Members, PatchR
       <button type="button" disabled={!Active} onClick={() => SetOpen(true)} aria-label={`Edit active ${Label} layer`}>Edit objects</button>
       <button type="button" className={Isolate ? 'active' : ''} aria-label="Isolate workspace in viewport" aria-pressed={Isolate} onClick={() => SetIsolate(!Isolate)}>Isolate</button>
     </div>
-    {Open && Active && <div className="layer-modal-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) SetOpen(false); }} onKeyDown={(Event) => { if (Event.key === 'Escape') SetOpen(false); }}>
+    {Open && Active && createPortal(<div className="layer-modal-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) SetOpen(false); }} onKeyDown={(Event) => { if (Event.key === 'Escape') SetOpen(false); }}>
       <section className="layer-modal" role="dialog" aria-modal="true" aria-label={`Edit ${Active.Name} objects`}><header><div><small>{Label.toUpperCase()} LAYER</small><h2>{Active.Name}</h2></div><button type="button" autoFocus aria-label="Close layer editor" onClick={() => SetOpen(false)}>×</button></header>
         <p>Choose scene objects for this {Label} layer. Membership does not move them in the scene. Objects inside this layer's folder are included automatically.</p>
         <div className="layer-list">{List.map((Row) => { const Explicit = ExplicitMembers.includes(Row.Id); const Inherited = Members.has(Row.Id) && !Explicit; return <label key={Row.Id} className="layer-list-row"><input type="checkbox" aria-label={`Include ${Row.Name} in ${Active.Name}`} checked={Members.has(Row.Id)} disabled={Inherited} onChange={(Event) => PatchRow(Active.Id, { [Field]: Event.target.checked ? [...ExplicitMembers, Row.Id] : ExplicitMembers.filter((Id) => Id !== Row.Id) })} /><span><b>{Row.Name}</b><small>{Inherited ? 'Included through a folder' : Row.Description || Row.Panel}</small></span></label>; })}</div>
         <footer><LockKeyhole size={13}/> Saved with the scene <button type="button" onClick={() => SetOpen(false)}>Done</button></footer>
-      </section></div>}
+      </section></div>, document.body)}
   </>;
 }
 

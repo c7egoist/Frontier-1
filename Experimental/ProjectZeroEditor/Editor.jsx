@@ -1,3 +1,4 @@
+import EmbeddedTextureStudio from "./EmbeddedTextureStudio.jsx";
 import { OutlinerStatus } from "./OutlinerStatus.js";
 import { HeldBake, WatchBakes } from "./BakedMaps.js";
 import { WorkspaceToolbar, WorkspaceLayerBar, UvViewHeaders, UvLayerBar, SurfaceUnavailableTools } from "./EditWorkspaces.jsx";
@@ -490,6 +491,7 @@ function App() {
   const [NamedSceneOutliner, ShowNamedSceneOutliner] = useState(false);
   const [UvLayerId, SetUvLayerId] = useState(Saved.UvLayerId || "group-uv-demo-objects");
   const [SurfaceLayerIds, SetSurfaceLayerIds] = useState(Saved.SurfaceLayerIds || { "object-paint": "group-paint-demo-objects", "object-bake": "group-bake-demo-objects" });
+  const [StudioPaintUI, SetStudioPaintUI] = useState(true);
   const [SurfaceLeft, SetSurfaceLeft] = useState(null), [SurfaceRight, SetSurfaceRight] = useState(null), [SurfaceHeader, SetSurfaceHeader] = useState(null);
   const [, RedrawSurface] = useState(0);
   const SceneBridge = useRef({ current: null, Notify: () => RedrawSurface((N) => N + 1) }).current;
@@ -1252,6 +1254,7 @@ function App() {
   }, [Selected, FollowObjectWorkspace, WorkspaceState?.Id]);
   const WorkspaceSupported = Subject?.Panel === "geometry" && (Workspace?.Tool === "uv" || Subject.Parent === "showcase" || Subject.ShowcaseOrigin) && !Subject.Mesh &&
     ["editor-cube", "editor-sphere", "editor-cylinder", "editor-cone", "editor-torus"].includes(Subject.Icon);
+  const StudioPaint = Workspace?.Tool === "paint" && WorkspaceSupported && StudioPaintUI;
   const SurfaceCache = (() => {
     if (!WorkspaceSupported || !Workspace || !["paint", "bake"].includes(Workspace.Tool)) return null;
     if (!SurfaceSessions.current.has(Selected)) SurfaceSessions.current.set(Selected, { Sessions: { current: new Map() }, Bakes: {} });
@@ -2463,7 +2466,7 @@ function App() {
           </>}
         </section>
       )}
-      {Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <div ref={SetSurfaceHeader} className="workspace-surface-header" />}
+      {Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <div className="workspace-surface-header">{Workspace.Tool === "paint" && <div className="paint-ui-switch" role="group" aria-label="Texture paint interface"><button type="button" aria-pressed={StudioPaintUI} onClick={() => SetStudioPaintUI(true)}>Texture Studio UI</button><button type="button" aria-pressed={!StudioPaintUI} onClick={() => SetStudioPaintUI(false)}>Scene painter</button></div>}<div ref={SetSurfaceHeader} /></div>}
       {Workspace && !WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <SurfaceUnavailableTools Tool={Workspace.Tool} />}
       {Workspace?.Tool === "uv" && <UvViewHeaders Split={ObjectSplitView} Mode={UvMode} SetMode={SetUvMode} Editable={WorkspaceSupported} />}
       <div
@@ -2482,12 +2485,13 @@ function App() {
             FlareOff={!Rows.some((Row) => Row.Id === "flare") || !PreviewVisible(Rows.find((Row) => Row.Id === "flare"), Rows, Hidden)}
             Grid={Settings.Grid !== false} ShowCentres={Settings["Centre of mass debug"] !== false} ShowCentroids={Settings["Centroid debug"] !== false}
             Anemometer={Settings.Anemometer !== false} AnemometerAt={Settings["Anemometer position"]} MoveAnemometer={(At) => Assign("Anemometer position", At)}
-            ObjectWorkspace={WorkspaceSupported || ["sdf", "uv"].includes(Workspace?.Tool) ? Workspace : null} SceneBridge={SceneBridge} ScenePreview={ScenePreview} OnSceneUv={SetSceneUv}
+            ObjectWorkspace={WorkspaceSupported || ["sdf", "uv"].includes(Workspace?.Tool) ? Workspace : null} SceneBridge={StudioPaint ? null : SceneBridge} ScenePreview={ScenePreview} OnSceneUv={SetSceneUv}
           />}
           {Workspace?.Tool === "uv" && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="UV layout workspace">{WorkspaceSupported ? <UvView Subject={Subject} Values={Values[Selected] || {}} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} Panes="uv" Udim /> : SceneUv?.Id === Selected && SceneUv.Data ? <SceneUvView Data={SceneUv.Data} /> : <div className="uv-sheet-empty"><b>No mesh UVs to display for {Subject.Name}</b><p>This object has no UV surface in the scene preview, or its mesh is still loading.</p></div>}</div>}
           {WorkspaceSupported && ["sdf", "lod"].includes(Workspace?.Tool) && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="Workspace visualization"><WorkspaceView Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} /></div>}
           {Workspace && !WorkspaceSupported && Workspace.Tool !== "uv" && <div className="workspace-scene-notice" role="status">Select a supported Showcase primitive to use {Workspace.Tool}. The scene remains visible.</div>}
-          {WorkspaceSupported && ["paint", "bake"].includes(Workspace?.Tool) && <MaterialPanel key={Subject.Id} Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Studio={Workspace.Tool} ChooseStudio={(Tool) => { if (["uv", "sdf", "paint", "bake", "lod"].includes(Tool)) OpenWorkspace(Tool); }} StudioCache={SurfaceCache} DockTargets={{ Left: SurfaceLeft, Right: SurfaceRight, Header: SurfaceHeader }} SceneBridge={SceneBridge} />}
+          {StudioPaint && <EmbeddedTextureStudio key={ProjectCatalogue.Active + ":" + Subject.Id} Subject={Subject} Project={ProjectCatalogue.Active} Targets={{ Left: SurfaceLeft, Right: SurfaceRight, Header: SurfaceHeader }} OpenWorkspace={OpenWorkspace} />}
+          {WorkspaceSupported && !StudioPaint && ["paint", "bake"].includes(Workspace?.Tool) && <MaterialPanel key={Subject.Id} Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Studio={Workspace.Tool} ChooseStudio={(Tool) => { if (["uv", "sdf", "paint", "bake", "lod"].includes(Tool)) OpenWorkspace(Tool); }} StudioCache={SurfaceCache} DockTargets={{ Left: SurfaceLeft, Right: SurfaceRight, Header: SurfaceHeader }} SceneBridge={SceneBridge} />}
         </>}
         {SplitView && !Workspace && (
           <MeasuredViewport
@@ -2599,10 +2603,10 @@ function App() {
           </div>
         </div>
         <footer className="workspace-dock-footer" aria-label="Outliner workspace navigation">
-          <span>{ChannelPage ? (Workspace.Tool === "bake" ? "MAPS" : "CHANNELS") : NamedFocused ? `${NamedLabel.toUpperCase()} LAYER` : "OUTLINER"}</span>
+          <span>{ChannelPage ? (Workspace.Tool === "bake" ? "MAPS" : StudioPaint ? "LAYER STACK" : "CHANNELS") : NamedFocused ? `${NamedLabel.toUpperCase()} LAYER` : "OUTLINER"}</span>
           {!ChannelPage && NamedActive && <button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{NamedFocused ? "Scene Outliner →" : `← ${NamedLabel} layers`}</button>}
-          <button type="button" aria-label={ChannelPage ? "Show Outliner" : (Workspace.Tool === "bake" ? "Show Maps" : "Show Channels")} onClick={() => ShowChannelPage(!ChannelPage)}>
-            {ChannelPage ? "← Outliner" : (Workspace.Tool === "bake" ? "Maps →" : "Channels →")}
+          <button type="button" aria-label={ChannelPage ? "Show Outliner" : (Workspace.Tool === "bake" ? "Show Maps" : StudioPaint ? "Show LayerStack" : "Show Channels")} onClick={() => ShowChannelPage(!ChannelPage)}>
+            {ChannelPage ? "← Outliner" : (Workspace.Tool === "bake" ? "Maps →" : StudioPaint ? "LayerStack →" : "Channels →")}
           </button>
         </footer>
       </> : Outliner()

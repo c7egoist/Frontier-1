@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import LayerStackPanel from "./LayerStackPanel.jsx";
 import useDigitalPainting from "./useDigitalPainting.js";
 import DigitalPaintMenu, { DigitalPaintToolbar } from "./DigitalPaintMenu.jsx";
@@ -161,8 +162,10 @@ export default function TexturePaintStudio({
   initialStamp,
   onStampConsumed,
   onEditStamp,
+  embedded = null,
 }) {
-  const history = useTextureDocument();
+  const authoringKey = embedded ? embedded.storageKey + ":authoring" : undefined;
+  const history = useTextureDocument(embedded ? { draftKey: embedded.storageKey, authoringKey } : undefined);
   const digitalPaintingRef = useRef(null);
   const { doc, selection, select } = history;
   const layer = doc.layers.find((l) => l.id === selection.id);
@@ -441,6 +444,7 @@ export default function TexturePaintStudio({
         ? "gradient"
         : false,
     decalId: selectedDecal?.asMask ? selectedDecal.id : null,
+    authoringKey,
     onActivate: () => {
       digitalPaintingRef.current?.deactivate();
       decalEditing.deactivate();
@@ -569,6 +573,7 @@ export default function TexturePaintStudio({
     }
   }, [toast]);
   useEffect(() => {
+    if (embedded) return;
     try {
       localStorage.setItem("alloy-texture-layout-v1", JSON.stringify(layout));
     } catch {
@@ -1010,6 +1015,7 @@ export default function TexturePaintStudio({
     }
   }
   useEffect(() => {
+    if (embedded) return; // Project Zero owns scene keyboard shortcuts.
     function key(e) {
       if (
         e.defaultPrevented ||
@@ -1457,6 +1463,164 @@ export default function TexturePaintStudio({
       </footer>
     </>
   );
+  const layerDock = (
+        <LayerStackPanel Caption="Layer stack" className="tp-dock tp-layers-dock">
+          <TextureLayerStack
+            doc={doc}
+            selection={selection}
+            select={selectLayer}
+            decalContext={decalEditing.context}
+            disabled={disabled}
+            onAction={action}
+            onBake={() => onWorkspace?.("baking", "mesh")}
+            onDrop={dropLayer}
+            onMove={moveLayer}
+            onFolderDrop={(id, parentId) => moveLayer(id, parentId)}
+            thumbs={materialWorkspace.thumbs}
+            onVisibility={(id) =>
+              patch(id, {
+                visible: !history.docRef.current.layers.find((l) => l.id === id)
+                  .visible,
+              })
+            }
+            onLock={(id) =>
+              patch(id, {
+                locked: !history.docRef.current.layers.find((l) => l.id === id)
+                  .locked,
+              })
+            }
+            onMask={mask}
+            onAssetDrop={assignAsset}
+          />
+          <ResizeDock
+            name="layer stack"
+            width={layout.layers}
+            min={240}
+            max={360}
+            onChange={(w) => resize("layers", w)}
+          />
+        </LayerStackPanel>
+  );
+  const inspectorDock = (
+        <aside
+          className="tp-dock tp-inspector-dock"
+          aria-label="Layer inspector"
+        >
+          <div
+            className="tp-tab-strip tp-inspector-tabs"
+            role="tablist"
+            aria-label="Inspector panels"
+            onKeyDown={(e) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+                return;
+              e.preventDefault();
+              const tab =
+                e.key === "Home"
+                  ? "inspector"
+                  : e.key === "End"
+                    ? "history"
+                    : rightPanel === "inspector"
+                      ? "history"
+                      : "inspector";
+              setRightPanel(tab);
+              e.currentTarget
+                .querySelector(`[data-panel-tab="${tab}"]`)
+                ?.focus();
+            }}
+          >
+            {[
+              ["inspector", "Inspector", SlidersHorizontal],
+              ["history", "History", History],
+            ].map(([id, label, Icon]) => (
+              <button
+                key={id}
+                className={`tp-document-tab ${rightPanel === id ? "active" : ""}`}
+                role="tab"
+                id={`${panelId}-${id}-tab`}
+                data-panel-tab={id}
+                aria-selected={rightPanel === id}
+                aria-controls={`${panelId}-${id}`}
+                tabIndex={rightPanel === id ? 0 : -1}
+                onClick={() => setRightPanel(id)}
+              >
+                <Icon size={12} />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+          <div
+            className="tp-inspector-content"
+            role="tabpanel"
+            id={`${panelId}-inspector`}
+            aria-label="Inspector"
+            hidden={rightPanel !== "inspector"}
+          >
+            <TextureLayerInspector
+              showTab={false}
+              decalContext={decalEditing.context}
+              painting={doc.painting}
+              materialWorkspace={materialWorkspace}
+              gradientContext={gradientContext}
+              onGradientActivate={activateGradient}
+              onStroke={sourceStroke}
+              onOpenTools={openSourceTools}
+              onOpenDigitalTools={openDigitalMenu}
+              layer={layer}
+              doc={doc}
+              objectName={embedded?.subjectName}
+              thumbs={materialWorkspace.thumbs}
+              onFolderChange={(parentId) => moveLayer(selection.id, parentId)}
+              onUngroup={() => action("ungroup")}
+              maskSelected={selection.mask}
+              index={index}
+              count={doc.layers.length}
+              onPatch={(changes, options) =>
+                patch(selection.id, changes, options)
+              }
+              onMask={(changes, options) =>
+                mask(selection.id, changes, options)
+              }
+              onSelectLayer={() => selectLayer(selection.id)}
+              onRemoveMask={() =>
+                history.commit(
+                  patchTextureLayer(history.docRef.current, selection.id, {
+                    mask: null,
+                  }),
+                  { selection: { id: selection.id, mask: false } },
+                )
+              }
+            />
+          </div>
+          <div
+            className="tp-inspector-content"
+            role="tabpanel"
+            id={`${panelId}-history`}
+            aria-label="History"
+            hidden={rightPanel !== "history"}
+          >
+            <TextureHistoryPanel history={history} />
+          </div>
+          <ResizeDock
+            name="layer inspector"
+            edge="left"
+            width={layout.inspector}
+            min={290}
+            max={440}
+            onChange={(w) => resize("inspector", w)}
+          />
+        </aside>
+  );
+  if (embedded) {
+    const scope = (child, name) => <div className={`alloy-scope alloy-embedded ${name}`}><div className="tp-studio tp-embedded">{child}</div></div>;
+    return <>
+      <input ref={fileRef} type="file" accept=".json,application/json" hidden aria-label="Open texture layer JSON" onChange={openProject} />
+      {embedded.left && createPortal(scope(<>{layerDock}<div className="alloy-embed-note">Studio layer draft only · not connected to scene painting or materials.</div></>, "alloy-embedded-layers"), embedded.left)}
+      {embedded.right && createPortal(scope(inspectorDock, "alloy-embedded-inspector"), embedded.right)}
+      {embedded.header && createPortal(scope(<div className="alloy-embed-toolbar"><strong>TEXTURE PAINT STUDIO</strong><DigitalPaintToolbar painting={digitalPainting} onOpen={openDigitalMenu} mask={selection.mask} /><button type="button" onClick={openDigitalMenu} aria-label="Open paint tool menu"><Brush size={14}/> Brush settings</button><button type="button" onClick={() => fileRef.current.click()} title="Open studio draft" aria-label="Open studio draft"><FolderOpen size={14}/></button><button type="button" onClick={saveProject} title="Save studio draft" aria-label="Save studio draft"><Save size={14}/></button><button type="button" onClick={history.undo} disabled={!history.canUndo} aria-label="Undo studio layer edit" title="Undo layer edit"><Undo2 size={14}/></button><button type="button" onClick={history.redo} disabled={!history.canRedo} aria-label="Redo studio layer edit" title="Redo layer edit"><Redo2 size={14}/></button><span>Studio UI · scene painting not connected</span></div>, "alloy-embedded-header"), embedded.header)}
+      <div className="alloy-scope"><DigitalPaintMenu painting={digitalPainting} initialCatalogue={paintMenuCatalogue} layer={layer} mask={!!selection.mask} ink={maskEditing.state.value} onInk={(value) => { digitalPainting.cancel(); maskEditing.change({ value }); }} onPatch={(changes) => { digitalPainting.cancel(); patch(layer.id, changes, { discrete: true }); }} disabled={disabled || !isTextureLayerVisible(doc, layer?.id)} legacySettings={doc.painting} onLegacyChange={painting} open={paintMenuOpen} onClose={closePaintMenu} onSave={saveProject} onUndo={history.undo} onRedo={history.redo} /></div>
+      {history.error && <div className="alloy-embed-error" role="alert">{history.error}<button type="button" onClick={() => history.setError("")}>Dismiss</button></div>}
+    </>;
+  }
   return (
     <section
       className="tp-studio"
@@ -1555,151 +1719,11 @@ export default function TexturePaintStudio({
           "--inspector-width": `${layout.inspector}px`,
         }}
       >
-        <LayerStackPanel Caption="Layer stack" className="tp-dock tp-layers-dock">
-          <TextureLayerStack
-            doc={doc}
-            selection={selection}
-            select={selectLayer}
-            decalContext={decalEditing.context}
-            disabled={disabled}
-            onAction={action}
-            onBake={() => onWorkspace?.("baking", "mesh")}
-            onDrop={dropLayer}
-            onMove={moveLayer}
-            onFolderDrop={(id, parentId) => moveLayer(id, parentId)}
-            thumbs={materialWorkspace.thumbs}
-            onVisibility={(id) =>
-              patch(id, {
-                visible: !history.docRef.current.layers.find((l) => l.id === id)
-                  .visible,
-              })
-            }
-            onLock={(id) =>
-              patch(id, {
-                locked: !history.docRef.current.layers.find((l) => l.id === id)
-                  .locked,
-              })
-            }
-            onMask={mask}
-            onAssetDrop={assignAsset}
-          />
-          <ResizeDock
-            name="layer stack"
-            width={layout.layers}
-            min={240}
-            max={360}
-            onChange={(w) => resize("layers", w)}
-          />
-        </LayerStackPanel>
+        {layerDock}
         <section className="tp-dock tp-viewport-dock" aria-label="3D scene">
           {viewport}
         </section>
-        <aside
-          className="tp-dock tp-inspector-dock"
-          aria-label="Layer inspector"
-        >
-          <div
-            className="tp-tab-strip tp-inspector-tabs"
-            role="tablist"
-            aria-label="Inspector panels"
-            onKeyDown={(e) => {
-              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
-                return;
-              e.preventDefault();
-              const tab =
-                e.key === "Home"
-                  ? "inspector"
-                  : e.key === "End"
-                    ? "history"
-                    : rightPanel === "inspector"
-                      ? "history"
-                      : "inspector";
-              setRightPanel(tab);
-              e.currentTarget
-                .querySelector(`[data-panel-tab="${tab}"]`)
-                ?.focus();
-            }}
-          >
-            {[
-              ["inspector", "Inspector", SlidersHorizontal],
-              ["history", "History", History],
-            ].map(([id, label, Icon]) => (
-              <button
-                key={id}
-                className={`tp-document-tab ${rightPanel === id ? "active" : ""}`}
-                role="tab"
-                id={`${panelId}-${id}-tab`}
-                data-panel-tab={id}
-                aria-selected={rightPanel === id}
-                aria-controls={`${panelId}-${id}`}
-                tabIndex={rightPanel === id ? 0 : -1}
-                onClick={() => setRightPanel(id)}
-              >
-                <Icon size={12} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-          <div
-            className="tp-inspector-content"
-            role="tabpanel"
-            id={`${panelId}-inspector`}
-            aria-label="Inspector"
-            hidden={rightPanel !== "inspector"}
-          >
-            <TextureLayerInspector
-              showTab={false}
-              decalContext={decalEditing.context}
-              painting={doc.painting}
-              materialWorkspace={materialWorkspace}
-              gradientContext={gradientContext}
-              onGradientActivate={activateGradient}
-              onStroke={sourceStroke}
-              onOpenTools={openSourceTools}
-              onOpenDigitalTools={openDigitalMenu}
-              layer={layer}
-              doc={doc}
-              thumbs={materialWorkspace.thumbs}
-              onFolderChange={(parentId) => moveLayer(selection.id, parentId)}
-              onUngroup={() => action("ungroup")}
-              maskSelected={selection.mask}
-              index={index}
-              count={doc.layers.length}
-              onPatch={(changes, options) =>
-                patch(selection.id, changes, options)
-              }
-              onMask={(changes, options) =>
-                mask(selection.id, changes, options)
-              }
-              onSelectLayer={() => selectLayer(selection.id)}
-              onRemoveMask={() =>
-                history.commit(
-                  patchTextureLayer(history.docRef.current, selection.id, {
-                    mask: null,
-                  }),
-                  { selection: { id: selection.id, mask: false } },
-                )
-              }
-            />
-          </div>
-          <div
-            className="tp-inspector-content"
-            role="tabpanel"
-            id={`${panelId}-history`}
-            aria-label="History"
-            hidden={rightPanel !== "history"}
-          >
-            <TextureHistoryPanel history={history} />
-          </div>
-          <ResizeDock
-            name="layer inspector"
-            edge="left"
-            width={layout.inspector}
-            min={290}
-            max={440}
-            onChange={(w) => resize("inspector", w)}
-          />
-        </aside>
+        {inspectorDock}
       </main>
       <div className="tp-content-browser-slot" aria-hidden="true" />
       <AssetContentBrowser

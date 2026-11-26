@@ -722,6 +722,7 @@ export function DigitalPaintToolbar({ painting, onOpen, mask = false }) {
         <button
           key={id}
           aria-label={`${label} ${mask ? "mask digitally" : "layer channels"}`}
+          title={`${label} ${mask ? "mask digitally" : "layer channels"}`}
           aria-pressed={painting.active && painting.brush.tool === id}
           disabled={!painting.available}
           onClick={() => painting.arm(id)}
@@ -733,6 +734,7 @@ export function DigitalPaintToolbar({ painting, onOpen, mask = false }) {
       <button
         className="digital-brush-settings"
         aria-label="Digital brush settings"
+        title="Digital brush settings"
         onClick={onOpen}
       >
         <SlidersHorizontal size={12} />

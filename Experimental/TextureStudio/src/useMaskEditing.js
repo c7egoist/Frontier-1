@@ -24,9 +24,9 @@ const defaults = {
   opacity: 1,
   hardness: 0.8,
 };
-function readState() {
+function readState(authoringKey) {
   try {
-    const raw = JSON.parse(localStorage.getItem(TEXTURE_AUTHORING_KEY));
+    const raw = JSON.parse(localStorage.getItem(authoringKey));
     return {
       ...defaults,
       ...Object.fromEntries(
@@ -56,12 +56,12 @@ function readState() {
 }
 export default function useMaskEditing(
   history,
-  { geometry, viewMode, source, suspended, onActivate, decalId },
+  { geometry, viewMode, source, suspended, onActivate, decalId, authoringKey = TEXTURE_AUTHORING_KEY },
 ) {
   const { doc, selection } = history,
     layer = doc.layers.find((l) => l.id === selection.id),
     maskSelected = !!(selection.mask && layer?.mask),
-    [state, setState] = useState(readState),
+    [state, setState] = useState(() => readState(authoringKey)),
     [region, setRegion] = useState(null),
     [draft, setDraft] = useState(null),
     gesture = useRef(null),
@@ -108,7 +108,7 @@ export default function useMaskEditing(
   useEffect(() => {
     try {
       localStorage.setItem(
-        TEXTURE_AUTHORING_KEY,
+        authoringKey,
         JSON.stringify({ ...state, selection, mode }),
       );
     } catch {
