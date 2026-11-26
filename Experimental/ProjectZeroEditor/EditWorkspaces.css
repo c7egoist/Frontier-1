@@ -8,7 +8,7 @@
 .ew-mode-copy small { color:#72767b; font-size:8px; letter-spacing:.1em; }.ew-mode-copy b { color:#e8e8e8; font-size:12px; font-weight:500; }
 .ew-select { flex:none; }.ew-select span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }.ew-select select { max-width:125px; background:#252628; border:1px solid #ffffff12; border-radius:9px; padding:6px 8px; color:#c6c8ca; font-size:10px; }
 .ew-divider { width:1px; height:28px; background:#ffffff16; flex:none; }
-.ew-tool-rail { min-width:0; display:flex; align-items:center; gap:5px; overflow-x:auto; scrollbar-width:thin; animation:workspace-next .3s cubic-bezier(.22,.8,.24,1) both; }
+.ew-tool-rail { min-width:0; display:flex; align-items:center; gap:5px; flex-wrap:wrap; animation:workspace-next .3s cubic-bezier(.22,.8,.24,1) both; }
 .ew-tool-rail button { flex:none; min-height:31px; padding:6px 9px; border-radius:9px; background:#242628; color:#8d9394; font-size:10px; opacity:.55; }
 .ew-tool-rail button:not(:disabled) { opacity:1; color:var(--workspace-tone); border-color:color-mix(in srgb, var(--workspace-tone) 35%, transparent); }.ew-tool-rail button:disabled { cursor:not-allowed; }.ew-hint { display:flex; align-items:center; gap:6px; color:#aeb2b2; font-size:11px; white-space:nowrap; }.ew-hint small { color:#6f7374; font-size:10px; }.ew-planned { color:#7c8081; font-size:8px; white-space:nowrap; letter-spacing:.08em; padding:0 4px; }
 @keyframes workspace-next { from { opacity:0; transform:translateX(18px); } to { opacity:1; transform:translateX(0); } }
@@ -32,7 +32,7 @@
 .uv-view-title { display:flex; flex-direction:column; flex:none; gap:3px; }
 .uv-view-title b { color:#d0d5d7; font-size:9px; letter-spacing:.07em; font-weight:600; white-space:nowrap; }
 .uv-view-title small { color:#71777a; font-size:8px; }
-.uv-view-tools { display:flex; gap:4px; min-width:0; overflow-x:auto; scrollbar-width:thin; }
+.uv-view-tools { display:flex; gap:4px; min-width:0; flex-wrap:wrap; }
 .uv-view-tools button { flex:none; display:flex; align-items:center; gap:5px; min-height:29px; padding:5px 7px; border-radius:7px; background:#292c2e; color:#a8b0b2; font-size:10px; opacity:.68; cursor:not-allowed; }
 .uv-layer-bar { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:5px; align-items:center; margin:0 14px 8px; padding:9px; background:#191b1c; border:1px solid #ffffff10; border-radius:10px; }
 .uv-layer-label { grid-column:1/-1; display:flex; align-items:center; gap:6px; color:#80c4f3; font-size:9px; letter-spacing:.08em; }
@@ -52,3 +52,11 @@
 .ew-tool-rail .ew-tool-wrap button:not(:disabled) { color:var(--tool-color); }
 .uv-view-tools button[aria-disabled="true"] { cursor:not-allowed; }
 .ew-tool-wrap button:disabled { pointer-events:none; }
+
+/* Tool rows wrap; additional UV operations live in the More tools menu. */
+.edit-workspace-toolbar, .uv-view-header { flex-wrap:wrap; overflow:visible; }
+.ew-tool-window { overflow:visible; flex:1 1 260px; }
+.uv-view-tools { flex:1 1 170px; }
+.uv-view-tools[aria-label="UV tools"] > span:nth-child(n+15),
+.uv-view-tools[aria-label="3D viewport tools"] > span:nth-child(n+7) { display:none; }
+.uv-view-tools .workspace-more-tools { flex:none; }

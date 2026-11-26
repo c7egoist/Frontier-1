@@ -31,7 +31,7 @@ const Span = (Hours) => `${Math.floor(Hours)} h ${String(Math.round((Hours % 1) 
 
 // The day at the sun's place: where it is now, its path every six minutes, sunrise, sunset and the highest point.
 export function SunDay(V) {
-  const Place = { Month: V("Month"), Day: V("Day of Month"), Latitude: V("Latitude"), Longitude: V("Longitude") };
+  const Place = { Year: V("Year"), Month: V("Month"), Day: V("Day of Month"), UtcOffset: V("UTC offset"), Latitude: V("Latitude"), Longitude: V("Longitude") };
   const Hours = Wrap24(V("Local Hours") ?? 12);
   const Manual = !!V("Manual direction");
   const Solved = Solar({ ...Place, LocalHours: Hours });

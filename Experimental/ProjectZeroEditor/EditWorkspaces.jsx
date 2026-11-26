@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Leaf, Scissors, Mountain, Spline, Orbit, MousePointer2, Brush, Eraser, Grid2X2, Move, Wind, ChevronLeft, ChevronRight, Layers, LockKeyhole, Box, Paintbrush, Flame, ScanLine, Combine, RotateCw, Maximize, Pin, Link, Lasso, FlipHorizontal2, AlignHorizontalDistributeCenter, Waves, SquareDashedMousePointer, Scissors as CutIcon } from "lucide-react";
+import { Leaf, Scissors, Mountain, Spline, Orbit, MousePointer2, Brush, Eraser, Grid2X2, Move, Wind, ChevronLeft, ChevronRight, Layers, LockKeyhole, Box, Paintbrush, Flame, ScanLine, Combine, RotateCw, Maximize, Pin, Link, Lasso, FlipHorizontal2, AlignHorizontalDistributeCenter, Waves, SquareDashedMousePointer, CircleDashed, Scissors as CutIcon } from "lucide-react";
 import { WorkspaceModes, WorkspaceMode, ObjectWorkspaceModes, DirectLayers, WorkspaceReason } from "./EditWorkspaces.js";
 import "./EditWorkspaces.css";
 
@@ -72,8 +72,8 @@ export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate, S
   </>;
 }
 
-const UvTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Lasso", Lasso], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Unwrap", Grid2X2], ["Pack", Combine], ["Mark seam", CutIcon], ["Pin", Pin], ["Stitch", Link], ["Mirror", FlipHorizontal2], ["Relax", Waves], ["Align", AlignHorizontalDistributeCenter]];
-const SceneTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Orbit", Orbit]];
+const UvTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Lasso", Lasso], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Unwrap", Grid2X2], ["Pack", Combine], ["Mark seam", CutIcon], ["Pin", Pin], ["Stitch", Link], ["Mirror", FlipHorizontal2], ["Relax", Waves], ["Align", AlignHorizontalDistributeCenter], ["Circle select", CircleDashed], ["Split islands", CutIcon], ["Seam brush", Brush], ["Clear seam", Eraser], ["Unpin", Pin], ["Select linked", Link], ["Select all", SquareDashedMousePointer], ["Invert selection", SquareDashedMousePointer], ["Vertex selection", MousePointer2], ["Edge selection", Spline], ["Face selection", Box], ["Island selection", Grid2X2], ["UV selection", MousePointer2], ["Smart UV project", Grid2X2], ["Box projection", Box], ["Cylindrical projection", Orbit], ["Spherical projection", Orbit], ["Camera projection", ScanLine], ["Follow quads", Grid2X2], ["Stack islands", Layers], ["Unstack islands", Layers], ["Fill empty pockets", Combine], ["Equalize texel density", Grid2X2], ["Average island scale", Maximize], ["Rectify quads", Grid2X2], ["Undo", RotateCw], ["Redo", RotateCw]];
+const SceneTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Orbit", Orbit], ...UvTools.filter(([Name]) => !["Select", "Box select", "Move", "Rotate", "Scale"].includes(Name))];
 export function UvViewHeaders({ Split, Mode, SetMode, Editable }) {
   const Colours = ['#75cafa','#bfa0ff','#ef9f9e','#f1bf78','#9de1ae','#84d6d0','#ed9bc0'];
   const Planned = <optgroup label="Planned debug views"><option disabled value="stretch">Stretch</option><option disabled value="angle">Angular distortion</option><option disabled value="area">Area distortion</option><option disabled value="density">Texel density</option><option disabled value="overlap">Overlapping UVs</option><option disabled value="flipped">Flipped faces</option><option disabled value="seams">Seams</option></optgroup>;

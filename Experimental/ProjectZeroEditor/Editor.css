@@ -4003,3 +4003,5 @@ img {
 .workspace-context-label { margin:12px 3px 6px; }.workspace-context-list { display:grid; gap:4px; }.workspace-context-list small { color:#9b9d92; }
 .ew-tool-rail button[data-context-selected], .uv-view-tools button[data-context-selected],
 .dock-surface-header button[data-context-selected], .alloy-embedded-header button[data-context-selected] { background:#383d33; border-color:#84927a; box-shadow:0 0 0 1px #768a6e66; }
+
+.alloy-embed-toolbar .digital-viewport-tools { flex-wrap:wrap; }

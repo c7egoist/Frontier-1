@@ -3065,3 +3065,7 @@
 .surface-workspace:not(.dock-surface) .sfw-view-actions .sfw-view-family > .sfw-tool.on,
 .surface-workspace:not(.dock-surface) .sfw-view-actions .se-drawing-tools > button.selected { background:#383d33; border-color:#84927a; }
 .surface-workspace:not(.dock-surface) .sfw-view-actions .sfw-view-family > .sfw-tool kbd { display:none; }
+
+/* Wrap workspace tool strips instead of horizontal scrolling. */
+.surface-workspace .sfw-view-actions, .surface-workspace .sfw-view-family, .surface-workspace .sfw-view-actions .se-toolbar-wrap, .surface-workspace .sfw-view-actions .se-drawing-tools { flex-wrap:wrap; }
+.shader-studio-tabs { overflow-x:visible; flex-wrap:wrap; height:auto; }

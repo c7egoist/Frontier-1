@@ -1329,6 +1329,7 @@ function App() {
     />
   );
   const OpenWorkspace = (Tool) => {
+    if (Tool === "uv" && Workspace?.Tool !== "uv") SetObjectSplitViews((Previous) => ({ ...Previous, uv: true }));
     if (["uv", "paint", "bake"].includes(Tool) && Workspace?.Tool !== Tool) ShowNamedSceneOutliner(false);
     SetRunMode("EDIT");
     SetWorkspace((Previous) => ({ ...(Previous?.Id === Selected ? Previous : {}), Id: Selected, Tool, Selection: [] }));

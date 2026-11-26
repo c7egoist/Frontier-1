@@ -294,6 +294,7 @@ export function FogGraph({ Kind, V, Change, Density = false }) {
 }
 export function SunGraph({ V, Change, Mode }) {
   const Base = {
+    Year: V("Year"), UtcOffset: V("UTC offset"),
     Latitude: V("Latitude"),
     Longitude: V("Longitude"),
     Month: V("Month"),

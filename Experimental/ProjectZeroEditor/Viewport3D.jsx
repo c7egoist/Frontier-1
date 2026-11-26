@@ -140,7 +140,7 @@ export function VehiclePlacements(Rows, Values, Hidden) {
 // The sun for the viewport: direction, colour and strength.
 export function SunLight(Sun, Medium) {
   const Manual = !!Sun("Manual direction");
-  const Solved = Solar({ Month: Sun("Month"), Day: Sun("Day of Month"), Latitude: Sun("Latitude"), Longitude: Sun("Longitude"), LocalHours: Sun("Local Hours") ?? 12 });
+  const Solved = Solar({ Year: Sun("Year"), UtcOffset: Sun("UTC offset"), Month: Sun("Month"), Day: Sun("Day of Month"), Latitude: Sun("Latitude"), Longitude: Sun("Longitude"), LocalHours: Sun("Local Hours") ?? 12 });
   const Elevation = Manual ? Sun("Manual elevation") ?? Solved.Elevation : Solved.Elevation;
   const Azimuth = Manual ? Sun("Manual azimuth") ?? Solved.Azimuth : Solved.Azimuth;
   const Tint = KelvinTint(Sun("Temperature") ?? 6500);

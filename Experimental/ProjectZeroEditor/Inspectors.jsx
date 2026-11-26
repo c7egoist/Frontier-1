@@ -53,6 +53,7 @@ import Native from "./NativePanels.json";
 import { SpecifyPanels, SpecificationNoteMark, MoonSlotCount, MoonPresets, MoonPresetSizes, SensorGates, GodRaysPanel } from "./ProjectZeroSpecification.js";
 import { Solar } from "./Solar.mjs";
 import SunCard from "./SunCards.jsx";
+import SunReferenceCards from "./SunReferenceCards.jsx";
 import { SkyMedium, SunAngularRadius } from "./SkyShader.js";
 import { SunLight } from "./Viewport3D.jsx";
 import { TransmittanceMap, SkyViewMap, SunLightingMap, SunDiscMap, StarMap, StarSettings, FlareAtlasMap, LightingSpan, TransmittanceSpan, TransmittanceElevation } from "./BakedMaps.js";
@@ -1268,6 +1269,7 @@ export function Inspector({
     const Time = V("Local Hours");
     const Solved = Solar({
       LocalHours: Time,
+      Year: V("Year"), UtcOffset: V("UTC offset"),
       Month: V("Month"),
       Day: V("Day of Month"),
       Latitude: V("Latitude"),
@@ -1296,6 +1298,7 @@ export function Inspector({
         {Header("Environment")}
         <InspectorTabs Owner="sun" Look="arc" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
+        <SunReferenceCards V={V} Change={AssignProperty} Hidden={Hidden} ToggleHidden={ToggleHidden} Steer={Steer} />
         <Card Title="Sun now" Class="sun-now" GraphHandled>
           <SunCard V={V} Change={AssignProperty} Air={Scene?.Air} />
         </Card>
