@@ -1,3 +1,6 @@
+import { QuickControls } from "./QuickControls.jsx";
+import { NotesEditor } from "./NotesCards.jsx";
+import ForcefieldPanel from "./ForcefieldPanel.jsx";
 import { CloudEdit, CloudValue } from "./CloudSpecification.js";
 import CloudDeckPanel from "./CloudDeckPanel.jsx";
 import { FogBeamChamber } from "./FogPanel.jsx";
@@ -538,26 +541,7 @@ export const PanelTags = {
 };
 // The panels whose first page ends with the Tags and Notes cards.
 export const NotesInPage = (Panel) => (Object.hasOwn(PanelTags, Panel) && Panel !== "vehicle-asset") || IsEffectPanel(Panel);
-// Quick controls: Tiles are { Label, On, Action, Icon, Disabled }.
-export function QuickControls({ Tiles, Context = "", Note = null }) {
-  const Live = Tiles.filter((Each) => !Each.Disabled);
-  return (
-    <section className="property-card quick-controls" data-card="Quick controls">
-      <h3>
-        <span>Quick controls</span>
-        <small className="quick-count">
-          <b>{Live.filter((Each) => Each.On).length}</b> / {Live.length} on
-        </small>
-      </h3>
-      <div className="quick-grid">
-        {Tiles.map((Each) => (
-          <Tile key={Each.Label} Label={Each.Label} On={Each.On} Action={Each.Action} IconName={Each.Icon} Context={Context} Disabled={Each.Disabled} />
-        ))}
-      </div>
-      {Note && <p className="card-foot">{Note}</p>}
-    </section>
-  );
-}
+export { QuickControls } from "./QuickControls.jsx";
 // Tags: free words on the row (Values.Tags), starting from the panel's defaults.
 export function TagsCard({ Values, Change, Panel }) {
   const Tags = Array.isArray(Values.Tags) ? Values.Tags : PanelTags[Panel] || (IsEffectPanel(Panel) ? ["post process", "effect"] : []);
@@ -593,21 +577,11 @@ export function TagsCard({ Values, Change, Panel }) {
   );
 }
 // Notes: the row's notes (Values.Notes, the same text the header's Add notes edits elsewhere).
-export function NotesCard({ Values, Change }) {
-  return (
-    <section className="property-card notes-card" data-card="Notes">
-      <h3>
-        <span>Notes</span>
-      </h3>
-      <textarea
-        aria-label="Instance notes"
-        rows={4}
-        placeholder="Purpose, ownership, review notes…"
-        value={Values.Notes || ""}
-        onChange={(Event) => Change("Notes", Event.target.value)}
-      />
-    </section>
-  );
+export function NotesCard({ Values, Change, NoteKey = "Notes", OwnerId = "" }) {
+  return <section className="property-card notes-card" data-card="Notes">
+    <h3><span>Notes</span></h3>
+    <NotesEditor key={OwnerId + NoteKey} Values={Values} Change={Change} LegacyKey={NoteKey} />
+  </section>;
 }
 
 function Bake({ Title, Sun = false }) {
@@ -764,7 +738,7 @@ export function Inspector({
   const TagsAndNotes = () => (
     <>
       <TagsCard Values={Values} Change={Change} Panel={Subject.Panel} />
-      <NotesCard Values={Values} Change={Change} />
+      <NotesCard OwnerId={Subject.Id} Values={Values} Change={Change} />
     </>
   );
   // A sheet-driven inspector in pages: Overview (Top, Quick controls from First and the sheet's switch fields, Tags, Notes), then the
@@ -819,7 +793,7 @@ export function Inspector({
       <h1 title={Title}>{Title}</h1>
       <p className="eyebrow">{Subject.Description}</p>
       {/* Inspectors with a Notes card on their first page (Follow-up 65) leave the header's Add notes out. */}
-      {!NotesInPage(Subject.Panel) && (
+      {!NotesInPage(Subject.Panel) && !(Subject.Panel === "geometry" && Subject.Parent === "showcase") && (
         <EntityNotes
           Value={Values.Notes || ""}
           Change={(Next) => Change("Notes", Next)}
@@ -1113,7 +1087,7 @@ export function Inspector({
           <h1>{Subject.Name}</h1>
           <p className="eyebrow">{Subject.Description}</p>
           {/* Stored on the owner under the component's name, so it doesn't overwrite the object's own notes. */}
-          <EntityNotes Value={Values[`${Subject.Component} Notes`] || ""} Change={(Next) => Change(`${Subject.Component} Notes`, Next)} />
+          {(!Owner || OwnerKind(Owner) !== "camera") && <EntityNotes Value={Values[`${Subject.Component} Notes`] || ""} Change={(Next) => Change(`${Subject.Component} Notes`, Next)} />}
         </header>
         {Owner ? (
           <>
@@ -1139,6 +1113,7 @@ export function Inspector({
       </div>
     );
   }
+  if (Subject.Panel === "forcefield") return <ForcefieldPanel Subject={Subject} Values={Values} Change={Change} />;
   if (Subject.Panel === "fern") return <FernPanel Subject={Subject} Values={Values} Change={Change} Hidden={Hidden} ToggleHidden={ToggleHidden} />;
   if (Subject.Panel === ImportSlotPanel)
     return (

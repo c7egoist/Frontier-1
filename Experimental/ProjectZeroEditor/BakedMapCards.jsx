@@ -60,7 +60,7 @@ export function BakedMap({ Name, Make, Signature, Planned, Axes = null, Marker =
     return () => clearTimeout(Timer);
   }, [Signature]);
   // The viewport may bake it first.
-  useEffect(() => WatchBakes((Baked) => Baked === Name && !Result && !Forgotten.current && Run(false)), [Result]);
+  useEffect(() => WatchBakes((Baked) => Baked === Name && HeldBake(Name) && !Result && !Forgotten.current && Run(false)), [Result]);
   useEffect(() => {
     const Target = Shown.current;
     if (!Target || !Result?.Canvas) return;

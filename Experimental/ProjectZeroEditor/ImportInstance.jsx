@@ -92,7 +92,7 @@ export function useMeshRevision() {
 export function ResolveMesh(Name, Bytes) {
   const Raw = readGeometry(Name, Bytes);
   if (!Raw.positions?.length || !Raw.indices?.length) throw Error(Name + ": no triangles in this file.");
-  return { Positions: Raw.positions, Indices: Raw.indices, Format: Raw.format || formatOf(Name)?.label || Suffix(Name).toUpperCase(), Notes: Raw.notes || [], Name };
+  return { Positions: Raw.positions, Indices: Raw.indices, Format: Raw.format || formatOf(Name)?.label || Suffix(Name).toUpperCase(), Notes: Raw.notes || [], SourceUvs: ["OBJ", "glTF"].includes(Raw.format) ? !!Raw.cornerUvs?.length : null, Name };
 }
 function ShaderBallMesh() {
   const Geometry = PreviewGeometry("Shader ball");
@@ -105,6 +105,7 @@ export function RetainMesh(Key, Mesh) {
   MeshStore.set(Key, Mesh);
   Announce();
 }
+export const PeekMesh = (Key) => MeshStore.get(Key) || null;
 // The mesh if it is ready; otherwise starts reading it (the viewport redraws through useMeshRevision when it arrives).
 export function RetrieveMesh(Key, Name) {
   if (!Key) return null;

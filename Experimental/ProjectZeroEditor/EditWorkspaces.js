@@ -1,0 +1,45 @@
+// Workspace layers annotate scene rows; they never reparent or permanently hide them.
+export const WorkspaceModes = [
+  { Id: "scene", Label: "Scene", Tone: "#a9b4c4", Tools: [] },
+  { Id: "foliage", Label: "Foliage", Tone: "#7ddc9d", Tools: ["Paint", "Erase", "Scatter", "Select"] },
+  { Id: "hair", Label: "Hair & fur", Tone: "#daa5f4", Tools: ["Comb", "Length", "Density", "Smooth"] },
+  { Id: "landscape", Label: "Landscape", Tone: "#e9ba78", Tools: ["Sculpt", "Flatten", "Smooth", "Paint"] },
+  { Id: "spline", Label: "Spline", Tone: "#80c4f3", Tools: ["Draw", "Points", "Tangent", "Split"] },
+  { Id: "forcefield", Label: "Force fields", Tone: "#e598a9", Tools: ["Create", "Shape", "Strength", "Falloff"] },
+];
+const Valid = new Set(WorkspaceModes.map((Mode) => Mode.Id));
+const EnvironmentPanels = new Set(["atmosphere", "sun", "moon", "stars", "wind", "height-fog", "aerial-fog", "local-fog", "clouds", "local-cloud", "precipitation", "rainbow", "god-rays", "environment-light"]);
+export const WorkspaceMode = (Id) => WorkspaceModes.find((Mode) => Mode.Id === Id) || WorkspaceModes[0];
+export function DirectLayers(Row) {
+  if (Array.isArray(Row.WorkspaceLayers)) return Row.WorkspaceLayers.filter((Id) => Valid.has(Id) && Id !== "scene");
+  const Name = `${Row.Panel || ""} ${Row.Name || ""}`.toLowerCase();
+  return [
+    ...(Row.Panel === "fern" || /foliage|plants?/.test(Name) ? ["foliage"] : []),
+    ...(/landscape|terrain/.test(Name) ? ["landscape"] : []),
+    ...(/spline/.test(Name) ? ["spline"] : []),
+    ...(/force.?field/.test(Name) ? ["forcefield"] : []),
+  ];
+}
+export function WorkspaceReason(Rows, Row, Id, ById = new Map(Rows.map((Each) => [Each.Id, Each]))) {
+  let At = Row;
+  const Seen = new Set();
+  while (At && !Seen.has(At.Id)) {
+    Seen.add(At.Id);
+    if (At.Id === "world" || At.Id === "cameras" || (At.Panel === "camera" || EnvironmentPanels.has(At.Panel)) || /force.?field/i.test(`${At.Panel || ""} ${At.Name || ""}`)) return "context";
+    if (DirectLayers(At).includes(Id)) return At.Id === Row.Id ? "direct" : "inherited";
+    At = ById.get(At.Parent);
+  }
+  return null;
+}
+export function WorkspaceMembership(Rows, Id) {
+  const ById = new Map(Rows.map((Row) => [Row.Id, Row]));
+  if (Id === "scene") return new Set(ById.keys());
+  const Members = new Set(Rows.filter((Row) => WorkspaceReason(Rows, Row, Id, ById)).map((Row) => Row.Id));
+  // Retain the ancestry needed to navigate to members, without including their unrelated siblings.
+  for (const Member of [...Members]) {
+    let At = ById.get(Member);
+    const Seen = new Set();
+    while (At?.Parent && !Seen.has(At.Parent)) { Seen.add(At.Parent); Members.add(At.Parent); At = ById.get(At.Parent); }
+  }
+  return Members;
+}

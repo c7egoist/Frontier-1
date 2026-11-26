@@ -690,3 +690,27 @@ were removed (`WindBinding` deleted). Precipitation keeps its Follow Wind tile.
 
 Generic quick-control tiles across the inspector no longer print ON / OFF. The icon is lit or dimmed, and only an unavailable action
 is labelled.
+
+### HTML inspector quick controls and notes
+
+Overview quick controls use the object inspector's square tile layout, while retaining the existing live browser-draft toggle bindings. Camera Settings also exposes its applicable quick toggles on Overview. These are HTML settings only; they do not change the native editor or its renderer.
+
+The shared Notes card, object Overview and fern Overview support multiple notes: use **Add note** or the minus button, edit each header, and open the gear for colour, size, bold and underline. Select text before changing a style to format just that selection; with a caret, the controls affect new text (and colour/size become that card's default). Colour and size controls have per-card defaults. Notes and formatting are stored per instance in the browser; Camera Settings notes belong to the camera component, not the camera's own notes. Existing plain notes are preserved and upgraded on edit. Pasted/dropped text is inserted as plain text, and stored rich text is restricted to the supported formatting. Other older header-only note editors are unchanged.
+
+Run `npm run build` and `npm run test:fern`. For browser integration, serve this folder with `python3 Experimental/ProjectZeroEditor/Serve.py 8092` from the repo root, supply a Chromium executable via `FRONTIER_BROWSER_EXECUTABLE` if needed, and run `npm run test:notes` from this folder. `FRONTIER_EDITOR_URL` can override the preview URL; `FRONTIER_PROOF_FOLDER` optionally saves screenshots. Chromium tests exercise the HTML UI, not native C++ or the native Vulkan renderer.
+
+### Edit workspaces and array modifier
+
+In Edit mode, the strip below the viewport header cycles between Scene, Foliage, Hair & fur, Landscape, Spline and Force fields. The tool strip slides in and out (or changes immediately with reduced motion). The specialist paint/sculpt/comb/spline actions are clearly disabled: they are design groundwork, not working brushes. In Force fields, **Create** adds a radial authoring-preview actor with radius, strength, falloff, enabled state and position. Its wireframe is visual only: it does not apply forces or affect any simulation.
+
+A workspace filters the Outliner to its layer plus shared environment, cameras and force fields, retaining required parent folders. **Edit layer** can add existing objects or whole folders, including a vehicle, without moving them; new ferns are automatically classified as foliage. Shared context and inherited folder membership are indicated in the chooser. **Isolate** additionally filters the 3D viewport non-destructively; returning to Scene restores the full view and does not alter the visibility switches. Layer membership is stored with scene rows, while the active workspace and isolate choice are saved locally. The initial workflow is explicitly for the HTML scene; edit tools and native editor/engine integration remain future work.
+
+Showcase primitive objects can add **Array** from their Components page. Linear mode repeats using a world-axis offset; circular mode arranges copies around the world Y axis with adjustable radius, angle and rotation. Count includes the original and is limited to 64. Switching off or removing the component removes preview copies while preserving its authored parameters. Copies share the source geometry/material and select the source, rather than becoming separate Outliner actors. Other object categories and native array generation are not connected.
+
+With the preview server running, `npm run test:workspaces` checks array math and real browser viewport copies, layer membership/isolation, reload and force-field authoring; `FRONTIER_PROOF_FOLDER` saves HTML screenshots. See `Exhibits/ProjectZeroEditor/EditWorkspaces/` for the captures and limitations.
+
+### Outliner diagnostics (browser preview)
+
+Outliner badges report only checks the browser can establish: amber for the session's missing atmosphere transmittance or sky-view bake, orange for a loaded OBJ/glTF with incomplete source UV coordinates, and red for an active geometry material texture channel without a usable embedded image. Hover or focus a badge for its explanation; multiple problems are combined and the most severe icon wins. Ordinary rows have no badge, rather than a misleading all-clear tick. A held bake means present in this browser session, not necessarily current or exported. UV status describes the imported source only: the current imported-mesh viewport does not apply source UVs, and other formats/failed or pending loads are not classified. Texture status checks the editor's embedded channel image, not arbitrary external file paths or the native engine.
+
+The Camera Settings icon is a Project Zero SVG override in `Images/EditorIcons/render-settings.svg`, baked into the standalone build in both asset-source and embedded-asset modes.

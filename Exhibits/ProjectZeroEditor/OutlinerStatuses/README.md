@@ -1,0 +1,5 @@
+# Outliner diagnostics and Camera Settings icon
+
+Captured from the HTML Project Zero Editor in Chromium with SwiftShader. `outliner-statuses.png` uses a test scene with a deliberately unassigned texture on Cube, an imported OBJ lacking UVs, and an unbaked atmosphere transmittance LUT. The neutral rows have no success badge. `camera-settings-icon.png` shows the new camera, gear and screwdriver icon at its actual inspector size.
+
+Run `npm run test:outliner-status` from `Experimental/ProjectZeroEditor` with a running preview and `FRONTIER_EDITOR_URL` set. The test verifies texture-source edits and uploads update the badge, baking and forgetting update atmosphere status, a loaded OBJ triggers its source UV warning, and unsupported/unknown states are not called healthy or broken. These are browser-preview checks, not native-engine validation. The imported viewport currently does not apply source UVs; other source formats are not classified. Bake presence is session-wide and is not freshness or export validation.

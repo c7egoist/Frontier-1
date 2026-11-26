@@ -1,3 +1,5 @@
+import { NotesEditor } from "./NotesCards.jsx";
+import ArrayModifier from "./ArrayModifier.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import TransformPanel from "./TransformPanel.jsx";
 import PrimitiveGlyph from "./PrimitiveIcons.jsx";
@@ -445,7 +447,7 @@ export function OverviewPage({ Shape, Read, Change, Values, Hidden, ToggleHidden
       </Card>
 
       <QuickGrid Values={Values} Change={Change} Hidden={Hidden} ToggleHidden={ToggleHidden} />
-      <Card Title="Notes" Glyph="notes" Tone="#c9c9c9" Aside="Shared with the header" className="pi-notes-card">
+      <Card Title="Notes" Glyph="notes" Tone="#c9c9c9" className="pi-notes-card notes-card">
         <div className="pi-purpose" data-card="Purpose">
           <span className="pi-notes-heading">
             <PrimitiveGlyph Name="purpose" Size={13} /> Purpose · {Profile.Name}
@@ -469,17 +471,7 @@ export function OverviewPage({ Shape, Read, Change, Values, Hidden, ToggleHidden
             />
           </label>
         </div>
-        <label className="pi-text-block">
-          <span>Notes</span>
-          <textarea
-            className="pi-notes"
-            rows={3}
-            aria-label="Notes"
-            placeholder="Ownership, review notes, links…"
-            value={Values.Notes || ""}
-            onChange={(Event) => Change("Notes", Event.target.value)}
-          />
-        </label>
+        <NotesEditor Values={Values} Change={Change} LegacyLabel="Notes" />
       </Card>
     </>
   );
@@ -1004,7 +996,7 @@ export function ObjectComponentCards({ Component, Owner, Values, Change, Kit }) 
   const Gravity = +Read("Physics Gravity Scale", 1);
   return (
     <div className="primitive-inspector pi-component" data-component={Component}>
-      {Component === "Mass" ? <MassCard {...Shared} {...MassOf(Read, Size)} Gravity={Gravity} /> : Component === "Rigid Body" ? <RigidBodyCards {...Shared} /> : <CollisionCards {...Shared} />}
+      {Component === "Array" ? <ArrayModifier Values={Values} Change={Change} /> : Component === "Mass" ? <MassCard {...Shared} {...MassOf(Read, Size)} Gravity={Gravity} /> : Component === "Rigid Body" ? <RigidBodyCards {...Shared} /> : <CollisionCards {...Shared} />}
     </div>
   );
 }
@@ -1360,7 +1352,7 @@ export function Carousel({ Pages, Focus = null, Summary, Sections = Categories }
                 ? {
                     onPointerDown: (Event) => {
                       // A press on a control (or a drag grip, whose pointerup never arrives) is not a swipe; drop any stale start too.
-                      Swipe.current = Event.target.closest("input, textarea, button, select, [role=slider], label, [draggable=true]") ? null : { X: Event.clientX, Y: Event.clientY };
+                      Swipe.current = Event.target.closest("input, textarea, button, select, [role=slider], label, [draggable=true], [contenteditable=true]") ? null : { X: Event.clientX, Y: Event.clientY };
                     },
                     onDragStart: () => (Swipe.current = null),
                     onPointerUp: (Event) => {

@@ -96,7 +96,7 @@ try {
   await Open("camera-render-engine");
   assert.equal(await Page.locator(".inspector-scroll h1").first().innerText(), "Camera Settings");
   assert.deepEqual(await Pills(), ["Overview", "Shadows", "GI", "AO", "Output"]);
-  assert.deepEqual(await Cards(), ["Render type", "SDF tracing", "Quality"]);
+  assert.deepEqual(await Cards(), ["Render type", "SDF tracing", "Quality", "Quick controls", "Notes"]);
   assert.equal(await Page.locator('.rc-types [aria-checked="true"]').getAttribute("data-render-type"), "sdf");
   assert.equal(await Page.locator(".rc-type-hero").getAttribute("data-render-type-shown"), "sdf");
   await Type("pbr");

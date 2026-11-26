@@ -20,6 +20,7 @@ export const ComponentTypes = {
     ["Mass", "editor-mass", "Mass from a material or set directly, in any unit"],
     ["Rigid Body", "editor-physics", "Body type, contact and damping"],
     ["Collision", "editor-box-collider", "Collision shape and filtering"],
+    ["Array", "editor-cube", "Repeat this object in a line or circle"],
   ],
   camera: RenderComponentTypes.map(([Name, Icon, Description]) => [Name, Icon, Description]),
 };
@@ -43,7 +44,7 @@ export const StackOf = (Owner) =>
     ? []
     : Array.isArray(Owner.Components)
       ? Owner.Components.filter((Entry) => ComponentTypes.object.some(([Name]) => Name === Entry?.Component))
-      : ComponentTypes.object.map(([Component]) => ({ Component, Enabled: true }));
+      : ComponentTypes.object.filter(([Component]) => Component !== "Array").map(([Component]) => ({ Component, Enabled: true }));
 export const ComponentOn = (Owner, Component) => StackOf(Owner).some((Entry) => Entry.Component === Component && Entry.Enabled !== false);
 
 // Older addresses (`cube-mass`, saved selections and ?inspect= links) open the owner's Components page at that entry.
@@ -140,6 +141,7 @@ export function StackSummary(Component, Owner, Values = {}) {
     const Body = !Values.DYNAMIC ? "Static" : R("Physics Body", "dynamic").replace(/^./, (Letter) => Letter.toUpperCase());
     return `${Body} · ${Values.PHYSICS ? "simulated" : "not simulated"}`;
   }
+  if (Component === "Array") return `${Values.Array?.Mode === "circular" ? "Circular" : "Linear"} · ${Math.max(1, Math.min(64, Math.round(+Values.Array?.Count || 4)))} instances`;
   const Proxy = Proxies[CollisionProxy(ShapeOf(Owner), R)] || "Convex hull";
   return `${Proxy} · ${R("Physics Collides", true) ? "collides" : "ignored"}`;
 }

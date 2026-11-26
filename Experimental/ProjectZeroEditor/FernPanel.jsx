@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import TransformPanel from "./TransformPanel.jsx";
+import { QuickControls } from "./QuickControls.jsx";
+import { NotesEditor } from "./NotesCards.jsx";
 import { PageStrip, PageTurn, PageLook } from "./PageCarousel.jsx";
 import { FernGroups, FernParameters, FERN_ARCH_NAMES, BROADLEAF_NAMES } from "./FernSpecification.js";
 import "./FernPanel.css";
@@ -26,7 +28,7 @@ function FernCarousel({ Pages }) {
     <div className={"pc-pages" + (Motion.Leaving !== null ? " pc-turning" : "")}>{Drawn.map(At => {
       const [Id, Caption] = Sections[At], { className, hidden, ...Shown } = PageLook(At, Index, Motion);
       return <div key={Id} className={"pi-page " + className} role="tabpanel" aria-label={Caption} data-page={Id} {...Shown} {...(At === Index ? {
-        onPointerDown: Event => { Swipe.current = Event.target.closest("input, textarea, button, select, [role=slider], label, [draggable=true]") ? null : { X: Event.clientX, Y: Event.clientY }; },
+        onPointerDown: Event => { Swipe.current = Event.target.closest("input, textarea, button, select, [role=slider], label, [draggable=true], [contenteditable=true]") ? null : { X: Event.clientX, Y: Event.clientY }; },
         onDragStart: () => { Swipe.current = null; },
         onPointerUp: Event => { const Start = Swipe.current; Swipe.current = null; if (!Start) return; const Dx = Event.clientX - Start.X, Dy = Event.clientY - Start.Y; if (Math.abs(Dx) > 60 && Math.abs(Dx) > Math.abs(Dy) * 1.5) Go(Index + (Dx < 0 ? 1 : -1)); },
       } : {})}>{Pages[Id]}</div>;
@@ -86,7 +88,8 @@ export default function FernPanel({ Subject, Values, Change, Hidden, ToggleHidde
   const Overview = <>
     <section className="fern-hero"><FernImage Size={150} /><div className="fern-hero-copy"><span>GEOMETRY / PROCEDURAL</span><h2>{Subject.Name}</h2><p>{FERN_ARCH_NAMES[Params.architecture]}</p></div><span className="fern-hero-badge">FERN</span></section>
     <section className="pi-card"><div className="pi-card-head"><h3>Overview</h3><span className="pi-card-aside">Browser scene</span></div><div className="fern-overview-grid"><div><span>Fronds</span><b>{Math.round(Params.frondCount)}</b></div><div><span>Length</span><b>{Params.frondLength.toFixed(2)} <small>m</small></b></div><div><span>Detail</span><b>{Params.detailTier} <small>/ 4</small></b></div></div><p className="pi-footnote">Generated 3D mesh · deterministic seed {Values.FernSeed ?? 42}. Native C++ and botanical wind are not connected.</p></section>
-    <section className="pi-card"><div className="pi-card-head"><h3>Quick controls</h3></div><button type="button" className="fern-visibility" aria-pressed={!Hidden} onClick={ToggleHidden}>{Hidden ? "Hidden" : "Visible"}</button><label className="fern-notes">Notes<textarea aria-label="Fern notes" value={Values.Notes || ""} onChange={Event => Change("Notes", Event.target.value)} placeholder="Add notes…" /></label></section>
+    <QuickControls Tiles={[{ Label: "Visible", On: !Hidden, Action: ToggleHidden, Icon: "visible" }]} />
+    <section className="pi-card notes-card" data-card="Notes"><header className="pi-card-head"><h3>Notes</h3></header><NotesEditor Values={Values} Change={Change} LegacyLabel="Fern notes" /></section>
   </>;
   const Pages = {
     overview: Overview,

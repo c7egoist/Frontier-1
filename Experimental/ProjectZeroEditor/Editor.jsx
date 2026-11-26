@@ -1,3 +1,8 @@
+import { OutlinerStatus } from "./OutlinerStatus.js";
+import { HeldBake, WatchBakes } from "./BakedMaps.js";
+import { WorkspaceToolbar, WorkspaceLayerBar } from "./EditWorkspaces.jsx";
+import { ForcefieldTemplate } from "./ForcefieldPanel.jsx";
+import { WorkspaceMode, WorkspaceMembership } from "./EditWorkspaces.js";
 import {
   Prefix as FracturePrefix,
   Publish as PublishFracture,
@@ -30,7 +35,7 @@ import { ResolveRenderSettings, RenderSettingsKey } from "./RenderSettings.js";
 import { WorkspaceView } from "./Workspaces.jsx";
 import { VehiclePanel, VehicleSummary, ComponentIcon, EnsureVehicleFolder, InitialVehicleRows, VehicleRevision, InVehicleTree, VehicleDescendants } from "./VehicleComponents.jsx";
 import { VehicleAssetPanel, VehicleAssetSummary } from "./VehicleAssetInspector.jsx";
-import { ImportEntries } from "./ImportInstance.jsx";
+import { ImportEntries, PeekMesh, useMeshRevision } from "./ImportInstance.jsx";
 import { ComponentPanel, ComponentSummary, WithObjectComponents, EnsureObjectComponents, ComponentRowsFor, OwnerKind, ComponentRevision, ComponentAddress, RenamedAddress } from "./ObjectComponents.jsx";
 import { BrowserFPS } from "./BrowserTiming.js";
 import {
@@ -473,6 +478,11 @@ function MeasuredViewport(Props) {
 }
 function App() {
   useThoughtScope("Editor.Tick");
+  useMeshRevision();
+  const [, UpdateBakeStatus] = useState(0);
+  useEffect(() => WatchBakes((Name) => {
+    if (Name === "Sky-view map" || Name === "Transmittance LUT") UpdateBakeStatus((Revision) => Revision + 1);
+  }), []);
   // The open edit workspace ({ Id, Tool, …view }) or null. It belongs to one selection and closes when the selection changes.
   const [WorkspaceState, StoreWorkspace] = useState(null);
   const SetWorkspace = (Next) =>
@@ -559,6 +569,8 @@ function App() {
     [LastDeleted, KeepDeleted] = useState(null),
     [FrameToken, AskFrame] = useState(0),
     [RunMode, SetRunMode] = useState("EDIT"),
+    [ToolWorkspace, SetToolWorkspace] = useState(() => WorkspaceMode(Saved.ToolWorkspace).Id),
+    [IsolateLayer, SetIsolateLayer] = useState(!!Saved.IsolateLayer),
     [Message, Notify] = useState(""),
     [Console, ShowConsole] = useState(false),
     [PaneTabs, AssignTabs] = useState({
@@ -1085,6 +1097,8 @@ function App() {
           Collapsed,
           OutlinerRevision,
           Settings,
+          ToolWorkspace,
+          IsolateLayer,
           Name,
         }),
       );
@@ -1093,7 +1107,7 @@ function App() {
         "Browser storage is full or unavailable. Export the scene to keep your material drafts.",
       );
     }
-  }, [Rows, Selected, Values, Hidden, Collapsed, Settings, Name, AssetRecords]);
+  }, [Rows, Selected, Values, Hidden, Collapsed, Settings, Name, AssetRecords, ToolWorkspace, IsolateLayer]);
   useEffect(() => {
     const Key = (Event) => {
       if (
@@ -1276,7 +1290,22 @@ function App() {
     [Rows, Hidden],
   );
   // Follow-up 65: the Controlled Vehicle's components live in its Component Viewer only; the scene outliner lists the vehicle alone.
-  const OutlinerShows = (Row) => !(Row.Panel === VehiclePanel && InVehicleTree(Rows, Row));
+  const ActiveToolWorkspace = RunMode === "EDIT" ? ToolWorkspace : "scene";
+  const LayerMembers = useMemo(() => WorkspaceMembership(Rows, ActiveToolWorkspace), [Rows, ActiveToolWorkspace]);
+  const ViewHidden = IsolateLayer && ActiveToolWorkspace !== "scene"
+    ? { ...Hidden, ...Object.fromEntries(Rows.filter((Row) => !LayerMembers.has(Row.Id)).map((Row) => [Row.Id, true])) }
+    : Hidden;
+  const ExpandLayer = (Mode, CurrentRows = Rows) => {
+    const Members = WorkspaceMembership(CurrentRows, Mode);
+    Collapse((Previous) => ({ ...Previous, ...Object.fromEntries(CurrentRows.filter((Row) => Members.has(Row.Id) && Row.Panel === "group").map((Row) => [Row.Id, false])) }));
+  };
+  const ChangeToolWorkspace = (Mode) => { SetToolWorkspace(Mode); if (Mode !== "scene") ExpandLayer(Mode); };
+  const PatchLayerRow = (Id, Patch) => {
+    const Next = Rows.map((Row) => Row.Id === Id ? { ...Row, ...Patch } : Row);
+    PatchRow(Id, Patch);
+    ExpandLayer(ActiveToolWorkspace, Next);
+  };
+  const OutlinerShows = (Row) => LayerMembers.has(Row.Id) && !(Row.Panel === VehiclePanel && InVehicleTree(Rows, Row));
   const ShownUnder = (Id) => (SceneInventory.Children.get(Id) || []).filter(OutlinerShows);
   const HasChildren = (Id) => ShownUnder(Id).length > 0;
   const DisplayRows = () => {
@@ -1839,6 +1868,7 @@ function App() {
           ))}
         </div>
       )}
+      <WorkspaceLayerBar Mode={ActiveToolWorkspace} Rows={Rows} PatchRow={PatchLayerRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} />
       <div className="outliner-rows" role="tree" aria-label="Scene outliner">
         {DisplayRows().map((Row) => (
           <div
@@ -1926,11 +1956,19 @@ function App() {
                 </small>
               </div>
             )}
-            {Row.Panel !== "group" && (
-              <span className="row-status">
-                <Glyph Name="check" Size={11} />
-              </span>
-            )}
+            {(() => {
+              const Status = OutlinerStatus(Row, Values[Row.Id] || {}, HeldBake, PeekMesh(Row.Mesh));
+              return Status && (
+                <span className={`row-status ${Status.Severity}`} role="img" tabIndex={0}
+                  aria-label={`${Status.Severity}: ${Status.Message}`} title={`${Status.Severity}: ${Status.Message}`}>
+                  {Status.Severity === "error" ? (
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M8 4v4.7M8 11.5v.1"/></svg>
+                  ) : (
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 15 14H1Z"/><path d="M8 5.3v3.5M8 11v.1"/></svg>
+                  )}
+                </span>
+              );
+            })()}
             <button
               className="visibility"
               aria-label={"Toggle " + Row.Name + " visibility"}
@@ -2173,6 +2211,7 @@ function App() {
           </div>
         </div>
       </div>
+      {RunMode === "EDIT" && <WorkspaceToolbar Mode={ToolWorkspace} SetMode={ChangeToolWorkspace} CreateForcefield={() => AddRow(ForcefieldTemplate, {})} />}
       {ViewportSettings && (
         <section
           className="viewport-settings"
@@ -2312,7 +2351,7 @@ function App() {
         ) : Settings.Viewport === "markers" ? (
           <MeasuredViewport
             Rows={Rows}
-            Hidden={Hidden}
+            Hidden={ViewHidden}
             Selected={Selected}
             Select={SelectRow}
           />
@@ -2320,7 +2359,7 @@ function App() {
           <Viewport3D
             Rows={Rows}
             Values={Values}
-            Hidden={Hidden}
+            Hidden={ViewHidden}
             Selected={Selected}
             Picked={Picked}
             FrameToken={FrameToken}
@@ -2342,7 +2381,7 @@ function App() {
         {SplitView && !Workspace && (
           <MeasuredViewport
             Rows={Rows}
-            Hidden={Hidden}
+            Hidden={ViewHidden}
             Selected={Selected}
             Select={SelectRow}
             View={2}

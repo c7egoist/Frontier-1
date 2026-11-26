@@ -130,7 +130,7 @@ try {
   await Page.reload();
   await Page.getByRole("textbox", { name: "Instance notes" }).waitFor();
   assert.equal(
-    await Page.getByRole("textbox", { name: "Instance notes" }).inputValue(),
+    await Page.getByRole("textbox", { name: "Instance notes" }).innerText(),
     "Weather pass review",
   );
   Checks.push(

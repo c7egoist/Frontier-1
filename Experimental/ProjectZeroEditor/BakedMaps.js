@@ -22,7 +22,7 @@ const HexLinear = (Text) => [1, 3, 5].map((At) => Linear(parseInt(Text.slice(At,
 // ── The store ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const Held = new Map();
 const Watchers = new Set();
-// Called with a bake's name whenever it is baked again.
+// Called with a bake's name when it is baked or forgotten.
 export function WatchBakes(Callback) {
   Watchers.add(Callback);
   return () => Watchers.delete(Callback);
@@ -42,7 +42,9 @@ export const BakeSizes = {
 const Chosen = new Map();
 export const BakeSizeOf = (Name) => Chosen.get(Name) || BakeSizes[Name]?.Default || [256, 256];
 export const ChooseBakeSize = (Name, Size) => Chosen.set(Name, Size);
-export const ForgetBake = (Name) => Held.delete(Name);
+export const ForgetBake = (Name) => {
+  if (Held.delete(Name)) queueMicrotask(() => Watchers.forEach((Each) => Each(Name)));
+};
 function Bake(Name, Key, Make, Again = false) {
   const Before = Held.get(Name);
   if (!Again && Before && Before.Key === Key) return Before;

@@ -1,3 +1,5 @@
+import { QuickControls } from "./QuickControls.jsx";
+import { NotesEditor } from "./NotesCards.jsx";
 //============================================================================================================================================
 //                                                          RENDERCOMPONENTS.JSX
 //============================================================================================================================================
@@ -289,6 +291,18 @@ export function RenderComponentCards({ Component, Owner, Values, Change, Kit }) 
             Reset
           </button>
         </div>
+        <QuickControls Context="camera" Tiles={[
+          { Label: "Anti-aliasing", On: Settings.AntiAliasing, Action: () => Assign({ AntiAliasing: !Settings.AntiAliasing }) },
+          ...(Active.id === "pbr" ? [{ Label: "Area lights", On: Settings.PbrAreaLights, Action: () => Assign({ PbrAreaLights: !Settings.PbrAreaLights }) }] : []),
+          ...(Active.id === "sdf" ? [{ Label: "GI", On: Settings.SdfGi, Action: () => Assign({ SdfGi: !Settings.SdfGi }) }] : []),
+          ...(Active.id === "ray" ? [
+            { Label: "GI", On: Settings.RayGi, Action: () => Assign({ RayGi: !Settings.RayGi }) },
+            { Label: "Reflections", On: Settings.RayReflections, Action: () => Assign({ RayReflections: !Settings.RayReflections }) },
+          ] : []),
+        ]} Note="Camera settings are browser drafts." />
+        <section className="property-card notes-card" data-card="Notes"><h3><span>Notes</span></h3>
+          <NotesEditor key={Owner?.Id + Component} Values={Values} Change={Change} LegacyKey={`${Component} Notes`} />
+        </section>
       </>
     );
   };

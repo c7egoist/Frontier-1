@@ -27,6 +27,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { THREE, Stage } from "../Shared/Studio/Render.js";
 import { ShapeOf } from "./PrimitiveInspector.jsx";
+import { ArrayTransforms } from "./ArrayModifier.js";
+import { ForcefieldSettings } from "./ForcefieldPanel.jsx";
 import { FernGeometry } from "./FernGeometry.js";
 import { ResolveSlots, SectionSlots } from "./MaterialSpecification.js";
 import { Solar } from "./Solar.mjs";
@@ -200,6 +202,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   const Posed = CameraPlacements(Rows, Values, Hidden);
   const Parked = VehiclePlacements(Rows, Values, Hidden);
   const Lamps = LightPlacements(Rows, Values, (Row) => HiddenUp(Rows, Hidden, Row));
+  const Fields = Rows.filter((Row) => Row.Panel === "forcefield" && !HiddenUp(Rows, Hidden, Row));
 
   // One renderer for the viewport's life.
   useEffect(() => {
@@ -725,8 +728,8 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     Placed.map(({ Row, Along, Position, Rotation, Scale }) => {
       const Own = Values[Row.Id] || {};
       const Slots = ResolveSlots(Own).map(({ Channels }) => [Channels.colour?.Fill, Channels.colour?.Source, Channels.colour?.Texture?.Data?.length, Channels.roughness?.Fill, Channels.metallic?.Fill]);
-      return [Row.Id, Row.Mesh ? MeshRevision + ":" + !!RetrieveMesh(Row.Mesh, Row.MeshName) : 0, Along, Position, Rotation, Scale, Object.entries(Own).filter(([Key]) => Key.startsWith("Geometry ")), Slots, SectionSlots(Own, ShapeOf(Row))];
-    }).concat(Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props])),
+      return [Row.Id, Row.Components, Own.Array, Row.Mesh ? MeshRevision + ":" + !!RetrieveMesh(Row.Mesh, Row.MeshName) : 0, Along, Position, Rotation, Scale, Object.entries(Own).filter(([Key]) => Key.startsWith("Geometry ")), Slots, SectionSlots(Own, ShapeOf(Row))];
+    }).concat(Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]])),
   );
   useEffect(() => {
     const Built = Scene.current;
@@ -761,9 +764,17 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Mesh.rotation.set(Rotation[0] * Rad, Rotation[1] * Rad, Rotation[2] * Rad);
       Mesh.scale.set(...Scale);
       Mesh.userData.componentId = Row.Id;
-      Group.add(Mesh);
-      Mesh.updateMatrixWorld(true);
-      Bounds.expandByObject(Mesh);
+      const ArrayOn = Array.isArray(Row.Components) && Row.Components.some((Item) => Item.Component === "Array" && Item.Enabled !== false);
+      const Copies = ArrayOn ? ArrayTransforms(Own.Array) : [{ Offset: [0, 0, 0], Turn: 0 }];
+      Copies.forEach(({ Offset, Turn }, Index) => {
+        const Copy = Index === 0 ? Mesh : Mesh.clone();
+        Copy.position.set(Along + Position[0] + Offset[0], Lift * Scale[1] + Position[1] + Offset[1], Position[2] + Offset[2]);
+        Copy.rotation.y += Turn;
+        Copy.userData.componentId = Row.Id;
+        Group.add(Copy);
+        Copy.updateMatrixWorld(true);
+        Bounds.expandByObject(Copy);
+      });
     }
     // The browser demo's fern mesher supplies real triangles, not a billboard.
     for (const Row of Ferns) {
@@ -779,6 +790,22 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Group.add(Plant);
       Plant.updateMatrixWorld(true);
       Bounds.expandByObject(Plant);
+    }
+    // Radial force-field authoring gizmos. They are markers only, never a physics simulation.
+    for (const Row of Fields) {
+      const Own = Values[Row.Id] || {}, Field = ForcefieldSettings(Own.Forcefield);
+      const Position = Array.isArray(Own.Position) && Own.Position.length === 3 && Own.Position.every((N) => Number.isFinite(+N)) ? Own.Position.map(Number) : [0, 0, 0];
+      const Root = new THREE.Group();
+      Root.position.set(...Position);
+      Root.userData.componentId = Row.Id;
+      Root.userData.forcefield = true;
+      const Tone = Field.Enabled ? "#ed9eb4" : "#777777";
+      const Marker = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 8), new THREE.MeshBasicMaterial({ color: Tone }));
+      Root.add(Marker);
+      const Shell = new THREE.Mesh(new THREE.SphereGeometry(Field.Radius, 24, 16), new THREE.MeshBasicMaterial({ color: Tone, wireframe: true, transparent: true, opacity: 0.17, depthWrite: false }));
+      Shell.raycast = () => {};
+      Root.add(Shell);
+      Group.add(Root);
     }
     // Cameras on tripods, each aimed at the Showcase's middle, with a frustum to its subject distance.
     const Aim = Bounds.isEmpty() ? new THREE.Vector3(0, 0.5, 0) : Bounds.getCenter(new THREE.Vector3());
@@ -842,7 +869,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Prop.userData.asset = true;
       Group.add(Prop);
     }
-    Built.Group?.traverse((Part) => { if (Part.parent?.userData.fern) Part.geometry?.dispose(); });
+    Built.Group?.traverse((Part) => { if (Part.parent?.userData.fern || Part.parent?.userData.forcefield) Part.geometry?.dispose(); });
     Built.View.setContent(Group);
     if (!Built.Framed && !Bounds.isEmpty()) {
       Built.Bounds = Bounds.clone().expandByScalar(0.45); // room for the workspace rail on the left
@@ -864,7 +891,9 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     };
     Built.Touch();
     Built.Canvas.dataset.objects = String(Placed.length + Ferns.length);
+    Built.Canvas.dataset.arrayCopies = String(Group.children.filter((Each) => Each.isMesh && Each.userData.componentId && Placed.some(({ Row }) => Row.Id === Each.userData.componentId)).length);
     Built.Canvas.dataset.ferns = Ferns.map((Row) => Row.Id).join(" ");
+    Built.Canvas.dataset.forcefields = Fields.map((Row) => Row.Id).join(" ");
     Built.Canvas.dataset.vehicles = Parked.map(({ Row, Model }) => Row.Id + ":" + Model).join(" ");
     Built.Canvas.dataset.lights = Group.children.filter((Each) => Each.userData.light).map((Each) => Each.userData.componentId + ":" + Each.userData.light.Type + ":" + Each.userData.light.Candela).join(" ");
     Built.Canvas.dataset.cameras = Posed.map(({ Row, Body, Tripod }) => Row.Id + ":" + Body + (Tripod ? "" : ":free")).join(" ");

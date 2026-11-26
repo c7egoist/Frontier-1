@@ -126,6 +126,11 @@ if (SourceAssets.every((Entry) => fs.existsSync(path.join(Frontier, Entry)))) {
       Assets.Icons[File.slice(0, -4)] = "data:image/svg+xml;base64," + fs.readFileSync(path.join(IconFolder, File)).toString("base64");
   for (const Name of RetiredIcons) delete Assets.Icons[Name];
 }
+// Project Zero overrides are applied in both source-asset and embedded-asset builds.
+const EditorIconFolder = path.join(Folder, "Images/EditorIcons");
+if (fs.existsSync(EditorIconFolder))
+  for (const File of fs.readdirSync(EditorIconFolder).filter((Name) => Name.endsWith(".svg")))
+    Assets.Icons[File.slice(0, -4)] = "data:image/svg+xml;base64," + fs.readFileSync(path.join(EditorIconFolder, File)).toString("base64");
 // The ControlVehicle's facets (Experimental/Shared/Models: body, tyre, rim), the Controlled Vehicle's model (ControlVehicleModel.js).
 Assets.Facets = Object.fromEntries(
   ["Body", "Tyre", "Rim"].map((Part) => [Part, fs.readFileSync(path.join(Frontier, "Experimental/Shared/Models/ControlVehicle" + Part + ".facet")).toString("base64")]),
