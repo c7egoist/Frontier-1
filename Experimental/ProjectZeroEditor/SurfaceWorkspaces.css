@@ -3051,3 +3051,17 @@
   background: transparent;
   color: #a9a9a9;
 }
+
+/* Match Project Zero's compact tool tray in the ShaderEditor workspaces too. */
+.surface-workspace:not(.dock-surface) .sfw-view-actions { background:#1b1c1b; border:1px solid #ffffff0a; border-radius:10px; padding:7px 9px; }
+.surface-workspace:not(.dock-surface) .sfw-view-actions .sfw-view-family > .sfw-tool,
+.surface-workspace:not(.dock-surface) .sfw-view-actions .se-drawing-tools > button { width:31px; min-width:31px; height:31px; min-height:31px; padding:0; border-radius:50%; background:#202220; border:1px solid #ffffff16; color:#75cafa; }
+.surface-workspace:not(.dock-surface) .sfw-view-actions .sfw-view-family > .sfw-tool:nth-child(2),
+.surface-workspace:not(.dock-surface) .sfw-view-actions .se-drawing-tools > button:nth-child(2) { color:#bfa0ff; }
+.surface-workspace:not(.dock-surface) .sfw-view-actions .sfw-view-family > .sfw-tool:nth-child(3),
+.surface-workspace:not(.dock-surface) .sfw-view-actions .se-drawing-tools > button:nth-child(3) { color:#ef9f9e; }
+.surface-workspace:not(.dock-surface) .sfw-view-actions .sfw-view-family > .sfw-tool:nth-child(4),
+.surface-workspace:not(.dock-surface) .sfw-view-actions .se-drawing-tools > button:nth-child(4) { color:#f1bf78; }
+.surface-workspace:not(.dock-surface) .sfw-view-actions .sfw-view-family > .sfw-tool.on,
+.surface-workspace:not(.dock-surface) .sfw-view-actions .se-drawing-tools > button.selected { background:#383d33; border-color:#84927a; }
+.surface-workspace:not(.dock-surface) .sfw-view-actions .sfw-view-family > .sfw-tool kbd { display:none; }

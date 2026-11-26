@@ -715,12 +715,12 @@ export default function StampWorkspace({ Material, Owner, Press, OpenStudio }) {
   <span className="sfw-view-note">Painting the mask of {selected?.name} · its brushes sit on the mask canvas</span>
 ) : VectorMode ? (
   <>
-    <span className="sfw-tool-slot" ref={PlaceToolSlot} />
+    <span className="sfw-tool-slot" ref={PlaceToolSlot} onContextMenu={(Event) => { Event.preventDefault(); Event.stopPropagation(); Menu.Show(Event.clientX, Event.clientY); }} />
     {MenuPill}
   </>
 ) : (
   <>
-    <span className="sfw-view-family" role="group" aria-label="Transform">
+    <span className="sfw-view-family" role="group" aria-label="Transform" onContextMenu={(Event) => { Event.preventDefault(); Event.stopPropagation(); Menu.Show(Event.clientX, Event.clientY); }}>
       {[
         ["move", "Move", "G", Move],
         ["rotate", "Rotate", "R", RotateCw],
@@ -742,7 +742,7 @@ export default function StampWorkspace({ Material, Owner, Press, OpenStudio }) {
       ))}
     </span>
     <span className="sfw-view-divider" />
-    <span className="sfw-view-family" role="group" aria-label="Add artwork">
+    <span className="sfw-view-family" role="group" aria-label="Add artwork" onContextMenu={(Event) => { Event.preventDefault(); Event.stopPropagation(); Menu.Show(Event.clientX, Event.clientY); }}>
       <button className="sfw-tool" aria-label="Add text" title="Add text" disabled={doc.layers.length >= STAMP_LAYER_LIMIT} onClick={() => add("text")}>
         <Type size={15} />
       </button>
@@ -754,7 +754,7 @@ export default function StampWorkspace({ Material, Owner, Press, OpenStudio }) {
       </button>
     </span>
     <span className="sfw-view-divider" />
-    <span className="sfw-view-family" role="group" aria-label="Add a vector shape">
+    <span className="sfw-view-family" role="group" aria-label="Add a vector shape" onContextMenu={(Event) => { Event.preventDefault(); Event.stopPropagation(); Menu.Show(Event.clientX, Event.clientY); }}>
       {Shapes.map(([Shape, Caption]) => {
         const Glyph = shapeTools.find(([Each]) => Each === Shape)?.[3] || Code2;
         return (

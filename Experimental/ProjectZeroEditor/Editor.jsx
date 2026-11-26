@@ -1,3 +1,4 @@
+import WorkspaceToolContext from "./WorkspaceToolContext.jsx";
 import EmbeddedTextureStudio from "./EmbeddedTextureStudio.jsx";
 import { OutlinerStatus } from "./OutlinerStatus.js";
 import { HeldBake, WatchBakes } from "./BakedMaps.js";
@@ -2335,7 +2336,7 @@ function App() {
           </div>
         </div>
       </div>
-      {RunMode === "EDIT" && <WorkspaceToolbar Mode={ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace} SetMode={ChangeToolWorkspace} CreateForcefield={() => AddRow(ForcefieldTemplate, {})} />}
+      {RunMode === "EDIT" && <><WorkspaceToolbar Mode={ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace} SetMode={ChangeToolWorkspace} CreateForcefield={() => AddRow(ForcefieldTemplate, {})} /><WorkspaceToolContext Mode={ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace} StudioPaint={StudioPaint} ScenePainter={Workspace?.Tool === "paint" && !StudioPaint} /></>}
       {ViewportSettings && (
         <section
           className="viewport-settings"
@@ -2466,7 +2467,7 @@ function App() {
           </>}
         </section>
       )}
-      {Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <div className="workspace-surface-header">{Workspace.Tool === "paint" && <div className="paint-ui-switch" role="group" aria-label="Texture paint interface"><button type="button" aria-pressed={StudioPaintUI} onClick={() => SetStudioPaintUI(true)}>Texture Studio UI</button><button type="button" aria-pressed={!StudioPaintUI} onClick={() => SetStudioPaintUI(false)}>Scene painter</button></div>}<div ref={SetSurfaceHeader} /></div>}
+      {Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <div className="workspace-surface-header">{Workspace.Tool === "paint" && <div className="paint-ui-switch" role="group" aria-label="Texture paint interface"><button type="button" aria-pressed={StudioPaintUI} onClick={() => SetStudioPaintUI(true)}>Texture Studio UI</button><button type="button" aria-pressed={!StudioPaintUI} onClick={() => SetStudioPaintUI(false)}>Scene painter</button><button type="button" className="paint-exit-workspace" onClick={() => SetWorkspace(null)}>Done</button></div>}<div ref={SetSurfaceHeader} /></div>}
       {Workspace && !WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <SurfaceUnavailableTools Tool={Workspace.Tool} />}
       {Workspace?.Tool === "uv" && <UvViewHeaders Split={ObjectSplitView} Mode={UvMode} SetMode={SetUvMode} Editable={WorkspaceSupported} />}
       <div
@@ -2622,7 +2623,7 @@ function App() {
           ) : Workspace && FollowObjectWorkspace && !WorkspaceSupported ? (
             <div className="generic-inspector ws-panel object-workspace-help" data-panel="object-workspace"><header className="inspector-heading"><div className="breadcrumbs">Inspector / Workspace</div><h1>{Workspace.Tool.toUpperCase()}</h1></header><section className="generic-card"><h3>Choose a supported primitive</h3><p>The selected item is not supported in this workspace. Select a Showcase primitive in the Outliner, or leave the workspace.</p><button type="button" onClick={() => SetWorkspace(null)}>Done</button></section></div>
           ) : Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) ? (
-            <div className="workspace-inspector-dock"><header className="inspector-heading"><div className="breadcrumbs">Inspector / Object workspace / {Subject.Name}</div><h1>{Workspace.Tool === "paint" ? "Texture paint" : "Baking inspector"}</h1></header><section className="ws-switcher"><header><span>{Workspace.Tool === "paint" ? "Texture paint" : "Baking"} · {Subject.Name}</span><button type="button" onClick={() => SetWorkspace(null)}>Done</button></header></section><div ref={SetSurfaceRight} /></div>
+            <div className="workspace-inspector-dock">{!StudioPaint && <><header className="inspector-heading"><div className="breadcrumbs">Inspector / Object workspace / {Subject.Name}</div><h1>{Workspace.Tool === "paint" ? "Texture paint" : "Baking inspector"}</h1></header><section className="ws-switcher"><header><span>{Workspace.Tool === "paint" ? "Texture paint" : "Baking"} · {Subject.Name}</span><button type="button" onClick={() => SetWorkspace(null)}>Done</button></header></section></>}<div ref={SetSurfaceRight} /></div>
           ) : Subject.Panel === "group" ? (
             <FolderInspector
               Subject={Subject}

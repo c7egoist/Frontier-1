@@ -1158,7 +1158,7 @@ export default function PatternWorkspace({ Owner, Apply, OpenStudio }) {
     </QuickMenu>
   );
   const ToolButton = ([Key, Caption, Keys, Glyph, Title], Spare) => (
-    <button key={Key} className={"sfw-tool" + (tool === Key && View === "design" ? " on" : "") + (Spare ? " spare" : "")} disabled={MaskActive} aria-pressed={tool === Key && View === "design"} aria-label={`${Caption} (${Keys})`} title={(Title || Caption) + " · " + Keys} onClick={() => ToolPick(Key)}>
+    <button key={Key} className={"sfw-tool" + (tool === Key && View === "design" ? " on" : "") + (Spare ? " spare" : "")} disabled={MaskActive} aria-pressed={tool === Key && View === "design"} aria-label={`${Caption} (${Keys})`} title={(Title || Caption) + " · " + Keys} onClick={() => ToolPick(Key)} onContextMenu={(Event) => { Event.preventDefault(); Event.stopPropagation(); if (!MaskActive) { ToolPick(Key); Menu.Show(Event.clientX, Event.clientY); } }}>
       <Glyph size={16} />
     </button>
   );

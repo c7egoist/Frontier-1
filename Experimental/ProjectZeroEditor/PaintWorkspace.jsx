@@ -909,7 +909,7 @@ export default function PaintWorkspace({ Material, Owner, Apply, Sessions, Sessi
     <>
       <span className="sfw-view-family" role="group" aria-label="Paint tools">
         {Tools.map(([Id, Caption, Shortcut, Glyph]) => (
-          <button key={Id} type="button" className={"sfw-tool labelled" + (Tool === Id ? " on" : "")} aria-label={Caption} aria-pressed={Tool === Id} aria-keyshortcuts={Shortcut} title={`${Caption} (${Shortcut})`} onClick={() => ChooseTool(Id)}>
+          <button key={Id} type="button" className={"sfw-tool labelled" + (Tool === Id ? " on" : "")} aria-label={Caption} aria-pressed={Tool === Id} aria-keyshortcuts={Shortcut} title={`${Caption} (${Shortcut})`} onClick={() => ChooseTool(Id)} onContextMenu={DockTargets ? undefined : (Event) => { Event.preventDefault(); Event.stopPropagation(); ChooseTool(Id); Menu.Show(Event.clientX, Event.clientY); }}>
             <Glyph size={15} />
             <kbd>{Shortcut}</kbd>
           </button>

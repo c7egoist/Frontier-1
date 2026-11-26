@@ -443,6 +443,7 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
               <>
               <span className="sfw-view-family bake-scene-tools" role="toolbar" aria-label="Baking tools">
                 {[["Select", MousePointer2], ["Orbit", Orbit], ["Frame", Maximize]].map(([Name, Icon]) => <button key={Name} type="button" className="sfw-tool" aria-disabled="true" aria-label={Name} title={`${Name} · planned tool`}><Icon size={15}/></button>)}
+                <button type="button" className="workspace-more-tools" data-tool-more title="More Baking tools" aria-label="More Baking tools">More tools</button>
               </span>
               <span className="sfw-view-divider" />
               <span className="sfw-view-family" role="group" aria-label="Resolution">

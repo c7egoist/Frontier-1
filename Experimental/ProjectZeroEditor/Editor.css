@@ -3978,3 +3978,28 @@ img {
 .alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button:nth-child(2) { color:#bfa0ff; }
 .alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button:nth-child(3) { color:#f1bf78; }
 .alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button:nth-child(4) { color:#9de1ae; }
+
+/* Shared workspace tool trays: compact icon circles in a recessed strip. */
+.ew-tool-rail, .uv-view-header, .alloy-embed-toolbar, .dock-surface-header .sfw-view-actions { background:#1b1c1b; border:1px solid #ffffff0a; border-radius:10px; }
+.ew-tool-rail { padding:6px 8px; }
+.uv-view-header { margin:4px 6px; padding:5px 8px; }
+.alloy-embed-toolbar { margin:4px 8px; padding:6px 8px; }
+.dock-surface-header .sfw-view-actions { margin:4px 8px; padding:6px 8px; }
+.ew-tool-rail .ew-tool-wrap button, .uv-view-tools button, .dock-surface-header .sfw-view-actions .sfw-tool { background:#202220; border:1px solid #ffffff13; }
+.workspace-more-tools, .ew-tool-rail .workspace-more-tools, .uv-view-tools .workspace-more-tools,
+.alloy-embedded-header .tp-studio.tp-embedded .workspace-more-tools,
+.dock-surface-header .bake-scene-tools .workspace-more-tools { width:auto; min-width:0; height:30px; min-height:30px; border:1px solid #ffffff17; border-radius:7px; background:#242524; color:#b4b8b0; opacity:1; padding:5px 10px; font-size:10px; white-space:nowrap; cursor:pointer; }
+.workspace-more-tools:hover { color:#fff; background:#30332d; }
+.paint-ui-switch .paint-exit-workspace { margin-left:auto; }
+.workspace-tool-menu { position:fixed; z-index:4000; width:250px; max-height:min(450px,80vh); overflow:auto; border:1px solid #484941; border-radius:12px; background:#20211f; color:#dedfd8; box-shadow:0 16px 45px #000b; padding:10px; font-size:11px; }
+.workspace-tool-menu header { display:flex; align-items:center; gap:9px; }
+.workspace-tool-menu header > span { display:grid; place-items:center; width:30px; height:30px; border-radius:50%; background:#30382c; color:#b6c7a2; }
+.workspace-tool-menu header > div { flex:1; display:flex; flex-direction:column; gap:3px; }
+.workspace-tool-menu header small,.workspace-context-label { color:#8f9b84; font-size:9px; letter-spacing:.08em; }
+.workspace-tool-menu header strong { font-size:13px; font-weight:500; }
+.workspace-tool-menu header > button { background:transparent; color:#999; padding:4px; border:0; }
+.workspace-tool-menu p,.workspace-context-note { color:#a4a79f; line-height:1.5; margin:12px 3px; }
+.workspace-context-action,.workspace-context-list button { width:100%; display:flex; justify-content:space-between; padding:8px 9px; background:#292b28; border:1px solid #ffffff0c; border-radius:7px; color:#d9dbd3; text-align:left; font-size:11px; }
+.workspace-context-label { margin:12px 3px 6px; }.workspace-context-list { display:grid; gap:4px; }.workspace-context-list small { color:#9b9d92; }
+.ew-tool-rail button[data-context-selected], .uv-view-tools button[data-context-selected],
+.dock-surface-header button[data-context-selected], .alloy-embedded-header button[data-context-selected] { background:#383d33; border-color:#84927a; box-shadow:0 0 0 1px #768a6e66; }
