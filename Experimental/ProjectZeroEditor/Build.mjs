@@ -221,8 +221,14 @@ ${ReferenceStyle}
 ${LightControls}
 ${fs.readFileSync(path.join(Folder, "MaterialPanel.css"), "utf8").split(".material-panel {")[0]}
 ${fs.readFileSync(path.join(Folder, "LightPanel.css"), "utf8")}
-#ReferenceMount:is([data-reference-kind="wind"],[data-reference-kind="sun"],[data-reference-kind="fog"],[data-reference-kind="clouds"],[data-reference-kind$="light"],[data-reference-kind="ledstrip"]){padding:0;}
-@media(max-width:320px){#ReferenceMount[data-reference-kind="wind"] .mp-rail{grid-template-columns:repeat(2,minmax(0,1fr));}}
+/* Restore the source's pill and stat styling for the newly copied cards only. */
+#ReferenceMount .reference-original .mp-rail{grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.25fr);gap:5px}
+#ReferenceMount .reference-original .mp-pill{padding:7px 9px 8px;min-height:0;gap:1px;background:var(--panel);border:1px solid var(--stroke);border-radius:var(--r-pill)}
+#ReferenceMount .reference-original .mp-pill .v{font-size:14px;letter-spacing:-.3px;line-height:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+#ReferenceMount .reference-original .mp-pill .k{font-size:9px;letter-spacing:1.1px}
+#ReferenceMount .reference-original .mp-stat{border-radius:var(--r-inset)}
+#ReferenceMount:is([data-reference-kind="wind"],[data-reference-kind="moon"],[data-reference-kind="sky"],[data-reference-kind="stars"],[data-reference-kind="sun"],[data-reference-kind="fog"],[data-reference-kind="clouds"],[data-reference-kind$="light"],[data-reference-kind="ledstrip"]){padding:0;}
+@media(max-width:320px){#ReferenceMount[data-reference-kind="wind"] .wf-readings{grid-template-columns:repeat(2,minmax(0,1fr));}}
 html,body{height:auto;overflow:hidden;background:var(--panel)}
 #ReferenceMount{display:block;overflow:hidden;flex:none}
 </style></head><body><div id="ReferenceMount" class="props"></div><script>${ReferenceScript}</script></body></html>`;

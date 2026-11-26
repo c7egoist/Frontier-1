@@ -13,6 +13,7 @@ import {
   ReadRecord as ReadFracture,
 } from "../FractureEditor/FractureSpecification.js";
 import { CloudProperties, CloudEdit } from "./CloudSpecification.js";
+import { CelestialReferenceChanges, WithoutCelestialDuplicates } from "./CelestialReferenceBindings.js";
 import {
   HeightFogChanges,
   NormalizeHeightFogValues,
@@ -984,15 +985,19 @@ function App() {
               );
           }
         }
+        const Slot = Math.max(0, Math.min(5, Number(Record.Slot) || 0));
+        const CelestialChanges = CelestialReferenceChanges(Panel, Previous[Record.Id] || {}, Record.Properties, Slot);
         Next[Record.Id] = {
           ...Next[Record.Id],
+          ...CelestialChanges,
+          ...(Panel === "moon" ? { MoonReferenceProperties: { ...(Previous[Record.Id]?.MoonReferenceProperties || {}), [Slot]: WithoutCelestialDuplicates(Panel, Record.Properties) } } : {}),
           ...CloudChanges,
           ...HeightChanges,
           ReferenceInspector: {
             Properties:
               Panel === "height-fog"
                 ? WithoutHeightFogDuplicates(Record.Properties)
-                : Record.Properties,
+                : Panel === "moon" ? (Previous[Record.Id]?.ReferenceInspector?.Properties || {}) : WithoutCelestialDuplicates(Panel, Record.Properties),
             Locked: Record.Locked,
             Dynamic: Record.Dynamic,
             Notes: Record.Notes,
@@ -2579,8 +2584,10 @@ function App() {
     Slice = ["clouds", "local-cloud"].includes(Subject.Panel)
       ? "summary"
       : "all",
+    Slot = 0,
   ) => (
     <ReferencePanel
+      key={Subject.Panel === "moon" ? `moon-${Slot}` : Subject.Id + ":" + Slice}
       Subject={Subject}
       Rows={Rows}
       Values={Values}
@@ -2588,6 +2595,7 @@ function App() {
       Collapsed={Collapsed}
       Apply={ApplyReference}
       Slice={Slice}
+      Slot={Slot}
     />
   );
   const PanelBody = (Tab) =>
@@ -2672,16 +2680,17 @@ function App() {
                 EditWind(Selected);
               }}
               ReferenceDetailCards={Subject.Panel === "light" ? ReferenceCards("details") : null}
+              ReferenceMoonCards={Subject.Panel === "moon" ? (Slot) => ReferenceCards("requested", Slot) : null}
               CloudCoverageCards={
                 ["clouds", "local-cloud"].includes(Subject.Panel)
                   ? ReferenceCards("coverage")
                   : null
               }
               ReferenceCards={
-                ["sun", "wind", "clouds", "local-cloud", "light"].includes(
+                ["sun", "wind", "clouds", "local-cloud", "light", "atmosphere", "stars", "height-fog"].includes(
                   Subject.Panel,
                 )
-                  ? ReferenceCards(Subject.Panel === "light" ? "summary" : undefined)
+                  ? ReferenceCards(Subject.Panel === "light" ? "summary" : Subject.Panel === "height-fog" ? "requested" : undefined)
                   : null
               }
             />
@@ -2693,6 +2702,9 @@ function App() {
             "clouds",
             "local-cloud",
             "light",
+            "moon",
+            "atmosphere",
+            "stars",
           ].includes(Subject.Panel) &&
             HasReferencePanel(Subject) &&
             ReferenceCards()}

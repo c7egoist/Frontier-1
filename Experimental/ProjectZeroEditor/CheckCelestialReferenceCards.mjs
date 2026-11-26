@@ -31,7 +31,7 @@ try {
  await texture.getByLabel('Moon texture spin (roll)').fill('35'); await page.getByLabel('Active moon instance').selectOption('0'); assert.equal(await texture.getByLabel('Moon texture spin (roll)').inputValue(),'75');
  await page.getByRole('tab',{name:'Position',exact:true}).click(); assert.equal(await page.locator('[data-card="Lunar position"]').count(),1); assert.equal(await page.locator('[data-card="Moon rotation"]').count(),1);
  await page.getByRole('tab',{name:'Overview',exact:true}).click(); await position.waitFor();
- const chart=position.getByRole('img'); await chart.scrollIntoViewIfNeeded(); const box=await chart.boundingBox(); await page.mouse.move(box.x+box.width/2,box.y+box.height/2); await page.mouse.down(); await page.mouse.move(box.x+box.width*.7,box.y+box.height*.4); await page.mouse.up();
+ const chart=position.getByRole('img'); await page.waitForTimeout(800); await chart.scrollIntoViewIfNeeded(); const box=await chart.boundingBox(); await page.mouse.move(box.x+box.width/2,box.y+box.height/2); await page.mouse.down(); await page.mouse.move(box.x+box.width*.7,box.y+box.height*.4); await page.mouse.up();
  assert.notEqual(await position.getByLabel('Moon chart azimuth').inputValue(),'120');
  assert(await position.getByRole('switch',{name:'Opposite the Sun'}).isDisabled());
  await page.getByRole('button',{name:'Follow Sky',exact:true}).click(); assert(await position.getByLabel('Moon chart azimuth').isDisabled()); assert.match(await position.innerText(),/not solved in this preview/);

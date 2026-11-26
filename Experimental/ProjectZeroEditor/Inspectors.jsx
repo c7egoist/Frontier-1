@@ -637,6 +637,7 @@ export function Inspector({
   ReferenceCards = null,
   CloudCoverageCards = null,
   ReferenceDetailCards = null,
+  ReferenceMoonCards = null,
   Workspace = null,
   OpenWorkspace = null,
   OpenStudio = null, // Follow-up 75: opens a ShaderEditor workspace ("uv", "fracture", "nanite", "sdf") on this object
@@ -1675,6 +1676,7 @@ export function Inspector({
         {Header("Environment", "Stars")}
         <InspectorTabs Owner="stars" Look="constellation" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
+        {ReferenceCards}
         <Card Title="Star field">
           <Metric
             Value={V("Limiting magnitude").toFixed(1)}
@@ -1803,6 +1805,7 @@ export function Inspector({
           </select>
           <p>Six moons can be up at once; every card edits the slot chosen here.</p>
         </Card>
+        {ReferenceMoonCards?.(MoonSlot)}
         <MoonReferenceCards V={V} Change={AssignProperty} Sun={Scene?.Sun} />
         <Card Title="Lunar phase">
           <Metric
@@ -1922,6 +1925,7 @@ export function Inspector({
         {Header("Environment", "Atmosphere")}
         <InspectorTabs Owner="atmosphere" Look="strata" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
+        {ReferenceCards}
         <AtmosphereReferenceCards V={V} Change={AssignProperty} Sun={Scene?.Sun} />
         <AtmosphereLab V={V} Change={AssignProperty} Part="overview" />
         {Quick([
@@ -2387,6 +2391,7 @@ export function Inspector({
         {Header("Environment")}
         <InspectorTabs Owner="height-fog" Look="fog" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
+        {ReferenceCards}
         <Card Title="Fog layer" Class="fog-own-card" GraphHandled>
           <Metric Value={Metres(Far(Ground))} Caption="How far you can see at ground level" />
           <div className="graphic fog-scene-wrap">

@@ -20,7 +20,8 @@
     "test:shader-toolbars": "node CheckShaderToolbars.mjs",
     "test:uv-sun-cards": "node CheckUvSunCards.mjs",
     "test:texture-studio-popup": "node CheckTextureStudioPopup.mjs",
-    "test:celestial-reference-cards": "node CheckCelestialReferenceCards.mjs"
+    "test:celestial-reference-cards": "node CheckCelestialReferenceCards.mjs",
+    "test:copied-celestial-cards": "node --experimental-json-modules CheckCopiedCelestialCards.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

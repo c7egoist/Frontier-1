@@ -105,10 +105,10 @@ function TypeOf(Row) {
   );
 }
 export function HasReferencePanel(Row) {
-  if (Row.Panel === "group" || Row.Panel === "moon") return false;
+  if (Row.Panel === "group") return false;
   return (
     !!Row.ReferenceType ||
-    ["wind", "clouds", "local-cloud", "height-fog", "sun", "light"].includes(
+    ["wind", "clouds", "local-cloud", "height-fog", "sun", "light", "moon", "stars", "atmosphere"].includes(
       Row.Panel,
     )
   );
@@ -131,18 +131,20 @@ export default function ReferencePanel({
   Collapsed,
   Apply,
   Slice = "all",
+  Slot = 0,
 }) {
   const Frame = useRef(null),
     Current = useRef(null),
     Ready = useRef(false);
   const [Height, Size] = useState(400);
-  Current.current = { Subject, Rows, Values, Hidden, Collapsed, Apply, Slice };
+  Current.current = { Subject, Rows, Values, Hidden, Collapsed, Apply, Slice, Slot };
   const Transmit = () => {
     const State = Current.current;
     Frame.current?.contentWindow?.postMessage(
       {
         ReferenceHost: true,
         Slice: State.Slice,
+        Slot: State.Slot,
         IesLibrary: ReadIesLibrary(),
         Selected: State.Subject.Id,
         Rows: State.Rows.map((Row) => ({
@@ -188,7 +190,7 @@ export default function ReferencePanel({
   }, []);
   useEffect(() => {
     if (Ready.current) Transmit();
-  }, [Rows, Values, Hidden, Collapsed, Slice]);
+  }, [Rows, Values, Hidden, Collapsed, Slice, Slot]);
   useEffect(() => {
     const Resend = () => Ready.current && Transmit();
     addEventListener("frontier-ies-library", Resend);
@@ -201,6 +203,7 @@ export default function ReferencePanel({
       data-reference-kind={TypeOf(Subject)}
       data-reference-slice={Slice}
     >
+      {["moon", "stars", "atmosphere", "height-fog", "wind"].includes(Subject.Panel) && <p className="reference-copy-note">{Subject.Panel === "moon" ? "Reference study · selected moon slot. Track is illustrative and its clock is not connected; moonlight is a reference estimate." : Subject.Panel === "stars" ? "Reference study · star count, magnitude and drift are reference estimates, not the viewport catalogue." : Subject.Panel === "atmosphere" ? "Reference study · turbidity, visibility and the illustrated Sun use the source model, not the viewport sky solver." : Subject.Panel === "wind" ? "Reference study · gust and lull are source-model estimates." : "Reference study · source visibility uses exponential-squared fog; the scene uses a different extinction model."}</p>}
       <iframe
         ref={Frame}
         title={

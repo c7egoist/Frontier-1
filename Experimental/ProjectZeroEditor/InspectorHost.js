@@ -6,8 +6,10 @@ import {
 } from "./LightSpecification.js";
 import { CloudReference } from "./CloudSpecification.js";
 import { HeightFogReference } from "./HeightFogSpecification.js";
+import { CelestialReferenceValues } from "./CelestialReferenceBindings.js";
 import { LightPanel } from "./LightPanel.js";
 import { CUSTOM_PANELS } from "./InspectorDepot/panels/index.js";
+import { windPanel as OriginalWindPanel } from "./InspectorDepot/panels/windOriginal.js";
 
 for (const Type of [
   "pointlight",
@@ -84,12 +86,17 @@ function Trim() {
     ledstrip: LightCards,
     sun: [".mp-hero", ".mp-rail", ".mp-duo"],
     wind: [".wf-trace", ".mp-rail", ".mp-duo"],
+    moon: [".mp-hero", ".mp-rail", ".mp-duo", ".mp-metric", ".mp-atlas", ".mp-track2"],
+    sky: [".sk-hero", ".mp-rail", ".mp-duo"],
+    stars: [".st-hero", ".mp-rail", ".mp-duo"],
     clouds:
       Slice === "coverage"
         ? [".cl-cover"]
         : [".cl-hero", ".mp-rail", ".mp-duo"],
     fog:
-      Slice === "summary"
+      Slice === "requested"
+        ? [".mp-rail", ".mp-duo", ".fg-vis"]
+        : Slice === "summary"
         ? [".fg-hero", ".mp-rail", ".mp-duo"]
         : Slice === "details"
           ? [".fg-vis"]
@@ -120,10 +127,18 @@ function Trim() {
       Hero.append(Label);
     }
   }
+  if (Kind === "fog" && Slice === "requested") Custom.classList.add("reference-original");
   Mount.dataset.referenceKind = Kind;
+  if (Kind === "moon") {
+    const Track = Custom.querySelector(".mp-track2");
+    if (Track) { Track.querySelectorAll("canvas, .tape").forEach((Element) => { Element.style.pointerEvents = "none"; }); Track.querySelectorAll("button:not(.mp-x), input").forEach((Element) => { Element.disabled = true; }); }
+  }
   if (
     [
       "wind",
+      "moon",
+      "sky",
+      "stars",
       "fog",
       "sun",
       "clouds",
@@ -157,6 +172,7 @@ function Record(Node) {
     Dynamic: Node.dynamic,
     Notes: Node.notes,
     Properties: Node.props,
+    Slot: Node.HostSlot,
   };
 }
 function Publish() {
@@ -234,9 +250,16 @@ function Synchronize(Data) {
         );
       if (Presets.has(Row.Preset))
         Object.assign(Node.props, structuredClone(Presets.get(Row.Preset)));
+      Node.HostDefaults = structuredClone(Node.props);
       Nodes.set(Row.Id, Node);
     }
     Node.HostPanel = Row.Panel;
+    const Slot = Row.Panel === "moon" && Row.Id === Data.Selected ? (Data.Slot ?? 0) : 0;
+    if (Row.Panel === "moon" && Node.HostSlot !== Slot) {
+      for (const Key of Object.keys(Node.props)) delete Node.props[Key];
+      Object.assign(Node.props, structuredClone(Node.HostDefaults));
+    }
+    Node.HostSlot = Slot;
     Node.name = Row.Name;
     Node.vis = !Data.Hidden[Row.Id];
     Node.open = !Data.Collapsed[Row.Id];
@@ -247,6 +270,8 @@ function Synchronize(Data) {
       Node.dynamic = !!Stored.Dynamic;
       Node.notes = Stored.Notes || "";
     }
+    if (Row.Panel === "moon") Object.assign(Node.props, Data.Values[Row.Id]?.MoonReferenceProperties?.[Node.HostSlot] || {});
+    Object.assign(Node.props, CelestialReferenceValues(Row.Panel, Data.Values[Row.Id] || {}, Node.HostSlot));
     if (Row.Type === "clouds")
       Object.assign(
         Node.props,
@@ -286,14 +311,14 @@ function Synchronize(Data) {
     return;
   }
   const NextKey = JSON.stringify(
-    Data.Rows.map((Row) => [
+    [Data.Slot, Data.Slice, ...Data.Rows.map((Row) => [
       Row.Id,
       Row.Name,
       Row.Parent,
       !!Data.Hidden[Row.Id],
       !!Data.Collapsed[Row.Id],
       !!Data.Values[Row.Id]?.ReferenceInspector?.Locked,
-    ]),
+    ])],
   );
   if (Active !== Next || StructureKey !== NextKey) {
     StructureKey = NextKey;
@@ -303,16 +328,42 @@ function Synchronize(Data) {
     Kind = Next.type;
     const RawName = Active.name;
     Active.name = Escape(RawName);
+    let WindCopy = null;
     try {
+      if (Kind === "wind") {
+        // Keep the existing adapted anemometer intact, and build a second sheet
+        // from the unmodified source for the requested hero, rail and duo.
+        const PreviousBuilder = CUSTOM_PANELS.wind;
+        CUSTOM_PANELS.wind = { ...PreviousBuilder, build: OriginalWindPanel };
+        try { WindCopy = buildSheet(Active, { onDirty: Publish }); }
+        finally { CUSTOM_PANELS.wind = PreviousBuilder; }
+        WindCopy.classList.add('reference-original');
+        const Original = WindCopy.querySelector('.mpanel');
+        [...Original.children].forEach(Child => { if (!Child.matches('.wf-hero, .mp-rail, .mp-duo')) Child.remove(); });
+        [...WindCopy.children].forEach(Child => { if (Child !== Original) Child.remove(); });
+      }
       Sheet = buildSheet(Active, { onDirty: Publish });
     } finally {
       Active.name = RawName;
     }
     Identity();
     Trim();
+    if (WindCopy) {
+      const Dispose = Sheet._dispose;
+      Sheet._dispose = () => { WindCopy._dispose?.(); Dispose?.(); };
+      Mount.append(WindCopy);
+    }
     Mount.append(Sheet);
     bus.emit("propchange", { node: Active, src: "host" });
   } else bus.emit("propchange", { node: Active, src: "host" });
+  if (Kind === "moon") {
+    Mount.dataset.referenceSlot = String(Data.Slot ?? 0);
+    const Follow = !!Data.Values[Data.Selected]?.[`moon${Data.Slot ?? 0}:Follow Sky`];
+    Sheet.querySelectorAll('.mp-hero canvas, .mp-atlas .mp-map canvas').forEach((Element) => {
+      Element.style.pointerEvents = Follow ? 'none' : '';
+      Element.title = Follow ? 'Phase editing disabled while Follow Sky is enabled' : 'Drag to adjust phase';
+    });
+  }
   Baseline.clear();
   for (const Node of Nodes.values())
     Baseline.set(Node.HostId, JSON.stringify(Record(Node)));
