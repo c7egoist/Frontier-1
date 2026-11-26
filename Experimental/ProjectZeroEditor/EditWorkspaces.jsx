@@ -24,8 +24,7 @@ export function WorkspaceToolbar({ Mode, SetMode, CreateForcefield }) {
     SetMode(Target.Id);
   };
   const ModeIcon = Icons[Selected.Id];
-  const UvTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Lasso", Lasso], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Unwrap", Grid2X2], ["Pack", Combine], ["Mark seam", CutIcon], ["Pin", Pin], ["Stitch", Link], ["Mirror", FlipHorizontal2], ["Relax", Waves], ["Align", AlignHorizontalDistributeCenter]];
-  const Rail = (Workspace) => Workspace.Tool === "uv" ? <>{UvTools.map(([Name, Glyph]) => <button type="button" key={Name} disabled title={`${Name} toolbar tool is planned; use the UV inspector and split view for existing operations`}><Glyph size={15}/><span>{Name}</span></button>)}</> : Workspace.Tool ? <span className="ew-hint">{Workspace.Label} · selected object <small>· browser authoring preview</small></span> : Workspace.Id === "scene" ? <span className="ew-hint"><MousePointer2 size={14} /> Scene selection active <small>· choose a workspace for specialized tools</small></span> : <>{Workspace.Tools.map((Tool) => { const ToolIcon = ToolIcons[Tool]; return <button type="button" key={Tool} disabled={!(Workspace.Id === "forcefield" && Tool === "Create")} onClick={Workspace.Id === "forcefield" && Tool === "Create" ? CreateForcefield : undefined} title={Workspace.Id === "forcefield" && Tool === "Create" ? "Add a radial force-field preview actor" : `${Tool} is planned, not connected yet`}><ToolIcon size={15} /><span>{Tool}</span></button>; })}<span className="ew-planned">{Workspace.Id === "forcefield" ? "PREVIEW ONLY" : "COMING LATER"}</span></>;
+  const Rail = (Workspace) => Workspace.Tool === "uv" ? <span className="ew-hint">Scene + UV / UDIM <small>· tools in each view header</small></span> : Workspace.Tool ? <span className="ew-hint">{Workspace.Label} · selected object <small>· browser authoring preview</small></span> : Workspace.Id === "scene" ? <span className="ew-hint"><MousePointer2 size={14} /> Scene selection active <small>· choose a workspace for specialized tools</small></span> : <>{Workspace.Tools.map((Tool) => { const ToolIcon = ToolIcons[Tool]; return <button type="button" key={Tool} disabled={!(Workspace.Id === "forcefield" && Tool === "Create")} onClick={Workspace.Id === "forcefield" && Tool === "Create" ? CreateForcefield : undefined} title={Workspace.Id === "forcefield" && Tool === "Create" ? "Add a radial force-field preview actor" : `${Tool} is planned, not connected yet`}><ToolIcon size={15} /><span>{Tool}</span></button>; })}<span className="ew-planned">{Workspace.Id === "forcefield" ? "PREVIEW ONLY" : "COMING LATER"}</span></>;
   return <div className="edit-workspace-toolbar" data-workspace-toolbar={Selected.Id} style={{ "--workspace-tone": Selected.Tone }}>
     <div className="ew-switch"><button type="button" aria-label="Previous workspace" onClick={() => Pick(Index - 1)}><ChevronLeft size={14} /></button>
       <div className="ew-animated" key={Selected.Id} data-direction={Direction}><span className="ew-mode-icon"><ModeIcon size={16} /></span><span className="ew-mode-copy"><small>EDIT WORKSPACE</small><b>{Selected.Label}</b></span></div>
@@ -33,10 +32,9 @@ export function WorkspaceToolbar({ Mode, SetMode, CreateForcefield }) {
     </div>
     <label className="ew-select"><span>Workspace</span><select aria-label="Edit workspace" value={Selected.Id} onChange={(Event) => { const Next = AllModes.findIndex((Item) => Item.Id === Event.target.value); Pick(Next); }}><optgroup label="Scene workspaces">{WorkspaceModes.map((Item) => <option value={Item.Id} key={Item.Id}>{Item.Label}</option>)}</optgroup><optgroup label="Object workspaces">{ObjectWorkspaceModes.map((Item) => <option value={Item.Id} key={Item.Id}>{Item.Label}</option>)}</optgroup></select></label>
     <div className="ew-divider" />
-    {Selected.Tool === "uv" && <span className="ew-planned" title="Toolbar buttons are placeholders; existing UV operations remain in the inspector">STUBS · SCROLL →</span>}
     <div className="ew-tool-window">
       {Leaving && <div className="ew-tool-rail ew-leaving" aria-hidden="true" inert="" data-direction={Direction}>{Rail(Leaving)}</div>}
-      <div className="ew-tool-rail" role="toolbar" aria-label={`${Selected.Label} tools`} key={`tools-${Selected.Id}`} data-direction={Direction}>{Rail(Selected)}</div>
+      <div className="ew-tool-rail" role={Selected.Tool === "uv" ? undefined : "toolbar"} aria-label={Selected.Tool === "uv" ? undefined : `${Selected.Label} tools`} key={`tools-${Selected.Id}`} data-direction={Direction}>{Rail(Selected)}</div>
     </div>
   </div>;
 }
@@ -66,5 +64,31 @@ export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate, S
         <footer><LockKeyhole size={13} /> Layer membership is saved with the scene; it doesn't move objects. <button type="button" onClick={() => SetOpen(false)}>Done</button></footer>
       </section>
     </div>}
+  </>;
+}
+
+const UvTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Lasso", Lasso], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Unwrap", Grid2X2], ["Pack", Combine], ["Mark seam", CutIcon], ["Pin", Pin], ["Stitch", Link], ["Mirror", FlipHorizontal2], ["Relax", Waves], ["Align", AlignHorizontalDistributeCenter]];
+const SceneTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Orbit", Orbit]];
+export function UvViewHeaders({ Split }) {
+  const Header = (Title, Tools, Label) => <div className="uv-view-header"><div className="uv-view-title"><b>{Title}</b><small>TOOL STUBS</small></div><div className="uv-view-tools" role="toolbar" aria-label={Label}>{Tools.map(([Name, Icon]) => <button type="button" disabled key={Name} aria-label={Name} title={`${Name} is a placeholder`}><Icon size={15} /><span>{Name}</span></button>)}</div></div>;
+  return <div className={'uv-view-headers' + (Split ? ' split' : '')}>{Header('3D VIEWPORT', SceneTools, '3D viewport tools')}{Split && Header('UV / UDIM EDITOR', UvTools, 'UV tools')}</div>;
+}
+
+export function UvLayerBar({ LayerList, Active, SetActive, Rows, Members, PatchRow, Isolate, SetIsolate }) {
+  const [Open, SetOpen] = useState(false);
+  const ExplicitMembers = Array.isArray(Active?.UvMembers) ? Active.UvMembers : [];
+  const List = Rows.filter((Row) => Row.Panel !== 'group' && Row.Panel !== 'object-component' && Row.Panel !== 'vehicle-component' && Row.Id !== 'camera');
+  return <>
+    <div className="uv-layer-bar"><div className="uv-layer-label"><Layers size={14}/><span>UV LAYER</span></div>
+      <select aria-label="Active UV layer" value={Active?.Id || ''} onChange={(Event) => SetActive(Event.target.value)}>{!LayerList.length && <option value="">No UV layers</option>}{LayerList.map((Layer) => <option key={Layer.Id} value={Layer.Id}>{Layer.Name}</option>)}</select>
+      <button type="button" disabled={!Active} onClick={() => SetOpen(true)} aria-label="Edit active UV layer">Edit objects</button>
+      <button type="button" className={Isolate ? 'active' : ''} aria-label="Isolate workspace in viewport" aria-pressed={Isolate} onClick={() => SetIsolate(!Isolate)}>Isolate</button>
+    </div>
+    {Open && Active && <div className="layer-modal-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) SetOpen(false); }} onKeyDown={(Event) => { if (Event.key === 'Escape') SetOpen(false); }}>
+      <section className="layer-modal" role="dialog" aria-modal="true" aria-label={`Edit ${Active.Name} objects`}><header><div><small>UV LAYER</small><h2>{Active.Name}</h2></div><button type="button" autoFocus aria-label="Close layer editor" onClick={() => SetOpen(false)}>×</button></header>
+        <p>Choose scene objects for this UV layer. Membership does not move them in the scene. Objects inside this layer's folder are included automatically.</p>
+        <div className="layer-list">{List.map((Row) => { const Explicit = ExplicitMembers.includes(Row.Id); const Inherited = Members.has(Row.Id) && !Explicit; return <label key={Row.Id} className="layer-list-row"><input type="checkbox" aria-label={`Include ${Row.Name} in ${Active.Name}`} checked={Members.has(Row.Id)} disabled={Inherited} onChange={(Event) => PatchRow(Active.Id, { UvMembers: Event.target.checked ? [...ExplicitMembers, Row.Id] : ExplicitMembers.filter((Id) => Id !== Row.Id) })} /><span><b>{Row.Name}</b><small>{Inherited ? 'Included through a folder' : Row.Description || Row.Panel}</small></span></label>; })}</div>
+        <footer><LockKeyhole size={13}/> Saved with the scene <button type="button" onClick={() => SetOpen(false)}>Done</button></footer>
+      </section></div>}
   </>;
 }

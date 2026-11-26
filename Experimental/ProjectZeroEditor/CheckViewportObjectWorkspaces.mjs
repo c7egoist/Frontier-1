@@ -90,9 +90,9 @@ try {
     await Page.getByRole('button', { name: 'Split viewport' }).click();
   }
   await Mode.selectOption('object-uv');
-  await Page.getByRole('button', { name: 'Show Outliner', exact: true }).click();
   await Page.locator('[data-outliner-row="sphere"] .row-name').click();
   assert.match(await Page.locator('.ws-switcher').innerText(), /Sphere/);
+  await Page.getByRole('button', { name: 'Scene Outliner →' }).click();
   await Page.locator('[data-outliner-row="sun"] .row-name').click();
   await Page.getByText(/Select a supported Showcase primitive/).waitFor();
   await SameScene();

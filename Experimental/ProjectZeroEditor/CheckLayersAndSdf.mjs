@@ -26,7 +26,7 @@ try {
   await Page.waitForFunction(() => !!document.querySelector('.viewport-3d-canvas')?.dataset.centres);
   const OldWidth = await Canvas.evaluate((N) => N.clientWidth);
   await Mode.selectOption('object-uv');
-  await Page.getByRole('button', { name:'Edit UV layer' }).waitFor();
+  await Page.getByRole('button', { name:'Scene Outliner →' }).click();
   // The UV workspace starts split, so compare placement only after its scene
   // canvas and camera have settled into the new aspect ratio.
   await Page.waitForFunction((Width) => { const N = document.querySelector('.viewport-3d-canvas'); return N?.clientWidth < Width && N.width === Math.round(N.clientWidth * Math.min(devicePixelRatio || 1, 2)); }, OldWidth);
@@ -51,10 +51,8 @@ try {
   if (Proof) await Page.locator('section.dock.left').screenshot({path:path.join(Proof,'uv-layer.png'),timeout:90000});
   await Page.reload({ waitUntil:'domcontentloaded' });
   await Mode.selectOption('object-uv');
-  await Page.getByRole('button', { name:'Edit UV layer' }).waitFor();
-  await Page.getByRole('button', { name:'Show only this workspace layer' }).click();
+  await Page.getByLabel('Active UV layer', { exact:true }).selectOption(Layer.Id);
   assert.equal(await Row('cube').count(), 1, 'workspace layer survives reload');
-  await Page.getByRole('button', { name:'Show only this workspace layer' }).click();
   await Row('cube').locator('.row-name').click();
   await Page.getByRole('heading',{name:'UV inspector'}).waitFor();
   await Mode.selectOption('object-paint');
@@ -69,10 +67,9 @@ try {
   assert.match(await Page.locator('.viewport-3d-caption').innerText(), /RAYMARCHED ANALYTIC/);
   if (Proof) await Page.screenshot({path:path.join(Proof,'sdf-scene.png'),timeout:90000});
   await Mode.selectOption('object-uv');
-  await Page.getByRole('button', { name:'Show only this workspace layer' }).click();
+  await Page.getByLabel('Active UV layer', { exact:true }).selectOption(Layer.Id);
   assert.equal(await Row('cube').count(), 1);
   assert.equal(await Row('cylinder').count(), 0);
-  await Page.getByRole('button', { name:'Show only this workspace layer' }).click();
   await Page.getByRole('button', { name:'Isolate workspace in viewport' }).click();
   await Mode.selectOption('object-sdf');
   assert.equal(await Page.getByRole('button', { name:'Isolate workspace in viewport' }).getAttribute('aria-pressed'), 'false', 'isolation is per workspace');

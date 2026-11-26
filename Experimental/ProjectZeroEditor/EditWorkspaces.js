@@ -59,3 +59,33 @@ export function WorkspaceMembership(Rows, Id) {
   }
   return Members;
 }
+
+// Named UV layers are normal workspace-owned collection rows. The optional
+// UvMembers references let a layer group objects without moving their scene
+// hierarchy; physically nested objects also remain members of the layer.
+export function UvLayerObjects(Rows, Layer) {
+  if (!Layer) return new Set();
+  const ById = new Map(Rows.map((Row) => [Row.Id, Row]));
+  const Explicit = new Set(Array.isArray(Layer.UvMembers) ? Layer.UvMembers : []);
+  return new Set(Rows.filter((Row) => {
+    const Seen = new Set();
+    for (let At = Row; At && !Seen.has(At.Id); At = ById.get(At.Parent)) {
+      Seen.add(At.Id);
+      if (At.Id === Layer.Id || Explicit.has(At.Id)) return true;
+    }
+    return false;
+  }).map((Row) => Row.Id));
+}
+
+export function SeedUvLayers(Rows, Revision) {
+  if (Revision >= 1) return Rows;
+  const Has = new Set(Rows.map((Row) => Row.Id));
+  const Demos = [
+    { Id: "group-uv-demo-objects", Name: "UV Objects", Members: ["cube", "sphere", "cylinder", "torus", "cone"] },
+    { Id: "group-uv-demo-vehicles", Name: "UV Vehicles", Members: ["vehicle", "offroad-vehicle", "pickup-truck"] },
+  ];
+  return [...Rows, ...Demos.filter((Demo) => !Has.has(Demo.Id) && Demo.Members.some((Id) => Has.has(Id))).map((Demo) => ({
+    Id: Demo.Id, Name: Demo.Name, Panel: "group", Icon: "folder-generic", Parent: null,
+    Description: "UV workspace layer", WorkspaceLayerOwner: "object-uv", WorkspaceLayers: ["object-uv"], UvMembers: Demo.Members.filter((Id) => Has.has(Id)),
+  }))];
+}

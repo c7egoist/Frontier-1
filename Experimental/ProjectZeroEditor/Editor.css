@@ -3928,3 +3928,7 @@ img {
 .workspace-dock-footer span { color:#72777b; font-size:9px; letter-spacing:.09em; }
 .workspace-dock-footer button { min-height:28px; padding:5px 10px; border-radius:8px; background:#252729; color:#c3c7c7; font-size:10px; }
 .workspace-dock-footer button:hover { color:#fff; background:#34373a; }
+.uv-outliner-page { height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+.uv-sheet-empty { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:28px; text-align:center; color:#d5d7d8; font-size:13px; }
+.uv-sheet-empty p { max-width:260px; color:#8b9395; font-size:11px; line-height:1.6; }
+.uv-outliner-page .outliner-footer { display:none; }
