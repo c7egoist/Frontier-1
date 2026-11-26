@@ -54,6 +54,7 @@ import { SpecifyPanels, SpecificationNoteMark, MoonSlotCount, MoonPresets, MoonP
 import { Solar } from "./Solar.mjs";
 import SunCard from "./SunCards.jsx";
 import SunReferenceCards from "./SunReferenceCards.jsx";
+import { AtmosphereReferenceCards, MoonReferenceCards } from "./CelestialReferenceCards.jsx";
 import { SkyMedium, SunAngularRadius } from "./SkyShader.js";
 import { SunLight } from "./Viewport3D.jsx";
 import { TransmittanceMap, SkyViewMap, SunLightingMap, SunDiscMap, StarMap, StarSettings, FlareAtlasMap, LightingSpan, TransmittanceSpan, TransmittanceElevation } from "./BakedMaps.js";
@@ -1802,6 +1803,7 @@ export function Inspector({
           </select>
           <p>Six moons can be up at once; every card edits the slot chosen here.</p>
         </Card>
+        <MoonReferenceCards V={V} Change={AssignProperty} Sun={Scene?.Sun} />
         <Card Title="Lunar phase">
           <Metric
             Value={(V("Phase") * 29.53).toFixed(1)}
@@ -1920,6 +1922,7 @@ export function Inspector({
         {Header("Environment", "Atmosphere")}
         <InspectorTabs Owner="atmosphere" Look="strata" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
+        <AtmosphereReferenceCards V={V} Change={AssignProperty} Sun={Scene?.Sun} />
         <AtmosphereLab V={V} Change={AssignProperty} Part="overview" />
         {Quick([
           { Label: "Visible", Icon: "visible", On: !Hidden, Action: ToggleHidden },
