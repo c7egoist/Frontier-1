@@ -1,6 +1,6 @@
 import { MaterialChannels, ResolveSlots, ShownChannel } from "./MaterialSpecification.js";
 
-// Only report facts this browser editor can establish. Blank rows are not a health check.
+// Only report facts this browser editor can establish. Green never claims full native/game validation.
 // The bake store is session-wide, and a held map is not a guarantee that its settings are current.
 export function OutlinerStatus(Row, Values = {}, Held = () => null, Mesh = null) {
   const Issues = [];
@@ -21,7 +21,12 @@ export function OutlinerStatus(Row, Values = {}, Held = () => null, Mesh = null)
     if (Row.Mesh && Mesh?.SourceUvs === false)
       Issues.push({ Severity: "warning", Message: "Imported source mesh has missing or incomplete UV coordinates (OBJ/glTF)" });
   }
-  if (!Issues.length) return null;
+  if (!Issues.length) {
+    if (Row.Panel === "atmosphere") return { Severity: "ok", Message: "Browser bake presence checks passed; bake freshness and native game readiness are not verified" };
+    if (Row.Panel === "geometry" && (!Row.Mesh || Mesh?.SourceUvs === true))
+      return { Severity: "ok", Message: `Browser texture assignment${Row.Mesh ? " and imported source UV" : ""} checks passed; native game readiness is not verified` };
+    return null;
+  }
   const Rank = { caution: 1, warning: 2, error: 3 };
   const Severity = Issues.reduce((Best, Issue) => Rank[Issue.Severity] > Rank[Best] ? Issue.Severity : Best, "caution");
   return { Severity, Message: Issues.map((Issue) => Issue.Message).join("; ") };

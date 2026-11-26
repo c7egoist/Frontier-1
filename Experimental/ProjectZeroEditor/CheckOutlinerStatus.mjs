@@ -12,10 +12,10 @@ assert.equal(OutlinerStatus({ Panel: "sun" }), null);
 assert.equal(OutlinerStatus(Geo, {}, () => null, null), null, "pending mesh is unknown, not missing UVs");
 assert.equal(OutlinerStatus(Geo, {}, () => null, { SourceUvs: null }), null, "unexamined format is unknown");
 assert.match(OutlinerStatus(Geo, {}, () => null, { SourceUvs: false }).Message, /UV/);
-assert.equal(OutlinerStatus(Geo, PresentTexture, () => null, { SourceUvs: true }), null);
+assert.equal(OutlinerStatus(Geo, PresentTexture, () => null, { SourceUvs: true }).Severity, "ok");
 assert.equal(OutlinerStatus(Geo, MissingTexture, () => null, { SourceUvs: false }).Severity, "error");
 assert.match(OutlinerStatus(Geo, MissingTexture, () => null, { SourceUvs: false }).Message, /UV/);
-assert.equal(OutlinerStatus({ Panel: "atmosphere" }, {}, () => ({})), null);
+assert.equal(OutlinerStatus({ Panel: "atmosphere" }, {}, () => ({})).Severity, "ok");
 assert.equal(OutlinerStatus({ Panel: "atmosphere" }).Severity, "caution");
 
 const URL = process.env.FRONTIER_EDITOR_URL || "http://127.0.0.1:8093/";
@@ -56,7 +56,7 @@ try {
   const Map = Page.locator('[data-baked-map="Transmittance LUT"]');
   await Map.getByRole('button', { name: 'Bake Transmittance LUT', exact: true }).click();
   await Map.getByRole('button', { name: 'Bake Transmittance LUT now' }).click();
-  await Page.waitForFunction(() => !document.querySelector('[data-outliner-row="atmosphere"] .row-status'));
+  await Page.waitForFunction(() => !!document.querySelector('[data-outliner-row="atmosphere"] .row-status.ok'));
   await Map.getByRole('button', { name: 'Rebake Transmittance LUT' }).click();
   await Page.waitForFunction(() => document.querySelector('[data-outliner-row="atmosphere"] .row-status')?.getAttribute('aria-label').includes('Transmittance LUT'));
   // Changing a real channel source updates its owner's badge without a reload.
@@ -66,12 +66,12 @@ try {
   const Shader = Page.getByRole("dialog", { name: "ShaderEditor window", exact: true });
   await Shader.getByRole("button", { name: "Base colour source · Texture" }).click();
   await Shader.getByRole("button", { name: "Fill", exact: true }).click();
-  await Page.waitForFunction(() => !document.querySelector('[data-outliner-row="cube"] .row-status'));
+  await Page.waitForFunction(() => !!document.querySelector('[data-outliner-row="cube"] .row-status.ok'));
   await Shader.getByRole("button", { name: "Texture", exact: true }).click();
   await Page.waitForFunction(() => document.querySelector('[data-outliner-row="cube"] .row-status.error'));
   const Png = await Page.evaluate(() => { const C = document.createElement("canvas"); C.width = C.height = 2; return C.toDataURL("image/png").split(",")[1]; });
   await Shader.getByLabel("Upload channel texture").setInputFiles({ name: "assigned.png", mimeType: "image/png", buffer: Buffer.from(Png, "base64") });
-  await Page.waitForFunction(() => !document.querySelector('[data-outliner-row="cube"] .row-status'));
+  await Page.waitForFunction(() => !!document.querySelector('[data-outliner-row="cube"] .row-status.ok'));
   await Page.goto(`${URL}?inspect=camera`, { waitUntil: "domcontentloaded" });
   await Page.getByRole("tab", { name: "Render", exact: true }).first().click();
   const Icon = Page.locator('.pi-components-card img[data-native-icon="render-settings"]');
@@ -80,5 +80,5 @@ try {
   assert.match(await Icon.getAttribute('src'), /^data:image\/svg\+xml;base64,/);
   if (Proof) await Page.locator('.pi-components-card').screenshot({ path: path.join(Proof, 'camera-settings-icon.png'), timeout: 60000 });
   assert.deepEqual(Errors, []);
-  console.log('PASS: truthful caution/warning/error, no unconditional ticks, source UV load, texture and session bake state, rebake notifications and camera icon.');
+  console.log('PASS: truthful caution/warning/error, scoped green checks, source UV load, texture and session bake state, rebake notifications and camera icon.');
 } finally { await Browser.close(); }

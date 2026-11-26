@@ -125,7 +125,7 @@ const InitialRows = [
     "Lens Flare",
     "flare",
     "lens-flare",
-    "cameras",
+    "post",
     "Camera optical effect · sun-driven",
   ],
   [
@@ -223,12 +223,7 @@ const InitialRows = [
   Parent,
   Description,
 }));
-// Motion Blur sits under Cameras before Lens Flare; the post effects follow Post Process.
-InitialRows.splice(
-  InitialRows.findIndex((Row) => Row.Id === "flare"),
-  0,
-  ...EffectRows.filter((Row) => Row.Parent === "cameras"),
-);
+// Effects are children of the shared Post Process row.
 InitialRows.splice(
   InitialRows.findIndex((Row) => Row.Id === "post") + 1,
   0,
@@ -510,7 +505,7 @@ function App() {
               Saved.LightDesignRevision,
             ),
           ),
-          Saved.Rows ? Saved.CameraEffectsRevision : 1,
+          Saved.Rows ? Saved.CameraEffectsRevision : 2,
         ),
         Saved.Rows ? Saved.EnvironmentLightRevision : 0,
       ), Saved.Rows ? Saved.VehicleRevision : 0), Saved.Rows ? Saved.ComponentRevision : 0)),
@@ -1059,10 +1054,10 @@ function App() {
     const Blank = !Version && Project.Token !== "default";
     AssignRows(
       Version
-        ? Version.Rows
+        ? ArrangeCameraEffects(Version.Rows, 1)
         : Blank
           ? BlankSceneRows.map((Row) => ({ ...Row }))
-          : EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(ArrangeCameraEffects(PrepareLightRows(EnsureReferenceLights(InitialRows)), 1), 0), 0), 0)),
+          : EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(ArrangeCameraEffects(PrepareLightRows(EnsureReferenceLights(InitialRows)), 2), 0), 0), 0)),
     );
     AssignValues(Version ? Version.Values : Blank ? { ...BlankSceneValues } : {});
     AssignHidden(Version ? { ...Version.Hidden, camera: false } : { camera: false });
@@ -1086,7 +1081,7 @@ function App() {
           Rows,
           ReferenceDesignRevision: 1,
           LightDesignRevision: 1,
-          CameraEffectsRevision: 1,
+          CameraEffectsRevision: 2,
           EnvironmentLightRevision: 1,
           VehicleRevision,
           ComponentRevision,
@@ -1364,7 +1359,7 @@ function App() {
             Rows,
             ReferenceDesignRevision: 1,
             LightDesignRevision: 1,
-            CameraEffectsRevision: 1,
+            CameraEffectsRevision: 2,
             EnvironmentLightRevision: 1,
             VehicleRevision,
             ComponentRevision,
@@ -1961,7 +1956,9 @@ function App() {
               return Status && (
                 <span className={`row-status ${Status.Severity}`} role="img" tabIndex={0}
                   aria-label={`${Status.Severity}: ${Status.Message}`} title={`${Status.Severity}: ${Status.Message}`}>
-                  {Status.Severity === "error" ? (
+                  {Status.Severity === "ok" ? (
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="m4.5 8 2.2 2.2 4.8-5"/></svg>
+                  ) : Status.Severity === "error" ? (
                     <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M8 4v4.7M8 11.5v.1"/></svg>
                   ) : (
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 15 14H1Z"/><path d="M8 5.3v3.5M8 11v.1"/></svg>
@@ -2369,7 +2366,7 @@ function App() {
             Stars={ReaderOf(Values, "stars")}
             Flare={ReaderOf(Values, "flare")}
             StarsOff={!!Hidden.stars || !Rows.some((Row) => Row.Id === "stars")}
-            FlareOff={!!Hidden.flare || !Rows.some((Row) => Row.Id === "flare")}
+            FlareOff={!Rows.some((Row) => Row.Id === "flare") || !PreviewVisible(Rows.find((Row) => Row.Id === "flare"), Rows, Hidden)}
             Grid={Settings.Grid !== false}
             ShowCentres={Settings["Centre of mass debug"] !== false}
             ShowCentroids={Settings["Centroid debug"] !== false}
@@ -2525,7 +2522,7 @@ function App() {
               OpenWorkspace={OpenWorkspace}
               OpenStudio={OwnsMaterial(Subject) && Subject.Panel === "geometry" ? (Studio) => OpenShaderStudio(Selected, Studio) : null}
               SetWorkspace={SetWorkspace}
-              Scene={{ Rows, SelectRow, AddRows: InsertUnder, PatchRow, OpenComponent, Focus: ComponentFocus, Air: AirOf(Values), Sun: ReaderOf(Values, "sun"), OpenComponentViewer: OpenVehiclePanel, Values, RenderSettings: Subject.Panel === "camera" ? RenderSettingsCard() : null, ChangeOf: ChangeValuesOf, Entities: ConstructEntities, Library: AssetRecords, Keep: KeepImported, Convert: (Template, Properties) => ConvertRow(Selected, Template, Properties) }}
+              Scene={{ Rows, Hidden, ToggleHidden, SelectRow, AddRows: InsertUnder, PatchRow, OpenComponent, Focus: ComponentFocus, Air: AirOf(Values), Sun: ReaderOf(Values, "sun"), OpenComponentViewer: OpenVehiclePanel, Values, RenderSettings: Subject.Panel === "camera" ? RenderSettingsCard() : null, ChangeOf: ChangeValuesOf, Entities: ConstructEntities, Library: AssetRecords, Keep: KeepImported, Convert: (Template, Properties) => ConvertRow(Selected, Template, Properties) }}
               OpenWind={() => {
                 WindOpener.current = document.activeElement;
                 EditWind(Selected);

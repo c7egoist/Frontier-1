@@ -8,7 +8,8 @@
     "capture:fern": "node CaptureFernIcon.mjs",
     "test:notes": "node CheckNotesCards.mjs",
     "test:workspaces": "node CheckEditWorkspaces.mjs",
-    "test:outliner-status": "node CheckOutlinerStatus.mjs"
+    "test:outliner-status": "node CheckOutlinerStatus.mjs",
+    "test:post-import": "node CheckPostImport.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

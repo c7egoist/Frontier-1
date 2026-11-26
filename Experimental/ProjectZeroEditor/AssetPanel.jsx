@@ -9,6 +9,7 @@ import {
   DownloadAsset,
   DownloadColourCodexToml,
   EngineAssets,
+  FileKind,
   ImportAsset,
   ImportColourCodexToml,
 } from "./AssetDepot.js";
@@ -151,13 +152,20 @@ export default function AssetPanel({
     [Selection, Select] = useState("engine-material-0"),
     [Message, Report] = useState(""),
     [Busy, Work] = useState(false),
+    [ImportOpen, ShowImport] = useState(false),
+    [ImportFiles, StageFiles] = useState([]),
+    [ImportMessage, ImportReport] = useState(""),
     [Rename, RenameDraft] = useState(""),
     [HexDraft, EditHexDraft] = useState("#3B1F3A"),
     [DrawerStage, SetDrawerStage] = useState("closed"),
     [RequestedRest, RequestRest] = useState(null);
   const Input = useRef(null),
+    ImportTrigger = useRef(null),
+    ImportClose = useRef(null),
     Locked = useRef(false),
     RestToken = useRef(0);
+
+  useEffect(() => { if (ImportOpen && ImportMessage && !Busy) ImportClose.current?.focus(); }, [ImportOpen, ImportMessage, Busy]);
 
   const SnapDrawerTo = (Value) => {
     RestToken.current += 1;
@@ -368,16 +376,19 @@ export default function AssetPanel({
     EditHexDraft(CleanHex);
   };
 
-  const Import = async (Event) => {
+  const CloseImport = () => { if (!Locked.current) { ShowImport(false); StageFiles([]); ImportReport(""); ImportTrigger.current?.focus(); } };
+  const Import = async () => {
     if (Locked.current) return;
-    const Files = [...Event.target.files];
-    Event.target.value = "";
+    const Files = ImportFiles;
     if (!Files.length) return;
     Locked.current = true;
     Work(true);
     const Added = [],
       Errors = [];
+    let Processed = 0;
     for (const File of Files.slice(0, Math.min(32, 256 - Assets.length))) {
+      if (Assets.length + Added.length >= 256) break;
+      Processed++;
       try {
         if (File.name.toLowerCase().endsWith(".toml")) {
           const ParsedColours = await ImportColourCodexToml(File);
@@ -407,10 +418,13 @@ export default function AssetPanel({
       Select(Added[0].Id);
     }
     Report(
-      `${Added.length} imported${Errors.length ? " · " + Errors.join(" · ") : " · originals saved in this browser"}${Files.length > Math.min(32, 256 - Assets.length) ? " · batch or library limit reached; remaining files were not imported" : ""}`,
+      `${Added.length} imported${Errors.length ? " · " + Errors.join(" · ") : " · originals saved in this browser"}${Files.length > Processed ? " · batch or library limit reached; remaining files were not imported" : ""}`,
     );
     Work(false);
     Locked.current = false;
+    StageFiles([]);
+    if (Errors.length) ImportReport(`${Added.length} imported · ${Errors.join(" · ")}`);
+    else { ShowImport(false); ImportReport(""); ImportTrigger.current?.focus(); }
   };
 
   const Remove = async () => {
@@ -515,19 +529,12 @@ export default function AssetPanel({
             )}
             <button
               className="primary"
+              ref={ImportTrigger}
               disabled={Busy || Assets.length >= 256}
-              onClick={() => Input.current.click()}
+              onClick={() => { ImportReport(""); StageFiles([]); ShowImport(true); }}
             >
               {Busy ? "Importing…" : "Import files"}
             </button>
-            <input
-              ref={Input}
-              type="file"
-              multiple
-              hidden
-              aria-label="Import assets"
-              onChange={Import}
-            />
             <button
               className="asset-split-toggle"
               aria-label="Toggle split content shelf"
@@ -1211,6 +1218,40 @@ export default function AssetPanel({
             )}
           </aside>
         </div>
+        {ImportOpen && (
+          <div className="asset-import-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) CloseImport(); }}>
+            <section className="asset-import-dialog" role="dialog" aria-modal="true" aria-labelledby="asset-import-title"
+              onKeyDown={(Event) => {
+                if (Event.key === "Escape") { Event.stopPropagation(); CloseImport(); }
+                if (Event.key === "Tab") {
+                  const Items = [...Event.currentTarget.querySelectorAll('button:not(:disabled)')];
+                  const At = Items.indexOf(document.activeElement);
+                  if (Items.length && (Event.shiftKey ? At <= 0 : At === Items.length - 1)) {
+                    Event.preventDefault(); Items[Event.shiftKey ? Items.length - 1 : 0].focus();
+                  }
+                }
+              }}>
+              <header><div><small>CONTENT / IMPORT</small><h2 id="asset-import-title">Import files</h2></div>
+                <button type="button" ref={ImportClose} autoFocus aria-label="Close import dialog" disabled={Busy} onClick={CloseImport}>×</button></header>
+              <p>Choose files to add to your Content Browser. Originals stay in this browser; native asset processing is not connected.</p>
+              <div className="asset-import-drop" onDragOver={(Event) => { if ([...(Event.dataTransfer?.types || [])].includes("Files")) Event.preventDefault(); }}
+                onDrop={(Event) => { Event.preventDefault(); StageFiles([...Event.dataTransfer.files]); ImportReport(""); }}>
+                <span aria-hidden="true">⇩</span><b>Drop files here</b><small>or choose files from your device</small>
+                <button type="button" disabled={Busy} onClick={() => Input.current?.click()}>Choose files</button>
+                <input ref={Input} type="file" multiple hidden aria-label="Import assets" onChange={(Event) => { StageFiles([...Event.target.files]); Event.target.value = ""; ImportReport(""); }} />
+              </div>
+              <div className="asset-import-list" aria-label="Files selected for import">
+                {ImportFiles.length ? ImportFiles.map((File, Index) => <div key={Index}><span><b>{File.name}</b><small>{FileKind(File.name)} · {(File.size / 1024).toFixed(1)} KB{File.size > 16 * 1024 * 1024 ? " · over 16 MB limit" : ""}</small></span>
+                  <button type="button" disabled={Busy} aria-label={`Remove ${File.name} from import`} onClick={() => StageFiles((Files) => Files.filter((_, At) => At !== Index))}>×</button></div>) : <small>No files selected</small>}
+              </div>
+              <p className="asset-import-note">Up to 32 files per batch · 16 MB per file · library limit 256. Colour TOML and material JSON have a 2 MB limit.</p>
+              {ImportFiles.length > Math.min(32, 256 - Assets.length) && <p className="asset-import-error">Only the first {Math.min(32, 256 - Assets.length)} files can be processed in this batch; additional files will not be imported.</p>}
+              {ImportMessage && <p className="asset-import-error" role="alert">{ImportMessage}</p>}
+              <footer><button type="button" disabled={Busy} onClick={CloseImport}>Cancel</button>
+                <button type="button" className="primary" disabled={Busy || !ImportFiles.length} onClick={Import}>{Busy ? "Importing…" : `Import ${ImportFiles.length > Math.min(32, 256 - Assets.length) ? "first " : ""}${Math.min(ImportFiles.length, 32, 256 - Assets.length) || ""} ${ImportFiles.length === 1 ? "file" : "files"}`}</button></footer>
+            </section>
+          </div>
+        )}
         <footer className="asset-browser-footer">
           <span role="status">
             {Message ||

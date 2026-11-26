@@ -1,7 +1,7 @@
 import React, { useRef } from "react";
 import "./PostEffects.css";
 
-// 🧩 Camera / post-process effect components: Motion Blur (under Cameras) and the Post Process sub-effects. Each has a
+// 🧩 Camera / post-process effect components: Motion Blur and the Post Process sub-effects. Each has a
 //    property sheet in the NativePanels format and an infographic study (shutter disc, refraction profile, grid warp,
 //    edge profile …) that redraws from the authored values, so every slider visibly changes the diagram.
 // 📝 Browser study only. Nothing here reaches the native renderer.
@@ -75,7 +75,7 @@ export const EffectSheets = {
 };
 
 export const EffectRows = [
-  ["motion-blur", "Motion Blur", "Shutter-based blur · camera and object motion", "cameras"],
+  ["motion-blur", "Motion Blur", "Shutter-based blur · camera and object motion", "post"],
   ["heat-shimmer", "Heat Shimmer", "Rising-air refraction near hot ground", "post"],
   ["glitch", "Glitch", "Digital signal break-up · blocks and RGB split", "post"],
   ["chromatic-aberration", "Chromatic Aberration", "Colour fringing towards the frame edge", "post"],
@@ -109,10 +109,11 @@ export function EffectSummary(Panel, V) {
   }
 }
 
-// Scene migration: Lens Flare moves from Sun to Cameras; Motion Blur joins Cameras; the effects join Post Process.
+// Migrate legacy effects and then move the existing Lens Flare and Motion Blur into Post Process.
 // Runs once per saved scene (CameraEffectsRevision), so later deletions are respected.
 export function ArrangeCameraEffects(Rows = [], Revision) {
-  if (Revision === 1 || !Array.isArray(Rows)) return Rows;
+  if (!Array.isArray(Rows) || Revision === 2) return Rows;
+  if (Revision === 1) return MoveCameraEffectsToPost(Rows);
   let Result = Rows.filter((Row) => Row && Row.Id !== "flare");
   const Flare = Rows.find((Row) => Row?.Id === "flare");
   const HasCameras = Result.some((Row) => Row.Id === "cameras");
@@ -136,7 +137,14 @@ export function ArrangeCameraEffects(Rows = [], Revision) {
   const Present = new Set(Result.map((Row) => Row.Id));
   for (const Row of EffectRows)
     if (!Present.has(Row.Id) && (Row.Parent !== "post" || Present.has("post"))) Insert({ ...Row });
-  return Result;
+  return MoveCameraEffectsToPost(Result);
+}
+
+// Reparent existing rows only: preserve ids, values, visibility and intentional deletions.
+function MoveCameraEffectsToPost(Rows) {
+  if (!Rows.some((Row) => Row.Id === "post")) return Rows;
+  return Rows.map((Row) => ["flare", "motion-blur"].includes(Row.Id) && ["sun", "cameras"].includes(Row.Parent)
+    ? { ...Row, Parent: "post" } : Row);
 }
 
 //------------------------------------------------------------------------------------------------------------------------

@@ -477,6 +477,7 @@ img {
 .row-status svg { width: 16px; height: 16px; overflow: visible; }
 .row-status svg > :first-child { fill: currentColor; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; }
 .row-status svg > :last-child { fill: none; stroke: #201a14; stroke-width: 1.8; stroke-linecap: round; }
+.row-status.ok { color: #42d477; }
 .row-status.caution { color: #e1bf63; }
 .row-status.warning { color: #f49a46; }
 .row-status.error { color: #f06b68; }
@@ -3859,3 +3860,13 @@ img {
 .quick-controls .quick-tile { padding: 9px; }
 .quick-controls .quick-tile .quick-icon-seat { width: 30px; height: 30px; }
 .quick-controls .quick-tile .quick-label { flex: none; font-size: 11px; line-height: 1.15; }
+
+/* Post Process overview: shared authored controls and its effect components. */
+.post-overview .post-intro { margin: 0 0 12px; color: #939aaa; font-size: 11px; line-height: 1.5; }
+.post-effects-list { display: grid; gap: 5px; }
+.post-effect-link { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; border: 1px solid #ffffff10; border-radius: 10px; background: #ffffff08; color: inherit; padding: 8px; cursor: pointer; }
+.post-effect-link:hover, .post-effect-link:focus-visible { border-color: #72a9ee; background: #ffffff12; }
+.post-effect-link span { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.post-effect-link b { font-size: 11px; font-weight: 500; }
+.post-effect-link small { color: #858b99; font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.post-effect-link i { color: #858b99; font-style: normal; font-size: 18px; }

@@ -637,9 +637,7 @@ Lens Flare, Precipitation, Rainbow and Editor Camera had only the bar map, so th
 
 ## 🎥 Camera Effects & Post-Process Effects
 
-The **Cameras** Outliner group now holds Editor Camera, Cine Camera, **Motion Blur** (new), **Lens Flare** (moved from under Sun)
-and **Post Process**. Post Process has seven children: **Heat Shimmer**, **Glitch**, **Chromatic Aberration**, **Film Grain**,
-**Lens Distortion**, **Scanlines** and **Sharpen**. Each effect has its own gradient icon (`PostEffectIcons.jsx`).
+The **Cameras** Outliner group holds Editor Camera, Cine Camera and the shared **Post Process**. Its children include **Motion Blur**, **Lens Flare**, **Heat Shimmer**, **Glitch**, **Chromatic Aberration**, **Film Grain**, **Lens Distortion**, **Scanlines** and **Sharpen**. Each study effect has its own gradient icon (`PostEffectIcons.jsx`). The Post Process Overview exposes its exposure, tone and lens controls with the shared value/unit pill and slider, followed by links to its effects.
 
 The sheets, rows and studies live in `PostEffects.jsx` / `PostEffects.css`. Each effect inspector shows:
 
@@ -659,8 +657,7 @@ The sheets, rows and studies live in `PostEffects.jsx` / `PostEffects.css`. Each
 - **Quick controls**: Enabled plus the effect's switches, as dark tiles.
 - Grouped property cards.
 
-Saved scenes from before this change are rearranged once when loaded (`ArrangeCameraEffects`, `CameraEffectsRevision: 1`). Lens Flare
-moves to Cameras and missing effects are added. After that, deleted effects stay deleted. The construct menu lists every camera effect
+Saved scenes are migrated on load (`ArrangeCameraEffects`, `CameraEffectsRevision: 2`); existing Motion Blur and Lens Flare rows move from Cameras (or the old Sun parent) under Post Process without changing their values or visibility. Revision-1 deletions are respected; older legacy scenes also get the original effects upgrade. Stored project versions are reparented without restoring deleted rows. The construct menu lists every camera effect
 under **Cameras**, so a deleted one can be added again. The Outliner **Camera** filter shows these effects and Lens Flare; **Lights** no
 longer shows Lens Flare.
 
@@ -711,6 +708,10 @@ With the preview server running, `npm run test:workspaces` checks array math and
 
 ### Outliner diagnostics (browser preview)
 
-Outliner badges report only checks the browser can establish: amber for the session's missing atmosphere transmittance or sky-view bake, orange for a loaded OBJ/glTF with incomplete source UV coordinates, and red for an active geometry material texture channel without a usable embedded image. Hover or focus a badge for its explanation; multiple problems are combined and the most severe icon wins. Ordinary rows have no badge, rather than a misleading all-clear tick. A held bake means present in this browser session, not necessarily current or exported. UV status describes the imported source only: the current imported-mesh viewport does not apply source UVs, and other formats/failed or pending loads are not classified. Texture status checks the editor's embedded channel image, not arbitrary external file paths or the native engine.
+Outliner badges report only checks the browser can establish: amber for the session's missing atmosphere transmittance or sky-view bake, orange for a loaded OBJ/glTF with incomplete source UV coordinates, and red for an active geometry material texture channel without a usable embedded image. Hover or focus a badge for its explanation; multiple problems are combined and the most severe icon wins. Green indicates that the browser checks applicable to that row passed: atmosphere bake presence, geometry material texture assignments, and, for supported loaded imports, source UV presence. Other rows or imported meshes with unknown UV state have no all-clear badge. Green is not a full game-readiness or native-engine validation. A held bake means present in this browser session, not necessarily current or exported. UV status describes the imported source only: the current imported-mesh viewport does not apply source UVs, and other formats/failed or pending loads are not classified. Texture status checks the editor's embedded channel image, not arbitrary external file paths or the native engine.
 
 The Camera Settings icon is a Project Zero SVG override in `Images/EditorIcons/render-settings.svg`, baked into the standalone build in both asset-source and embedded-asset modes.
+
+### Content Browser import dialog
+
+**Import files** opens a review dialog with multiple-file selection or drop, file removal, Cancel, and explicit confirmation. It preserves the existing per-file import validation, browser storage and partial-error reporting; cancelling never imports. Browser previews and originals are stored locally, not converted to native engine assets. The 32-file batch, 256-asset library and per-file limits are shown in the dialog. Run `npm run test:post-import` with `FRONTIER_EDITOR_URL` and Chromium set to exercise post-process migration, sliders, the shared component and import confirmation/errors.

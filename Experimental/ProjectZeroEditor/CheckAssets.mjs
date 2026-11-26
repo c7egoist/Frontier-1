@@ -289,6 +289,7 @@ try {
     Context.fillRect(0, 0, 80, 40);
     return Canvas.toDataURL().split(",")[1];
   });
+  await Assets.getByRole("button", { name: "Import files", exact: true }).click();
   await Assets.getByLabel("Import assets", { exact: true }).setInputFiles([
     {
       name: "Moss.png",
@@ -311,16 +312,20 @@ try {
       ),
     },
   ]);
+  await Assets.getByRole("button", { name: "Import 3 files" }).click();
   await Assets.getByText(/3 imported · originals saved/).waitFor();
   await Select("Moss.png");
   await Assets.getByText("80 × 40", { exact: true }).waitFor();
   await Page.screenshot({ path: path.join(Proof, "AssetImages.png") });
+  await Assets.getByRole("button", { name: "Import files", exact: true }).click();
   await Assets.getByLabel("Import assets", { exact: true }).setInputFiles({
     name: "Broken.png",
     mimeType: "image/png",
     buffer: Buffer.from("not an image"),
   });
-  await Assets.getByText(/0 imported/).waitFor();
+  await Assets.getByRole("button", { name: "Import 1 file" }).click();
+  await Assets.getByRole("alert").filter({ hasText: "0 imported" }).waitFor();
+  await Assets.getByRole("button", { name: "Close import dialog" }).click();
   assert.equal(
     (await Saved()).Assets.some((Item) => Item.Name === "Broken.png"),
     false,

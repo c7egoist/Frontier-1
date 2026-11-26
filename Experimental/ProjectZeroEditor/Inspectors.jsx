@@ -1009,7 +1009,27 @@ export function Inspector({
     ) : Subject.Panel === "post" ? (
       <>
         {Header("Post processing")}
-        {SheetPages({ Owner: "post", Look: "effect", First: [{ Label: "Enabled", Icon: "visible", On: !Hidden, Action: ToggleHidden }] })}
+        {SheetPages({
+          Owner: "post", Look: "effect",
+          First: [{ Label: "Enabled", Icon: "visible", On: !Hidden, Action: ToggleHidden }],
+          Skip: Sheet.map((Field) => Field.Label),
+          Top: <div className="post-overview">
+            <p className="post-intro">Shared camera post-processing controls · browser authoring preview</p>
+            {Group("Exposure", "EV Compensation")}
+            {Group("Tone mapping", "Saturation", "Contrast")}
+            {Group("Lens effects", "Bloom Intensity", "Vignette")}
+            <Card Title="Post Process components">
+              <p className="post-intro">Open an effect to edit its settings. These components are shared across cameras.</p>
+              <div className="post-effects-list">
+                {(Scene?.Rows || []).filter((Row) => Row.Parent === Subject.Id && (Row.Panel === "flare" || IsEffectPanel(Row.Panel))).map((Row) => (
+                  <button type="button" className="post-effect-link" key={Row.Id} onClick={() => Scene?.SelectRow?.(Row.Id)}>
+                    <Icon Name={Row.Icon} Size={24} /><span><b>{Row.Name}</b><small>{Scene?.Hidden?.[Row.Id] ? "Disabled · " : ""}{Row.Description}</small></span><i aria-hidden="true">›</i>
+                  </button>
+                ))}
+              </div>
+            </Card>
+          </div>,
+        })}
       </>
     ) : Subject.Panel === GodRaysPanel ? (
       <>
@@ -1153,9 +1173,7 @@ export function Inspector({
         {Header(
           Environment
             ? "Lighting"
-            : Subject.Panel === "motion-blur"
-              ? "Camera"
-              : "Post processing",
+            : "Post processing",
         )}
         {SheetPages({
           Owner: Subject.Panel,
@@ -1525,8 +1543,8 @@ export function Inspector({
                   Subject={Row}
                   Values={Scene?.Values?.[ComponentValueOwner(Row)] || {}}
                   Change={Scene?.ChangeOf ? Scene.ChangeOf(ComponentValueOwner(Row)) : () => {}}
-                  Hidden={false}
-                  ToggleHidden={() => {}}
+                  Hidden={!!Scene?.Hidden?.[Row.Id]}
+                  ToggleHidden={() => Scene?.ToggleHidden?.(Row.Id)}
                   OpenShader={() => {}}
                   OpenFracture={() => {}}
                   OpenWind={() => {}}
@@ -2010,7 +2028,7 @@ export function Inspector({
     Drawn.add("Preview Y");
     Content = (
       <>
-        {Header("Camera / Optics", "Lens Flare")}
+        {Header("Post processing / Optics", "Lens Flare")}
         <InspectorTabs Owner="flare" Look="aperture" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
         <Card Title="Flare composite">

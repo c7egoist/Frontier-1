@@ -115,7 +115,7 @@ const Sections = {
   geometry: [".pi-quick", ".pi-purpose"],
   // Follow-up 65: every paged inspector's first page closes with Quick controls, Tags and Notes (the closing cards); the pages then
   // run in their order.
-  post: [...TagsAndNotes, Card("Exposure")],
+  post: [Card("Exposure"), Card("Tone mapping"), Card("Lens effects"), Card("Post Process components"), ...TagsAndNotes],
   // Components (object: Mass, Rigid Body, Collision; camera: Camera Settings): the owner link, then the cards.
   "object-component": [".oc-owner", ".pi-component [data-card], .rc-cards [data-card]"],
   ...Object.fromEntries(
