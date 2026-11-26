@@ -4005,3 +4005,19 @@ img {
 .dock-surface-header button[data-context-selected], .alloy-embedded-header button[data-context-selected] { background:#383d33; border-color:#84927a; box-shadow:0 0 0 1px #768a6e66; }
 
 .alloy-embed-toolbar .digital-viewport-tools { flex-wrap:wrap; }
+
+/* The embedded brush studio is a body-level modal, not part of the clipped scene pane.
+   Keep the wrapper transparent and non-interactive when the menu is closed. */
+.alloy-modal-host .tp-studio.alloy-modal-studio { position:fixed; inset:0; z-index:3000; height:100dvh; width:100%; background:transparent; overflow:visible; pointer-events:none; }
+.alloy-modal-host .paint-menu-backdrop { pointer-events:auto; }
+
+/* Give the Texture Studio's embedded paint tray the same comfortable presence as
+   the other workspace trays, while allowing it to wrap in narrow windows. */
+.alloy-embedded-header .alloy-embed-toolbar { gap:8px; padding:9px 12px; }
+.alloy-embedded-header .alloy-embed-toolbar strong { font-size:11px; }
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools { padding:5px; gap:6px; background:#202220; border:1px solid #ffffff10; border-radius:12px; }
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button { width:40px; height:40px; min-width:40px; min-height:40px; padding:8px; }
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button svg { width:19px; height:19px; }
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-embed-toolbar > button { min-height:38px; padding:7px 12px; font-size:11px; }
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-embed-toolbar > button svg { width:17px; height:17px; }
+.alloy-embedded-header .alloy-embed-toolbar > span { font-size:11px; }
