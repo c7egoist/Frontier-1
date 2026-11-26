@@ -39,3 +39,16 @@
 .uv-layer-bar select { min-width:0; width:100%; padding:6px; background:#25282b; color:#e1e7e8; border:1px solid #ffffff15; border-radius:7px; font-size:10px; }
 .uv-layer-bar button { min-height:26px; padding:4px 6px; background:#272a2b; border-radius:7px; font-size:9px; white-space:nowrap; }
 .uv-layer-bar button.active { color:#a6f0bd; background:#243a2d; }
+/* Compact, coloured icon-only tools; the wrapper supplies a tooltip even for disabled buttons. */
+.uv-view-tools { flex:1; }
+.uv-view-tools > span { flex:none; display:flex; }
+.uv-view-tools button { width:30px; height:30px; min-height:30px; padding:0; display:grid; place-items:center; border-radius:50%; background:#292d30; border:1px solid color-mix(in srgb,var(--tool-color) 25%,transparent); color:var(--tool-color); opacity:1; }
+.uv-debug { flex:none; }
+.uv-debug select { max-width:90px; padding:5px; border:1px solid #ffffff15; border-radius:7px; background:#25282b; color:#b6c5c9; font-size:9px; }
+.uv-debug > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.uv-view-tools button:disabled { opacity:1; color:var(--tool-color); }
+.ew-tool-rail .ew-tool-wrap { flex:none; display:flex; }
+.ew-tool-rail .ew-tool-wrap button { width:31px; height:31px; min-height:31px; padding:0; display:grid; place-items:center; border-radius:50%; background:#292d30; color:var(--tool-color); border:1px solid color-mix(in srgb,var(--tool-color) 25%,transparent); opacity:1; }
+.ew-tool-rail .ew-tool-wrap button:not(:disabled) { color:var(--tool-color); }
+.uv-view-tools button[aria-disabled="true"] { cursor:not-allowed; }
+.ew-tool-wrap button:disabled { pointer-events:none; }

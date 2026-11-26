@@ -92,7 +92,7 @@ export function useMeshRevision() {
 export function ResolveMesh(Name, Bytes) {
   const Raw = readGeometry(Name, Bytes);
   if (!Raw.positions?.length || !Raw.indices?.length) throw Error(Name + ": no triangles in this file.");
-  return { Positions: Raw.positions, Indices: Raw.indices, Format: Raw.format || formatOf(Name)?.label || Suffix(Name).toUpperCase(), Notes: Raw.notes || [], SourceUvs: ["OBJ", "glTF"].includes(Raw.format) ? !!Raw.cornerUvs?.length : null, Name };
+  return { Positions: Raw.positions, Indices: Raw.indices, Format: Raw.format || formatOf(Name)?.label || Suffix(Name).toUpperCase(), Notes: Raw.notes || [], SourceUvs: ["OBJ", "glTF"].includes(Raw.format) ? !!Raw.cornerUvs?.length : null, CornerUvs: Raw.cornerUvs || null, Name };
 }
 function ShaderBallMesh() {
   const Geometry = PreviewGeometry("Shader ball");
@@ -133,8 +133,8 @@ export function QueryMesh(Key, Name) {
 }
 // The mesh as it stands in the scene: Z-up files turned Y-up, centred on X/Z, resting on the ground, and fitted to a size (or kept in
 // the file's units times Unit scale).
-export function ConstructMeshGeometry(Mesh, Read) {
-  const Geometry = new THREE.BufferGeometry();
+export function ConstructMeshGeometry(Mesh, Read, WithSourceUvs = false) {
+  let Geometry = new THREE.BufferGeometry();
   Geometry.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(Mesh.Positions), 3));
   Geometry.setIndex(new THREE.BufferAttribute(Mesh.Indices, 1));
   if ((Read("Geometry Up Axis", "Y") || "Y") === "Z") Geometry.rotateX(-Math.PI / 2);
@@ -144,6 +144,10 @@ export function ConstructMeshGeometry(Mesh, Read) {
   const Factor = Read("Geometry Fit", true) !== false ? (+Read("Geometry Fit Size", 1) || 1) / Largest : +Read("Geometry Unit Scale", 1) || 1;
   Geometry.translate(-(Box.min.x + Box.max.x) / 2, -Box.min.y, -(Box.min.z + Box.max.z) / 2);
   Geometry.scale(Factor, Factor, Factor);
+  if (WithSourceUvs && Mesh.CornerUvs?.length === Mesh.Indices.length * 2) {
+    const Expanded = Geometry.toNonIndexed(); Geometry.dispose(); Geometry = Expanded;
+    Geometry.setAttribute("uv", new THREE.BufferAttribute(Float32Array.from(Mesh.CornerUvs), 2));
+  }
   Geometry.computeVertexNormals();
   Geometry.computeBoundingBox();
   return { Geometry, Lift: 0, Factor, Source: [Size.x, Size.y, Size.z] };

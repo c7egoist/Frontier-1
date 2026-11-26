@@ -94,7 +94,7 @@ try {
   assert.match(await Page.locator('.ws-switcher').innerText(), /Sphere/);
   await Page.getByRole('button', { name: 'Scene Outliner →' }).click();
   await Page.locator('[data-outliner-row="sun"] .row-name').click();
-  await Page.getByText(/Select a supported Showcase primitive/).waitFor();
+  await Page.getByText(/This object has no mesh in the scene preview/).waitFor();
   await SameScene();
   await Page.locator('[data-outliner-row="cube"] .row-name').click();
   await Page.locator('.ws-panel').getByRole('button', { name: 'Done', exact: true }).click();

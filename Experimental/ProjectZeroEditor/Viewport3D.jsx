@@ -29,6 +29,7 @@ import { THREE, Stage } from "../Shared/Studio/Render.js";
 import { ShapeOf } from "./PrimitiveInspector.jsx";
 import { AnalyticSdfMaterial, BindSdfCamera } from "./AnalyticSdfScene.js";
 import { UvLayoutOf } from "./Workspaces.jsx";
+import { CollectSceneUvs, ProjectedUv } from "./SceneUv.js";
 import { UnwrapGeometry } from "./BoundSurface.js";
 import { CheckerTexture } from "./WorkspaceGeometry.js";
 import { Hue } from "./WorkspaceSurface.jsx";
@@ -192,7 +193,7 @@ function StarField() {
   return Stars;
 }
 
-export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = [], Select, Air, Sun, Stars = () => undefined, Flare = () => undefined, StarsOff = false, FlareOff = false, FrameToken = 0, Grid = true, ShowCentres = true, ShowCentroids = true, Anemometer = true, AnemometerAt = [3.2, 4.2], MoveAnemometer = () => undefined, ObjectWorkspace = null, SceneBridge = null }) {
+export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = [], Select, Air, Sun, Stars = () => undefined, Flare = () => undefined, StarsOff = false, FlareOff = false, FrameToken = 0, Grid = true, ShowCentres = true, ShowCentroids = true, Anemometer = true, AnemometerAt = [3.2, 4.2], MoveAnemometer = () => undefined, ObjectWorkspace = null, SceneBridge = null, ScenePreview = null, OnSceneUv = null }) {
   const Host = useRef(null), Scene = useRef(null), Latest = useRef({}), Readout = useRef(null);
   const [Failed, Fail] = useState("");
   const Medium = SkyMedium(Air);
@@ -606,6 +607,17 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         View.renderer.render(View.scene, View.camera);
         DrawOutline();
         DrawFlare();
+        const Mini = Latest.current.ScenePreview?.current;
+        if (Mini) {
+          const C = Mini.getContext("2d");
+          if (C) {
+            const Aspect = Mini.width / Mini.height, SourceAspect = Canvas.width / Canvas.height;
+            const SW = SourceAspect > Aspect ? Canvas.height * Aspect : Canvas.width, SH = SourceAspect > Aspect ? Canvas.height : Canvas.width / Aspect;
+            C.clearRect(0, 0, Mini.width, Mini.height);
+            C.drawImage(Canvas, (Canvas.width-SW)/2, (Canvas.height-SH)/2, SW, SH, 0, 0, Mini.width, Mini.height);
+            Mini.dataset.frames = String(+(Mini.dataset.frames || 0) + 1);
+          }
+        }
         Canvas.dataset.frames = String(+(Canvas.dataset.frames || 0) + 1);
         // Where each object's centre lands on the canvas (fractions), for checks and tools that aim at objects.
         const Centres = {};
@@ -640,7 +652,10 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         if (Event.key.toLowerCase() === "f" && !Latest.current.SceneBridge?.current?.Painter?.Active) Scene.current?.FrameChosen?.();
       });
       Built = { View, Canvas, Layer, SkyImage, SkyTexture, Hemisphere, Ground, AimSun, Stars, Marks, Station, Touch: () => (Dirty = true), Framed: false, Moved: false, Carrying: () => !!Carry };
+      const RequestPreview = () => Built.Touch();
+      window.addEventListener("frontier-scene-preview-ready", RequestPreview);
       Built.Unhook = () => {
+        window.removeEventListener("frontier-scene-preview-ready", RequestPreview);
         Holder.removeEventListener("pointerdown", PaintDown, true);
         window.removeEventListener("pointermove", PaintMove);
         window.removeEventListener("pointerup", PaintUp, true);
@@ -671,6 +686,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Built.Refit.disconnect();
       Built.Unhook();
       Built.View.renderer.setAnimationLoop(null);
+      Built.Group?.traverse((Part) => { if (Part.userData.uvGeneratedGeometry) Part.geometry?.dispose(); Part.userData.uvTexture?.dispose(); });
       Built.View.setContent(null);
       Built.View.renderer.dispose();
       Built.View.renderer.forceContextLoss();
@@ -681,6 +697,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   }, []);
 
   // The renderer's listeners read the latest props from here (the renderer itself is built once).
+  Latest.current.ScenePreview = ScenePreview;
   Latest.current.Select = Select;
   Latest.current.SceneBridge = ObjectWorkspace?.Tool === "paint" ? SceneBridge : null;
   Latest.current.WorkspaceId = ObjectWorkspace?.Id;
@@ -762,7 +779,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       const Own = Values[Row.Id] || {};
       const Slots = ResolveSlots(Own).map(({ Channels }) => [Channels.colour?.Fill, Channels.colour?.Source, Channels.colour?.Texture?.Data?.length, Channels.roughness?.Fill, Channels.metallic?.Fill]);
       return [Row.Id, Row.Components, Own.Array, Row.Mesh ? MeshRevision + ":" + !!RetrieveMesh(Row.Mesh, Row.MeshName) : 0, Along, Position, Rotation, Scale, Object.entries(Own).filter(([Key]) => Key.startsWith("Geometry ")), Slots, SectionSlots(Own, ShapeOf(Row))];
-    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Tool === "sdf" ? Selected : null, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]])),
+    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Tool === "uv" ? MeshRevision : 0, ObjectWorkspace?.Tool === "sdf" ? Selected : null, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]])),
   );
   useEffect(() => {
     const Built = Scene.current;
@@ -772,7 +789,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     for (const { Row, Shape, Along, Position, Rotation, Scale } of Placed) {
       const Own = Values[Row.Id] || {};
       const Imported = Row.Mesh ? RetrieveMesh(Row.Mesh, Row.MeshName) : null;
-      let { Geometry, Lift } = Imported ? ConstructMeshGeometry(Imported, (Key, Initial) => (Own[Key] === undefined ? Initial : Own[Key])) : ShapeGeometry(Shape, (Key) => Own[Key]);
+      let { Geometry, Lift } = Imported ? ConstructMeshGeometry(Imported, (Key, Initial) => (Own[Key] === undefined ? Initial : Own[Key]), ObjectWorkspace?.Tool === "uv" && ObjectWorkspace.Id === Row.Id) : ShapeGeometry(Shape, (Key) => Own[Key]);
       const Active = ObjectWorkspace?.Id === Row.Id && !Imported;
       const UvPreview = Active && ObjectWorkspace.Tool === "uv";
       const SurfacePreview = Active && ["paint", "bake"].includes(ObjectWorkspace.Tool);
@@ -934,7 +951,43 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Prop.userData.asset = true;
       Group.add(Prop);
     }
-    Built.Group?.traverse((Part) => { if (Part.parent?.userData.fern || Part.parent?.userData.forcefield) Part.geometry?.dispose(); });
+    if (ObjectWorkspace?.Tool === "uv") {
+      const Target = Group.children.find((Root) => Root.userData.componentId === ObjectWorkspace.Id);
+      const Subject = Rows.find((Row) => Row.Id === ObjectWorkspace.Id);
+      const Editable = Subject?.Panel === "geometry" && !Subject.Mesh && ["editor-cube", "editor-sphere", "editor-cylinder", "editor-cone", "editor-torus"].includes(Subject.Icon);
+      if (OnSceneUv && !Editable) {
+        let Source = Target, Temporary = false;
+        // A hidden object still has UVs; construct the same asset without adding it to the scene.
+        if (!Source && Subject?.Panel === VehicleAssetPanel) { Source = VehicleAsset(Subject.Model, PaintOf(Subject, Values[Subject.Id] || {})); Temporary = true; }
+        else if (!Source && Subject?.Panel === "fern") { Source = FernGeometry(Values[Subject.Id] || {}); Temporary = true; }
+        else if (!Source && Subject?.Panel === "camera" && !IsEditorCamera(Subject)) { Source = CameraAsset(CameraBodyOf(Subject.Id, Values[Subject.Id]?.["Camera body"])); Temporary = true; }
+        else if (!Source && Subject?.Panel === "light") {
+          const Entry = LightPlacements(Rows, Values, () => false).find(({ Row }) => Row.Id === Subject.Id);
+          if (Entry) { Source = LightProp(Entry.Type, Entry.Props).Group; Temporary = true; }
+        }
+        else if (!Source && Subject?.Panel === "geometry" && !Subject.Mesh) {
+          const Own = Values[Subject.Id] || {}; Source = new THREE.Mesh(ShapeGeometry(ShapeOf(Subject), (Key) => Own[Key]).Geometry); Temporary = true;
+        }
+        else if (!Source && Subject?.Mesh) {
+          const Data = RetrieveMesh(Subject.Mesh, Subject.MeshName);
+          if (Data) { const Own = Values[Subject.Id] || {}; Source = new THREE.Mesh(ConstructMeshGeometry(Data, (Key, Initial) => Own[Key] === undefined ? Initial : Own[Key], true).Geometry); Temporary = true; }
+        }
+        OnSceneUv({ Id: ObjectWorkspace.Id, Data: Subject?.Mesh && !RetrieveMesh(Subject.Mesh, Subject.MeshName) ? null : CollectSceneUvs(Source) });
+        if (Temporary) Source?.traverse((Part) => { Part.geometry?.dispose(); for (const Mat of Array.isArray(Part.material) ? Part.material : [Part.material]) Mat?.dispose(); });
+      }
+      if (Target && !Editable && ObjectWorkspace.Checker !== false) {
+        const Texture = new THREE.CanvasTexture(CheckerTexture(ObjectWorkspace.Cells || 8)); Texture.colorSpace = THREE.SRGBColorSpace;
+        const OriginalMaterials = new Set();
+        Target.userData.uvTexture = Texture;
+        Target.traverse((Part) => {
+          if (!Part.isMesh || !Part.geometry?.getAttribute("position")) return;
+          if (!Part.geometry.getAttribute("uv")) { const Projection = ProjectedUv(Part.geometry); if (Projection) { Part.geometry = Part.geometry.clone(); Part.geometry.setAttribute("uv", new THREE.BufferAttribute(Projection, 2)); Part.userData.uvGeneratedGeometry = true; } }
+          if (Part.geometry.getAttribute("uv")) { for (const Mat of Array.isArray(Part.material) ? Part.material : [Part.material]) if (Mat) OriginalMaterials.add(Mat); Part.material = new THREE.MeshStandardMaterial({ map: Texture, color: "#ffffff", roughness: 0.65, side: THREE.DoubleSide }); }
+        });
+        OriginalMaterials.forEach((Mat) => { Mat.map?.dispose(); Mat.dispose(); });
+      }
+    }
+    Built.Group?.traverse((Part) => { if (Part.parent?.userData.fern || Part.parent?.userData.forcefield || Part.userData.uvGeneratedGeometry) Part.geometry?.dispose(); Part.userData.uvTexture?.dispose(); });
     Built.View.setContent(Group);
     if (!Built.Framed && !Bounds.isEmpty()) {
       Built.Bounds = Bounds.clone().expandByScalar(0.45); // room for the workspace rail on the left

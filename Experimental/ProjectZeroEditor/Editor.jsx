@@ -33,6 +33,7 @@ import ViewportRenderHeader from "./ViewportRenderHeader.jsx";
 import { StartThoughtLog, useThoughtScope, OpenThought } from "./ThoughtLog.js";
 import { ResolveRenderSettings, RenderSettingsKey } from "./RenderSettings.js";
 import { WorkspaceView, UvView } from "./Workspaces.jsx";
+import { SceneUvView } from "./SceneUvView.jsx";
 import { VehiclePanel, VehicleSummary, ComponentIcon, EnsureVehicleFolder, InitialVehicleRows, VehicleRevision, InVehicleTree, VehicleDescendants } from "./VehicleComponents.jsx";
 import { VehicleAssetPanel, VehicleAssetSummary } from "./VehicleAssetInspector.jsx";
 import { ImportEntries, PeekMesh, useMeshRevision } from "./ImportInstance.jsx";
@@ -55,7 +56,7 @@ import {
   GetActiveColourSlot,
 } from "./ColourCodex.js";
 import ShaderPanel from "./ShaderPanel.jsx";
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { Inspector, Icon, Glyph, Panels } from "./Inspectors.jsx";
 import Viewport3D from "./Viewport3D.jsx";
@@ -483,6 +484,9 @@ function App() {
   // Paint strokes and geometry-map bakes stay in memory when changing viewport workspaces.
   const SurfaceSessions = useRef(new Map());
   const [ChannelPage, ShowChannelPage] = useState(false);
+  const [SceneUv, SetSceneUv] = useState(null);
+  const ScenePreview = useRef(null);
+  const RegisterScenePreview = useCallback((Node) => { ScenePreview.current = Node; if (Node) window.dispatchEvent(new Event("frontier-scene-preview-ready")); }, []);
   const [UvSceneOutliner, ShowUvSceneOutliner] = useState(false);
   const [UvLayerId, SetUvLayerId] = useState(Saved.UvLayerId || "group-uv-demo-objects");
   const [SurfaceLeft, SetSurfaceLeft] = useState(null), [SurfaceRight, SetSurfaceRight] = useState(null), [SurfaceHeader, SetSurfaceHeader] = useState(null);
@@ -1241,7 +1245,7 @@ function App() {
     if (FollowObjectWorkspace && WorkspaceState.Id !== Selected)
       StoreWorkspace((Previous) => Previous ? { ...Previous, Id: Selected, Selection: [] } : null);
   }, [Selected, FollowObjectWorkspace, WorkspaceState?.Id]);
-  const WorkspaceSupported = Subject?.Panel === "geometry" && (Subject.Parent === "showcase" || Subject.ShowcaseOrigin) && !Subject.Mesh &&
+  const WorkspaceSupported = Subject?.Panel === "geometry" && (Workspace?.Tool === "uv" || Subject.Parent === "showcase" || Subject.ShowcaseOrigin) && !Subject.Mesh &&
     ["editor-cube", "editor-sphere", "editor-cylinder", "editor-cone", "editor-torus"].includes(Subject.Icon);
   const SurfaceCache = (() => {
     if (!WorkspaceSupported || !Workspace || !["paint", "bake"].includes(Workspace.Tool)) return null;
@@ -1975,6 +1979,7 @@ function App() {
         </div>
       )}
       {UvActive ? (UvFocused ? <UvLayerBar LayerList={UvLayers} Active={ActiveUvLayer} SetActive={ChooseUvLayer} Rows={Rows} Members={UvMembers} PatchRow={PatchRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} /> : <div className="layer-bar"><span>Scene outliner · add UV layers with +</span></div>) : <WorkspaceLayerBar Mode={ActiveToolWorkspace} Rows={Rows} PatchRow={PatchLayerRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} ShowAll={ObjectModeActive && !ObjectLayerOnly} SetShowAll={ObjectModeActive ? (All) => SetLayerFilters((Previous) => ({ ...Previous, [ActiveToolWorkspace]: !All })) : null} />}
+      {ActiveToolWorkspace !== "scene" && <div className="outliner-scene-preview"><div><b>SCENE VIEW</b><span>LIVE · {Subject.Name}</span></div><canvas ref={RegisterScenePreview} width="280" height="122" role="img" aria-label="Live scene view" /></div>}
       <div className="outliner-rows" role="tree" aria-label="Scene outliner">
         {DisplayRows().map((Row) => (
           <div
@@ -2336,9 +2341,9 @@ function App() {
           {Workspace?.Tool === "uv" ? <>
             <h4 className="viewport-settings-group">UV debug views</h4>
             <label>UV display <select aria-label="UV debug view" value={UvMode} onChange={(Event) => SetUvMode(Event.target.value)}>
-              <option value="checker">Checker</option><option value="islands">Island colours</option><option value="seams">Checker + seams</option>
+              <option value="checker">Checker</option><option value="islands">{WorkspaceSupported ? "Island colours" : "Original material"}</option><option value="seams">{WorkspaceSupported ? "Checker + seams" : "Checker · seams planned"}</option>
             </select></label>
-            <p>F3 / Shift+F3 cycles UV displays. These affect the selected primitive preview.</p>
+            <p>F3 / Shift+F3 cycles UV displays. {WorkspaceSupported ? "These affect the selected primitive preview." : "For other mesh previews, seams and island colours are not implemented."}</p>
           </> : <>
           <h4 className="viewport-settings-group">Grid</h4>
           <label className="viewport-setting-toggle" title="The ground grid under the scene">
@@ -2443,7 +2448,7 @@ function App() {
         </section>
       )}
       {Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <div ref={SetSurfaceHeader} className="workspace-surface-header" />}
-      {Workspace?.Tool === "uv" && <UvViewHeaders Split={ObjectSplitView} />}
+      {Workspace?.Tool === "uv" && <UvViewHeaders Split={ObjectSplitView} Mode={UvMode} SetMode={SetUvMode} Editable={WorkspaceSupported} />}
       <div
         className={"scene-image " + ((!Workspace && SplitView) || (HasObjectSplit && ObjectSplitView && (WorkspaceSupported || Workspace?.Tool === "uv")) ? "split-view " : "") + (HasObjectSplit && ObjectSplitView && WorkspaceSupported ? "object-split-view" : "")}
         data-viewport={Settings.Viewport === "markers" ? "markers" : "3d"}
@@ -2460,9 +2465,9 @@ function App() {
             FlareOff={!Rows.some((Row) => Row.Id === "flare") || !PreviewVisible(Rows.find((Row) => Row.Id === "flare"), Rows, Hidden)}
             Grid={Settings.Grid !== false} ShowCentres={Settings["Centre of mass debug"] !== false} ShowCentroids={Settings["Centroid debug"] !== false}
             Anemometer={Settings.Anemometer !== false} AnemometerAt={Settings["Anemometer position"]} MoveAnemometer={(At) => Assign("Anemometer position", At)}
-            ObjectWorkspace={WorkspaceSupported || Workspace?.Tool === "sdf" ? Workspace : null} SceneBridge={SceneBridge}
+            ObjectWorkspace={WorkspaceSupported || ["sdf", "uv"].includes(Workspace?.Tool) ? Workspace : null} SceneBridge={SceneBridge} ScenePreview={ScenePreview} OnSceneUv={SetSceneUv}
           />}
-          {Workspace?.Tool === "uv" && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="UV layout workspace">{WorkspaceSupported ? <UvView Subject={Subject} Values={Values[Selected] || {}} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} Panes="uv" Udim /> : <div className="uv-sheet-empty"><b>No UV preview for {Subject.Name}</b><p>Select a supported Showcase primitive to edit its UVs. Vehicle and other object UV editing is not yet available.</p></div>}</div>}
+          {Workspace?.Tool === "uv" && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="UV layout workspace">{WorkspaceSupported ? <UvView Subject={Subject} Values={Values[Selected] || {}} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} Panes="uv" Udim /> : SceneUv?.Id === Selected && SceneUv.Data ? <SceneUvView Data={SceneUv.Data} /> : <div className="uv-sheet-empty"><b>No mesh UVs to display for {Subject.Name}</b><p>This object has no UV surface in the scene preview, or its mesh is still loading.</p></div>}</div>}
           {WorkspaceSupported && ["sdf", "lod"].includes(Workspace?.Tool) && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="Workspace visualization"><WorkspaceView Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} /></div>}
           {Workspace && !WorkspaceSupported && Workspace.Tool !== "uv" && <div className="workspace-scene-notice" role="status">Select a supported Showcase primitive to use {Workspace.Tool}. The scene remains visible.</div>}
           {WorkspaceSupported && ["paint", "bake"].includes(Workspace?.Tool) && <MaterialPanel key={Subject.Id} Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Studio={Workspace.Tool} ChooseStudio={(Tool) => { if (["uv", "sdf", "paint", "bake", "lod"].includes(Tool)) OpenWorkspace(Tool); }} StudioCache={SurfaceCache} DockTargets={{ Left: SurfaceLeft, Right: SurfaceRight, Header: SurfaceHeader }} SceneBridge={SceneBridge} />}
@@ -2590,7 +2595,9 @@ function App() {
     ) : Tab === "Inspector" ? (
       <>
         <div className="inspector-scroll" key={Subject.Id}>
-          {Workspace && FollowObjectWorkspace && !WorkspaceSupported ? (
+          {Workspace?.Tool === "uv" && FollowObjectWorkspace && !WorkspaceSupported ? (
+            <div className="generic-inspector ws-panel object-workspace-help" data-panel="object-workspace"><header className="inspector-heading"><div className="breadcrumbs">Inspector / UV workspace / {Subject.Name}</div><h1>UV inspector</h1></header><section className="generic-card"><h3>{SceneUv?.Id === Selected && SceneUv.Data ? "Scene mesh UV preview" : "No mesh UVs available"}</h3><p>{SceneUv?.Id === Selected && SceneUv.Data ? `${SceneUv.Data.Parts} mesh parts · ${SceneUv.Data.Total.toLocaleString()} triangles${SceneUv.Data.Projected ? ` · ${SceneUv.Data.Projected.toLocaleString()} projected where source UVs are missing` : ' · source UVs'}. Preview is read-only; parts can overlap.` : "This object has no mesh in the scene preview, or its mesh is still loading. The editor camera and environment settings are not UV surfaces."}</p><button type="button" onClick={() => SetWorkspace(null)}>Done</button></section></div>
+          ) : Workspace && FollowObjectWorkspace && !WorkspaceSupported ? (
             <div className="generic-inspector ws-panel object-workspace-help" data-panel="object-workspace"><header className="inspector-heading"><div className="breadcrumbs">Inspector / Workspace</div><h1>{Workspace.Tool.toUpperCase()}</h1></header><section className="generic-card"><h3>Choose a supported primitive</h3><p>The selected item is not supported in this workspace. Select a Showcase primitive in the Outliner, or leave the workspace.</p><button type="button" onClick={() => SetWorkspace(null)}>Done</button></section></div>
           ) : Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) ? (
             <div className="workspace-inspector-dock"><header className="inspector-heading"><div className="breadcrumbs">Inspector / Object workspace / {Subject.Name}</div><h1>{Workspace.Tool === "paint" ? "Texture paint" : "Baking inspector"}</h1></header><section className="ws-switcher"><header><span>{Workspace.Tool === "paint" ? "Texture paint" : "Baking"} · {Subject.Name}</span><button type="button" onClick={() => SetWorkspace(null)}>Done</button></header></section><div ref={SetSurfaceRight} /></div>
