@@ -28,10 +28,11 @@ namespace Frontier
 namespace
 {
 
-std::mutex                                     GlobalThumbGpuBakerMutex {};
-ThumbnailSheetRepository::GpuThumbnailBakerFn  GlobalThumbGpuBaker      {};
-std::atomic<uint64_t>                          GlobalThumbGpuBakeCount  { 0ull };
-std::atomic<uint64_t>                          GlobalThumbCpuBakeCount  { 0ull };
+std::mutex                                         GlobalThumbGpuBakerMutex  {};
+ThumbnailSheetRepository::GpuThumbnailBakerFn      GlobalThumbGpuBaker       {};
+ThumbnailSheetRepository::GpuMeshThumbnailBakerFn  GlobalThumbMeshGpuBaker   {};
+std::atomic<uint64_t>                              GlobalThumbGpuBakeCount   { 0ull };
+std::atomic<uint64_t>                              GlobalThumbCpuBakeCount   { 0ull };
 
 constexpr uint32_t CategoryBit(ContentCategory Category) noexcept
 {
@@ -777,10 +778,28 @@ void ThumbnailSheetRepository::ClearGpuThumbnailBaker() noexcept
     GlobalThumbGpuBaker = {};
 }
 
+void ThumbnailSheetRepository::AssignGpuMeshThumbnailBaker(GpuMeshThumbnailBakerFn Baker)
+{
+    std::lock_guard<std::mutex> Lock(GlobalThumbGpuBakerMutex);
+    GlobalThumbMeshGpuBaker = std::move(Baker);
+}
+
+void ThumbnailSheetRepository::ClearGpuMeshThumbnailBaker() noexcept
+{
+    std::lock_guard<std::mutex> Lock(GlobalThumbGpuBakerMutex);
+    GlobalThumbMeshGpuBaker = {};
+}
+
 bool ThumbnailSheetRepository::QueryGpuThumbnailBakerAttached() noexcept
 {
     std::lock_guard<std::mutex> Lock(GlobalThumbGpuBakerMutex);
     return static_cast<bool>(GlobalThumbGpuBaker);
+}
+
+bool ThumbnailSheetRepository::QueryGpuMeshThumbnailBakerAttached() noexcept
+{
+    std::lock_guard<std::mutex> Lock(GlobalThumbGpuBakerMutex);
+    return static_cast<bool>(GlobalThumbMeshGpuBaker);
 }
 
 uint64_t ThumbnailSheetRepository::QueryGpuBakedTileCount() noexcept
@@ -1021,6 +1040,128 @@ std::size_t ThumbnailSheetRepository::BakeAndRegisterSpecimenTile(
 
     Entries.push_back(std::move(Entry));
     return Entries.size() - 1u;
+}
+
+std::size_t ThumbnailSheetRepository::RegisterPrebakedTileRgba(
+    std::string_view         DisplayTitle,
+    ContentCategory          Category,
+    ColorRgba                PreviewTint,
+    uint64_t                 ContentHash64,
+    std::span<const uint8_t> TileRgba128x128)
+{
+    const std::size_t SlotOrdinal = Entries.size();
+    const uint16_t    PageOrd     = static_cast<uint16_t>(SlotOrdinal / TilesPerPage);
+    const uint32_t    InPageIdx   = static_cast<uint32_t>(SlotOrdinal % TilesPerPage);
+    const uint16_t    Col         = static_cast<uint16_t>(InPageIdx % TilesPerRow);
+    const uint16_t    Row         = static_cast<uint16_t>(InPageIdx / TilesPerRow);
+    const uint32_t    TileBytes   = TileDimensionPixels * TileDimensionPixels * 4u;
+
+    ContentRepositoryEntry Entry {};
+    Entry.DisplayTitle    = std::string(DisplayTitle);
+    Entry.ContainerFormat = QueryCanonicalSuffix(Category);
+    Entry.IndexHeader.ContentHash64 =
+        (ContentHash64 != 0ull) ? ContentHash64 : Frontier::Serialization::ComputeFnv1a64String(Entry.DisplayTitle);
+    Entry.IndexHeader.WorkspaceCompatibilityMask = ComputeWorkspacesAllowingCategory(Category);
+    Entry.IndexHeader.SheetSliceByteOffset       = 64ull + static_cast<uint64_t>(SlotOrdinal) * TileBytes;
+    Entry.IndexHeader.SheetSliceByteLength       = TileBytes;
+    Entry.IndexHeader.SheetPageOrdinal           = PageOrd;
+    Entry.IndexHeader.TileColumn                 = Col;
+    Entry.IndexHeader.TileRow                    = Row;
+    Entry.IndexHeader.TilePixelExtent            = static_cast<uint16_t>(TileDimensionPixels);
+    Entry.IndexHeader.CategoryCode               = static_cast<uint8_t>(Category);
+    Entry.IndexHeader.OriginCode                 = static_cast<uint8_t>(ContentOriginFilter::Project);
+    Entry.IndexHeader.TintRed                    = PreviewTint.Red;
+    Entry.IndexHeader.TintGreen                  = PreviewTint.Green;
+    Entry.IndexHeader.TintBlue                   = PreviewTint.Blue;
+    Entry.IndexHeader.ReadOnlyProtected          = 0u;
+
+    if (TileRgba128x128.size() >= TileBytes)
+    {
+        CopyTileBytesIntoPage(Entry.IndexHeader, TileRgba128x128.subspan(0u, TileBytes));
+        Entry.TileResident = true;
+    }
+    else
+    {
+        BakeProceduralTileIntoPage(Entry);
+    }
+
+    Entries.push_back(std::move(Entry));
+    return Entries.size() - 1u;
+}
+
+std::size_t ThumbnailSheetRepository::BakeAndRegisterMeshSnapshotTile(
+    std::string_view                 DisplayTitle,
+    const ThumbnailMeshSnapshotDesc& MeshDesc,
+    std::vector<uint8_t>*            OutCapturedRgba)
+{
+    const uint32_t TileBytes = TileDimensionPixels * TileDimensionPixels * 4u;
+    std::vector<uint8_t> TileRgba;
+    GpuMeshThumbnailBakerFn MeshBaker {};
+    {
+        std::lock_guard<std::mutex> Lock(GlobalThumbGpuBakerMutex);
+        MeshBaker = GlobalThumbMeshGpuBaker;
+    }
+
+    if (MeshBaker && !MeshDesc.Vertices.empty() && !MeshDesc.Materials.empty() &&
+        MeshBaker(MeshDesc, TileDimensionPixels, TileRgba) && TileRgba.size() == TileBytes)
+    {
+        GlobalThumbGpuBakeCount.fetch_add(1ull, std::memory_order_relaxed);
+        if (OutCapturedRgba != nullptr)
+        {
+            *OutCapturedRgba = TileRgba;
+        }
+        return RegisterPrebakedTileRgba(
+            DisplayTitle,
+            ContentCategory::Geometry,
+            MeshDesc.FallbackTint,
+            MeshDesc.ContentHash64,
+            TileRgba);
+    }
+
+    ThumbnailGpuBakeDesc Fallback {};
+    Fallback.Category = ContentCategory::Geometry;
+    Fallback.SubMode  = 1u;
+    Fallback.Tint     = MeshDesc.FallbackTint;
+    if (!MeshDesc.Materials.empty())
+    {
+        Fallback.Metallic     = MeshDesc.Materials[0].Metallic;
+        Fallback.Roughness    = MeshDesc.Materials[0].Roughness;
+        Fallback.Clearcoat    = MeshDesc.Materials[0].Clearcoat;
+        Fallback.Transmission = MeshDesc.Materials[0].Transmission;
+        Fallback.Emission     = MeshDesc.Materials[0].EmissionNits;
+    }
+    const std::size_t FallbackIdx = BakeAndRegisterSpecimenTile(DisplayTitle, Fallback);
+    if (OutCapturedRgba != nullptr)
+    {
+        (void)QueryTileRgbaPixels(FallbackIdx, *OutCapturedRgba);
+    }
+    return FallbackIdx;
+}
+
+bool ThumbnailSheetRepository::RebakeExistingMeshSnapshotTile(
+    std::size_t                      EntryIndex,
+    const ThumbnailMeshSnapshotDesc& MeshDesc)
+{
+    const uint32_t TileBytes = TileDimensionPixels * TileDimensionPixels * 4u;
+    if (EntryIndex >= Entries.size() || MeshDesc.Vertices.empty() || MeshDesc.Materials.empty())
+    {
+        return false;
+    }
+    GpuMeshThumbnailBakerFn MeshBaker {};
+    {
+        std::lock_guard<std::mutex> Lock(GlobalThumbGpuBakerMutex);
+        MeshBaker = GlobalThumbMeshGpuBaker;
+    }
+    std::vector<uint8_t> TileRgba;
+    if (!MeshBaker || !MeshBaker(MeshDesc, TileDimensionPixels, TileRgba) || TileRgba.size() != TileBytes)
+    {
+        return false;
+    }
+    GlobalThumbGpuBakeCount.fetch_add(1ull, std::memory_order_relaxed);
+    Entries[EntryIndex].IndexHeader.TintRed   = MeshDesc.FallbackTint.Red;
+    Entries[EntryIndex].IndexHeader.TintGreen = MeshDesc.FallbackTint.Green;
+    Entries[EntryIndex].IndexHeader.TintBlue  = MeshDesc.FallbackTint.Blue;
+    return UpdateEntryThumbnailRgba(EntryIndex, TileRgba);
 }
 
 std::size_t ThumbnailSheetRepository::RegisterOrUpdateProjectEntry(

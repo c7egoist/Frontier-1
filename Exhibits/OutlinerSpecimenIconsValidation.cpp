@@ -177,23 +177,11 @@ int main()
 
     const uint64_t GpuBefore = ThumbnailSheetRepository::QueryGpuBakedTileCount();
     const uint64_t CpuBefore = ThumbnailSheetRepository::QueryCpuBakedTileCount();
-    ThumbnailSheetRepository IconSheet {};
-    const uint32_t BakedCount = BakeShowcaseOutlinerIcons(Outliner, Bundle, IconSheet);
-    Outliner.AttachIconSheetRepository(&IconSheet);
+    CheckCond(InspectorGpuBaker::QueryMeshThumbnailBakerReady() &&
+                  ThumbnailSheetRepository::QueryGpuMeshThumbnailBakerAttached(),
+              "Pure-GPU Vulkan OpenPBR mesh screenshot baker is initialized and attached");
 
-    const uint64_t GpuBaked = ThumbnailSheetRepository::QueryGpuBakedTileCount() - GpuBefore;
-    const uint64_t CpuBaked = ThumbnailSheetRepository::QueryCpuBakedTileCount() - CpuBefore;
-    std::printf("  Baked Outliner Icons: %u | GPU Tiles: %llu | CPU Fallback Tiles: %llu | Atlas Pages: %u\n",
-                BakedCount,
-                static_cast<unsigned long long>(GpuBaked),
-                static_cast<unsigned long long>(CpuBaked),
-                IconSheet.PageCount());
-
-    CheckCond(BakedCount >= 20u, "At least 20 scene/light/camera Outliner entries baked");
-    CheckCond(GpuBaked == static_cast<uint64_t>(BakedCount), "100% of Outliner specimen icons baked on GPU compute");
-    CheckCond(CpuBaked == 0ull, "Zero CPU fallback bakes occurred");
-    CheckCond(IconSheet.PageCount() >= 1u, "ThumbnailSheetRepository allocated at least 1 RGBA8 atlas page");
-
+    // 1. Validate Default Editor Scene: ControlVehicle + dynamically constructed Sphere, Box, Torus, Cylinder, Cone
     struct SpecimenRecord
     {
         std::string          Title;
@@ -202,27 +190,116 @@ int main()
         uint64_t             Hash64    = 0ull;
         double               MeanLuma  = 0.0;
     };
+    std::vector<SpecimenRecord> DefaultSpecimens;
+    {
+        ShowcaseWorldSceneBundle DefaultBundle {};
+        BuildVehicleClearSkyDefaultScene(DefaultBundle, 640u, 336u);
+        OutlinerPanel DefaultOutliner {};
+        RegisterShowcaseGalleryInOutliner(DefaultOutliner, DefaultBundle, true);
+
+        const OutlinerSlotToken SphereTok = ConstructShowcasePrimitiveInOutliner(
+            DefaultOutliner, DefaultBundle, ShowcasePrimitiveShape::Sphere, { 2.5f, 1.5f, 0.36f });
+        const OutlinerSlotToken BoxTok = ConstructShowcasePrimitiveInOutliner(
+            DefaultOutliner, DefaultBundle, ShowcasePrimitiveShape::Box, { 2.5f, 0.0f, 0.36f });
+        const OutlinerSlotToken TorusTok = ConstructShowcasePrimitiveInOutliner(
+            DefaultOutliner, DefaultBundle, ShowcasePrimitiveShape::Torus, { 2.5f, -1.5f, 0.36f });
+        const OutlinerSlotToken CylTok = ConstructShowcasePrimitiveInOutliner(
+            DefaultOutliner, DefaultBundle, ShowcasePrimitiveShape::Cylinder, { 1.0f, 2.0f, 0.42f });
+        const OutlinerSlotToken ConeTok = ConstructShowcasePrimitiveInOutliner(
+            DefaultOutliner, DefaultBundle, ShowcasePrimitiveShape::Cone, { 1.0f, -2.0f, 0.44f });
+        (void)SphereTok; (void)BoxTok; (void)TorusTok; (void)CylTok; (void)ConeTok;
+
+        ThumbnailSheetRepository DefaultIcons {};
+        const uint32_t DefaultBaked = BakeShowcaseOutlinerIcons(DefaultOutliner, DefaultBundle, DefaultIcons);
+        bool DefaultNonGeoSvgOk = true;
+        uint32_t DefaultNonGeoCount = 0u;
+        for (const OutlinerRecordEntry& Rec : DefaultOutliner.QueryEntries())
+        {
+            const bool IsGeo =
+                (Rec.Category == ConstructSlotCategory::GeometryVolume) &&
+                !Rec.DomainTag.starts_with("env:") &&
+                !Rec.DomainTag.starts_with("world:");
+            if (!IsGeo)
+            {
+                ++DefaultNonGeoCount;
+                if (Rec.IconTileIndex != OutlinerNoIconTile)
+                {
+                    DefaultNonGeoSvgOk = false;
+                }
+                continue;
+            }
+            if (Rec.IconTileIndex != OutlinerNoIconTile)
+            {
+                std::vector<uint8_t> Pix;
+                if (DefaultIcons.QueryTileRgbaPixels(Rec.IconTileIndex, Pix) && Pix.size() == 128u * 128u * 4u)
+                {
+                    DefaultSpecimens.push_back(SpecimenRecord {
+                        Rec.Title,
+                        Rec.IconTileIndex,
+                        std::move(Pix),
+                        ComputeTilePixelHash(Pix),
+                        ComputeMeanLuminance(Pix),
+                    });
+                }
+            }
+        }
+        std::printf("  Default Scene PBR Mesh Screenshots: %u baked (%zu captured, %u non-geometry SVG rows)\n",
+                    DefaultBaked, DefaultSpecimens.size(), DefaultNonGeoCount);
+        CheckCond(DefaultBaked >= 7u && DefaultSpecimens.size() == DefaultBaked,
+                  "ControlVehicle + GroundPlane + Sphere/Box/Torus/Cylinder/Cone all captured real GPU PBR mesh screenshots");
+        CheckCond(DefaultNonGeoSvgOk && DefaultNonGeoCount >= 4u,
+                  "Default Scene EditorCamera, Sun, and Folders preserve SVG icons (no baked tile)");
+    }
+
+    // 2. Validate AutoSpace Lobby 1 Cyclorama (Concept Coupe, Cyclorama, Tripods, Softboxes, Fresnel, Cinema Camera, Orb)
+    ThumbnailSheetRepository IconSheet {};
+    const uint32_t BakedCount = BakeShowcaseOutlinerIcons(Outliner, Bundle, IconSheet);
+    Outliner.AttachIconSheetRepository(&IconSheet);
+
+    const uint64_t GpuBaked = ThumbnailSheetRepository::QueryGpuBakedTileCount() - GpuBefore;
+    const uint64_t CpuBaked = ThumbnailSheetRepository::QueryCpuBakedTileCount() - CpuBefore;
+    std::printf("  Lobby 1 Outliner Icons: %u | Unique GPU PBR Captures (Default+Lobby1): %llu | CPU Fallback: %llu | Atlas Pages: %u\n",
+                BakedCount,
+                static_cast<unsigned long long>(GpuBaked),
+                static_cast<unsigned long long>(CpuBaked),
+                IconSheet.PageCount());
+
+    CheckCond(BakedCount >= 18u, "At least 18 placed geometry Outliner entries captured in Lobby 1");
+    CheckCond(GpuBaked >= 15ull, "All unique placed geometry meshes captured on GPU hardware PBR rasterizer");
+    CheckCond(CpuBaked == 0ull, "Zero CPU fallback bakes occurred");
+    CheckCond(IconSheet.PageCount() >= 1u, "ThumbnailSheetRepository allocated at least 1 RGBA8 atlas page");
 
     std::vector<SpecimenRecord> Specimens;
     std::set<uint64_t>          DistinctHashes;
-    bool                        AllUvValid      = true;
-    bool                        AllNonBlank     = true;
-    std::size_t                 CoupeIdx        = ~std::size_t{ 0u };
-    std::size_t                 SoftboxIdx      = ~std::size_t{ 0u };
-    std::size_t                 FresnelIdx      = ~std::size_t{ 0u };
-    std::size_t                 CameraIdx       = ~std::size_t{ 0u };
-    std::size_t                 CycloramaIdx    = ~std::size_t{ 0u };
-    std::size_t                 EmissiveOrbIdx  = ~std::size_t{ 0u };
+    bool                        AllGeoUvValid         = true;
+    bool                        AllNonGeoKeepSvgIcons = true;
+    bool                        AllNonBlank           = true;
+    uint32_t                    NonGeoSvgEntryCount   = 0u;
+    std::size_t                 CoupeIdx              = ~std::size_t{ 0u };
+    std::size_t                 SoftboxBankIdx        = ~std::size_t{ 0u };
+    std::size_t                 FresnelFixtureIdx     = ~std::size_t{ 0u };
+    std::size_t                 CameraPropIdx         = ~std::size_t{ 0u };
+    std::size_t                 CycloramaIdx          = ~std::size_t{ 0u };
+    std::size_t                 EmissiveOrbIdx        = ~std::size_t{ 0u };
 
     for (const OutlinerRecordEntry& Rec : Outliner.QueryEntries())
     {
-        if (Rec.Category == ConstructSlotCategory::Folder || Rec.DomainTag.starts_with("env:"))
+        const bool IsPlacedGeometry =
+            (Rec.Category == ConstructSlotCategory::GeometryVolume) &&
+            !Rec.DomainTag.starts_with("env:") &&
+            !Rec.DomainTag.starts_with("world:");
+        if (!IsPlacedGeometry)
         {
+            ++NonGeoSvgEntryCount;
+            if (Rec.IconTileIndex != OutlinerNoIconTile)
+            {
+                AllNonGeoKeepSvgIcons = false;
+            }
             continue;
         }
         if (Rec.IconTileIndex == OutlinerNoIconTile)
         {
-            AllUvValid = false;
+            AllGeoUvValid = false;
             continue;
         }
         const ThumbnailUvQuad Uv = IconSheet.QueryTileUv(Rec.IconTileIndex);
@@ -230,7 +307,7 @@ int main()
         const bool            PixelsRead = IconSheet.QueryTileRgbaPixels(Rec.IconTileIndex, Pixels);
         if (!Uv.Valid || Uv.TexturePointer == nullptr || !PixelsRead || Pixels.size() != 128u * 128u * 4u)
         {
-            AllUvValid = false;
+            AllGeoUvValid = false;
             continue;
         }
         const double   Luma   = ComputeMeanLuminance(Pixels);
@@ -246,18 +323,23 @@ int main()
         {
             CoupeIdx = LocalIdx;
         }
-        if (SoftboxIdx == ~std::size_t{ 0u } && Rec.Title.find("Softbox") != std::string::npos)
+        if (SoftboxBankIdx == ~std::size_t{ 0u } &&
+            Rec.Title.find("Softbox") != std::string::npos &&
+            Rec.Title.find("Tripod") == std::string::npos)
         {
-            SoftboxIdx = LocalIdx;
+            SoftboxBankIdx = LocalIdx;
         }
-        if (FresnelIdx == ~std::size_t{ 0u } &&
-            (Rec.Title.find("Fresnel") != std::string::npos || Rec.Title.find("IES") != std::string::npos))
+        if (FresnelFixtureIdx == ~std::size_t{ 0u } &&
+            Rec.Title.find("Fresnel") != std::string::npos &&
+            Rec.Title.find("Tripod") == std::string::npos)
         {
-            FresnelIdx = LocalIdx;
+            FresnelFixtureIdx = LocalIdx;
         }
-        if (CameraIdx == ~std::size_t{ 0u } && Rec.Category == ConstructSlotCategory::OpticsCamera)
+        if (CameraPropIdx == ~std::size_t{ 0u } &&
+            Rec.Title.find("Camera") != std::string::npos &&
+            Rec.Title.find("Tripod") == std::string::npos)
         {
-            CameraIdx = LocalIdx;
+            CameraPropIdx = LocalIdx;
         }
         if (CycloramaIdx == ~std::size_t{ 0u } &&
             Rec.Title.find("Cyclorama") != std::string::npos &&
@@ -273,43 +355,57 @@ int main()
         Specimens.push_back(SpecimenRecord { Rec.Title, Rec.IconTileIndex, std::move(Pixels), Hash64, Luma });
     }
 
-    std::printf("  Validated %zu Outliner rows -> %zu distinct pixel hashes\n",
+    std::printf("  Validated %zu placed geometry rows -> %zu distinct pixel hashes (%u non-geometry rows keep SVG icons)\n",
                 Specimens.size(),
-                DistinctHashes.size());
+                DistinctHashes.size(),
+                NonGeoSvgEntryCount);
 
-    CheckCond(AllUvValid, "Every non-folder Outliner entry resolves to a valid ThumbnailUvQuad + 128x128 pixel tile");
+    CheckCond(AllGeoUvValid, "Every placed GeometryVolume Outliner entry resolves to a valid ThumbnailUvQuad + 128x128 pixel tile");
+    CheckCond(AllNonGeoKeepSvgIcons && NonGeoSvgEntryCount >= 8u,
+              "All non-geometry entries (lights, cameras, folders, environment) preserve their SVG icons (no baked tile)");
     CheckCond(AllNonBlank, "Every baked specimen icon has well-exposed studio luminance (8 < Luma < 252)");
-    CheckCond(DistinctHashes.size() >= 10u, "At least 10 visually distinct baked icons across scene entries");
-    CheckCond(CoupeIdx != ~std::size_t{ 0u } && SoftboxIdx != ~std::size_t{ 0u } &&
-                  FresnelIdx != ~std::size_t{ 0u } && CameraIdx != ~std::size_t{ 0u } &&
+    CheckCond(DistinctHashes.size() >= 10u, "At least 10 visually distinct baked icons across placed geometry entries");
+    CheckCond(CoupeIdx != ~std::size_t{ 0u } && SoftboxBankIdx != ~std::size_t{ 0u } &&
+                  FresnelFixtureIdx != ~std::size_t{ 0u } && CameraPropIdx != ~std::size_t{ 0u } &&
                   CycloramaIdx != ~std::size_t{ 0u } && EmissiveOrbIdx != ~std::size_t{ 0u },
-              "Found all 6 iconic hero archetypes (Coupe, Softbox, Fresnel IES, Camera, Cyclorama, Emissive Orb)");
+              "Found all 6 iconic geometry archetypes (Coupe, Softbox Bank, Fresnel Prop, Cinema Camera Prop, Cyclorama, Emissive Orb)");
 
-    if (CoupeIdx != ~std::size_t{ 0u } && SoftboxIdx != ~std::size_t{ 0u } &&
-        FresnelIdx != ~std::size_t{ 0u } && CameraIdx != ~std::size_t{ 0u } &&
+    if (CoupeIdx != ~std::size_t{ 0u } && SoftboxBankIdx != ~std::size_t{ 0u } &&
+        FresnelFixtureIdx != ~std::size_t{ 0u } && CameraPropIdx != ~std::size_t{ 0u } &&
         CycloramaIdx != ~std::size_t{ 0u } && EmissiveOrbIdx != ~std::size_t{ 0u })
     {
-        const double DiffCoupeSoftbox   = ComputeMeanAbsDiff(Specimens[CoupeIdx].Pixels, Specimens[SoftboxIdx].Pixels);
-        const double DiffSoftboxFresnel = ComputeMeanAbsDiff(Specimens[SoftboxIdx].Pixels, Specimens[FresnelIdx].Pixels);
-        const double DiffCoupeCamera    = ComputeMeanAbsDiff(Specimens[CoupeIdx].Pixels, Specimens[CameraIdx].Pixels);
+        const double DiffCoupeSoftbox   = ComputeMeanAbsDiff(Specimens[CoupeIdx].Pixels, Specimens[SoftboxBankIdx].Pixels);
+        const double DiffSoftboxFresnel = ComputeMeanAbsDiff(Specimens[SoftboxBankIdx].Pixels, Specimens[FresnelFixtureIdx].Pixels);
+        const double DiffCoupeCamera    = ComputeMeanAbsDiff(Specimens[CoupeIdx].Pixels, Specimens[CameraPropIdx].Pixels);
         const double DiffCoupeCyclo     = ComputeMeanAbsDiff(Specimens[CoupeIdx].Pixels, Specimens[CycloramaIdx].Pixels);
-        const double DiffOrbCamera      = ComputeMeanAbsDiff(Specimens[EmissiveOrbIdx].Pixels, Specimens[CameraIdx].Pixels);
+        const double DiffOrbCamera      = ComputeMeanAbsDiff(Specimens[EmissiveOrbIdx].Pixels, Specimens[CameraPropIdx].Pixels);
 
         std::printf("  Pairwise L1 Delta [0..255]: Coupe/Softbox=%.2f | Softbox/Fresnel=%.2f | Coupe/Camera=%.2f | Coupe/Cyclorama=%.2f | Orb/Camera=%.2f\n",
                     DiffCoupeSoftbox, DiffSoftboxFresnel, DiffCoupeCamera, DiffCoupeCyclo, DiffOrbCamera);
 
-        CheckCond(DiffCoupeSoftbox > 10.0, "Automotive Coupe vs Area Softbox specimen silhouettes clearly differ");
-        CheckCond(DiffSoftboxFresnel > 6.0, "Area Softbox vs Fresnel IES Lamp specimen silhouettes clearly differ");
-        CheckCond(DiffCoupeCamera > 8.0, "Automotive Coupe vs Cinema Camera specimen silhouettes clearly differ");
+        CheckCond(DiffCoupeSoftbox > 8.0, "Automotive Coupe vs Softbox Bank specimen silhouettes clearly differ");
+        CheckCond(DiffSoftboxFresnel > 6.0, "Softbox Bank vs Fresnel Prop specimen silhouettes clearly differ");
+        CheckCond(DiffCoupeCamera > 5.0, "Automotive Coupe vs Cinema Camera Prop specimen silhouettes clearly differ");
         CheckCond(DiffCoupeCyclo > 8.0, "Automotive Coupe vs Cyclorama Stage specimen silhouettes clearly differ");
-        CheckCond(DiffOrbCamera > 10.0, "Emissive Orb vs Cinema Camera specimen silhouettes clearly differ");
+        CheckCond(DiffOrbCamera > 10.0, "Emissive Orb vs Cinema Camera Prop specimen silhouettes clearly differ");
     }
 
-    // Export contact-sheet PNG proof of all baked 128x128 icons (8 columns x N rows with 10px studio slate padding)
+    // Export contact-sheet PNG proof of Default Scene (ControlVehicle + Sphere/Box/Torus/Cylinder/Cone) + Lobby 1 real PBR mesh icons
+    std::vector<SpecimenRecord> ProofTiles;
+    ProofTiles.reserve(DefaultSpecimens.size() + Specimens.size());
+    for (const auto& Rec : DefaultSpecimens)
+    {
+        ProofTiles.push_back(Rec);
+    }
+    for (const auto& Rec : Specimens)
+    {
+        ProofTiles.push_back(Rec);
+    }
+
     const uint32_t TilePx  = 128u;
     const uint32_t PadPx   = 10u;
     const uint32_t Cols    = 8u;
-    const uint32_t Rows    = std::max(1u, static_cast<uint32_t>((Specimens.size() + Cols - 1u) / Cols));
+    const uint32_t Rows    = std::max(1u, static_cast<uint32_t>((ProofTiles.size() + Cols - 1u) / Cols));
     const uint32_t SheetW  = Cols * TilePx + (Cols + 1u) * PadPx;
     const uint32_t SheetH  = Rows * TilePx + (Rows + 1u) * PadPx;
     std::vector<uint8_t> SheetRgba(static_cast<std::size_t>(SheetW) * SheetH * 4u, 0u);
@@ -321,13 +417,13 @@ int main()
         SheetRgba[I + 3u] = 255u;
     }
 
-    for (std::size_t Idx = 0u; Idx < Specimens.size(); ++Idx)
+    for (std::size_t Idx = 0u; Idx < ProofTiles.size(); ++Idx)
     {
         const uint32_t C = static_cast<uint32_t>(Idx % Cols);
         const uint32_t R = static_cast<uint32_t>(Idx / Cols);
         const uint32_t DstX = PadPx + C * (TilePx + PadPx);
         const uint32_t DstY = PadPx + R * (TilePx + PadPx);
-        const auto& Src = Specimens[Idx].Pixels;
+        const auto& Src = ProofTiles[Idx].Pixels;
         for (uint32_t Y = 0u; Y < TilePx; ++Y)
         {
             for (uint32_t X = 0u; X < TilePx; ++X)

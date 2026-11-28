@@ -3200,6 +3200,238 @@ namespace
     }
     return 1u; // Chamfered Box / Cabinet / Workbench
 }
+void MixFnv1a64(uint64_t& Hash, uint64_t Word) noexcept
+{
+    Hash ^= Word;
+    Hash *= 1099511628211ull;
+}
+
+void MixFnv1aFloat(uint64_t& Hash, float Value) noexcept
+{
+    uint32_t Bits = 0u;
+    std::memcpy(&Bits, &Value, sizeof(uint32_t));
+    MixFnv1a64(Hash, static_cast<uint64_t>(Bits));
+}
+
+[[nodiscard]] ThumbnailSheetRepository::ThumbnailMeshMaterial MakeThumbMaterialFromOpenPbr(
+    const MaterialSpace::SurfaceMaterial& Mat) noexcept
+{
+    ThumbnailSheetRepository::ThumbnailMeshMaterial Out {};
+    Out.BaseColorR         = std::clamp(Mat.Diffuse.BaseColor.R, 0.0f, 1.0f);
+    Out.BaseColorG         = std::clamp(Mat.Diffuse.BaseColor.G, 0.0f, 1.0f);
+    Out.BaseColorB         = std::clamp(Mat.Diffuse.BaseColor.B, 0.0f, 1.0f);
+    Out.Metallic           = std::clamp(Mat.Specular.Metalness, 0.0f, 1.0f);
+    Out.Roughness          = std::clamp(Mat.Specular.Roughness, 0.04f, 0.98f);
+    Out.Clearcoat          = std::clamp(Mat.Clearcoat.CoatWeight, 0.0f, 1.0f);
+    Out.Transmission       = std::clamp(Mat.Transmission.TransmissionWeight, 0.0f, 1.0f);
+    Out.EmissionNits       = std::max(0.0f, Mat.PorosityLight.EmissionLuminanceNits);
+    Out.EmissionColorR     = std::max(0.0f, Mat.PorosityLight.EmissionTint.R);
+    Out.EmissionColorG     = std::max(0.0f, Mat.PorosityLight.EmissionTint.G);
+    Out.EmissionColorB     = std::max(0.0f, Mat.PorosityLight.EmissionTint.B);
+    Out.ClearcoatRoughness = std::clamp(Mat.Clearcoat.CoatRoughness, 0.03f, 0.45f);
+    return Out;
+}
+
+struct PreparedMeshSnapshotPayload
+{
+    std::vector<ThumbnailSheetRepository::ThumbnailMeshVertex>   Vertices {};
+    std::vector<ThumbnailSheetRepository::ThumbnailMeshMaterial> Materials {};
+    ThumbnailSheetRepository::ThumbnailMeshSnapshotDesc          Desc {};
+};
+
+[[nodiscard]] bool PrepareShowcaseObjectMeshSnapshot(
+    const ShowcaseWorldSceneBundle& Bundle,
+    const ShowcaseWorldAssetEntry&  Bind,
+    PreparedMeshSnapshotPayload&    OutPayload)
+{
+    OutPayload = {};
+
+    Mathematics::Scalar3D Scale { 1.0f, 1.0f, 1.0f };
+    const SpatialAcceleration::ClusterPyramid* PyramidFallback = nullptr;
+    if (Bind.ClusterInstanceIndex < Bundle.Scene.ClusterInstances.size())
+    {
+        const auto& Inst = Bundle.Scene.ClusterInstances[Bind.ClusterInstanceIndex];
+        Scale.X = (std::fabs(Inst.NonUniformScale.X) > 1.0e-4f) ? std::fabs(Inst.NonUniformScale.X) : 1.0f;
+        Scale.Y = (std::fabs(Inst.NonUniformScale.Y) > 1.0e-4f) ? std::fabs(Inst.NonUniformScale.Y) : 1.0f;
+        Scale.Z = (std::fabs(Inst.NonUniformScale.Z) > 1.0e-4f) ? std::fabs(Inst.NonUniformScale.Z) : 1.0f;
+        PyramidFallback = Inst.PyramidAsset;
+    }
+    const Mathematics::Scalar3D InvScale {
+        1.0f / std::max(1.0e-4f, Scale.X),
+        1.0f / std::max(1.0e-4f, Scale.Y),
+        1.0f / std::max(1.0e-4f, Scale.Z),
+    };
+
+    std::unordered_map<uint16_t, uint32_t> SlotToLocalMat {};
+    auto ResolveLocalMaterialIndex = [&](uint16_t RawSlot) -> uint32_t {
+        const auto Found = SlotToLocalMat.find(RawSlot);
+        if (Found != SlotToLocalMat.end())
+        {
+            return Found->second;
+        }
+        const uint32_t NextIdx = static_cast<uint32_t>(OutPayload.Materials.size());
+        const MaterialSpace::SurfaceMaterial Authored =
+            Bundle.Scene.MaterialRegister.InspectAuthoredMaterial(RawSlot);
+        OutPayload.Materials.push_back(MakeThumbMaterialFromOpenPbr(Authored));
+        SlotToLocalMat.emplace(RawSlot, NextIdx);
+        return NextIdx;
+    };
+
+    // Always register the object's primary material slot at index 0
+    (void)ResolveLocalMaterialIndex(Bind.MaterialSlot);
+
+    float MinX =  std::numeric_limits<float>::max();
+    float MinY =  std::numeric_limits<float>::max();
+    float MinZ =  std::numeric_limits<float>::max();
+    float MaxX = -std::numeric_limits<float>::max();
+    float MaxY = -std::numeric_limits<float>::max();
+    float MaxZ = -std::numeric_limits<float>::max();
+
+    auto AppendVertex = [&](Mathematics::Axis3D LocalP, Mathematics::Axis3D LocalN, uint32_t LocalMatIdx) {
+        const float Px = LocalP.X * Scale.X;
+        const float Py = LocalP.Y * Scale.Y;
+        const float Pz = LocalP.Z * Scale.Z;
+        MinX = std::min(MinX, Px);
+        MinY = std::min(MinY, Py);
+        MinZ = std::min(MinZ, Pz);
+        MaxX = std::max(MaxX, Px);
+        MaxY = std::max(MaxY, Py);
+        MaxZ = std::max(MaxZ, Pz);
+
+        const Mathematics::Axis3D ScaledN = Mathematics::NormalizeAxis(
+            { LocalN.X * InvScale.X, LocalN.Y * InvScale.Y, LocalN.Z * InvScale.Z },
+            { 0.0f, 0.0f, 1.0f });
+
+        ThumbnailSheetRepository::ThumbnailMeshVertex V {};
+        V.PosX          = Px;
+        V.PosY          = Py;
+        V.PosZ          = Pz;
+        V.MaterialIndex = LocalMatIdx;
+        V.NormalX       = ScaledN.X;
+        V.NormalY       = ScaledN.Y;
+        V.NormalZ       = ScaledN.Z;
+        OutPayload.Vertices.push_back(V);
+    };
+
+    if (!Bind.LocalSmoothTriangles.empty())
+    {
+        OutPayload.Vertices.reserve(Bind.LocalSmoothTriangles.size() * 3u);
+        for (const CachedLocalSmoothTriangle& Tri : Bind.LocalSmoothTriangles)
+        {
+            const uint16_t RawSlot =
+                (Tri.MaterialSlotOverride != UnassignedMaterialOverride) ? Tri.MaterialSlotOverride : Bind.MaterialSlot;
+            const uint32_t MatIdx = ResolveLocalMaterialIndex(RawSlot);
+            AppendVertex(Tri.Corner0, Tri.Normal0, MatIdx);
+            AppendVertex(Tri.Corner1, Tri.Normal1, MatIdx);
+            AppendVertex(Tri.Corner2, Tri.Normal2, MatIdx);
+        }
+    }
+    else if (PyramidFallback != nullptr && !PyramidFallback->Clusters.empty() &&
+             !PyramidFallback->Triangles.empty() && !PyramidFallback->Positions.empty())
+    {
+        for (const auto& Cl : PyramidFallback->Clusters)
+        {
+            if (Cl.HierarchyLevel != 0u)
+            {
+                continue;
+            }
+            const uint32_t Start = Cl.TriangleStartOffset;
+            const uint32_t End   = std::min<uint32_t>(
+                Start + Cl.TriangleCount,
+                static_cast<uint32_t>(PyramidFallback->Triangles.size()));
+            for (uint32_t TriIdx = Start; TriIdx < End; ++TriIdx)
+            {
+                const auto& Tri = PyramidFallback->Triangles[TriIdx];
+                if (Tri.VertexIndex0 >= PyramidFallback->Positions.size() ||
+                    Tri.VertexIndex1 >= PyramidFallback->Positions.size() ||
+                    Tri.VertexIndex2 >= PyramidFallback->Positions.size())
+                {
+                    continue;
+                }
+                const Mathematics::Axis3D P0 = PyramidFallback->Positions[Tri.VertexIndex0];
+                const Mathematics::Axis3D P1 = PyramidFallback->Positions[Tri.VertexIndex1];
+                const Mathematics::Axis3D P2 = PyramidFallback->Positions[Tri.VertexIndex2];
+                const uint16_t RawSlot =
+                    (Tri.MaterialOrdinal != 0u) ? Tri.MaterialOrdinal : Bind.MaterialSlot;
+                const uint32_t MatIdx = ResolveLocalMaterialIndex(RawSlot);
+                const Mathematics::Axis3D N0 = SpatialAcceleration::UnpackClusterOctahedralUnitVector(Tri.PackedNormal0);
+                const Mathematics::Axis3D N1 = SpatialAcceleration::UnpackClusterOctahedralUnitVector(Tri.PackedNormal1);
+                const Mathematics::Axis3D N2 = SpatialAcceleration::UnpackClusterOctahedralUnitVector(Tri.PackedNormal2);
+                AppendVertex(P0, N0, MatIdx);
+                AppendVertex(P1, N1, MatIdx);
+                AppendVertex(P2, N2, MatIdx);
+            }
+        }
+    }
+    else
+    {
+        return false;
+    }
+
+    if (OutPayload.Vertices.empty() || OutPayload.Materials.empty() || MinX > MaxX)
+    {
+        return false;
+    }
+
+    const MaterialSpace::SurfaceMaterial BaseMat =
+        Bundle.Scene.MaterialRegister.InspectAuthoredMaterial(Bind.MaterialSlot);
+    const bool EmissiveSurface = (BaseMat.PorosityLight.EmissionLuminanceNits > 0.25f);
+    const ColorRgba Tint = EmissiveSurface
+        ? LinearColorToSrgbTint(
+              BaseMat.PorosityLight.EmissionTint.R,
+              BaseMat.PorosityLight.EmissionTint.G,
+              BaseMat.PorosityLight.EmissionTint.B)
+        : LinearColorToSrgbTint(
+              BaseMat.Diffuse.BaseColor.R,
+              BaseMat.Diffuse.BaseColor.G,
+              BaseMat.Diffuse.BaseColor.B);
+
+    // Deterministic content hash over geometry + bounds + material table so identical placed instances share 1 GPU capture
+    uint64_t Hash = 14695981039346656037ull;
+    MixFnv1a64(Hash, static_cast<uint64_t>(OutPayload.Vertices.size()));
+    MixFnv1a64(Hash, static_cast<uint64_t>(OutPayload.Materials.size()));
+    MixFnv1aFloat(Hash, MinX);
+    MixFnv1aFloat(Hash, MinY);
+    MixFnv1aFloat(Hash, MinZ);
+    MixFnv1aFloat(Hash, MaxX);
+    MixFnv1aFloat(Hash, MaxY);
+    MixFnv1aFloat(Hash, MaxZ);
+    for (const auto& M : OutPayload.Materials)
+    {
+        MixFnv1aFloat(Hash, M.BaseColorR);
+        MixFnv1aFloat(Hash, M.BaseColorG);
+        MixFnv1aFloat(Hash, M.BaseColorB);
+        MixFnv1aFloat(Hash, M.Metallic);
+        MixFnv1aFloat(Hash, M.Roughness);
+        MixFnv1aFloat(Hash, M.Clearcoat);
+        MixFnv1aFloat(Hash, M.Transmission);
+        MixFnv1aFloat(Hash, M.EmissionNits);
+        MixFnv1aFloat(Hash, M.EmissionColorR);
+        MixFnv1aFloat(Hash, M.EmissionColorG);
+        MixFnv1aFloat(Hash, M.EmissionColorB);
+    }
+    const std::size_t Stride = std::max<std::size_t>(1u, OutPayload.Vertices.size() / 64u);
+    for (std::size_t V = 0u; V < OutPayload.Vertices.size(); V += Stride)
+    {
+        const auto& Vert = OutPayload.Vertices[V];
+        MixFnv1aFloat(Hash, Vert.PosX);
+        MixFnv1aFloat(Hash, Vert.PosY);
+        MixFnv1aFloat(Hash, Vert.PosZ);
+        MixFnv1a64(Hash, static_cast<uint64_t>(Vert.MaterialIndex));
+    }
+
+    OutPayload.Desc.Vertices      = OutPayload.Vertices;
+    OutPayload.Desc.Materials     = OutPayload.Materials;
+    OutPayload.Desc.BoundsMin[0]  = MinX;
+    OutPayload.Desc.BoundsMin[1]  = MinY;
+    OutPayload.Desc.BoundsMin[2]  = MinZ;
+    OutPayload.Desc.BoundsMax[0]  = MaxX;
+    OutPayload.Desc.BoundsMax[1]  = MaxY;
+    OutPayload.Desc.BoundsMax[2]  = MaxZ;
+    OutPayload.Desc.FallbackTint  = Tint;
+    OutPayload.Desc.ContentHash64 = Hash;
+    return true;
+}
 } // namespace
 
 uint32_t BakeShowcaseOutlinerIcons(
@@ -3217,8 +3449,11 @@ uint32_t BakeShowcaseOutlinerIcons(
         Tokens.push_back(Rec.Token);
     }
 
-    uint32_t BakedCount   = 0u;
-    uint32_t CameraCursor = 0u;
+    // Cache identical (mesh + material) GPU PBR screenshots so repeated identical props (e.g. 4 tripods) capture once
+    std::unordered_map<uint64_t, std::vector<uint8_t>> SnapshotCache {};
+    PreparedMeshSnapshotPayload Payload {};
+
+    uint32_t BakedCount = 0u;
     for (const OutlinerSlotToken Token : Tokens)
     {
         OutlinerRecordEntry* Entry = InOutOutliner.AccessEntry(Token);
@@ -3226,143 +3461,125 @@ uint32_t BakeShowcaseOutlinerIcons(
         {
             continue;
         }
-        if (Entry->Category == ConstructSlotCategory::Folder ||
-            Entry->DomainTag.starts_with("env:"))
+        // Only placed scene geometry objects use GPU PBR mesh screenshots;
+        // lights, cameras, folders, layer groups, and environment items retain their crisp SVG vector icons.
+        if (Entry->Category != ConstructSlotCategory::GeometryVolume ||
+            Entry->DomainTag.starts_with("env:") ||
+            Entry->DomainTag.starts_with("world:"))
         {
             Entry->IconTileIndex = OutlinerNoIconTile;
             continue;
         }
 
-        ThumbnailSheetRepository::ThumbnailGpuBakeDesc Desc {};
-        bool MatchedDomain = false;
-
-        // 1) Geometry scene entries -> authored OpenPBR material + semantic 3D silhouette
+        const ShowcaseWorldAssetEntry* MatchedObj = nullptr;
         for (const ShowcaseWorldAssetEntry& Bind : Bundle.Objects)
         {
-            if (Bind.SlotToken != Token)
+            if (Bind.SlotToken == Token)
             {
-                continue;
-            }
-            const MaterialSpace::SurfaceMaterial Mat =
-                Bundle.Scene.MaterialRegister.InspectAuthoredMaterial(Bind.MaterialSlot);
-            const bool EmissiveSurface = (Mat.PorosityLight.EmissionLuminanceNits > 0.25f);
-            uint32_t ShapeCode = Bind.SphericalPrimitive ? 1u : 0u;
-            if (Bind.ClusterInstanceIndex < Bundle.Scene.ClusterInstances.size())
-            {
-                ShapeCode = Bundle.Scene.ClusterInstances[Bind.ClusterInstanceIndex].AnalyticalShapeCode;
-            }
-
-            Desc.Category     = ContentCategory::Geometry;
-            Desc.SubMode      = SelectGeometrySpecimenSubMode(Entry->Title, ShapeCode, EmissiveSurface);
-            Desc.Tint         = EmissiveSurface
-                                    ? LinearColorToSrgbTint(
-                                          Mat.PorosityLight.EmissionTint.R,
-                                          Mat.PorosityLight.EmissionTint.G,
-                                          Mat.PorosityLight.EmissionTint.B)
-                                    : LinearColorToSrgbTint(
-                                          Mat.Diffuse.BaseColor.R,
-                                          Mat.Diffuse.BaseColor.G,
-                                          Mat.Diffuse.BaseColor.B);
-            Desc.Metallic     = std::clamp(Mat.Specular.Metalness, 0.0f, 1.0f);
-            Desc.Roughness    = std::clamp(Mat.Specular.Roughness, 0.04f, 0.96f);
-            Desc.Clearcoat    = std::clamp(Mat.Clearcoat.CoatWeight, 0.0f, 1.0f);
-            Desc.Transmission = std::clamp(Mat.Transmission.TransmissionWeight, 0.0f, 1.0f);
-            Desc.Emission     = EmissiveSurface
-                                    ? std::clamp(Mat.PorosityLight.EmissionLuminanceNits * 0.28f, 0.45f, 3.6f)
-                                    : 0.0f;
-            MatchedDomain = true;
-            break;
-        }
-
-        // 2) Area luminaire entries -> Studio Softbox silhouette glowing with authored radiance color
-        if (!MatchedDomain)
-        {
-            for (const ShowcaseAreaLightLink& LightBind : Bundle.AreaLightBindings)
-            {
-                if (LightBind.SlotToken != Token)
-                {
-                    continue;
-                }
-                Mathematics::LinearRGB Rad = LightBind.BaseEmittedRadiance;
-                if (Rad.R + Rad.G + Rad.B <= 1.0e-4f && LightBind.AreaLightIndex < Bundle.Scene.AreaLights.size())
-                {
-                    Rad = Bundle.Scene.AreaLights[LightBind.AreaLightIndex].EmittedRadiance;
-                }
-                Desc.Category     = ContentCategory::Photometry;
-                Desc.SubMode      = 6u; // Studio Softbox Luminaire
-                Desc.Tint         = LinearColorToSrgbTint(Rad.R, Rad.G, Rad.B);
-                Desc.Metallic     = 0.15f;
-                Desc.Roughness    = 0.28f;
-                Desc.Clearcoat    = 0.0f;
-                Desc.Transmission = 0.0f;
-                Desc.Emission     = 2.1f;
-                MatchedDomain     = true;
+                MatchedObj = &Bind;
                 break;
             }
         }
 
-        // 3) Photometric / IES spot luminaire entries -> Studio Fresnel Barn-Door Lamp silhouette
-        if (!MatchedDomain)
+        if (MatchedObj == nullptr)
         {
-            for (const ShowcasePhotometricLightLink& PhotoBind : Bundle.PhotometricLightBindings)
+            Entry->IconTileIndex = OutlinerNoIconTile;
+            continue;
+        }
+
+        if (PrepareShowcaseObjectMeshSnapshot(Bundle, *MatchedObj, Payload))
+        {
+            const auto CachedIt = SnapshotCache.find(Payload.Desc.ContentHash64);
+            if (CachedIt != SnapshotCache.end() && !CachedIt->second.empty())
             {
-                if (PhotoBind.SlotToken != Token)
-                {
-                    continue;
-                }
-                Mathematics::LinearRGB Col = PhotoBind.BasePeakIntensityRgb;
-                if (Col.R + Col.G + Col.B <= 1.0e-4f &&
-                    PhotoBind.RadiatorIndex < Bundle.Scene.PhotometricRadiators.size())
-                {
-                    Col = Bundle.Scene.PhotometricRadiators[PhotoBind.RadiatorIndex].PeakIntensityRgb;
-                }
-                Desc.Category     = ContentCategory::Photometry;
-                Desc.SubMode      = 7u; // Studio Fresnel / IES Spot Lamp
-                Desc.Tint         = LinearColorToSrgbTint(Col.R, Col.G, Col.B);
-                Desc.Metallic     = 0.35f;
-                Desc.Roughness    = 0.32f;
-                Desc.Clearcoat    = 0.0f;
-                Desc.Transmission = 0.0f;
-                Desc.Emission     = 2.4f;
-                MatchedDomain     = true;
-                break;
+                Entry->IconTileIndex = InOutRepository.RegisterPrebakedTileRgba(
+                    Entry->Title,
+                    ContentCategory::Geometry,
+                    Payload.Desc.FallbackTint,
+                    Payload.Desc.ContentHash64,
+                    CachedIt->second);
             }
-        }
-
-        // 4) Camera entries -> Cinema Camera Rig silhouette with subtle camera-slot color differentiation
-        if (!MatchedDomain &&
-            (Entry->Category == ConstructSlotCategory::OpticsCamera || Entry->DomainTag.starts_with("camera:")))
-        {
-            static constexpr ColorRgba CameraBodyTints[4] = {
-                ColorRgba { 112u, 134u, 168u, 255u },
-                ColorRgba { 156u, 128u, 104u, 255u },
-                ColorRgba { 104u, 152u, 136u, 255u },
-                ColorRgba { 148u, 118u, 158u, 255u },
-            };
-            Desc.Category     = ContentCategory::Geometry;
-            Desc.SubMode      = 8u; // Cinema Camera Rig
-            Desc.Tint         = CameraBodyTints[CameraCursor % 4u];
-            Desc.Metallic     = 0.72f;
-            Desc.Roughness    = 0.24f;
-            Desc.Clearcoat    = 0.35f;
-            Desc.Transmission = 0.0f;
-            Desc.Emission     = 0.0f;
-            ++CameraCursor;
-            MatchedDomain = true;
-        }
-
-        if (MatchedDomain)
-        {
-            Entry->IconTileIndex = InOutRepository.BakeAndRegisterSpecimenTile(Entry->Title, Desc);
+            else
+            {
+                std::vector<uint8_t> CapturedRgba {};
+                Entry->IconTileIndex =
+                    InOutRepository.BakeAndRegisterMeshSnapshotTile(Entry->Title, Payload.Desc, &CapturedRgba);
+                if (!CapturedRgba.empty())
+                {
+                    SnapshotCache.emplace(Payload.Desc.ContentHash64, std::move(CapturedRgba));
+                }
+            }
             ++BakedCount;
         }
         else
         {
-            Entry->IconTileIndex = OutlinerNoIconTile;
+            // Safety fallback if a GeometryVolume somehow has no triangles yet
+            const MaterialSpace::SurfaceMaterial Mat =
+                Bundle.Scene.MaterialRegister.InspectAuthoredMaterial(MatchedObj->MaterialSlot);
+            ThumbnailSheetRepository::ThumbnailGpuBakeDesc Desc {};
+            Desc.Category     = ContentCategory::Geometry;
+            Desc.SubMode      = SelectGeometrySpecimenSubMode(Entry->Title, MatchedObj->SphericalPrimitive ? 1u : 0u, Mat.PorosityLight.EmissionLuminanceNits > 0.25f);
+            Desc.Tint         = LinearColorToSrgbTint(Mat.Diffuse.BaseColor.R, Mat.Diffuse.BaseColor.G, Mat.Diffuse.BaseColor.B);
+            Desc.Metallic     = std::clamp(Mat.Specular.Metalness, 0.0f, 1.0f);
+            Desc.Roughness    = std::clamp(Mat.Specular.Roughness, 0.04f, 0.96f);
+            Desc.Clearcoat    = std::clamp(Mat.Clearcoat.CoatWeight, 0.0f, 1.0f);
+            Desc.Transmission = std::clamp(Mat.Transmission.TransmissionWeight, 0.0f, 1.0f);
+            Desc.Emission     = std::max(0.0f, Mat.PorosityLight.EmissionLuminanceNits);
+            Entry->IconTileIndex = InOutRepository.BakeAndRegisterSpecimenTile(Entry->Title, Desc);
+            ++BakedCount;
         }
     }
 
     return BakedCount;
+}
+
+bool BakeSingleShowcaseOutlinerIcon(
+    OutlinerPanel&                  InOutOutliner,
+    const ShowcaseWorldSceneBundle& Bundle,
+    ThumbnailSheetRepository&       InOutRepository,
+    OutlinerSlotToken               TargetToken)
+{
+    OutlinerRecordEntry* Entry = InOutOutliner.AccessEntry(TargetToken);
+    if (Entry == nullptr)
+    {
+        return false;
+    }
+    if (Entry->Category != ConstructSlotCategory::GeometryVolume ||
+        Entry->DomainTag.starts_with("env:") ||
+        Entry->DomainTag.starts_with("world:"))
+    {
+        Entry->IconTileIndex = OutlinerNoIconTile;
+        return false;
+    }
+
+    const ShowcaseWorldAssetEntry* MatchedObj = nullptr;
+    for (const ShowcaseWorldAssetEntry& Bind : Bundle.Objects)
+    {
+        if (Bind.SlotToken == TargetToken)
+        {
+            MatchedObj = &Bind;
+            break;
+        }
+    }
+    if (MatchedObj == nullptr)
+    {
+        return false;
+    }
+
+    PreparedMeshSnapshotPayload Payload {};
+    if (!PrepareShowcaseObjectMeshSnapshot(Bundle, *MatchedObj, Payload))
+    {
+        return false;
+    }
+
+    if (Entry->IconTileIndex != OutlinerNoIconTile &&
+        InOutRepository.RebakeExistingMeshSnapshotTile(Entry->IconTileIndex, Payload.Desc))
+    {
+        return true;
+    }
+
+    Entry->IconTileIndex = InOutRepository.BakeAndRegisterMeshSnapshotTile(Entry->Title, Payload.Desc);
+    return Entry->IconTileIndex != OutlinerNoIconTile;
 }
 
 } // namespace Frontier::GeometricRaster

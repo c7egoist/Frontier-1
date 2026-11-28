@@ -107,7 +107,7 @@ struct ViewportDisplaySettings
     float    XeGtaoSearchRadiusM   = 0.85f;  // [m]   - XeGTAO world-space search radius [0.25..3.0]
     uint32_t GiCandidateIndex      = 1u;     // [idx] - 0=StokesContour, 1=SurfelRadiosity
     uint32_t SdfConeSteps          = 6u;     // [cnt] - GDF voxel cone GI march steps [3..12]
-    uint32_t SdfShadowMarchSteps   = 32u;    // [cnt] - Signed SDF cone shadow march steps [16..96], default 32 (brick-min leaping + exact capsules)
+    uint32_t SdfShadowMarchSteps   = 22u;    // [cnt] - Signed SDF cone shadow march steps [16..96], default 22 (brick-transition analytical ray-capsule coverage + empty-space leaps)
     float    SdfGiIntensity        = 1.0f;   // [x]   - GDF voxel cone GI indirect scale [0..2.5]
     float    SdfAoRadiusM          = 1.55f;  // [m]   - SDF UDF ambient occlusion reach [0.35..3.0]
     float    SdfAoContrast         = 1.50f;  // [x]   - SDF UDF ambient occlusion contrast/darkness [0.40..3.0]

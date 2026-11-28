@@ -222,10 +222,18 @@ OutlinerSlotToken ConstructShowcaseModelInOutliner(
     float                           NormalizedV,
     float                           HalfHeightMeters) noexcept;
 
-// Bakes unique GPU 128x128 specimen icons for every geometry, light, and camera row in OutlinerPanel
+// Captures real GPU OpenPBR 128x128 mesh screenshots for placed GeometryVolume rows in OutlinerPanel;
+// lights, cameras, folders, layers, and environment rows retain OutlinerNoIconTile (crisp SVG icons).
 uint32_t BakeShowcaseOutlinerIcons(
     OutlinerPanel&                  InOutOutliner,
     const ShowcaseWorldSceneBundle& Bundle,
     ThumbnailSheetRepository&       InOutRepository);
+
+// Captures or refreshes a single placed GeometryVolume row's GPU OpenPBR mesh screenshot icon
+bool BakeSingleShowcaseOutlinerIcon(
+    OutlinerPanel&                  InOutOutliner,
+    const ShowcaseWorldSceneBundle& Bundle,
+    ThumbnailSheetRepository&       InOutRepository,
+    OutlinerSlotToken               TargetToken);
 
 } // namespace Frontier::GeometricRaster

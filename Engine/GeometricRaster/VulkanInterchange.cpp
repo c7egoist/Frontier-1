@@ -214,11 +214,16 @@ bool VulkanInterchange::InitializeInterchange(
     bool SupportsMultiviewExt      = false;
     bool SupportsMaintenance2Ext   = false;
     bool SupportsSync2Ext          = false;
+    bool SupportsDrawIndCountExt   = false;
     for (const VkExtensionProperties& Ext : DeviceExts)
     {
         if (std::strcmp(Ext.extensionName, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME) == 0)
         {
             SupportsTimelineExt = true;
+        }
+        else if (std::strcmp(Ext.extensionName, VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME) == 0)
+        {
+            SupportsDrawIndCountExt = true;
         }
         else if (std::strcmp(Ext.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0)
         {
@@ -287,11 +292,41 @@ bool VulkanInterchange::InitializeInterchange(
     VkPhysicalDeviceFeatures SupportedDeviceFeatures {};
     vkGetPhysicalDeviceFeatures(PhysicalAdapter, &SupportedDeviceFeatures);
     VkPhysicalDeviceFeatures EnabledDeviceFeatures {};
-    EnabledDeviceFeatures.independentBlend = SupportedDeviceFeatures.independentBlend;
+    EnabledDeviceFeatures.independentBlend  = SupportedDeviceFeatures.independentBlend;
+    EnabledDeviceFeatures.multiDrawIndirect = SupportedDeviceFeatures.multiDrawIndirect;
+    EnabledDeviceFeatures.geometryShader    = SupportedDeviceFeatures.geometryShader;
+    MultiDrawIndirectEnabled = (EnabledDeviceFeatures.multiDrawIndirect == VK_TRUE);
+    GeometryShaderEnabled    = (EnabledDeviceFeatures.geometryShader == VK_TRUE);
+    DrawIndirectCountEnabled = false;
+
+    const bool UseUnifiedVulkan12Features =
+        (SelectedProps.apiVersion >= VK_API_VERSION_1_2) && (vkGetPhysicalDeviceFeatures2 != nullptr);
+
+    VkPhysicalDeviceVulkan12Features Supported12Features {};
+    Supported12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceVulkan12Features Enabled12Features {};
+    Enabled12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
 
     VkPhysicalDeviceTimelineSemaphoreFeatures TimelineFeatures {};
     TimelineFeatures.sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES;
     TimelineFeatures.timelineSemaphore = VK_TRUE;
+
+    if (UseUnifiedVulkan12Features)
+    {
+        VkPhysicalDeviceFeatures2 Probe12 {};
+        Probe12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        Probe12.pNext = &Supported12Features;
+        vkGetPhysicalDeviceFeatures2(PhysicalAdapter, &Probe12);
+
+        Enabled12Features.timelineSemaphore = VK_TRUE;
+        Enabled12Features.drawIndirectCount = Supported12Features.drawIndirectCount;
+        DrawIndirectCountEnabled            = (Enabled12Features.drawIndirectCount == VK_TRUE);
+    }
+    else if (SupportsDrawIndCountExt)
+    {
+        EnabledDeviceExtensions.push_back(VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
+        DrawIndirectCountEnabled = true;
+    }
 
     // Probe optional hardware VK_KHR_ray_query + VK_KHR_acceleration_structure capability chain (RTX / RDNA2+ / Arc)
     HardwareRayQuerySupported    = false;
@@ -312,8 +347,8 @@ bool VulkanInterchange::InitializeInterchange(
 
     if (CanProbeHardwareRayQuery)
     {
-        RayQueryFeatures.pNext     = nullptr;
-        AccelFeatures.pNext        = &RayQueryFeatures;
+        RayQueryFeatures.pNext      = nullptr;
+        AccelFeatures.pNext         = &RayQueryFeatures;
         DeviceAddressFeatures.pNext = &AccelFeatures;
 
         VkPhysicalDeviceFeatures2 Features2 {};
@@ -342,14 +377,22 @@ bool VulkanInterchange::InitializeInterchange(
                 EnabledDeviceExtensions.push_back(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
             }
 
-            // Trim to minimal required flags and chain after TimelineFeatures
+            // Trim to minimal required flags and chain strictly without VUID-VkDeviceCreateInfo-pNext-02829 duplication
             DeviceAddressFeatures.bufferDeviceAddressCaptureReplay = VK_FALSE;
             DeviceAddressFeatures.bufferDeviceAddressMultiDevice   = VK_FALSE;
             AccelFeatures.accelerationStructureCaptureReplay       = VK_FALSE;
             AccelFeatures.accelerationStructureIndirectBuild       = VK_FALSE;
             AccelFeatures.accelerationStructureHostCommands        = VK_FALSE;
             AccelFeatures.descriptorBindingAccelerationStructureUpdateAfterBind = VK_FALSE;
-            TimelineFeatures.pNext = &DeviceAddressFeatures;
+            if (UseUnifiedVulkan12Features)
+            {
+                Enabled12Features.bufferDeviceAddress = VK_TRUE;
+                Enabled12Features.pNext               = &AccelFeatures;
+            }
+            else
+            {
+                TimelineFeatures.pNext = &DeviceAddressFeatures;
+            }
 
             if (vkGetPhysicalDeviceProperties2 != nullptr)
             {
@@ -374,12 +417,14 @@ bool VulkanInterchange::InitializeInterchange(
     DynamicRenderingEnabled = false;
     Synchronization2Enabled = false;
 
-    void* ChainTail = &TimelineFeatures;
+    void* ChainHead = UseUnifiedVulkan12Features
+        ? static_cast<void*>(&Enabled12Features)
+        : static_cast<void*>(&TimelineFeatures);
+    void*& HeadPNext = UseUnifiedVulkan12Features ? Enabled12Features.pNext : TimelineFeatures.pNext;
     auto AppendChain = [&](void* Node, void*& NodePNext) noexcept
     {
-        NodePNext = TimelineFeatures.pNext;
-        TimelineFeatures.pNext = Node;
-        (void)ChainTail;
+        NodePNext = HeadPNext;
+        HeadPNext = Node;
     };
 
     if (SupportsDynamicRenderExt)
@@ -410,7 +455,7 @@ bool VulkanInterchange::InitializeInterchange(
 
     VkDeviceCreateInfo DeviceCreate {};
     DeviceCreate.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    DeviceCreate.pNext                   = &TimelineFeatures;
+    DeviceCreate.pNext                   = ChainHead;
     DeviceCreate.queueCreateInfoCount    = 1u;
     DeviceCreate.pQueueCreateInfos       = &QueueCreate;
     DeviceCreate.enabledExtensionCount   = static_cast<uint32_t>(EnabledDeviceExtensions.size());
@@ -633,25 +678,105 @@ void VulkanInterchange::ReleaseBuffer(DeviceBufferResource& Resource) const noex
     Resource.ByteCapacity = 0ull;
 }
 
+void VulkanInterchange::CmdDrawIndirectCount(
+    VkCommandBuffer CmdBuffer,
+    VkBuffer        IndirectBuffer,
+    VkDeviceSize    IndirectOffset,
+    VkBuffer        CountBuffer,
+    VkDeviceSize    CountOffset,
+    uint32_t        MaxDrawCount,
+    uint32_t        StrideBytes) const noexcept
+{
+    if (CmdBuffer == VK_NULL_HANDLE || MaxDrawCount == 0u)
+    {
+        return;
+    }
+    if (DrawIndirectCountEnabled && vkCmdDrawIndirectCount != nullptr)
+    {
+        vkCmdDrawIndirectCount(
+            CmdBuffer,
+            IndirectBuffer,
+            IndirectOffset,
+            CountBuffer,
+            CountOffset,
+            MaxDrawCount,
+            StrideBytes);
+    }
+    else if (DrawIndirectCountEnabled && vkCmdDrawIndirectCountKHR != nullptr)
+    {
+        vkCmdDrawIndirectCountKHR(
+            CmdBuffer,
+            IndirectBuffer,
+            IndirectOffset,
+            CountBuffer,
+            CountOffset,
+            MaxDrawCount,
+            StrideBytes);
+    }
+    else if (MultiDrawIndirectEnabled)
+    {
+        vkCmdDrawIndirect(CmdBuffer, IndirectBuffer, IndirectOffset, MaxDrawCount, StrideBytes);
+    }
+}
+
+void VulkanInterchange::CmdDrawIndexedIndirectCount(
+    VkCommandBuffer CmdBuffer,
+    VkBuffer        IndirectBuffer,
+    VkDeviceSize    IndirectOffset,
+    VkBuffer        CountBuffer,
+    VkDeviceSize    CountOffset,
+    uint32_t        MaxDrawCount,
+    uint32_t        StrideBytes) const noexcept
+{
+    if (CmdBuffer == VK_NULL_HANDLE || MaxDrawCount == 0u)
+    {
+        return;
+    }
+    if (vkCmdDrawIndexedIndirectCount != nullptr)
+    {
+        vkCmdDrawIndexedIndirectCount(
+            CmdBuffer,
+            IndirectBuffer,
+            IndirectOffset,
+            CountBuffer,
+            CountOffset,
+            MaxDrawCount,
+            StrideBytes);
+    }
+    else if (vkCmdDrawIndexedIndirectCountKHR != nullptr)
+    {
+        vkCmdDrawIndexedIndirectCountKHR(
+            CmdBuffer,
+            IndirectBuffer,
+            IndirectOffset,
+            CountBuffer,
+            CountOffset,
+            MaxDrawCount,
+            StrideBytes);
+    }
+}
+
 DeviceImageResource VulkanInterchange::AllocateImage2D(
     uint32_t           WidthPx,
     uint32_t           HeightPx,
     VkFormat           Format,
     VkImageUsageFlags  UsageMask,
-    VkImageAspectFlags AspectMask) const
+    VkImageAspectFlags AspectMask,
+    uint32_t           MipLevels) const
 {
     DeviceImageResource Result {};
     if (LogicalDevice == VK_NULL_HANDLE || WidthPx == 0u || HeightPx == 0u)
     {
         return Result;
     }
+    const uint32_t SafeMips = std::max(1u, MipLevels);
 
     VkImageCreateInfo ImgSpec {};
     ImgSpec.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     ImgSpec.imageType     = VK_IMAGE_TYPE_2D;
     ImgSpec.format        = Format;
     ImgSpec.extent        = { WidthPx, HeightPx, 1u };
-    ImgSpec.mipLevels     = 1u;
+    ImgSpec.mipLevels     = SafeMips;
     ImgSpec.arrayLayers   = 1u;
     ImgSpec.samples       = VK_SAMPLE_COUNT_1_BIT;
     ImgSpec.tiling        = VK_IMAGE_TILING_OPTIMAL;
@@ -695,7 +820,7 @@ DeviceImageResource VulkanInterchange::AllocateImage2D(
     ViewSpec.format                          = Format;
     ViewSpec.subresourceRange.aspectMask     = AspectMask;
     ViewSpec.subresourceRange.baseMipLevel   = 0u;
-    ViewSpec.subresourceRange.levelCount     = 1u;
+    ViewSpec.subresourceRange.levelCount     = SafeMips;
     ViewSpec.subresourceRange.baseArrayLayer = 0u;
     ViewSpec.subresourceRange.layerCount     = 1u;
 
@@ -710,6 +835,35 @@ DeviceImageResource VulkanInterchange::AllocateImage2D(
     Result.HeightPx    = HeightPx;
     Result.DepthPx     = 1u;
     return Result;
+}
+
+VkImageView VulkanInterchange::CreateImageView2DMip(
+    VkImage            ImageHandle,
+    VkFormat           Format,
+    uint32_t           BaseMipLevel,
+    uint32_t           LevelCount,
+    VkImageAspectFlags AspectMask) const
+{
+    if (LogicalDevice == VK_NULL_HANDLE || ImageHandle == VK_NULL_HANDLE || LevelCount == 0u)
+    {
+        return VK_NULL_HANDLE;
+    }
+    VkImageViewCreateInfo ViewSpec {};
+    ViewSpec.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    ViewSpec.image                           = ImageHandle;
+    ViewSpec.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
+    ViewSpec.format                          = Format;
+    ViewSpec.subresourceRange.aspectMask     = AspectMask;
+    ViewSpec.subresourceRange.baseMipLevel   = BaseMipLevel;
+    ViewSpec.subresourceRange.levelCount     = LevelCount;
+    ViewSpec.subresourceRange.baseArrayLayer = 0u;
+    ViewSpec.subresourceRange.layerCount     = 1u;
+    VkImageView View = VK_NULL_HANDLE;
+    if (vkCreateImageView(LogicalDevice, &ViewSpec, nullptr, &View) != VK_SUCCESS)
+    {
+        return VK_NULL_HANDLE;
+    }
+    return View;
 }
 
 DeviceImageResource VulkanInterchange::AllocateImage3D(

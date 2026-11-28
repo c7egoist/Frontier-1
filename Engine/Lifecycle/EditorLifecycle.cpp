@@ -225,11 +225,16 @@ bool EditorLifecycle::Initialize(const EditorStartupConfiguration& Configuration
                         }
                         const auto Pos = GeometricRaster::RaycastShowcasePlacementAtUv(*ShowcaseBundle, 0.50f, 0.72f, 0.36f);
                         const bool GpuActive = (GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady());
-                        (void)GeometricRaster::ConstructShowcasePrimitiveInOutliner(
+                        const OutlinerSlotToken SpawnedToken = GeometricRaster::ConstructShowcasePrimitiveInOutliner(
                             ActivePanes->Outliner,
                             *ShowcaseBundle,
                             Shape,
                             Pos);
+                        if (OutlinerIconSheet && SpawnedToken.Valid())
+                        {
+                            (void)GeometricRaster::BakeSingleShowcaseOutlinerIcon(
+                                ActivePanes->Outliner, *ShowcaseBundle, *OutlinerIconSheet, SpawnedToken);
+                        }
                         if (GpuActive)
                         {
                             GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, true);
@@ -2144,6 +2149,11 @@ void EditorLifecycle::HandleContentDropOnViewport(
         const MaterialSpace::SurfaceMaterial Mat = GeometricRaster::BuildMaterialFromContentPreset(Entry.DisplayTitle, Tint);
         if (GeometricRaster::AssignShowcaseEntryMaterial(Panes->Outliner, *ShowcaseBundle, Target, Mat, Entry.DisplayTitle))
         {
+            if (OutlinerIconSheet && Target.Valid())
+            {
+                (void)GeometricRaster::BakeSingleShowcaseOutlinerIcon(
+                    Panes->Outliner, *ShowcaseBundle, *OutlinerIconSheet, Target);
+            }
             if (Panes->Viewport.QueryDisplaySettings().RenderEngineIndex == static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::MatCap))
             {
                 Panes->Viewport.AccessDisplaySettings().RenderEngineIndex =
@@ -2209,13 +2219,18 @@ void EditorLifecycle::HandleContentDropOnOutliner(
     if (Category == ContentCategory::Geometry || Category == ContentCategory::Photometry)
     {
         const Mathematics::Axis3D DropPos = GeometricRaster::RaycastShowcasePlacementAtUv(*ShowcaseBundle, 0.50f, 0.62f, 0.36f);
-        (void)GeometricRaster::ConstructShowcaseModelInOutliner(
+        const OutlinerSlotToken SpawnedToken = GeometricRaster::ConstructShowcaseModelInOutliner(
             Panes->Outliner,
             *ShowcaseBundle,
             Entry.DisplayTitle,
             Tint,
             DropPos,
             HitSlot);
+        if (OutlinerIconSheet && SpawnedToken.Valid())
+        {
+            (void)GeometricRaster::BakeSingleShowcaseOutlinerIcon(
+                Panes->Outliner, *ShowcaseBundle, *OutlinerIconSheet, SpawnedToken);
+        }
         SynchronizeShowcaseRendererAfterEdit(true);
         return;
     }
@@ -2239,6 +2254,11 @@ void EditorLifecycle::HandleContentDropOnOutliner(
         const MaterialSpace::SurfaceMaterial Mat = GeometricRaster::BuildMaterialFromContentPreset(Entry.DisplayTitle, Tint);
         if (GeometricRaster::AssignShowcaseEntryMaterial(Panes->Outliner, *ShowcaseBundle, HitSlot, Mat, Entry.DisplayTitle))
         {
+            if (OutlinerIconSheet && HitSlot.Valid())
+            {
+                (void)GeometricRaster::BakeSingleShowcaseOutlinerIcon(
+                    Panes->Outliner, *ShowcaseBundle, *OutlinerIconSheet, HitSlot);
+            }
             SynchronizeShowcaseRendererAfterEdit(false);
         }
         return;
@@ -2283,6 +2303,11 @@ void EditorLifecycle::SynchronizeContentBrowserColourTargets()
                 AssignedColor,
                 SwatchEntry.AliasName))
         {
+            if (OutlinerIconSheet && Target.Valid())
+            {
+                (void)GeometricRaster::BakeSingleShowcaseOutlinerIcon(
+                    ActivePanes->Outliner, *ShowcaseBundle, *OutlinerIconSheet, Target);
+            }
             SynchronizeShowcaseRendererAfterEdit(false);
         }
     };
@@ -2311,6 +2336,11 @@ void EditorLifecycle::SynchronizeContentBrowserColourTargets()
                 AssignedColor,
                 SwatchEntry.AliasName))
         {
+            if (OutlinerIconSheet && Target.Valid())
+            {
+                (void)GeometricRaster::BakeSingleShowcaseOutlinerIcon(
+                    ActivePanes->Outliner, *ShowcaseBundle, *OutlinerIconSheet, Target);
+            }
             SynchronizeShowcaseRendererAfterEdit(false);
         }
     };
@@ -2350,6 +2380,11 @@ void EditorLifecycle::SynchronizeContentBrowserColourTargets()
                 AssignedColor,
                 SwatchEntry.AliasName))
         {
+            if (OutlinerIconSheet && Target.Valid())
+            {
+                (void)GeometricRaster::BakeSingleShowcaseOutlinerIcon(
+                    ActivePanes->Outliner, *ShowcaseBundle, *OutlinerIconSheet, Target);
+            }
             SynchronizeShowcaseRendererAfterEdit(false);
         }
     };

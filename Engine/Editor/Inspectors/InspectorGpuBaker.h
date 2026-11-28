@@ -35,6 +35,7 @@ public:
     [[nodiscard]] static bool     QueryReady() noexcept;
     [[nodiscard]] static bool     QueryDirectImageReady() noexcept;
     [[nodiscard]] static bool     QueryThumbnailBakerReady() noexcept;
+    [[nodiscard]] static bool     QueryMeshThumbnailBakerReady() noexcept;
 
     [[nodiscard]] static bool     DispatchBake(
         const InspectorGpuBakeSpec& Spec,
@@ -55,6 +56,11 @@ public:
         const ThumbnailSheetRepository::ThumbnailGpuBakeDesc& Desc,
         uint32_t                                              DimPx,
         std::vector<uint8_t>&                                 OutRgba8);
+
+    [[nodiscard]] static bool     DispatchMeshThumbnailBake(
+        const ThumbnailSheetRepository::ThumbnailMeshSnapshotDesc& Desc,
+        uint32_t                                                   DimPx,
+        std::vector<uint8_t>&                                      OutRgba8);
 
     [[nodiscard]] static uint64_t QueryGpuBakeCount() noexcept;
     [[nodiscard]] static uint64_t QueryDirectGpuBakeCount() noexcept;

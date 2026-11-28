@@ -269,6 +269,49 @@ struct GpuCascade0BrickBucket144
 [[vk::binding(60, 0)]] StructuredBuffer<GpuCwbvhTlasInstance128> CwbvhTlasInstances;
 [[vk::binding(61, 0)]] StructuredBuffer<uint>                    CwbvhTlasPrimIndices;
 
+struct GpuClusterTriAttrib32
+{
+    uint PackedNormal0;   // SNORM16x2 octahedral local normal 0
+    uint PackedNormal1;   // SNORM16x2 octahedral local normal 1
+    uint PackedNormal2;   // SNORM16x2 octahedral local normal 2
+    uint PackedMetaMat;   // bits 0..15 = MaterialSlot (0 = inherit instance), bits 16..23 = SeamEdgeMask
+    uint PackedUv0;       // f16x2(UV0.u, UV0.v)
+    uint PackedUv1;       // f16x2(UV1.u, UV1.v)
+    uint PackedUv2;       // f16x2(UV2.u, UV2.v)
+    uint SourceFaceIndex; // Originating PolygonNetwork face index
+};
+
+struct GpuClusterHeader128
+{
+    float4 SphereCenterRadius;
+    float4 BoundsMinTriStart;
+    float4 BoundsMaxMeta;
+    float4 NormalConeSinCutoff;
+    float4 SelfLodSphere;
+    float4 CoarserLodSphere;
+    float4 ErrorsAndGroups;
+    uint4  PoolOffsets;
+};
+
+struct GpuClusterInstance128
+{
+    float4 LocalToWorldRow0;
+    float4 LocalToWorldRow1;
+    float4 LocalToWorldRow2;
+    float4 NormalToWorldRow0;
+    float4 NormalToWorldRow1;
+    float4 NormalToWorldRow2;
+    uint4  ClusterSpanMeta;
+    float4 PrevTranslationPad;
+};
+
+[[vk::binding(62, 0)]] StructuredBuffer<float4>                  ClusterVertexPool;
+[[vk::binding(63, 0)]] StructuredBuffer<uint>                    ClusterIndexPool;
+[[vk::binding(64, 0)]] StructuredBuffer<GpuClusterTriAttrib32>   ClusterTriAttribPool;
+[[vk::binding(65, 0)]] StructuredBuffer<GpuClusterHeader128>     ClusterHeaderPool;
+[[vk::binding(66, 0)]] StructuredBuffer<GpuClusterInstance128>   ClusterInstanceTable;
+[[vk::binding(67, 0)]] StructuredBuffer<uint4>                   VisibleClusterDrawTable;
+
 float4 UnpackCockpitAtlasTexelLinear(uint PackedRgba8)
 {
     float R = float(PackedRgba8 & 0xFFu) * (1.0 / 255.0);
@@ -463,8 +506,9 @@ float3 UnpackOctNormal32(uint Packed)
 
 bool IsReflectionsEnabled()      { return (WorldUniforms.AtmosphereMaskPad.w & 2u) == 0u; }
 bool IsRaytracingEnabled()       { return (WorldUniforms.AtmosphereMaskPad.w & 8u) == 0u; }
-bool IsPrimaryVisBufferActive()  { return (WorldUniforms.AtmosphereMaskPad.w & (1u << 24u)) != 0u; }
-bool IsHalfResIndirectActive()   { return (WorldUniforms.AtmosphereMaskPad.w & (1u << 25u)) != 0u; }
+bool IsPrimaryVisBufferActive()    { return (WorldUniforms.AtmosphereMaskPad.w & (1u << 24u)) != 0u; }
+bool IsHalfResIndirectActive()     { return (WorldUniforms.AtmosphereMaskPad.w & (1u << 25u)) != 0u; }
+bool IsInstancedClusterVisActive() { return (WorldUniforms.AtmosphereMaskPad.w & (1u << 28u)) != 0u; }
 
 float3 EvaluateSkyDome(float3 Dir)
 {
@@ -1260,6 +1304,213 @@ RayHitReading ReconstructPrimaryHitFromTriangle(float3 Origin, float3 Dir, float
     Res.ClusterOrdinal  = uint(Tri.Edge01Pad.w + 0.5);
     Res.TriangleOrdinal = TriIdx;
     Res.SelfErrorMeters = max(0.0, Tri.Edge02Pad.w);
+    Res.EdgeDistMeters  = min(DistE01, min(DistE12, DistE20));
+    Res.SeamDistMeters  = SeamDist;
+    Res.SurfaceUv       = Uv0 * W0 + Uv1 * U + Uv2 * V;
+    return Res;
+}
+
+float3 UnpackClusterOctahedralNormal(uint PackedWord, float3 FallbackN)
+{
+    // Note: 0x00000000u is the exact octahedral encoding of unit +Z (0, 0, +1) — match UnpackOctahedralDirection32 1:1!
+    int Lo = int(PackedWord << 16u) >> 16;
+    int Hi = int(PackedWord) >> 16;
+    float2 Oct = clamp(float2(float(Lo), float(Hi)) * (1.0 / 32767.0), -1.0, 1.0);
+    float  Z   = 1.0 - abs(Oct.x) - abs(Oct.y);
+    if (Z < 0.0)
+    {
+        float2 Prev = Oct;
+        Oct.x = (1.0 - abs(Prev.y)) * ((Prev.x >= 0.0) ? 1.0 : -1.0);
+        Oct.y = (1.0 - abs(Prev.x)) * ((Prev.y >= 0.0) ? 1.0 : -1.0);
+    }
+    float3 V  = float3(Oct.x, Oct.y, Z);
+    float  L2 = dot(V, V);
+    return (L2 > 1.0e-8) ? (V * rsqrt(L2)) : FallbackN;
+}
+
+float UnpackClusterHalf16ToFloat(uint H)
+{
+    uint Sign = (H & 0x8000u) << 16u;
+    uint Exp  = (H >> 10u) & 0x1Fu;
+    uint Mant = H & 0x03FFu;
+    if (Exp == 0u)
+    {
+        if (Mant == 0u)
+        {
+            return asfloat(Sign);
+        }
+        // Subnormal half -> normal float
+        float Sub = float(Mant) * 5.960464477539063e-8; // 2^-24
+        return (Sign != 0u) ? -Sub : Sub;
+    }
+    if (Exp == 31u)
+    {
+        return asfloat(Sign | 0x7F800000u | (Mant << 13u));
+    }
+    uint FloatBits = Sign | ((Exp + 112u) << 23u) | (Mant << 13u);
+    return asfloat(FloatBits);
+}
+
+float2 UnpackClusterHalf2Uv(uint PackedWord)
+{
+    return float2(
+        UnpackClusterHalf16ToFloat(PackedWord & 0xFFFFu),
+        UnpackClusterHalf16ToFloat(PackedWord >> 16u));
+}
+
+[noinline]
+RayHitReading ReconstructPrimaryHitFromInstancedVis(float3 Origin, float3 Dir, float MinT, float MaxT, uint VisToken)
+{
+    RayHitReading Res;
+    Res.Hit             = false;
+    Res.Distance        = MaxT;
+    Res.Position        = Origin;
+    Res.ShadingNormal   = float3(0.0, 0.0, 1.0);
+    Res.GeomNormal      = float3(0.0, 0.0, 1.0);
+    Res.MaterialSlot    = 0u;
+    Res.LodLevel        = 0u;
+    Res.MaxLodLevel     = 0u;
+    Res.ClusterOrdinal  = 0u;
+    Res.GroupOrdinal    = 0u;
+    Res.TriangleOrdinal = 0u;
+    Res.SeamEdgeMask    = 0u;
+    Res.SelfErrorMeters = 0.0;
+    Res.EdgeDistMeters  = 1.0e9;
+    Res.SeamDistMeters  = 1.0e9;
+    Res.SurfaceUv       = float2(0.0, 0.0);
+
+    uint Payload     = VisToken - 1u;
+    uint DrawSlot    = Payload >> 7u;
+    uint LocalTriIdx = Payload & 0x7Fu;
+
+    uint4 DrawRec              = VisibleClusterDrawTable[DrawSlot];
+    GpuClusterInstance128 Inst = ClusterInstanceTable[DrawRec.x];
+    GpuClusterHeader128   Cl   = ClusterHeaderPool[DrawRec.y];
+
+    uint MetaWord       = asuint(Cl.BoundsMaxMeta.w);
+    uint TriCount       = MetaWord & 0xFFFFu;
+    if (LocalTriIdx >= TriCount)
+    {
+        return Res;
+    }
+
+    uint GlobalTriIdx = asuint(Cl.BoundsMinTriStart.w) + LocalTriIdx;
+    uint MeshVertBase = Cl.PoolOffsets.x;
+
+    uint I0 = MeshVertBase + ClusterIndexPool[GlobalTriIdx * 3u + 0u];
+    uint I1 = MeshVertBase + ClusterIndexPool[GlobalTriIdx * 3u + 1u];
+    uint I2 = MeshVertBase + ClusterIndexPool[GlobalTriIdx * 3u + 2u];
+
+    float3 LP0 = ClusterVertexPool[I0].xyz;
+    float3 LP1 = ClusterVertexPool[I1].xyz;
+    float3 LP2 = ClusterVertexPool[I2].xyz;
+
+    float3 P0 = float3(
+        dot(Inst.LocalToWorldRow0.xyz, LP0) + Inst.LocalToWorldRow0.w,
+        dot(Inst.LocalToWorldRow1.xyz, LP0) + Inst.LocalToWorldRow1.w,
+        dot(Inst.LocalToWorldRow2.xyz, LP0) + Inst.LocalToWorldRow2.w);
+    float3 P1 = float3(
+        dot(Inst.LocalToWorldRow0.xyz, LP1) + Inst.LocalToWorldRow0.w,
+        dot(Inst.LocalToWorldRow1.xyz, LP1) + Inst.LocalToWorldRow1.w,
+        dot(Inst.LocalToWorldRow2.xyz, LP1) + Inst.LocalToWorldRow2.w);
+    float3 P2 = float3(
+        dot(Inst.LocalToWorldRow0.xyz, LP2) + Inst.LocalToWorldRow0.w,
+        dot(Inst.LocalToWorldRow1.xyz, LP2) + Inst.LocalToWorldRow1.w,
+        dot(Inst.LocalToWorldRow2.xyz, LP2) + Inst.LocalToWorldRow2.w);
+
+    float3 Edge01 = P1 - P0;
+    float3 Edge02 = P2 - P0;
+    float3 PVec   = cross(Dir, Edge02);
+    float  Det    = dot(Edge01, PVec);
+    if (abs(Det) <= 1.0e-11)
+    {
+        return Res;
+    }
+
+    float  InvDet = 1.0 / Det;
+    float3 TVec   = Origin - P0;
+    float  U      = dot(TVec, PVec) * InvDet;
+    float3 QVec   = cross(TVec, Edge01);
+    float  V      = dot(Dir, QVec) * InvDet;
+    float  HitT   = dot(Edge02, QVec) * InvDet;
+    if (HitT < MinT || HitT > MaxT)
+    {
+        return Res;
+    }
+
+    U = saturate(U);
+    V = saturate(V);
+    float UVSum = U + V;
+    if (UVSum > 1.0)
+    {
+        float InvSum = 1.0 / UVSum;
+        U *= InvSum;
+        V *= InvSum;
+    }
+    float W0 = max(0.0, 1.0 - U - V);
+
+    float3 RawCross = cross(Edge01, Edge02);
+    float  Area2    = length(RawCross);
+    float3 RawGeom  = (Area2 > 1.0e-12) ? (RawCross / Area2) : float3(0.0, 0.0, 1.0);
+
+    float3 LocalCross = cross(LP1 - LP0, LP2 - LP0);
+    float  LocalArea2 = length(LocalCross);
+    float3 LocalFlatN = (LocalArea2 > 1.0e-12) ? (LocalCross / LocalArea2) : float3(0.0, 0.0, 1.0);
+
+    GpuClusterTriAttrib32 Attr = ClusterTriAttribPool[GlobalTriIdx];
+    float3 LN0 = UnpackClusterOctahedralNormal(Attr.PackedNormal0, LocalFlatN);
+    float3 LN1 = UnpackClusterOctahedralNormal(Attr.PackedNormal1, LocalFlatN);
+    float3 LN2 = UnpackClusterOctahedralNormal(Attr.PackedNormal2, LocalFlatN);
+
+    float3 WN0 = float3(dot(Inst.NormalToWorldRow0.xyz, LN0), dot(Inst.NormalToWorldRow1.xyz, LN0), dot(Inst.NormalToWorldRow2.xyz, LN0));
+    float3 WN1 = float3(dot(Inst.NormalToWorldRow0.xyz, LN1), dot(Inst.NormalToWorldRow1.xyz, LN1), dot(Inst.NormalToWorldRow2.xyz, LN1));
+    float3 WN2 = float3(dot(Inst.NormalToWorldRow0.xyz, LN2), dot(Inst.NormalToWorldRow1.xyz, LN2), dot(Inst.NormalToWorldRow2.xyz, LN2));
+    WN0 = (dot(WN0, WN0) > 1.0e-10) ? normalize(WN0) : RawGeom;
+    WN1 = (dot(WN1, WN1) > 1.0e-10) ? normalize(WN1) : RawGeom;
+    WN2 = (dot(WN2, WN2) > 1.0e-10) ? normalize(WN2) : RawGeom;
+
+    float3 BlendedN = WN0 * W0 + WN1 * U + WN2 * V;
+    float3 SmoothN  = (dot(BlendedN, BlendedN) > 1.0e-10) ? normalize(BlendedN) : RawGeom;
+    if (dot(RawGeom, Dir) > 0.0)
+    {
+        RawGeom = -RawGeom;
+        SmoothN = -SmoothN;
+    }
+    if (dot(SmoothN, -Dir) < 0.0)
+    {
+        SmoothN = normalize(SmoothN - Dir * (dot(SmoothN, -Dir) - 0.02));
+    }
+
+    float2 Uv0 = UnpackClusterHalf2Uv(Attr.PackedUv0);
+    float2 Uv1 = UnpackClusterHalf2Uv(Attr.PackedUv1);
+    float2 Uv2 = UnpackClusterHalf2Uv(Attr.PackedUv2);
+
+    float  DistE01  = V * Area2 / max(1.0e-6, length(Edge01));
+    float  DistE12  = W0 * Area2 / max(1.0e-6, length(Edge02 - Edge01));
+    float  DistE20  = U * Area2 / max(1.0e-6, length(Edge02));
+    uint   SeamMask = (Attr.PackedMetaMat >> 16u) & 0x7u;
+    float  SeamDist = 1.0e9;
+    if ((SeamMask & 1u) != 0u) SeamDist = min(SeamDist, DistE01);
+    if ((SeamMask & 2u) != 0u) SeamDist = min(SeamDist, DistE12);
+    if ((SeamMask & 4u) != 0u) SeamDist = min(SeamDist, DistE20);
+
+    uint LocalMat    = Attr.PackedMetaMat & 0xFFFFu;
+    uint InstMatSlot = asuint(Inst.NormalToWorldRow2.w);
+    uint FinalMat    = (LocalMat != 0u) ? LocalMat : InstMatSlot;
+
+    Res.Hit             = true;
+    Res.Distance        = HitT;
+    Res.Position        = P0 + Edge01 * U + Edge02 * V;
+    Res.GeomNormal      = RawGeom;
+    Res.ShadingNormal   = SmoothN;
+    Res.MaterialSlot    = FinalMat;
+    Res.LodLevel        = (MetaWord >> 16u) & 0xFFu;
+    Res.MaxLodLevel     = Cl.PoolOffsets.y;
+    Res.SeamEdgeMask    = SeamMask;
+    Res.GroupOrdinal    = Inst.ClusterSpanMeta.z + asuint(Cl.ErrorsAndGroups.z);
+    Res.ClusterOrdinal  = DrawRec.z;
+    Res.TriangleOrdinal = GlobalTriIdx;
+    Res.SelfErrorMeters = max(0.0, Cl.ErrorsAndGroups.x * max(1.0e-4, Inst.NormalToWorldRow0.w));
     Res.EdgeDistMeters  = min(DistE01, min(DistE12, DistE20));
     Res.SeamDistMeters  = SeamDist;
     Res.SurfaceUv       = Uv0 * W0 + Uv1 * U + Uv2 * V;
@@ -2150,57 +2401,171 @@ float2 SampleShadowSignedDistance(float3 WorldPosition)
     return SampleGlobalDistanceVolumes(WorldPosition);
 }
 
-// O(1) Cascade-0 persistent brick-culled exact analytical SDF evaluator with single-entry empty-brick cache.
-// Eliminates the 6.25 cm Cascade-0 voxel floor on thin geometry (1.5-2.5 cm tripod legs, stands, cables, poles) with ZERO BVH rays!
-float SampleCascade0ExactAnalyticalDistanceCached(
-    float3     WorldPosition,
+// Closed-form 2D circle-strip coverage antiderivative for a thin rod/capsule crossing a circular light cone:
+//   F(x) = (1/pi) * (x*sqrt(1 - x^2) + asin(x)) ~= 0.5 * x * (1.2732395 - 0.2732395 * x * x)  for x in [-1, 1]
+// Exact at {-1, 0, +1} with exact derivative 2/pi at x=0 and < 0.015 max error (zero trig/sqrt!).
+float EvaluateCircleStripAntiderivative(float X)
+{
+    float C = clamp(X, -1.0, 1.0);
+    return 0.5 * C * (1.2732395 - 0.2732395 * C * C);
+}
+
+// Closed-form exact analytical ray-to-tapered-capsule cone visibility:
+// Evaluates once per entered Cascade-0 brick (eliminating per-step capsule loops & 5 mm crawls!) and replaces
+// the old smoothstep(-0.35, 1.05, d/ConeRad) threshold that mathematically prevented thin 1.5 cm tripod legs
+// from ever casting a crisp dark umbra.
+float EvaluateRayCapsuleConeVisibility(
+    float3           RayOrigin,
+    float3           RayDir,
+    float3           SurfaceOrigin,
+    float3           GeomN,
+    float            TMin,
+    float            TMax,
+    float            EffTan,
+    float            FixedLightRadius,
+    float            LightDist,
+    bool             PointHard,
+    GpuBoneCapsule32 Cap)
+{
+    float3 A   = Cap.JointStartRadius.xyz;
+    float3 B   = Cap.JointEndRadius.xyz;
+    float3 U   = B - A;
+    float3 W0  = RayOrigin - A;
+
+    float UU   = dot(U, U);
+    float DU   = dot(RayDir, U);
+    float DW0  = dot(RayDir, W0);
+    float UW0  = dot(U, W0);
+    float Den  = max(1.0e-6, UU - DU * DU);
+
+    float S = (UU > 1.0e-7) ? saturate((UW0 - DU * DW0) / Den) : 0.0;
+    float T = clamp(S * DU - DW0, TMin, TMax);
+    if (UU > 1.0e-7)
+    {
+        S = saturate((T * DU + UW0) / UU);
+        T = clamp(S * DU - DW0, TMin, TMax);
+    }
+
+    float3 RayPt  = RayOrigin + RayDir * T;
+    float3 CapPt  = A + U * S;
+    float  H      = length(RayPt - CapPt);
+    float  R      = max(0.004, lerp(Cap.JointStartRadius.w, Cap.JointEndRadius.w, S));
+
+    float PlaneH = dot(RayPt - SurfaceOrigin, GeomN);
+    float PlaneW = smoothstep(0.004, 0.016, PlaneH);
+    if (PlaneW <= 1.0e-3)
+    {
+        return 1.0;
+    }
+
+    float RemSpan = max(1.0e-3, TMax - T);
+    float ConeRad = PointHard
+        ? 0.003
+        : ((FixedLightRadius > 0.0)
+            ? max(0.004, min(saturate(T / max(0.05, LightDist)) * FixedLightRadius, RemSpan * 0.65 + FixedLightRadius * 0.05))
+            : max(0.004, min(T * EffTan, RemSpan * 0.55)));
+    if (H >= R + ConeRad)
+    {
+        return 1.0;
+    }
+
+    float InvC     = 1.0 / max(1.0e-4, ConeRad);
+    float StripA   = (H - R) * InvC;
+    float StripB   = (H + R) * InvC;
+    float Coverage = saturate(EvaluateCircleStripAntiderivative(StripB) - EvaluateCircleStripAntiderivative(StripA));
+    if (H < R && ConeRad > R)
+    {
+        float CoreFrac = saturate(1.0 - H / R);
+        Coverage = max(Coverage, saturate((1.45 * R / ConeRad) * (0.65 + 0.35 * CoreFrac)));
+    }
+    return 1.0 - Coverage * PlaneW;
+}
+
+// Evaluates Cascade-0 persistent brick exact analytical capsules ONCE per brick transition (O(1) brick cache)
+// and returns exact analytical instance signed distance only when the brick actually contains non-ground analytical shapes.
+float EvaluateCascade0BrickExactOccluders(
+    float3     SampleP,
+    float3     RayOrigin,
+    float3     RayDir,
+    float3     SurfaceOrigin,
+    float3     GeomN,
+    float      TMin,
+    float      TMax,
+    float      EffTan,
+    float      FixedLightRadius,
+    float      LightDist,
+    bool       PointHard,
     inout uint CachedBrickIdx,
-    inout bool CachedBrickEmpty)
+    inout bool CachedBrickHasInst,
+    inout float InOutCapsuleVis)
 {
     float4 Cas0Span = WorldUniforms.GlobalDistanceCascadeCenterSpan[0];
     if (Cas0Span.w <= 0.05)
     {
         return 1.0e5;
     }
-    float3 RelAbs = abs(WorldPosition - Cas0Span.xyz) / Cas0Span.w;
+    float3 RelAbs = abs(SampleP - Cas0Span.xyz) / Cas0Span.w;
     if (max(RelAbs.x, max(RelAbs.y, RelAbs.z)) >= 0.96)
     {
         return 1.0e5;
     }
 
     float Vox0      = (2.0 * Cas0Span.w) / float(GdfGridRes);
-    int3  WorldCell = int3(floor(WorldPosition / Vox0));
+    int3  WorldCell = int3(floor(SampleP / Vox0));
     uint3 PhysBrick = uint3((WorldCell >> int3(3)) & int3(15));
     uint  BrickIdx  = PhysBrick.z * 256u + PhysBrick.y * 16u + PhysBrick.x;
 
-    if (BrickIdx == CachedBrickIdx && CachedBrickEmpty)
+    uint InstCnt = 0u;
+    if (BrickIdx != CachedBrickIdx)
     {
-        return 1.0e5;
-    }
+        // New brick entered: load 16-byte header once, analytically intersect every capsule in this brick once!
+        uint4 Header = Cascade0BrickBuckets[BrickIdx].PackedHeader;
+        InstCnt      = min(16u, Header.y);
+        uint CapCnt  = min(16u, Header.z);
+        CachedBrickIdx     = BrickIdx;
+        CachedBrickHasInst = (InstCnt > 0u);
 
-    // Load ONLY the 16-byte header first (never copy the 144-byte bucket for open-air or baked-mesh bricks!)
-    uint4 Header  = Cascade0BrickBuckets[BrickIdx].PackedHeader;
-    uint  InstCnt = min(16u, Header.y);
-    uint  CapCnt  = min(16u, Header.z);
-    CachedBrickIdx = BrickIdx;
-    if ((InstCnt | CapCnt) == 0u)
-    {
-        CachedBrickEmpty = true;
-        return 1.0e5;
-    }
-    CachedBrickEmpty = false;
-
-    float BestD = 1.0e5;
-    uint  TotalCaps = min(512u, WorldUniforms.GiPortalCounts.y);
-    for (uint C = 0u; C < CapCnt; ++C)
-    {
-        uint CapIdx = Cascade0BrickBuckets[BrickIdx].CapsuleIndices[C];
-        if (CapIdx < TotalCaps)
+        uint TotalCaps = min(512u, WorldUniforms.GiPortalCounts.y);
+        for (uint C = 0u; C < CapCnt; ++C)
         {
-            BestD = min(BestD, EvaluateTaperedBoneCapsuleSdf(WorldPosition, DeformingBoneCapsuleBuffer[CapIdx]));
+            uint CapIdx = Cascade0BrickBuckets[BrickIdx].CapsuleIndices[C];
+            if (CapIdx < TotalCaps)
+            {
+                float CapV = EvaluateRayCapsuleConeVisibility(
+                    RayOrigin,
+                    RayDir,
+                    SurfaceOrigin,
+                    GeomN,
+                    TMin,
+                    TMax,
+                    EffTan,
+                    FixedLightRadius,
+                    LightDist,
+                    PointHard,
+                    DeformingBoneCapsuleBuffer[CapIdx]);
+                InOutCapsuleVis = min(InOutCapsuleVis, CapV);
+                if (InOutCapsuleVis <= 0.005)
+                {
+                    return 1.0e5;
+                }
+            }
         }
     }
+    else if (!CachedBrickHasInst)
+    {
+        return 1.0e5;
+    }
+    else
+    {
+        InstCnt = min(16u, Cascade0BrickBuckets[BrickIdx].PackedHeader.y);
+    }
 
+    if (InstCnt == 0u)
+    {
+        return 1.0e5;
+    }
+
+    float BestD = 1.0e5;
     uint TotalInsts = WorldUniforms.GlobalDistanceBakeControl.w;
     for (uint I = 0u; I < InstCnt; ++I)
     {
@@ -2218,9 +2583,9 @@ float SampleCascade0ExactAnalyticalDistanceCached(
             continue;
         }
         float3 LocalP = float3(
-            dot(Inst.WorldToLocalRow0.xyz, WorldPosition) + Inst.WorldToLocalRow0.w,
-            dot(Inst.WorldToLocalRow1.xyz, WorldPosition) + Inst.WorldToLocalRow1.w,
-            dot(Inst.WorldToLocalRow2.xyz, WorldPosition) + Inst.WorldToLocalRow2.w);
+            dot(Inst.WorldToLocalRow0.xyz, SampleP) + Inst.WorldToLocalRow0.w,
+            dot(Inst.WorldToLocalRow1.xyz, SampleP) + Inst.WorldToLocalRow1.w,
+            dot(Inst.WorldToLocalRow2.xyz, SampleP) + Inst.WorldToLocalRow2.w);
         float3 BoxCenter = 0.5 * (Inst.LocalMinPad.xyz + Inst.LocalMaxPad.xyz);
         float3 BoxHalf   = max(float3(1.0e-4), 0.5 * (Inst.LocalMaxPad.xyz - Inst.LocalMinPad.xyz));
         float  LocalD    = EvaluateAnalyticalPrimitiveLocalSdf(ShapeCode, BoxHalf, LocalP - BoxCenter);
@@ -2230,7 +2595,7 @@ float SampleCascade0ExactAnalyticalDistanceCached(
     return BestD;
 }
 
-// 12-tap Reversed-Z Screen-Space Contact Shadow (0.015 .. 0.42 m): catches sub-centimeter screws, feet, thin edges
+// 6-tap Reversed-Z Screen-Space Contact Shadow (0.015 .. 0.18 m): catches sub-centimeter feet & screws
 // directly from PrimaryVisDepthTex2D with ZERO BVH rays. Automatically inactive during offscreen GI/surfel passes.
 [noinline]
 float TraceScreenSpaceContactShadow(
@@ -2251,7 +2616,7 @@ float TraceScreenSpaceContactShadow(
         return 1.0;
     }
 
-    float MaxContactT = min(0.22, MaxDist - 0.03);
+    float MaxContactT = min(0.18, MaxDist - 0.03);
     if (MaxContactT <= 0.025)
     {
         return 1.0;
@@ -2267,11 +2632,11 @@ float TraceScreenSpaceContactShadow(
     float  ZFar   = max(120.0, WorldUniforms.SolarIrradiancePad.w);
 
     float3 StartP = Origin + GeomN * 0.008;
-    float  StepT  = MaxContactT * (1.0 / 10.0);
+    float  StepT  = MaxContactT * (1.0 / 6.0);
     float  Occl   = 0.0;
 
     [loop]
-    for (uint S = 0u; S < 10u; ++S)
+    for (uint S = 0u; S < 6u; ++S)
     {
         float  T       = (float(S) + 0.25 + 0.70 * Jitter01) * StepT;
         float3 SampleP = StartP + LightDir * T;
@@ -2313,8 +2678,8 @@ float TraceScreenSpaceContactShadow(
     return 1.0 - Occl * GrazingFade;
 }
 
-// Pure 0-BVH, O(1)-per-step 4-cascade Global Distance Field cone march with brick-culled exact analytical/capsule SDF,
-// brick-min empty-space leap acceleration, and Reversed-Z screen-space contact shadow.
+// Pure 0-BVH, O(1)-per-step 4-cascade Global Distance Field cone march with brick-transition analytical ray-capsule
+// coverage (crisp 1.5 cm tripod legs without 5 mm crawls!), brick-min empty-space leap, and Reversed-Z contact shadow.
 [noinline]
 float TraceGlobalDistanceConeOnly(
     float3 Origin,
@@ -2340,6 +2705,7 @@ float TraceGlobalDistanceConeOnly(
     }
 
     float  Vox0         = QueryFineGdfVoxelSize();
+    float  BrickMaxStep = Vox0 * 5.5; // < 8*Vox0 brick width so Cascade-0 march visits every brick along ray
     float3 RayOrigin    = Origin + GeomN * max(0.012, Vox0 * 0.22);
     float  EndMargin    = max(0.035, Vox0 * 0.60);
     float  SafeMax      = MaxDist - EndMargin;
@@ -2354,12 +2720,13 @@ float TraceGlobalDistanceConeOnly(
     float GroundPlaneZ = QueryGlobalDistanceAnalyticGroundZ();
     bool  CheckGround  = (GroundPlaneZ > ValidAnalyticGroundFloorZ) && (Dir.z < -1.0e-4);
 
-    float MinRatio         = 2.0;
-    float PrevD            = 1.0e5;
-    float PrevT            = T;
-    bool  HasPrev          = false;
-    uint  CachedBrickIdx   = 0xFFFFFFFFu;
-    bool  CachedBrickEmpty = false;
+    float MinRatio           = 2.0;
+    float CapsuleVis         = 1.0;
+    float PrevD              = 1.0e5;
+    float PrevT              = T;
+    bool  HasPrev            = false;
+    uint  CachedBrickIdx     = 0xFFFFFFFFu;
+    bool  CachedBrickHasInst = false;
 
     [loop]
     for (uint Step = 0u; Step < MaxSteps; ++Step)
@@ -2378,10 +2745,27 @@ float TraceGlobalDistanceConeOnly(
             Dist = min(Dist, SampleP.z - GroundPlaneZ);
         }
 
-        // Brick-culled exact un-voxelized analytical primitive & capsule SDF in Cascade 0 (crisp 1.5 cm tripod legs!)
-        float ExactDist = SampleCascade0ExactAnalyticalDistanceCached(SampleP, CachedBrickIdx, CachedBrickEmpty);
+        // Exact analytical ray-capsule coverage evaluated ONCE per entered Cascade-0 brick!
+        float ExactInstDist = EvaluateCascade0BrickExactOccluders(
+            SampleP,
+            RayOrigin,
+            Dir,
+            Origin,
+            GeomN,
+            0.010,
+            SafeMax,
+            EffTan,
+            0.0,
+            SafeMax,
+            PointHard,
+            CachedBrickIdx,
+            CachedBrickHasInst,
+            CapsuleVis);
+        if (CapsuleVis <= 0.005)
+        {
+            return 0.0;
+        }
 
-        // Smooth origin-plane exit fade prevents grazing self-shadow blotches without creating a contact gap
         float PlaneHeight    = dot(SampleP - Origin, GeomN);
         float PlaneFade      = smoothstep(0.014, max(0.075, LocalVox * 1.35), PlaneHeight);
         float ExactPlaneFade = smoothstep(0.004, 0.018, PlaneHeight);
@@ -2418,15 +2802,14 @@ float TraceGlobalDistanceConeOnly(
             MinRatio      = SmoothMinQuadratic(MinRatio, GatedR, PointHard ? 0.02 : 0.10);
         }
 
-        if (ExactDist < 1.0e4 && ExactPlaneFade > 1.0e-3)
+        if (ExactInstDist < 1.0e4 && ExactPlaneFade > 1.0e-3)
         {
             float ExactRemSpan = max(1.0e-3, SafeMax - T);
             float ExactConeRad = PointHard
                 ? 0.004
-                : max(0.003, min(T * EffTan, ExactRemSpan * 0.55));
-            float ExactRatio   = ExactDist / ExactConeRad;
-            float ExactGatedR  = lerp(2.0, ExactRatio, ExactPlaneFade);
-            MinRatio           = min(MinRatio, ExactGatedR);
+                : max(0.004, min(T * EffTan, ExactRemSpan * 0.55));
+            float ExactRatio   = ExactInstDist / ExactConeRad;
+            MinRatio           = min(MinRatio, lerp(2.0, ExactRatio, ExactPlaneFade));
         }
 
         if (MinRatio <= -0.35)
@@ -2434,10 +2817,10 @@ float TraceGlobalDistanceConeOnly(
             return 0.0;
         }
 
-        // Brick-level empty-space leap when comfortably clear of geometry AND analytical capsules
-        float SafeDist = min(max(0.0, Dist), max(0.0, ExactDist));
+        // Full-speed sphere-march + brick-min empty-space leap (ZERO 5 mm capsule crawl!)
+        float SafeDist = min(max(0.0, Dist), max(0.0, ExactInstDist));
         float StepDist = SafeDist;
-        if (ExactDist > 0.30 && SafeDist > LocalVox * 3.5 && !CheckGround)
+        if (ExactInstDist > 0.30 && SafeDist > LocalVox * 3.5 && !CheckGround)
         {
             float BrickMinD = SampleGlobalDistanceEmptyJump(SampleP);
             if (BrickMinD > SafeDist)
@@ -2446,13 +2829,18 @@ float TraceGlobalDistanceConeOnly(
             }
         }
 
-        float MinStep = (ExactDist < 0.18) ? 0.005 : max(0.016, LocalVox * 0.30);
+        float MinStep = max(0.018, LocalVox * 0.32);
         float StepAdv = max(
             MinStep,
-            min(StepDist * 0.82, max(0.08, T * EffTan * 0.90)));
-        if (ExactDist > 0.25 && StepDist > max(0.18, T * EffTan * 1.6))
+            min(StepDist * 0.85, max(0.09, T * EffTan * 0.95)));
+        if (ExactInstDist > 0.25 && StepDist > max(0.18, T * EffTan * 1.6))
         {
-            StepAdv = max(StepAdv, StepDist * 0.88);
+            StepAdv = max(StepAdv, StepDist * 0.90);
+        }
+        // Keep step below Cascade-0 brick width while inside Cascade 0 so zero capsule bricks are skipped
+        if (LocalVox <= Vox0 * 1.25)
+        {
+            StepAdv = min(StepAdv, BrickMaxStep);
         }
 
         PrevD   = Dist;
@@ -2464,7 +2852,8 @@ float TraceGlobalDistanceConeOnly(
     float SdfVis = PointHard
         ? smoothstep(-0.15, 0.35, MinRatio)
         : smoothstep(-0.35, 1.05, MinRatio);
-    if (SdfVis > 0.05)
+    SdfVis = min(SdfVis, CapsuleVis);
+    if (SdfVis > 0.06)
     {
         float ContactVis = TraceScreenSpaceContactShadow(Origin, GeomN, Dir, MaxDist, StartJitter01);
         SdfVis = min(SdfVis, ContactVis);
@@ -2472,7 +2861,7 @@ float TraceGlobalDistanceConeOnly(
     return SdfVis;
 }
 
-// Unified pure-SDF emissive area/sphere cone penumbra + Cascade-0 brick-culled exact analytical/capsules + contact shadow:
+// Unified pure-SDF emissive area/sphere cone penumbra + Cascade-0 analytical ray-capsule coverage + contact shadow:
 // Renders razor-crisp grounded shadows even from 1.5 cm tripod legs under nearby dynamic emissive orbs, with ZERO BVH rays!
 [noinline]
 float TraceGlobalDistanceEmissivePenumbra(
@@ -2520,12 +2909,14 @@ float TraceGlobalDistanceEmissivePenumbra(
     float3 ConeDir   = ConeVec / ConeDist;
     float  MaxMarchT = max(0.04, ConeDist - EffRad * 1.04);
 
-    float  Vox0             = QueryFineGdfVoxelSize();
-    float3 RayOrigin        = Origin + GeomN * max(0.012, Vox0 * 0.22);
-    float  T                = max(0.022, Vox0 * 0.38);
-    float  MinRatio         = 2.0;
-    uint   CachedBrickIdx   = 0xFFFFFFFFu;
-    bool   CachedBrickEmpty = false;
+    float  Vox0               = QueryFineGdfVoxelSize();
+    float  BrickMaxStep       = Vox0 * 5.5;
+    float3 RayOrigin          = Origin + GeomN * max(0.012, Vox0 * 0.22);
+    float  T                  = max(0.022, Vox0 * 0.38);
+    float  MinRatio           = 2.0;
+    float  CapsuleVis         = 1.0;
+    uint   CachedBrickIdx     = 0xFFFFFFFFu;
+    bool   CachedBrickHasInst = false;
 
     [loop]
     for (uint Step = 0u; Step < MaxSteps; ++Step)
@@ -2539,7 +2930,25 @@ float TraceGlobalDistanceEmissivePenumbra(
         float2 SdfSample = SampleGlobalDistanceVolumes(SampleP);
         float  DistSdf   = SdfSample.x;
         float  LocalVox  = SdfSample.y;
-        float  ExactDist = SampleCascade0ExactAnalyticalDistanceCached(SampleP, CachedBrickIdx, CachedBrickEmpty);
+        float  ExactInstDist = EvaluateCascade0BrickExactOccluders(
+            SampleP,
+            RayOrigin,
+            ConeDir,
+            Origin,
+            GeomN,
+            0.010,
+            MaxMarchT,
+            EffRad / max(0.05, ConeDist),
+            EffRad,
+            ConeDist,
+            false,
+            CachedBrickIdx,
+            CachedBrickHasInst,
+            CapsuleVis);
+        if (CapsuleVis <= 0.005)
+        {
+            return 0.0;
+        }
 
         float  PlaneH         = dot(SampleP - Origin, GeomN);
         float  PlaneFade      = smoothstep(0.014, max(0.065, LocalVox * 1.15), PlaneH);
@@ -2554,10 +2963,10 @@ float TraceGlobalDistanceEmissivePenumbra(
             MinRatio    = SmoothMinQuadratic(MinRatio, lerp(2.0, Ratio, PlaneFade), 0.10);
         }
 
-        if (ExactDist < 1.0e4 && ExactPlaneFade > 1.0e-3)
+        if (ExactInstDist < 1.0e4 && ExactPlaneFade > 1.0e-3)
         {
-            float ExactConeRad = max(0.003, min(Frac * EffRad, (MaxMarchT - T) * 0.70 + EffRad * 0.06));
-            float ExactRatio   = ExactDist / ExactConeRad;
+            float ExactConeRad = max(0.004, min(Frac * EffRad, (MaxMarchT - T) * 0.70 + EffRad * 0.06));
+            float ExactRatio   = ExactInstDist / ExactConeRad;
             MinRatio           = min(MinRatio, lerp(2.0, ExactRatio, ExactPlaneFade));
         }
 
@@ -2566,9 +2975,9 @@ float TraceGlobalDistanceEmissivePenumbra(
             return 0.0;
         }
 
-        float SafeD = min(max(0.0, DistSdf), max(0.0, ExactDist));
+        float SafeD = min(max(0.0, DistSdf), max(0.0, ExactInstDist));
         float StepD = SafeD;
-        if (ExactDist > 0.30 && SafeD > LocalVox * 3.5)
+        if (ExactInstDist > 0.30 && SafeD > LocalVox * 3.5)
         {
             float BrickMinD = SampleGlobalDistanceEmptyJump(SampleP);
             if (BrickMinD > SafeD)
@@ -2576,13 +2985,17 @@ float TraceGlobalDistanceEmissivePenumbra(
                 StepD = max(SafeD, BrickMinD * 0.85);
             }
         }
-        float MinStep = (ExactDist < 0.18) ? 0.005 : max(0.015, LocalVox * 0.28);
-        float StepAdv = max(MinStep, min(StepD * 0.80, max(0.06, ConeRad * 0.90)));
+        float MinStep = max(0.018, LocalVox * 0.30);
+        float StepAdv = max(MinStep, min(StepD * 0.85, max(0.07, ConeRad * 0.95)));
+        if (LocalVox <= Vox0 * 1.25)
+        {
+            StepAdv = min(StepAdv, BrickMaxStep);
+        }
         T += StepAdv;
     }
 
-    float SdfVis = smoothstep(-0.98, 0.98, MinRatio);
-    if (EnableContactShadow && SdfVis > 0.05)
+    float SdfVis = min(smoothstep(-0.98, 0.98, MinRatio), CapsuleVis);
+    if (EnableContactShadow && SdfVis > 0.06)
     {
         float ContactVis = TraceScreenSpaceContactShadow(Origin, GeomN, ConeDir, MaxMarchT, StartJitter01);
         SdfVis = min(SdfVis, ContactVis);
@@ -4483,13 +4896,14 @@ void EvaluateStokesEmissiveDirectLightingSplit(
     float  TransW   = saturate(Mat.CoatRoughnessOptics.y);
     float3 DiffAlb  = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metal) * (1.0 - TransW);
 
-    // Lossless Top-4 irradiance-sorted shadow selection for interactive viewports (EngineMode <= 3) when > 4 clusters exist:
-    // Top-4 brightest emitters at this shading point get full shadows (SDF + brick-culled analytical/capsules + contact shadow),
-    // while dimmer background clusters (#5..#32) smoothly fill diffuse/radiosity without firing 20+ redundant shadow marches!
+    // Lossless Top-K irradiance-sorted shadow selection for interactive viewports:
+    // EngineMode <= 2 (GTX GDF GI) shadows the Top-2 brightest emissives (recovering close-up frame rate),
+    // while EngineMode == 3 (HighEnd CWBVH8) shadows the Top-4 brightest emissives.
     uint EngModeCur      = WorldUniforms.EngineShadowReflPad.x;
-    bool UseTop4Shadow   = !DiffuseOnlyMode && (EngModeCur <= 3u) && (ClusterCnt > 4u);
+    uint ShadowTopLimit  = (EngModeCur <= 2u) ? 2u : 4u;
+    bool UseTopKShadow   = !DiffuseOnlyMode && (EngModeCur <= 3u) && (ClusterCnt > ShadowTopLimit);
     uint ShadowMaskBits  = 0xFFFFFFFFu;
-    if (UseTop4Shadow)
+    if (UseTopKShadow)
     {
         uint  TopIdx[4]   = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
         float TopScore[4] = { 5.0e-4, 5.0e-4, 5.0e-4, 5.0e-4 };
@@ -4517,7 +4931,7 @@ void EvaluateStokesEmissiveDirectLightingSplit(
             }
         }
         ShadowMaskBits = 0u;
-        for (uint K = 0u; K < 4u; ++K)
+        for (uint K = 0u; K < ShadowTopLimit; ++K)
         {
             if (TopIdx[K] < 32u)
             {
@@ -4529,7 +4943,7 @@ void EvaluateStokesEmissiveDirectLightingSplit(
     [loop]
     for (uint C = 0u; C < ClusterCnt; ++C)
     {
-        bool IsShadowedEmitter = !UseTop4Shadow || ((ShadowMaskBits & (1u << C)) != 0u);
+        bool IsShadowedEmitter = !UseTopKShadow || ((ShadowMaskBits & (1u << C)) != 0u);
         GpuEmissiveCluster64 Cl = EmissiveClusterBuffer[C];
         float3 ToCenter = Cl.CenterRadius.xyz - SurfacePos;
         float  DistSq   = dot(ToCenter, ToCenter);
@@ -5837,7 +6251,9 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         }
         else
         {
-            PrimaryHit = ReconstructPrimaryHitFromTriangle(CamOrigin, RayDir, 0.08, PrimaryMaxT, VisTriPlus1 - 1u);
+            PrimaryHit = IsInstancedClusterVisActive()
+                ? ReconstructPrimaryHitFromInstancedVis(CamOrigin, RayDir, 0.08, PrimaryMaxT, VisTriPlus1)
+                : ReconstructPrimaryHitFromTriangle(CamOrigin, RayDir, 0.08, PrimaryMaxT, VisTriPlus1 - 1u);
             if (!PrimaryHit.Hit)
             {
                 NeedPortalTrace = true;
@@ -6247,7 +6663,9 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             }
             else
             {
-                CurHit = ReconstructPrimaryHitFromTriangle(CurRayO, CurRayD, 0.08, CurMaxT, VisTriPlus1Rt - 1u);
+                CurHit = IsInstancedClusterVisActive()
+                    ? ReconstructPrimaryHitFromInstancedVis(CurRayO, CurRayD, 0.08, CurMaxT, VisTriPlus1Rt)
+                    : ReconstructPrimaryHitFromTriangle(CurRayO, CurRayD, 0.08, CurMaxT, VisTriPlus1Rt - 1u);
                 if (!CurHit.Hit)
                 {
                     NeedPortalTraceRt = true;
@@ -7420,6 +7838,14 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
 float TraceSceneShadowDepthClosest(float3 Origin, float3 Dir, float MinT, float MaxT)
 {
+    uint CwbvhTlasCount = WorldUniforms.SurfelStepControl.w;
+    uint ActiveClips    = (WorldUniforms.GiPortalCounts.w >> 8u) & 0xFFu;
+    if (CwbvhTlasCount > 0u && ActiveClips == 0u)
+    {
+        RayHitReading CwHit = TraceSceneClosestCwbvh8(Origin, Dir, MinT, MaxT, CwbvhTlasCount);
+        return CwHit.Hit ? CwHit.Distance : 1.0e6;
+    }
+
     uint EntryCount = uint(WorldUniforms.SkyRadianceBvhCount.w + 0.5);
     if (EntryCount == 0u) return 1.0e6;
 

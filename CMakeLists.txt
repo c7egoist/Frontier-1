@@ -491,8 +491,15 @@ frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   GlobalRadi
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SurfelRadiositySolveEntry compute  WorldViewportSurfelRadiositySolve.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   ViewportPathTraceEntry    compute  WorldViewportPathTraceCompute.comp.spv -DFRONTIER_DISABLE_GDF_SHADOWS=1)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   MotionBlurPostEntry       compute  WorldViewportMotionBlurCompute.comp.spv)
-frontier_compile_slang_shader(WorldPrimaryVisRaster.slang             PrimaryVisVertexEntry     vertex   WorldPrimaryVisRaster.vert.spv)
-frontier_compile_slang_shader(WorldPrimaryVisRaster.slang             PrimaryVisFragmentEntry   fragment WorldPrimaryVisRaster.frag.spv)
+frontier_compile_slang_shader(WorldPrimaryVisRaster.slang             PrimaryVisVertexEntry       vertex   WorldPrimaryVisRaster.vert.spv)
+frontier_compile_slang_shader(WorldPrimaryVisRaster.slang             PrimaryVisFragmentEntry     fragment WorldPrimaryVisRaster.frag.spv)
+frontier_compile_slang_shader(HiZPyramidBuild.slang                   HiZCopyMip0Entry            compute  HiZCopyMip0Compute.comp.spv)
+frontier_compile_slang_shader(HiZPyramidBuild.slang                   HiZDownsampleEntry          compute  HiZDownsampleCompute.comp.spv)
+frontier_compile_slang_shader(WorldClusterCullCompute.slang           ClusterCullPhase1Entry      compute  WorldClusterCullPhase1.comp.spv)
+frontier_compile_slang_shader(WorldClusterCullCompute.slang           FinalizePhase2DispatchEntry compute  WorldClusterCullFinalize.comp.spv)
+frontier_compile_slang_shader(WorldClusterCullCompute.slang           ClusterCullPhase2Entry      compute  WorldClusterCullPhase2.comp.spv)
+frontier_compile_slang_shader(WorldClusterVisRaster.slang             ClusterVisVertexEntry       vertex   WorldClusterVisRaster.vert.spv)
+frontier_compile_slang_shader(WorldClusterVisRaster.slang             ClusterVisFragmentEntry     fragment WorldClusterVisRaster.frag.spv)
 frontier_compile_slang_shader(WorldInstanceTransformCompute.slang     TransformBvhNodesEntry    compute  WorldInstanceTransformBvh.comp.spv)
 frontier_compile_slang_shader(WorldInstanceTransformCompute.slang     TransformTrianglesEntry   compute  WorldInstanceTransformTri.comp.spv)
 
@@ -591,6 +598,10 @@ frontier_compile_modular_slang_shader(Atmosphere/StellarTileCullCompute.slang   
 frontier_compile_modular_slang_shader(Atmosphere/LensFlareBakeCompute.slang                     ComputeEntry                    compute  LensFlareBakeCompute.comp.spv)
 frontier_compile_modular_slang_shader(Atmosphere/LensFlareCompute.slang                         ComputeEntry                    compute  LensFlareCompute.comp.spv)
 frontier_compile_modular_slang_shader(Baking/ThumbnailSpecimenCompute.slang                     ComputeEntry                    compute  ThumbnailSpecimenCompute.comp.spv)
+frontier_compile_modular_slang_shader(Baking/MeshThumbnailPbrRaster.slang                       MeshThumbBackdropVertexEntry    vertex   MeshThumbnailPbrBackdrop.vert.spv)
+frontier_compile_modular_slang_shader(Baking/MeshThumbnailPbrRaster.slang                       MeshThumbBackdropFragmentEntry  fragment MeshThumbnailPbrBackdrop.frag.spv)
+frontier_compile_modular_slang_shader(Baking/MeshThumbnailPbrRaster.slang                       MeshThumbVertexEntry            vertex   MeshThumbnailPbrMesh.vert.spv)
+frontier_compile_modular_slang_shader(Baking/MeshThumbnailPbrRaster.slang                       MeshThumbFragmentEntry          fragment MeshThumbnailPbrMesh.frag.spv)
 frontier_compile_modular_slang_shader(GeometricRaster/InspectorPreviewCompute.slang             ComputeEntry                    compute  InspectorPreviewCompute.comp.spv)
 frontier_compile_modular_slang_shader(DistanceField/EvaluateSolidArcFieldCompute.slang          EvaluateSolidArcFieldEntry      compute  EvaluateSolidArcFieldCompute.comp.spv)
 
@@ -1804,6 +1815,15 @@ if(BUILD_TESTING)
         "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
     target_compile_definitions(TinyBvh8AndCrispSdfShadowValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
     target_link_libraries(TinyBvh8AndCrispSdfShadowValidation PRIVATE AutoSpaceProject)
+
+    add_executable(ClusterIndirectLodScaleValidation Exhibits/ClusterIndirectLodScaleValidation.cpp)
+    target_include_directories(ClusterIndirectLodScaleValidation PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
+        "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
+    target_compile_definitions(ClusterIndirectLodScaleValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(ClusterIndirectLodScaleValidation PRIVATE AutoSpaceProject)
+    add_test(NAME ClusterIndirectLodScaleValidation COMMAND ClusterIndirectLodScaleValidation)
     add_test(NAME TinyBvh8AndCrispSdfShadowValidation COMMAND TinyBvh8AndCrispSdfShadowValidation)
 
     add_executable(PortalVehicleVerification Exhibits/PortalVehicleVerification.cpp)

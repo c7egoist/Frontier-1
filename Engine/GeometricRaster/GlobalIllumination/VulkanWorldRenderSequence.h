@@ -89,6 +89,33 @@ public:
         uint32_t GeometryRebuildCount   = 0u;    // [cnt] - Times the resident GPU BVH buffer was uploaded
         uint32_t ClusterMaskUpdateCount = 0u;    // [cnt] - Lightweight host-coherent bitmask updates (0 BVH rebuilds)
     };
+    // Phase 7A: Instanced Compact Cluster Pool + GPU Two-Phase Hi-Z Cull + Continuous DAG LOD telemetry
+    struct InstancedClusterVisStats
+    {
+        bool     Active                        = false; // [-]   - True when Phase 7A vkCmdDrawIndexedIndirectCount VisBuffer ran
+        uint32_t UniqueAssetCount              = 0u;    // [cnt] - Deduplicated ClusterPyramid assets uploaded once
+        uint32_t InstanceCount                 = 0u;    // [cnt] - Active GPU instances in 128 B instance table
+        uint32_t UniqueVertexCount             = 0u;    // [cnt] - Deduplicated 16 B vertices in ClusterVertexPool
+        uint32_t UniqueTriangleCount           = 0u;    // [cnt] - Deduplicated triangles (all LODs) in ClusterIndex/AttribPool
+        uint32_t UniqueClusterCount            = 0u;    // [cnt] - Deduplicated 128 B cluster headers in ClusterHeaderPool
+        uint32_t TotalCandidateWorkItems       = 0u;    // [cnt] - Sum of (instance x cluster) GPU cull threads
+        uint64_t TotalInstancedLevel0Triangles = 0ull;  // [cnt] - Effective scene triangles across all visible instances
+        uint64_t StaticPoolVramBytes           = 0ull;  // [B]   - Total deduplicated static geometry VRAM bytes
+        uint32_t LastPhase1DrawCount           = 0u;    // [cnt] - Clusters rasterized in Phase 1 (Prev-Hi-Z passed)
+        uint32_t LastPhase2DrawCount           = 0u;    // [cnt] - Disoccluded clusters rasterized in Phase 2 (Curr-Hi-Z passed)
+        uint32_t LastTotalVisibleDraws         = 0u;    // [cnt] - Total visible cluster draws (Phase 1 + Phase 2)
+        uint32_t LastPhase2Candidates          = 0u;    // [cnt] - Clusters deferred by Phase-1 Prev-Hi-Z occlusion
+        uint32_t LastCulledLod                 = 0u;    // [cnt] - Candidate clusters skipped by continuous DAG LOD cut
+        uint32_t LastCulledFrustum             = 0u;    // [cnt] - Candidate clusters rejected by 6-plane frustum
+        uint32_t LastCulledBackface            = 0u;    // [cnt] - Candidate clusters rejected by normal-cone backface
+        uint32_t LastCulledHiZ                 = 0u;    // [cnt] - Candidate clusters remaining occluded after Phase 2 Hi-Z
+    };
+    [[nodiscard]] const InstancedClusterVisStats& QueryInstancedClusterVisStats() const noexcept { return ClusterVisStats; }
+    void SetForceLegacyFlatVisBuffer(bool ForceLegacy) noexcept { ForceLegacyFlatVisBuffer = ForceLegacy; }
+    void SetInstancedClusterLodMaxErrorPx(float MaxErrorPx) noexcept { InstancedClusterLodMaxErrorPx = MaxErrorPx; }
+    void SetInstancedClusterHiZEnabled(bool Enabled) noexcept { InstancedClusterHiZEnabled = Enabled; if (!Enabled) PrevHiZValid = false; }
+    void SetInstancedClusterBackfaceCullEnabled(bool Enabled) noexcept { InstancedClusterBackfaceCullEnabled = Enabled; }
+
     [[nodiscard]] const NaniteViewportLodStats&   QueryNaniteLodStats() const noexcept { return NaniteLodStats; }
     [[nodiscard]] const GlobalDistanceFieldStats& QueryGlobalDistanceFieldStats() const noexcept { return DistanceFieldStats; }
     [[nodiscard]] const ViewportTimingBreakdown&  QueryLastTimingBreakdown() const noexcept { return LastViewportTiming; }
@@ -451,16 +478,82 @@ private:
     DeviceImageResource    DisplayOutputImage2D            {};
     std::vector<RetiredDisplayImageEntry> RetiredDisplayImages {};
 
-    // Hardware Vulkan graphics VisBuffer rasterization targets & pipeline (Phase 2B)
+    // Hardware Vulkan graphics VisBuffer rasterization targets & pipeline (Phase 2B + Phase 7A)
     DeviceImageResource    PrimaryVisImage2D               {};
     DeviceImageResource    PrimaryVisDepthImage2D          {};
     VkFramebuffer          PrimaryVisFramebuffer           = VK_NULL_HANDLE;
     VkRenderPass           PrimaryVisRenderPass            = VK_NULL_HANDLE;
+    VkRenderPass           PrimaryVisPhase2RenderPass      = VK_NULL_HANDLE;
     VkDescriptorSetLayout  PrimaryVisDescLayout            = VK_NULL_HANDLE;
     VkDescriptorPool       PrimaryVisDescPool              = VK_NULL_HANDLE;
     std::array<VkDescriptorSet, kLiveFrameSlots> PrimaryVisDescSets {};
     VkPipelineLayout       PrimaryVisPipelineLayout        = VK_NULL_HANDLE;
     VkPipeline             PrimaryVisPipeline              = VK_NULL_HANDLE;
+
+    // Phase 7A: Instanced Compact Cluster Pools, Reversed-Z Hi-Z Pyramid & Two-Phase GPU Indirect Rasterizer
+    DeviceImageResource         HiZPyramidImage2D          {};
+    std::vector<VkImageView>    HiZPyramidMipViews         {};
+    uint32_t                    HiZPyramidMipCount         = 0u;
+    bool                        PrevHiZValid               = false;
+    float                       PrevHiZCamOriginTanX[4]    {};
+    float                       PrevHiZCamRightTanY[4]     {};
+    float                       PrevHiZCamUpNearZ[4]       {};
+    float                       PrevHiZCamForwardFarZ[4]   {};
+
+    uint32_t                    HiZCopyMip0ProgramHandle        = UINT32_MAX;
+    uint32_t                    HiZDownsampleProgramHandle      = UINT32_MAX;
+    uint32_t                    ClusterCullPhase1ProgramHandle  = UINT32_MAX;
+    uint32_t                    ClusterCullFinalizeProgramHandle= UINT32_MAX;
+    uint32_t                    ClusterCullPhase2ProgramHandle  = UINT32_MAX;
+    VkDescriptorSetLayout       ClusterVisDescLayout            = VK_NULL_HANDLE;
+    VkDescriptorPool            ClusterVisDescPool              = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, kLiveFrameSlots> ClusterVisDescSets {};
+    VkPipelineLayout            ClusterVisPipelineLayout        = VK_NULL_HANDLE;
+    VkPipeline                  ClusterVisPipeline              = VK_NULL_HANDLE;
+
+    DeviceBufferResource        ClusterVertexPoolBuffer         {};
+    DeviceBufferResource        ClusterIndexPoolBuffer          {};
+    DeviceBufferResource        ClusterTriAttribPoolBuffer      {};
+    DeviceBufferResource        ClusterHeaderPoolBuffer         {};
+    DeviceBufferResource        ClusterInstanceTableBuffer      {};
+    DeviceBufferResource        InstanceClusterPrefixBuffer     {};
+    DeviceBufferResource        ClusterCullUniformBuffer        {};
+    DeviceBufferResource        HiZBuildUniformBuffer           {};
+    DeviceBufferResource        Phase1IndirectCmdBuffer         {};
+    DeviceBufferResource        Phase2IndirectCmdBuffer         {};
+    DeviceBufferResource        VisibleClusterDrawBuffer        {};
+    DeviceBufferResource        Phase2CandidateBuffer           {};
+    DeviceBufferResource        IndirectCountersBuffer          {};
+    DeviceBufferResource        Phase2DispatchIndirectBuffer    {};
+
+    uint32_t                    InstancedClusterMaxDraws        = 0u;
+    uint64_t                    CachedClusterPoolAssetSig       = 0ull;
+    uint64_t                    CachedClusterInstanceSig        = 0ull;
+    bool                        InstancedClusterVisReady        = false;
+    bool                        ForceLegacyFlatVisBuffer        = false;
+    float                       InstancedClusterLodMaxErrorPx   = 1.25f;
+    bool                        InstancedClusterHiZEnabled      = true;
+    bool                        InstancedClusterBackfaceCullEnabled = false;
+    InstancedClusterVisStats    ClusterVisStats                 {};
+
+    [[nodiscard]] bool InitializeInstancedClusterPipelines();
+    void               ReleaseInstancedClusterResources() noexcept;
+    void               ReleaseHiZPyramidResources() noexcept;
+    [[nodiscard]] bool EnsureHiZPyramidTargets(uint32_t WidthPx, uint32_t HeightPx);
+    void               SynchronizeInstancedClusterPools(const WorldSceneSpecification& Scene);
+    void               RecordHiZPyramidBuild(VkCommandBuffer Cmd, uint32_t WidthPx, uint32_t HeightPx);
+    void               RecordInstancedClusterVisTwoPhasePass(
+        VkCommandBuffer Cmd,
+        uint32_t        SlotIdx,
+        uint32_t        WidthPx,
+        uint32_t        HeightPx,
+        const float     CamOriginTanX[4],
+        const float     CamRightTanY[4],
+        const float     CamUpNearZ[4],
+        const float     CamForwardFarZ[4],
+        int32_t         ForcedLodLevel,
+        float           MaxLodErrorPx);
+    void               RefreshClusterVisCountersFromHost() noexcept;
 
     // Hardware VK_IMAGE_TYPE_3D 4-Cascade 128^3 GDF, 16^3 Brick-Min Summaries & Radiosity volume textures
     DeviceImageResource    GdfFineImage3D                  {};

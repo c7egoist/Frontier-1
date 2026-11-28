@@ -78,6 +78,25 @@ public:
     [[nodiscard]] bool             QueryHardwareRayQuerySupported() const noexcept { return HardwareRayQuerySupported; }
     [[nodiscard]] bool             QueryUsesKhrDynamicRendering() const noexcept { return DynamicRenderingEnabled; }
     [[nodiscard]] bool             QueryUsesKhrSynchronization2() const noexcept { return Synchronization2Enabled; }
+    [[nodiscard]] bool             QueryMultiDrawIndirectSupported() const noexcept { return MultiDrawIndirectEnabled; }
+    [[nodiscard]] bool             QueryDrawIndirectCountSupported() const noexcept { return DrawIndirectCountEnabled; }
+    [[nodiscard]] bool             QueryGeometryShaderSupported() const noexcept { return GeometryShaderEnabled; }
+    void                           CmdDrawIndirectCount(
+        VkCommandBuffer       CmdBuffer,
+        VkBuffer              IndirectBuffer,
+        VkDeviceSize          IndirectOffset,
+        VkBuffer              CountBuffer,
+        VkDeviceSize          CountOffset,
+        uint32_t              MaxDrawCount,
+        uint32_t              StrideBytes) const noexcept;
+    void                           CmdDrawIndexedIndirectCount(
+        VkCommandBuffer       CmdBuffer,
+        VkBuffer              IndirectBuffer,
+        VkDeviceSize          IndirectOffset,
+        VkBuffer              CountBuffer,
+        VkDeviceSize          CountOffset,
+        uint32_t              MaxDrawCount,
+        uint32_t              StrideBytes) const noexcept;
     [[nodiscard]] uint32_t         QueryAccelerationScratchAlignment() const noexcept { return AccelerationScratchAlignment; }
     [[nodiscard]] float            QueryTimestampPeriodNs() const noexcept { return TimestampPeriodNs; }
     [[nodiscard]] uint32_t         QueryTimestampValidBits() const noexcept { return TimestampValidBits; }
@@ -97,7 +116,15 @@ public:
         uint32_t              HeightPx,
         VkFormat              Format,
         VkImageUsageFlags     UsageMask,
-        VkImageAspectFlags    AspectMask) const;
+        VkImageAspectFlags    AspectMask,
+        uint32_t              MipLevels = 1u) const;
+
+    [[nodiscard]] VkImageView CreateImageView2DMip(
+        VkImage               ImageHandle,
+        VkFormat              Format,
+        uint32_t              BaseMipLevel,
+        uint32_t              LevelCount,
+        VkImageAspectFlags    AspectMask = VK_IMAGE_ASPECT_COLOR_BIT) const;
 
     [[nodiscard]] DeviceImageResource AllocateImage3D(
         uint32_t              WidthPx,
@@ -145,6 +172,9 @@ private:
     bool             HardwareRayQuerySupported      = false;          // [-]     - True when VK_KHR_acceleration_structure + VK_KHR_ray_query active
     bool             DynamicRenderingEnabled        = false;          // [-]     - True when VK_KHR_dynamic_rendering is active
     bool             Synchronization2Enabled        = false;          // [-]     - True when VK_KHR_synchronization2 is active
+    bool             MultiDrawIndirectEnabled       = false;          // [-]     - True when VkPhysicalDeviceFeatures::multiDrawIndirect is enabled
+    bool             DrawIndirectCountEnabled       = false;          // [-]     - True when Vulkan 1.2 drawIndirectCount / VK_KHR_draw_indirect_count is enabled
+    bool             GeometryShaderEnabled          = false;          // [-]     - True when geometryShader (fragment SV_PrimitiveID) is enabled
     std::string      AdapterName                    { "Uninitialized" }; // [-]  - Physical device name
 };
 

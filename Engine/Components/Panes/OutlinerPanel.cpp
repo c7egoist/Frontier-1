@@ -1570,15 +1570,18 @@ void OutlinerPanel::Render(
                 }
             }
 
-            // 24px Showcase GPU-baked specimen icon, environment symbol, folder, or category icon
+            // 24px Showcase GPU-baked specimen icon (placed geometry objects only), environment symbol, folder, or SVG category icon
             const Point2D                   IconOrigin{ DisclosureRect.Right() + 4.0f, RowRect.Y + 7.5f };
             const EnvironmentSymbolCategory EnvSymbol      = WorkspaceAppearance::ResolveEnvironmentSymbolFromTag(Entry->DomainTag);
             const bool                      IsEnvDomainRow =
                 (Entry->Category == ConstructSlotCategory::Folder) ||
                 (Entry->DomainTag.rfind("env:", 0u) == 0u) ||
                 (Entry->DomainTag.rfind("world:", 0u) == 0u);
+            const bool AllowBakedSpecimenIcon =
+                !IsEnvDomainRow &&
+                (Entry->Category == ConstructSlotCategory::GeometryVolume);
             bool DrewBakedIcon = false;
-            if (!IsEnvDomainRow && IconSheetRepository != nullptr && Entry->IconTileIndex != OutlinerNoIconTile)
+            if (AllowBakedSpecimenIcon && IconSheetRepository != nullptr && Entry->IconTileIndex != OutlinerNoIconTile)
             {
                 const ThumbnailUvQuad TileUv = IconSheetRepository->QueryTileUv(Entry->IconTileIndex);
                 if (TileUv.Valid && TileUv.TexturePointer != nullptr)
