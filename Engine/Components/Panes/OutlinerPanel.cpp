@@ -1570,10 +1570,40 @@ void OutlinerPanel::Render(
                 }
             }
 
-            // 24px Showcase folder, environment symbol, or category icon
+            // 24px Showcase GPU-baked specimen icon, environment symbol, folder, or category icon
             const Point2D                   IconOrigin{ DisclosureRect.Right() + 4.0f, RowRect.Y + 7.5f };
-            const EnvironmentSymbolCategory EnvSymbol = WorkspaceAppearance::ResolveEnvironmentSymbolFromTag(Entry->DomainTag);
-            if (EnvSymbol != EnvironmentSymbolCategory::None)
+            const EnvironmentSymbolCategory EnvSymbol      = WorkspaceAppearance::ResolveEnvironmentSymbolFromTag(Entry->DomainTag);
+            const bool                      IsEnvDomainRow =
+                (Entry->Category == ConstructSlotCategory::Folder) ||
+                (Entry->DomainTag.rfind("env:", 0u) == 0u) ||
+                (Entry->DomainTag.rfind("world:", 0u) == 0u);
+            bool DrewBakedIcon = false;
+            if (!IsEnvDomainRow && IconSheetRepository != nullptr && Entry->IconTileIndex != OutlinerNoIconTile)
+            {
+                const ThumbnailUvQuad TileUv = IconSheetRepository->QueryTileUv(Entry->IconTileIndex);
+                if (TileUv.Valid && TileUv.TexturePointer != nullptr)
+                {
+                    const Rectangle2D IconRect{ IconOrigin.X, IconOrigin.Y, 24.0f, 24.0f };
+                    Surface.FillTexturedRectangle(
+                        IconRect,
+                        TileUv.TexturePointer,
+                        TileUv.UvMin,
+                        TileUv.UvMax,
+                        5.0f,
+                        ColorRgba{ 255u, 255u, 255u, 255u }.ScaledAlpha(RowAlpha));
+                    Surface.StrokeRectangle(
+                        IconRect,
+                        ColorRgba{ 255u, 255u, 255u, 32u }.ScaledAlpha(RowAlpha),
+                        5.0f,
+                        1.0f);
+                    DrewBakedIcon = true;
+                }
+            }
+            if (DrewBakedIcon)
+            {
+                // GPU-baked specimen thumbnail rendered above.
+            }
+            else if (EnvSymbol != EnvironmentSymbolCategory::None)
             {
                 WorkspaceAppearance::ConstructEnvironmentSymbolIcon(Surface, EnvSymbol, IconOrigin, 24.0f, RowAlpha);
             }
@@ -1592,38 +1622,13 @@ void OutlinerPanel::Render(
             }
             else
             {
-                bool DrewBakedIcon = false;
-                if (IconSheetRepository != nullptr && Entry->IconTileIndex != OutlinerNoIconTile)
-                {
-                    const ThumbnailUvQuad TileUv = IconSheetRepository->QueryTileUv(Entry->IconTileIndex);
-                    if (TileUv.Valid && TileUv.TexturePointer != nullptr)
-                    {
-                        const Rectangle2D IconRect{ IconOrigin.X, IconOrigin.Y, 24.0f, 24.0f };
-                        Surface.FillTexturedRectangle(
-                            IconRect,
-                            TileUv.TexturePointer,
-                            TileUv.UvMin,
-                            TileUv.UvMax,
-                            5.0f,
-                            ColorRgba{ 255u, 255u, 255u, 255u }.ScaledAlpha(RowAlpha));
-                        Surface.StrokeRectangle(
-                            IconRect,
-                            ColorRgba{ 255u, 255u, 255u, 32u }.ScaledAlpha(RowAlpha),
-                            5.0f,
-                            1.0f);
-                        DrewBakedIcon = true;
-                    }
-                }
-                if (!DrewBakedIcon)
-                {
-                    WorkspaceAppearance::ConstructSlotCategoryIcon(
-                        Surface,
-                        Entry->Category,
-                        IconOrigin,
-                        24.0f,
-                        Entry->FolderTint,
-                        RowAlpha);
-                }
+                WorkspaceAppearance::ConstructSlotCategoryIcon(
+                    Surface,
+                    Entry->Category,
+                    IconOrigin,
+                    24.0f,
+                    Entry->FolderTint,
+                    RowAlpha);
             }
 
             // Right-side visibility status indicator & eye toggle

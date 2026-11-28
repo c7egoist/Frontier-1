@@ -275,6 +275,20 @@ public:
                 PushTri(Pts[0], Pts[1], Pts[2], FlatN, FlatN, FlatN, MatCode, Uvs[0], Uvs[1], Uvs[2]);
             }
         }
+
+        // Emit an exact un-voxelized analytical tapered capsule for sub-voxel tubular geometry
+        // (tripod legs, spreaders, rubber feet, casters, stand columns, umbrella shafts, cables)
+        const float WorldR0 = std::max(0.004f, R0 * BakeTransform.UniformScale);
+        const float WorldR1 = std::max(0.004f, R1 * BakeTransform.UniformScale);
+        if (std::max(WorldR0, WorldR1) <= 0.12f)
+        {
+            Frontier::SpatialAcceleration::AnalyticalCapsuleRecord Cap {};
+            Cap.JointStart  = ConvertHtmlYUpToWorldZUp(P0, BakeTransform);
+            Cap.RadiusStart = WorldR0;
+            Cap.JointEnd    = ConvertHtmlYUpToWorldZUp(P1, BakeTransform);
+            Cap.RadiusEnd   = WorldR1;
+            Built.LocalAnalyticalCapsules.push_back(Cap);
+        }
     }
 
     void AddSphere(

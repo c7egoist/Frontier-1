@@ -435,11 +435,13 @@ function(frontier_compile_slang_shader SLANG_FILE ENTRY_NAME SHADER_UNIT OUT_SPV
             -fvk-use-entrypoint-name
             -matrix-layout-row-major
             ${FRONTIER_SLANG_SPIRV_OPT_FLAG}
+            ${ARGN}
             -entry "${ENTRY_NAME}"
             -stage "${SHADER_UNIT}"
             -o "${OUT_SPV}"
         DEPENDS
             "${FRONTIER_SHADER_SRC_DIR}/${SLANG_FILE}"
+            "${FRONTIER_SHADER_SRC_DIR}/TinyBvh8Traversal.slang"
             "${FRONTIER_SHADER_SRC_DIR}/MatCapEvaluation.slang"
             "${CMAKE_SOURCE_DIR}/Engine/Shaders/DistanceField/GlobalDistanceBrickShared.slang"
             "${CMAKE_SOURCE_DIR}/Engine/Shaders/Atmosphere/SkyViewTransmittanceCompute.slang"
@@ -475,7 +477,7 @@ frontier_compile_slang_shader(StretchRelaxCompute.slang               ComputeEnt
 frontier_compile_slang_shader(ConcaveSkylineCompute.slang             ComputeEntry  compute  ConcaveSkylineCompute.comp.spv)
 frontier_compile_slang_shader(CameraVisualEffects.slang               ComputeEntry  compute  CameraVisualEffects.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   ComputeEntry              compute  WorldViewportRadiometricCompute.comp.spv)
-frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HighEndBvhComputeEntry    compute  WorldViewportHighEndCompute.comp.spv)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HighEndBvhComputeEntry    compute  WorldViewportHighEndCompute.comp.spv -DFRONTIER_DISABLE_GDF_SHADOWS=1)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   CloudComputeEntry         compute  WorldViewportCloudCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HalfResIndirectEntry      compute  WorldViewportHalfResIndirectCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   DenoiseCompositeEntry         compute  WorldViewportDenoiseCompute.comp.spv)
@@ -487,7 +489,7 @@ frontier_compile_slang_shader(../DistanceField/GlobalDistanceBrickCullCompute.sl
 frontier_compile_slang_shader(../DistanceField/GlobalDistanceBrickBuildCompute.slang BrickBuildEntry compute  GlobalDistanceBrickBuild.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   GlobalRadiosityBakeEntry  compute  WorldViewportGlobalRadiosityBake.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SurfelRadiositySolveEntry compute  WorldViewportSurfelRadiositySolve.comp.spv)
-frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   ViewportPathTraceEntry    compute  WorldViewportPathTraceCompute.comp.spv)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   ViewportPathTraceEntry    compute  WorldViewportPathTraceCompute.comp.spv -DFRONTIER_DISABLE_GDF_SHADOWS=1)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   MotionBlurPostEntry       compute  WorldViewportMotionBlurCompute.comp.spv)
 frontier_compile_slang_shader(WorldPrimaryVisRaster.slang             PrimaryVisVertexEntry     vertex   WorldPrimaryVisRaster.vert.spv)
 frontier_compile_slang_shader(WorldPrimaryVisRaster.slang             PrimaryVisFragmentEntry   fragment WorldPrimaryVisRaster.frag.spv)
@@ -1186,6 +1188,7 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/SpatialAcceleration/ClusterPyramid.cpp
     Engine/SpatialAcceleration/WideBoundingTree.cpp
     Engine/SpatialAcceleration/CompressedWideTree.cpp
+    Engine/SpatialAcceleration/CompressedBvh8Accelerator.cpp
     Engine/AudioSpace/AudioBusAccumulator.cpp
     Engine/AudioSpace/AudioExtension.cpp
     Engine/AudioSpace/AudioHardwareOutput.cpp
@@ -1479,6 +1482,7 @@ target_include_directories(FrontierEngine PUBLIC
     "${CMAKE_SOURCE_DIR}/ExternalPackages/volk"
     "${CMAKE_SOURCE_DIR}/ExternalPackages/tomlpp/include"
     "${CMAKE_SOURCE_DIR}/ExternalPackages/stb"
+    "${CMAKE_SOURCE_DIR}/ExternalPackages/tinybvh"
 )
 # Seed FrontierBuildInfo.h at configure time AND refresh it at build time via FrontierGitRevisionStamp
 # (only rewrites the header when git HEAD actually changes so sccache keeps ~99% hit rate!).
@@ -1792,6 +1796,15 @@ if(BUILD_TESTING)
     target_compile_definitions(OutlinerSpecimenIconsValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
     target_link_libraries(OutlinerSpecimenIconsValidation PRIVATE AutoSpaceProject)
     add_test(NAME OutlinerSpecimenIconsValidation COMMAND OutlinerSpecimenIconsValidation)
+
+    add_executable(TinyBvh8AndCrispSdfShadowValidation Exhibits/TinyBvh8AndCrispSdfShadowValidation.cpp)
+    target_include_directories(TinyBvh8AndCrispSdfShadowValidation PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
+        "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
+    target_compile_definitions(TinyBvh8AndCrispSdfShadowValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(TinyBvh8AndCrispSdfShadowValidation PRIVATE AutoSpaceProject)
+    add_test(NAME TinyBvh8AndCrispSdfShadowValidation COMMAND TinyBvh8AndCrispSdfShadowValidation)
 
     add_executable(PortalVehicleVerification Exhibits/PortalVehicleVerification.cpp)
     target_include_directories(PortalVehicleVerification PRIVATE

@@ -142,13 +142,23 @@ struct ClusterLodLevelSummary
     std::vector<uint16_t> MaterialOrdinals    {};     // [idx] - Distinct per-face material slots present at this level
 };
 
+struct AnalyticalCapsuleRecord
+{
+    Mathematics::Axis3D JointStart  { 0.0f, 0.0f, 0.0f }; // [m] - Local-space start endpoint
+    float               RadiusStart = 0.015f;             // [m] - Start cross-section radius
+    Mathematics::Axis3D JointEnd    { 0.0f, 0.0f, 0.0f }; // [m] - Local-space end endpoint
+    float               RadiusEnd   = 0.015f;             // [m] - End cross-section radius
+};
+static_assert(sizeof(AnalyticalCapsuleRecord) == 32u, "AnalyticalCapsuleRecord must occupy 32 bytes.");
+
 class ClusterPyramid
 {
 public:
-    std::vector<Mathematics::Axis3D>  Positions                {}; // [m]   - Shared welded vertex positions across LOD levels
-    std::vector<ClusterTriangleEntry> Triangles                {}; // [-]   - Contiguous clustered triangles across all levels
-    std::vector<ClusterHeaderEntry>   Clusters                 {}; // [-]   - 128 B GPU-aligned cluster descriptors
-    uint32_t                          HierarchyDepth           = 0u; // [cnt] - Number of built LOD levels (1..N)
+    std::vector<Mathematics::Axis3D>    Positions                {}; // [m]   - Shared welded vertex positions across LOD levels
+    std::vector<ClusterTriangleEntry>   Triangles                {}; // [-]   - Contiguous clustered triangles across all levels
+    std::vector<ClusterHeaderEntry>     Clusters                 {}; // [-]   - 128 B GPU-aligned cluster descriptors
+    std::vector<AnalyticalCapsuleRecord> AnalyticalCapsules      {}; // [-]   - Exact local-space tapered capsules for thin/tubular SDF shadows
+    uint32_t                            HierarchyDepth           = 0u; // [cnt] - Number of built LOD levels (1..N)
     uint32_t                          FinestClusterCount       = 0u; // [cnt] - Level-0 cluster count
     uint32_t                          CoarsestAllowedLevel     = 0xFFFFFFFFu; // [lvl] - Runtime cut cap from bake recipe
     bool                              MaterialBoundariesLocked = true; // [-] - Bake kept per-face material slots intact

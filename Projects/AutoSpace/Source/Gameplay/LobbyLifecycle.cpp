@@ -362,6 +362,7 @@ InstanceToken LobbyLifecycle::AppendSurfaceEntity(
     BakeCfg.LockMaterialBoundaries    = true;
     BakeCfg.AuthoredFaceCornerNormals = std::move(BuiltMesh.AuthoredCornerNormals);
     (void)Asset->Pyramid.BuildFromPolygonNetwork(Asset->Network, BakeCfg);
+    Asset->Pyramid.AnalyticalCapsules = std::move(BuiltMesh.LocalAnalyticalCapsules);
 
     RigidClusterInstance Inst {};
     Inst.PyramidAsset        = &Asset->Pyramid;

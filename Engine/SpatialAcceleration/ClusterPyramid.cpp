@@ -1848,6 +1848,7 @@ void ClusterPyramid::Reset() noexcept
     Positions.clear();
     Triangles.clear();
     Clusters.clear();
+    AnalyticalCapsules.clear();
     HierarchyDepth           = 0u;
     FinestClusterCount       = 0u;
     CoarsestAllowedLevel     = 0xFFFFFFFFu;

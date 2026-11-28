@@ -14,6 +14,7 @@
 #include "Engine/MaterialSpace/CompactMaterialRegister.h"
 #include "Engine/MaterialSpace/SurfaceMaterial.h"
 #include "Engine/Mathematics/AxisCoordinates.h"
+#include "Engine/SpatialAcceleration/ClusterPyramid.h"
 
 #include <array>
 #include <cstdint>
@@ -99,8 +100,9 @@ struct StudioMeshBakeTransform
 
 struct StudioBuiltMesh
 {
-    Frontier::GeometrySpace::PolygonNetwork Network               {}; // [-] - Triangulated PolygonNetwork in FrontierWorldZUp
-    std::vector<float>                      AuthoredCornerNormals {}; // [-] - 9 floats per face (Nx0,Ny0,Nz0, Nx1,Ny1,Nz1, Nx2,Ny2,Nz2)
+    Frontier::GeometrySpace::PolygonNetwork                                  Network               {}; // [-] - Triangulated PolygonNetwork in FrontierWorldZUp
+    std::vector<float>                                                       AuthoredCornerNormals {}; // [-] - 9 floats per face (Nx0,Ny0,Nz0, Nx1,Ny1,Nz1, Nx2,Ny2,Nz2)
+    std::vector<Frontier::SpatialAcceleration::AnalyticalCapsuleRecord>      LocalAnalyticalCapsules {}; // [-] - Exact tapered capsules for sub-voxel thin tubes (tripods/stands/cables)
 };
 
 struct CycloramaParams

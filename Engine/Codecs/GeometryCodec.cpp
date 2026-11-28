@@ -348,6 +348,24 @@ SpaceContainerPayload GeometryEncoder::ConstructPayload(
         }
     }
 
+    if (!Document.ClusterHierarchy.AnalyticalCapsules.empty())
+    {
+        const auto& Caps = Document.ClusterHierarchy.AnalyticalCapsules;
+        BinarySectionBlock CapBlock {};
+        CapBlock.SectionIdentifier = "AnalyticalCapsules";
+        CapBlock.SubFormatTag      = ".AnalyticalCapsules";
+        const uint32_t Magic = 0x31504143u; // 'CAP1'
+        const uint32_t Count = static_cast<uint32_t>(Caps.size());
+        CapBlock.PayloadBytes.resize(8u + static_cast<std::size_t>(Count) * sizeof(SpatialAcceleration::AnalyticalCapsuleRecord));
+        std::memcpy(CapBlock.PayloadBytes.data() + 0u, &Magic, 4u);
+        std::memcpy(CapBlock.PayloadBytes.data() + 4u, &Count, 4u);
+        std::memcpy(
+            CapBlock.PayloadBytes.data() + 8u,
+            Caps.data(),
+            static_cast<std::size_t>(Count) * sizeof(SpatialAcceleration::AnalyticalCapsuleRecord));
+        Payload.BinarySections.push_back(std::move(CapBlock));
+    }
+
     if (OptionalRevision != nullptr)
     {
         RevisionEncoder::AttachRevisionSections(*OptionalRevision, Payload);
@@ -509,6 +527,28 @@ bool GeometryDecoder::ExtractDocument(
                 return false;
             }
             OutDocument.SignedDistanceIncluded = true;
+        }
+        else if (Section.SubFormatTag == ".AnalyticalCapsules")
+        {
+            if (Section.PayloadBytes.size() >= 8u)
+            {
+                uint32_t Magic = 0u;
+                uint32_t Count = 0u;
+                std::memcpy(&Magic, Section.PayloadBytes.data() + 0u, 4u);
+                std::memcpy(&Count, Section.PayloadBytes.data() + 4u, 4u);
+                const std::size_t Expected = 8u + static_cast<std::size_t>(Count) * sizeof(SpatialAcceleration::AnalyticalCapsuleRecord);
+                if (Magic == 0x31504143u && Count <= 4096u && Section.PayloadBytes.size() >= Expected)
+                {
+                    OutDocument.ClusterHierarchy.AnalyticalCapsules.resize(Count);
+                    if (Count > 0u)
+                    {
+                        std::memcpy(
+                            OutDocument.ClusterHierarchy.AnalyticalCapsules.data(),
+                            Section.PayloadBytes.data() + 8u,
+                            static_cast<std::size_t>(Count) * sizeof(SpatialAcceleration::AnalyticalCapsuleRecord));
+                    }
+                }
+            }
         }
     }
 

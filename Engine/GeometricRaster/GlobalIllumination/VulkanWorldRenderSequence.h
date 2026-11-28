@@ -14,6 +14,7 @@
 #include "Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h"
 #include "Engine/GeometricRaster/DirectLighting/UnifiedLightHierarchy.h"
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
+#include "Engine/SpatialAcceleration/CompressedBvh8Accelerator.h"
 
 #include <array>
 #include <cstdint>
@@ -21,8 +22,10 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <memory>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Frontier::GeometricRaster
@@ -398,7 +401,35 @@ private:
     DeviceBufferResource   GdfBrickUniformBuffer           {};
     DeviceBufferResource   GdfDirtyBrickCoordBuffer        {};
     DeviceBufferResource   GdfBrickCullBucketBuffer        {};
+    DeviceBufferResource   GdfCascade0PersistentBucketsBuf {};
     DeviceBufferResource   GdfBrickIndirectArgsBuffer      {};
+    // Phase 6B: Two-level tinybvh BVH8_CWBVH + SBVH + split 48 B / 64 B triangle buffers
+    DeviceBufferResource   CwbvhNodeBuffer                 {};
+    DeviceBufferResource   CwbvhTriBuffer                  {};
+    DeviceBufferResource   CwbvhTriShadingBuffer           {};
+    DeviceBufferResource   CwbvhTlasNodeBuffer             {};
+    DeviceBufferResource   CwbvhTlasInstanceBuffer         {};
+    DeviceBufferResource   CwbvhTlasPrimIndexBuffer        {};
+    uint32_t               UploadedCwbvhNodeCount          = 0u;
+    uint32_t               UploadedCwbvhTriCount           = 0u;
+    uint32_t               UploadedCwbvhTlasNodeCount      = 0u;
+    uint32_t               UploadedCwbvhInstanceCount      = 0u;
+    uint32_t               UploadedCwbvhUniqueBlasCount    = 0u;
+    uint64_t               CachedCwbvhBlasTableSig         = 0ull;
+    uint64_t               CachedCwbvhTlasTransformSig     = 0ull;
+    uint64_t               CachedBoneCapsuleSignature      = 0ull;
+    struct CachedCwbvhBlasEntry
+    {
+        uint64_t                                          OpaqueSig = 0ull;
+        uint32_t                                          TriCount  = 0u;
+        SpatialAcceleration::CompressedBvh8Blas           Blas      {};
+    };
+    std::unordered_map<const SpatialAcceleration::ClusterPyramid*, std::unique_ptr<CachedCwbvhBlasEntry>> CwbvhBlasCache {};
+    std::vector<const SpatialAcceleration::CompressedBvh8Blas*> ActiveCwbvhBlasTable {};
+    std::vector<uint32_t>  ActiveCwbvhNodeBases            {};
+    std::vector<uint32_t>  ActiveCwbvhTriBasesFloat4       {};
+    std::vector<uint32_t>  ActiveCwbvhShadingBases         {};
+    void SynchronizeCompressedBvh8Accelerator(const WorldSceneSpecification& Scene);
     uint64_t               CachedCockpitDisplayAtlasGen    = 0ull;
     uint32_t               UploadedEmissiveTriCount        = 0u;
     uint32_t               UploadedEmissiveClusterCount    = 0u;
@@ -445,6 +476,7 @@ private:
     DeviceImageResource    DummyRgba1x1x1Image3D           {};
     VkSampler              LinearRepeatSampler3D           = VK_NULL_HANDLE;
     VkSampler              LinearClampSampler3D            = VK_NULL_HANDLE;
+    VkSampler              NearestClampSampler2D           = VK_NULL_HANDLE;
     bool                   Volume3DResourcesInitialized    = false;
 
     DistanceFieldSpace::GlobalDistanceFieldSchedule                   GdfSchedule          {};
