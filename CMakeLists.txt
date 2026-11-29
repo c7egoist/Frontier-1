@@ -1827,6 +1827,15 @@ if(BUILD_TESTING)
     add_test(NAME ClusterIndirectLodScaleValidation COMMAND ClusterIndirectLodScaleValidation)
     add_test(NAME TinyBvh8AndCrispSdfShadowValidation COMMAND TinyBvh8AndCrispSdfShadowValidation)
 
+    add_executable(SvgfAndSphericalShadowValidation Exhibits/SvgfAndSphericalShadowValidation.cpp)
+    target_include_directories(SvgfAndSphericalShadowValidation PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
+        "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
+    target_compile_definitions(SvgfAndSphericalShadowValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(SvgfAndSphericalShadowValidation PRIVATE AutoSpaceProject)
+    add_test(NAME SvgfAndSphericalShadowValidation COMMAND SvgfAndSphericalShadowValidation)
+
     add_executable(PortalVehicleVerification Exhibits/PortalVehicleVerification.cpp)
     target_include_directories(PortalVehicleVerification PRIVATE
         "${CMAKE_SOURCE_DIR}"
