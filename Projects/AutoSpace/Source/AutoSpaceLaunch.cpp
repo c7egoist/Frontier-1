@@ -234,7 +234,7 @@ int main(int ArgumentCount, char** ArgumentVector)
     uint32_t              OverrideWidthPx     = 0u;
     uint32_t              OverrideHeightPx    = 0u;
     uint32_t              DebugChannel        = 0u;
-    uint32_t              SdfShadowMarchSteps = 96u;
+    uint32_t              SdfShadowMarchSteps = 22u;
     uint32_t              InitialCameraPreset = 0u;
     double                InitialSimTimeSec   = -1.0;
     std::string           DriveTestScenario   {};

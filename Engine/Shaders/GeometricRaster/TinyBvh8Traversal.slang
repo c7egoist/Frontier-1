@@ -63,16 +63,10 @@ uint CwbvhChildHits4(
     uint   ChildBits4 = (Meta4 >> 5u) & 0x07070707u;
     float4 TMin4      = max(max(max(mad(LoX4, IDir.x, Orig.x), mad(LoY4, IDir.y, Orig.y)), mad(LoZ4, IDir.z, Orig.z)), 0.0);
     float4 TMax4      = min(min(min(mad(HiX4, IDir.x, Orig.x), mad(HiY4, IDir.y, Orig.y)), mad(HiZ4, IDir.z, Orig.z)), TMax);
-    uint   HitMask    = 0u;
-    [unroll]
-    for (uint I = 0u; I < 4u; ++I)
-    {
-        if (TMin4[I] <= TMax4[I])
-        {
-            HitMask |= ((ChildBits4 >> (I * 8u)) & 255u) << ((BitIndex4 >> (I * 8u)) & 31u);
-        }
-    }
-    return HitMask;
+    uint4  Shift8     = uint4(0u, 8u, 16u, 24u);
+    uint4  LaneBits   = ((uint4(ChildBits4) >> Shift8) & 255u) << ((uint4(BitIndex4) >> Shift8) & 31u);
+    uint4  Masked     = select(TMin4 <= TMax4, LaneBits, uint4(0u));
+    return (Masked.x | Masked.y) | (Masked.z | Masked.w);
 }
 
 bool CwbvhIntersectAabbSlab(float3 O, float3 InvD, float3 BMin, float3 BMax, float MinT, float MaxT, out float OutEntryT)
@@ -123,10 +117,13 @@ bool TraverseSingleBlasCwbvh8(
     OutLocalPrim  = 0u;
     OutLocalGeomN = float3(0.0, 0.0, 1.0);
 
-    float3 SafeD  = select(abs(D) > float3(1.0e-12), D, float3(1.0e-12));
-    float3 RD     = 1.0 / SafeD;
-    float3 RDs    = RD * 256.0;
-    uint   OctInv4 = (7u - ((SafeD.x < 0.0 ? 4u : 0u) | (SafeD.y < 0.0 ? 2u : 0u) | (SafeD.z < 0.0 ? 1u : 0u))) * 0x01010101u;
+    float3 SafeD   = select(abs(D) > float3(1.0e-12), D, float3(1.0e-12));
+    float3 RD      = 1.0 / SafeD;
+    float3 RDs     = RD * 256.0;
+    uint   OctInv4 = (7u - (((asuint(SafeD.x) >> 29u) & 4u) | ((asuint(SafeD.y) >> 30u) & 2u) | (asuint(SafeD.z) >> 31u))) * 0x01010101u;
+    uint   SignMx  = 0u - (asuint(RD.x) >> 31u);
+    uint   SignMy  = 0u - (asuint(RD.y) >> 31u);
+    uint   SignMz  = 0u - (asuint(RD.z) >> 31u);
 
     uint Stack[24];
     Stack[0]        = 0u;
@@ -171,17 +168,23 @@ bool TraverseSingleBlasCwbvh8(
                 asfloat(((E4 >> 16u) & 255u) << 23u) * RDs.z);
             float3 Orig = (N0.xyz - O) * RD - IDir;
 
+            uint U2x = asuint(N2.x), U3z = asuint(N3.z), Dx0 = (U2x ^ U3z) & SignMx;
+            uint U2z = asuint(N2.z), U4x = asuint(N4.x), Dy0 = (U2z ^ U4x) & SignMy;
+            uint U3x = asuint(N3.x), U4z = asuint(N4.z), Dz0 = (U3x ^ U4z) & SignMz;
             uint HitMask = CwbvhChildHits4(
                 asuint(N1.z), OctInv4,
-                CwbvhUnpackQ8x4(asuint(RD.x < 0.0 ? N3.z : N2.x)), CwbvhUnpackQ8x4(asuint(RD.x < 0.0 ? N2.x : N3.z)),
-                CwbvhUnpackQ8x4(asuint(RD.y < 0.0 ? N4.x : N2.z)), CwbvhUnpackQ8x4(asuint(RD.y < 0.0 ? N2.z : N4.x)),
-                CwbvhUnpackQ8x4(asuint(RD.z < 0.0 ? N4.z : N3.x)), CwbvhUnpackQ8x4(asuint(RD.z < 0.0 ? N3.x : N4.z)),
+                CwbvhUnpackQ8x4(U2x ^ Dx0), CwbvhUnpackQ8x4(U3z ^ Dx0),
+                CwbvhUnpackQ8x4(U2z ^ Dy0), CwbvhUnpackQ8x4(U4x ^ Dy0),
+                CwbvhUnpackQ8x4(U3x ^ Dz0), CwbvhUnpackQ8x4(U4z ^ Dz0),
                 IDir, Orig, InOutTMax);
+            uint U2y = asuint(N2.y), U3w = asuint(N3.w), Dx1 = (U2y ^ U3w) & SignMx;
+            uint U2w = asuint(N2.w), U4y = asuint(N4.y), Dy1 = (U2w ^ U4y) & SignMy;
+            uint U3y = asuint(N3.y), U4w = asuint(N4.w), Dz1 = (U3y ^ U4w) & SignMz;
             HitMask |= CwbvhChildHits4(
                 asuint(N1.w), OctInv4,
-                CwbvhUnpackQ8x4(asuint(RD.x < 0.0 ? N3.w : N2.y)), CwbvhUnpackQ8x4(asuint(RD.x < 0.0 ? N2.y : N3.w)),
-                CwbvhUnpackQ8x4(asuint(RD.y < 0.0 ? N4.y : N2.w)), CwbvhUnpackQ8x4(asuint(RD.y < 0.0 ? N2.w : N4.y)),
-                CwbvhUnpackQ8x4(asuint(RD.z < 0.0 ? N4.w : N3.y)), CwbvhUnpackQ8x4(asuint(RD.z < 0.0 ? N3.y : N4.w)),
+                CwbvhUnpackQ8x4(U2y ^ Dx1), CwbvhUnpackQ8x4(U3w ^ Dx1),
+                CwbvhUnpackQ8x4(U2w ^ Dy1), CwbvhUnpackQ8x4(U4y ^ Dy1),
+                CwbvhUnpackQ8x4(U3y ^ Dz1), CwbvhUnpackQ8x4(U4w ^ Dz1),
                 IDir, Orig, InOutTMax);
 
             NGroup.y = (HitMask & 0xFF000000u) | (E4 >> 24u);

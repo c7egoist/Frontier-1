@@ -354,6 +354,7 @@ private:
     uint32_t               RadiometricProgramHandle      = UINT32_MAX;
     uint32_t               CloudLayerProgramHandle       = UINT32_MAX;
     uint32_t               HalfResIndirectProgramHandle  = UINT32_MAX;
+    uint32_t               HalfResHighEndGiProgramHandle = UINT32_MAX;
     uint32_t               DenoiseProgramHandle          = UINT32_MAX;
     uint32_t               BackgroundSkyProgramHandle    = UINT32_MAX;
     uint32_t               VolumetricMediaProgramHandle  = UINT32_MAX;
@@ -437,6 +438,11 @@ private:
     DeviceBufferResource   CwbvhTlasNodeBuffer             {};
     DeviceBufferResource   CwbvhTlasInstanceBuffer         {};
     DeviceBufferResource   CwbvhTlasPrimIndexBuffer        {};
+    // Phase 8: 72-slot SVGF Temporal Reprojection Ping-Pong Buffers (slots 68..71)
+    DeviceBufferResource   TemporalIndirectBufferA         {};
+    DeviceBufferResource   TemporalIndirectBufferB         {};
+    DeviceBufferResource   TemporalMomentsBufferA          {};
+    DeviceBufferResource   TemporalMomentsBufferB          {};
     uint32_t               UploadedCwbvhNodeCount          = 0u;
     uint32_t               UploadedCwbvhTriCount           = 0u;
     uint32_t               UploadedCwbvhTlasNodeCount      = 0u;
@@ -657,6 +663,11 @@ private:
     Mathematics::Axis3D    LastCameraForward             {};
     OrthonormalCameraBasis PrevMotionBlurCameraBasis     {};
     bool                   HasPrevMotionBlurCameraBasis  = false;
+    bool                   TemporalHistoryFlip           = false;
+    bool                   TemporalHistoryValid          = false;
+    uint32_t               TemporalHistoryWidthPx        = 0u;
+    uint32_t               TemporalHistoryHeightPx       = 0u;
+    uint32_t               TemporalHistoryEngineIndex    = UINT32_MAX;
     float                  LastDispatchMilliseconds      = 0.0f;
     float                  LastSceneSyncMilliseconds     = 0.0f;
     ViewportTimingBreakdown LastViewportTiming           {};

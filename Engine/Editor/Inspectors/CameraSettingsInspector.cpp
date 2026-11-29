@@ -626,7 +626,7 @@ float CameraSettingsInspector::Construct(
         static constexpr std::array<const char*, 4u> HeroCaptions = {{
             "OpenPBR direct + LTC area lights + shadow lab + XeGTAO.",
             "Hybrid cone penumbra with multi-bounce cone GI.",
-            "BVH4 two-bounce GI or progressive path tracer.",
+            "CWBVH8 two-bounce GI or progressive path tracer.",
             "Single-pass spherical MatCap lookup without lights."
         }};
         const uint32_t EIdx = std::min(Data.RendererIndex, 3u);
@@ -722,7 +722,7 @@ float CameraSettingsInspector::Construct(
         // 1:1 HTML Active engine summary navigation card ("Each line opens its page")
         static constexpr std::array<const char*, 4u> SumHeading = {{ "OpenPBR Direct", "SDF tracing", "Ray tracing", "MatCap shading" }};
         static constexpr std::array<const char*, 4u> SumBig     = {{ "PBR", "SDF", "Ray traced", "MatCap" }};
-        static constexpr std::array<const char*, 4u> SumTag     = {{ "Direct", "GTX GI", "BVH4 GI", "Clay" }};
+        static constexpr std::array<const char*, 4u> SumTag     = {{ "Direct", "GTX GI", "CWBVH8 GI", "Clay" }};
         const float ScalePct = DisplaySettings ? DisplaySettings->RenderScalePercent : 100.0f;
         char ShadowLine[48]{}, GiLine[48]{}, AoLine[48]{}, SdfAoLine[48]{}, OutLine[48]{}, TracerLine[48]{};
         std::snprintf(ShadowLine, sizeof(ShadowLine), "SMRT · %.0f rays · %.0f steps", Data.SmrtShadowRays, Data.SmrtMarchSteps);
@@ -730,7 +730,7 @@ float CameraSettingsInspector::Construct(
         std::snprintf(AoLine,     sizeof(AoLine),     "XeGTAO · %.0f slices", Data.XeGtaoSliceCount);
         std::snprintf(SdfAoLine,  sizeof(SdfAoLine),  "SDF AO · %.2f m · × %.2f", Data.SdfAoRadiusM, Data.SdfAoContrast);
         std::snprintf(OutLine,    sizeof(OutLine),    "%.0f%% · exposure × %.2f", ScalePct, Data.ExposureGain);
-        std::snprintf(TracerLine, sizeof(TracerLine), "%s · %.0f spp", (Data.RayTracerIndex == 0u ? "BVH4 GI" : (Data.RayTracerIndex == 1u ? "PT Realtime" : "PT Final")), Data.PathTraceBatchSpp);
+        std::snprintf(TracerLine, sizeof(TracerLine), "%s · %.0f spp", (Data.RayTracerIndex == 0u ? "CWBVH8 GI" : (Data.RayTracerIndex == 1u ? "PT Realtime" : "PT Final")), Data.PathTraceBatchSpp);
 
         const uint32_t NavRows = (EIdx == 3u) ? 2u : 4u;
         const Rectangle2D SumSec { LeftX, CursorY, InnerWidth, 128.0f + static_cast<float>(NavRows) * 30.0f };
@@ -928,7 +928,7 @@ float CameraSettingsInspector::Construct(
             const uint32_t PenIdx = std::min(Data.SdfPenumbraIndex, 5u);
             char NumBuf[8]{}, SubBuf[80]{};
             std::snprintf(NumBuf, sizeof(NumBuf), "%u", PenIdx);
-            std::snprintf(SubBuf, sizeof(SubBuf), "96³ Signed SDF · %.0f shadow steps · %.0f SMRT rays", Data.SdfShadowMarchSteps, Data.SmrtShadowRays);
+            std::snprintf(SubBuf, sizeof(SubBuf), "128³ Signed SDF · %.0f shadow steps · %.0f SMRT rays", Data.SdfShadowMarchSteps, Data.SmrtShadowRays);
             Y = InspectorPrimitives::ConstructMetricReadout(Surface, LeftX + PadX, Y, NumBuf, PenTitles[PenIdx], SubBuf);
             PaintShadowStudyWell(Surface, { LeftX + PadX, Y, BodyW, 108.0f }, PenIdx, Data.SdfShadowMarchSteps);
             Y += 120.0f;
@@ -949,7 +949,7 @@ float CameraSettingsInspector::Construct(
                 Y += 50.0f;
             }
             Y += 6.0f;
-            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8709u, "SDF shadow steps", "steps", "%.0f", 32.0f, 96.0f, Data.SdfShadowMarchSteps, ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8709u, "SDF shadow steps", "steps", "%.0f", 16.0f, 96.0f, Data.SdfShadowMarchSteps, ActiveDragId, Input, Local);
             Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8710u, "SMRT shadow rays",  "rays",  "%.0f", 1.0f, 8.0f,  Data.SmrtShadowRays, ActiveDragId, Input, Local);
             (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8711u, "SMRT march steps","steps", "%.0f", 4.0f, 16.0f, Data.SmrtMarchSteps, ActiveDragId, Input, Local);
             if (Local) { OutMutated = true; SyncLiveNow(); }
@@ -1014,18 +1014,18 @@ float CameraSettingsInspector::Construct(
             InspectorPrimitives::ConstructTooltipTrigger(
                 Surface, { S.Right() - PadX - 18.0f, S.Y + InspectorMetrics::SectionPadTop },
                 "Ray / Path Tracer (.slang)",
-                "Drives WorldRenderEngine 3..5 (BVH4 GI, Path Tracer Realtime, Path Tracer Final), Samples/frame, Target samples, and Max bounces in WorldViewportRadiometricCompute.slang.",
+                "Drives WorldRenderEngine 3..5 (CWBVH8 GI, Path Tracer Realtime, Path Tracer Final), Samples/frame, Target samples, and Max bounces in WorldViewportRadiometricCompute.slang.",
                 Input);
             float Y = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
             char KpiBuf[16]{}; std::snprintf(KpiBuf, sizeof(KpiBuf), "%.0f", Data.PathTraceBatchSpp);
             Y = InspectorPrimitives::ConstructMetricReadout(Surface, LeftX + PadX, Y, KpiBuf, "spp / frame", "Live progressive accumulation in Vulkan compute");
 
             bool Local = false;
-            static constexpr std::array<const char*, 3u> Engines = {{ "BVH4 GI", "PT Realtime", "PT Final" }};
+            static constexpr std::array<const char*, 3u> Engines = {{ "CWBVH8 GI", "PT Realtime", "PT Final" }};
             int32_t PickEng = -1;
             Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "TRACER ENGINE", Engines, std::min(Data.RayTracerIndex, 2u), Input, PickEng);
             if (PickEng >= 0) { Data.RayTracerIndex = static_cast<uint32_t>(PickEng); Local = true; }
-            Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Enable BVH4 raytracing", Data.RaytracingEnabled, Input, Local);
+            Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Enable CWBVH8 raytracing", Data.RaytracingEnabled, Input, Local);
             Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8730u, "Samples / frame", "spp", "%.0f", 1.0f,  8.0f,    Data.PathTraceBatchSpp,   ActiveDragId, Input, Local);
             Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8731u, "Target samples",  "spp", "%.0f", 0.0f,  2048.0f, Data.PathTraceTargetSpp,  ActiveDragId, Input, Local);
             (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8732u, "Max bounces",   "",    "%.0f", 1.0f,  8.0f,    Data.PathTraceMaxBounces, ActiveDragId, Input, Local);

@@ -352,9 +352,9 @@ static_assert(sizeof(GpuDrawIndirectCmd16) == 16u, "GpuDrawIndirectCmd16 must eq
     return Out;
 }
 
-[[nodiscard]] std::array<VkDescriptorType, 68u> MakeWorldComputeSlotTypes() noexcept
+[[nodiscard]] std::array<VkDescriptorType, 72u> MakeWorldComputeSlotTypes() noexcept
 {
-    std::array<VkDescriptorType, 68u> SlotTypes {};
+    std::array<VkDescriptorType, 72u> SlotTypes {};
     SlotTypes.fill(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     SlotTypes[0]  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     SlotTypes[32] = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; // GdfFineTex3D (Cascade 0)
@@ -384,6 +384,10 @@ static_assert(sizeof(GpuDrawIndirectCmd16) == 16u, "GpuDrawIndirectCmd16 must eq
     SlotTypes[65] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;         // ClusterHeaderPool (Phase 7A 128 B cluster DAG headers)
     SlotTypes[66] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;         // ClusterInstanceTable (Phase 7A 128 B per-instance transforms)
     SlotTypes[67] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;         // VisibleClusterDrawTable (Phase 7A GPU-culled visible cluster map)
+    SlotTypes[68] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;         // PrevTemporalIndirect (Phase 8 SVGF prev indirect + history len)
+    SlotTypes[69] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;         // CurrTemporalIndirect (Phase 8 SVGF curr indirect + history len)
+    SlotTypes[70] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;         // PrevTemporalMoments (Phase 8 SVGF prev M1/M2/OctN/LinearZ)
+    SlotTypes[71] = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;         // CurrTemporalMoments (Phase 8 SVGF curr M1/M2/OctN/LinearZ)
     return SlotTypes;
 }
 
@@ -610,10 +614,11 @@ constexpr uint32_t DebugChannelCascadeTint       = 16u;                    // [i
 constexpr uint32_t EnableFinalToneStackBit       = 1u << 0u;               // [mask]  - Final step tone-stack & display output bit
 constexpr uint32_t EnableSpatialAoDenoiseBit     = 1u << 1u;               // [mask]  - Joint-bilateral UDF AO spatial filter bit
 constexpr uint32_t EnableSpatialSunDenoiseBit    = 1u << 2u;               // [mask]  - Joint-bilateral solar shadow filter bit
-constexpr uint32_t PenumbraMultiStepThreshold    = 4u;                     // [id]    - Penumbra preset ordinal enabling 3-step sun blur
-constexpr uint32_t BilateralDenoiseStepCount     = 3u;                     // [count] - À-trous bilateral spatial filter step count
+constexpr uint32_t EnableTemporalSvgfBit         = 1u << 4u;               // [mask]  - SVGF Step 0 temporal reprojection + moment accumulation bit
+constexpr uint32_t PenumbraMultiStepThreshold    = 4u;                     // [id]    - Penumbra preset ordinal enabling multi-step sun blur
+constexpr uint32_t BilateralDenoiseStepCount     = 5u;                     // [count] - 5-step SVGF (Step 0 temporal+upsample, Steps 1..4 À-Trous 1/2/4/8)
 constexpr std::array<uint32_t, BilateralDenoiseStepCount> BilateralDenoiseStrides {{
-    1u, 2u, 4u
+    1u, 1u, 2u, 4u, 8u
 }};
 
 [[nodiscard]] bool ComputePyramidLocalBounds(
@@ -736,6 +741,7 @@ bool VulkanWorldRenderSequence::InitializeSequence(
     StellarClearProgramHandle         = UINT32_MAX;
     StellarCullProgramHandle          = UINT32_MAX;
     HighEndBvhProgramHandle           = UINT32_MAX;
+    HalfResHighEndGiProgramHandle     = UINT32_MAX;
     ViewportPathTraceProgramHandle    = UINT32_MAX;
 
     ShadowCascadeProgramHandle = DispatchEncoder.RegisterProgram(
@@ -1166,6 +1172,10 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         BoundDevice->ReleaseBuffer(CwbvhTlasNodeBuffer);
         BoundDevice->ReleaseBuffer(CwbvhTlasInstanceBuffer);
         BoundDevice->ReleaseBuffer(CwbvhTlasPrimIndexBuffer);
+        BoundDevice->ReleaseBuffer(TemporalIndirectBufferA);
+        BoundDevice->ReleaseBuffer(TemporalIndirectBufferB);
+        BoundDevice->ReleaseBuffer(TemporalMomentsBufferA);
+        BoundDevice->ReleaseBuffer(TemporalMomentsBufferB);
         ReleaseInstancedClusterResources();
         BoundDevice->ReleaseImage2D(DisplayOutputImage2D);
     }
@@ -1196,6 +1206,7 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     RadiometricProgramHandle          = UINT32_MAX;
     CloudLayerProgramHandle           = UINT32_MAX;
     HalfResIndirectProgramHandle      = UINT32_MAX;
+    HalfResHighEndGiProgramHandle     = UINT32_MAX;
     DenoiseProgramHandle              = UINT32_MAX;
     BackgroundSkyProgramHandle        = UINT32_MAX;
     VolumetricMediaProgramHandle      = UINT32_MAX;
@@ -1267,6 +1278,11 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     LastRadiosityLightingSignature  = 0ull;
     LastEmissiveInputSignature      = 0ull;
     HasPrevMotionBlurCameraBasis    = false;
+    TemporalHistoryFlip             = false;
+    TemporalHistoryValid            = false;
+    TemporalHistoryWidthPx          = 0u;
+    TemporalHistoryHeightPx         = 0u;
+    TemporalHistoryEngineIndex      = UINT32_MAX;
     UploadedBvhCount                = 0u;
     UploadedTriangleCount           = 0u;
     UploadedClusterSlotCount        = 0u;
@@ -6913,6 +6929,10 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     EnsureDeviceBufferCapacity(PongIndirectIrradianceBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(PingDirectDiffuseBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(PongDirectDiffuseBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalIndirectBufferA, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalIndirectBufferB, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalMomentsBufferA, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalMomentsBufferB, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(CloudRadiometricBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
     Mathematics::LinearRGB EffectiveSunIrrad = Scene.Sun.SolarIrradiance;
@@ -7042,7 +7062,7 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
         VkImageView   RadCoarseReadView,
         VkImageLayout RadCoarseReadLayout,
         VkImageView   GdfWriteView,
-        VkImageView   RadWriteView) -> std::array<ComputeSlotDescriptor, 68u>
+        VkImageView   RadWriteView) -> std::array<ComputeSlotDescriptor, 72u>
     {
         return {{
             {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PrecomputeUniformBuffer.BufferHandle,         sizeof(WorldViewportUniformBlockStd140), UniOffs },
@@ -7113,6 +7133,10 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
             { 65u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         ClusterHeaderPoolBuffer.BufferHandle,  VK_WHOLE_SIZE },
             { 66u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         ClusterInstanceTableBuffer.BufferHandle, VK_WHOLE_SIZE },
             { 67u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         VisibleClusterDrawBuffer.BufferHandle, VK_WHOLE_SIZE },
+            { 68u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         TemporalIndirectBufferA.BufferHandle,  VK_WHOLE_SIZE },
+            { 69u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         TemporalIndirectBufferB.BufferHandle,  VK_WHOLE_SIZE },
+            { 70u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         TemporalMomentsBufferA.BufferHandle,   VK_WHOLE_SIZE },
+            { 71u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         TemporalMomentsBufferB.BufferHandle,   VK_WHOLE_SIZE },
         }};
     };
 
@@ -9803,6 +9827,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     EnsureDeviceBufferCapacity(PongIndirectIrradianceBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(PingDirectDiffuseBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(PongDirectDiffuseBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalIndirectBufferA, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalIndirectBufferB, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalMomentsBufferA, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalMomentsBufferB, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(GlobalDistanceFieldBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(GlobalRadiosityFieldBuffer, static_cast<uint64_t>(kRadiosityTotalVoxels) * sizeof(uint32_t) * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(GlobalSurfaceShellBuffer, static_cast<uint64_t>(kRadiosityVoxelCount) * sizeof(uint32_t) * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -9820,6 +9848,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         PongIndirectIrradianceBuffer.BufferHandle == VK_NULL_HANDLE ||
         PingDirectDiffuseBuffer.BufferHandle == VK_NULL_HANDLE ||
         PongDirectDiffuseBuffer.BufferHandle == VK_NULL_HANDLE ||
+        TemporalIndirectBufferA.BufferHandle == VK_NULL_HANDLE ||
+        TemporalIndirectBufferB.BufferHandle == VK_NULL_HANDLE ||
+        TemporalMomentsBufferA.BufferHandle == VK_NULL_HANDLE ||
+        TemporalMomentsBufferB.BufferHandle == VK_NULL_HANDLE ||
         GlobalDistanceFieldBuffer.BufferHandle == VK_NULL_HANDLE ||
         GlobalRadiosityFieldBuffer.BufferHandle == VK_NULL_HANDLE ||
         GlobalSurfaceShellBuffer.BufferHandle == VK_NULL_HANDLE ||
@@ -10837,7 +10869,23 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     const uint32_t EngIdxPre             = static_cast<uint32_t>(Config.Engine);
     const uint32_t DirectPbrOrdinalPre   = static_cast<uint32_t>(WorldRenderEngine::OpenPbrDirect);
     const uint32_t LowEndGtxOrdinalPre   = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiGtxLowEnd);
+    const uint32_t HighEndBvhOrdinalPre  = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiHighEnd);
     const bool     PathTracePre          = (EngIdxPre == 4u || EngIdxPre == 5u) && (Config.DebugChannel == 0u);
+
+    auto BuildLazyViewportSlots = []() -> std::array<VkDescriptorType, 72u>
+    {
+        return MakeWorldComputeSlotTypes();
+    };
+    if (EngIdxPre == HighEndBvhOrdinalPre && HalfResHighEndGiProgramHandle == UINT32_MAX)
+    {
+        const auto LazyHalfHighEndSlots = BuildLazyViewportSlots();
+        HalfResHighEndGiProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportHalfResHighEndGiCompute.comp.spv",
+            LazyHalfHighEndSlots,
+            "HalfResHighEndGiEntry");
+        DispatchEncoder.PersistProgramCache();
+    }
+
     // Keep Hardware Primary Vis active across Direct, GTX GDF GI, AND HighEnd CWBVH8 (0% visual loss; eliminates ~630k software primary rays/frame!).
     // Fall back to full BVH primary only while a vehicle actively straddles a portal with half-space clip planes.
     const bool     ActiveClipPlanes      = (UploadedClipRangeCount > 0u);
@@ -10854,13 +10902,33 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             : (PrimaryVisPipeline != VK_NULL_HANDLE && UploadedTriangleCount > 0u)) &&
         EnsurePrimaryVisTargets(WidthPx, HeightPx);
     ClusterVisStats.Active = UseHardwarePrimaryVis && UseInstancedClusterVis;
+    const bool     HalfResProgramReady =
+        (EngIdxPre == HighEndBvhOrdinalPre)
+            ? (HalfResHighEndGiProgramHandle != UINT32_MAX)
+            : (HalfResIndirectProgramHandle != UINT32_MAX);
     const bool     UseHalfResIndirect    =
         !PathTracePre &&
-        (HalfResIndirectProgramHandle != UINT32_MAX) &&
-        (EngIdxPre == DirectPbrOrdinalPre || EngIdxPre == LowEndGtxOrdinalPre) &&
+        HalfResProgramReady &&
+        (EngIdxPre == DirectPbrOrdinalPre || EngIdxPre == LowEndGtxOrdinalPre || EngIdxPre == HighEndBvhOrdinalPre) &&
         (Config.DebugChannel == DebugChannelShadedLit ||
          (Config.DebugChannel >= DebugChannelSunShadow && Config.DebugChannel <= DebugChannelSpecular)) &&
         (Config.DebugChannel != DebugChannelFilteredAo);
+    const bool     TemporalSvgfEnabled   =
+        !PathTracePre &&
+        (EngIdxPre == LowEndGtxOrdinalPre || EngIdxPre == HighEndBvhOrdinalPre) &&
+        (Config.DebugChannel == DebugChannelShadedLit);
+    if (WidthPx != TemporalHistoryWidthPx ||
+        HeightPx != TemporalHistoryHeightPx ||
+        EngIdxPre != TemporalHistoryEngineIndex)
+    {
+        TemporalHistoryValid = false;
+    }
+    Uniforms.PrevCameraUpPad[3] = (TemporalSvgfEnabled && TemporalHistoryValid) ? 1.0f : 0.0f;
+    {
+        const uint32_t RawFrameSeq = Uniforms.DenoiseStepParams[3];
+        const uint32_t TempSeqBits = TemporalSvgfEnabled ? (RawFrameSeq & 1023u) : 0u;
+        Uniforms.DenoiseStepParams[3] = (RawFrameSeq & 0xFFFFu) | (TempSeqBits << 16u);
+    }
 
     const bool UseBackgroundSkyComposite =
         !PathTracePre &&
@@ -10899,6 +10967,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     if (UseVolumetricMediaComposite)
     {
         Uniforms.AtmosphereMaskPad[3] |= (1u << 27u);
+    }
+    if (TemporalSvgfEnabled)
+    {
+        Uniforms.AtmosphereMaskPad[3] |= (1u << 29u);
     }
 
     uint8_t* UniformBytes = reinterpret_cast<uint8_t*>(ActiveSlot.UniformBuffer.HostAddress);
@@ -10977,7 +11049,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     WriteStamp(1u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
     EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    auto ConstructStepSlots = [&](uint64_t UniOffset, bool SwapPingPong) -> std::array<ComputeSlotDescriptor, 68u>
+    auto ConstructStepSlots = [&](uint64_t UniOffset, bool SwapPingPong) -> std::array<ComputeSlotDescriptor, 72u>
     {
         const auto& InShadow      = SwapPingPong ? PongShadowAoBuffer : PingShadowAoBuffer;
         const auto& OutShadow     = SwapPingPong ? PingShadowAoBuffer : PongShadowAoBuffer;
@@ -10985,6 +11057,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         const auto& OutIndir      = SwapPingPong ? PingIndirectIrradianceBuffer : PongIndirectIrradianceBuffer;
         const auto& InDirectDiff  = SwapPingPong ? PongDirectDiffuseBuffer : PingDirectDiffuseBuffer;
         const auto& OutDirectDiff = SwapPingPong ? PingDirectDiffuseBuffer : PongDirectDiffuseBuffer;
+        const auto& PrevTempInd   = TemporalHistoryFlip ? TemporalIndirectBufferB : TemporalIndirectBufferA;
+        const auto& CurrTempInd   = TemporalHistoryFlip ? TemporalIndirectBufferA : TemporalIndirectBufferB;
+        const auto& PrevTempMom   = TemporalHistoryFlip ? TemporalMomentsBufferB  : TemporalMomentsBufferA;
+        const auto& CurrTempMom   = TemporalHistoryFlip ? TemporalMomentsBufferA  : TemporalMomentsBufferB;
         return {{
             {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, ActiveSlot.UniformBuffer.BufferHandle,        sizeof(WorldViewportUniformBlockStd140), UniOffset },
             {  1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BvhEntryBuffer.BufferHandle,                  VK_WHOLE_SIZE },
@@ -11054,6 +11130,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             { 65u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         ClusterHeaderPoolBuffer.BufferHandle,  VK_WHOLE_SIZE },
             { 66u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         ClusterInstanceTableBuffer.BufferHandle, VK_WHOLE_SIZE },
             { 67u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         VisibleClusterDrawBuffer.BufferHandle, VK_WHOLE_SIZE },
+            { 68u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         PrevTempInd.BufferHandle,              AccBytes      },
+            { 69u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         CurrTempInd.BufferHandle,              AccBytes      },
+            { 70u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         PrevTempMom.BufferHandle,              AccBytes      },
+            { 71u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         CurrTempMom.BufferHandle,              AccBytes      },
         }};
     };
 
@@ -11119,10 +11199,6 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         SurfelRadiosityDirty = false;
     }
 
-    auto BuildLazyViewportSlots = []() -> std::array<VkDescriptorType, 68u>
-    {
-        return MakeWorldComputeSlotTypes();
-    };
     if ((EngIdx == 4u || EngIdx == 5u) && Config.DebugChannel == 0u && ViewportPathTraceProgramHandle == UINT32_MAX)
     {
         const auto LazyPtSlots = BuildLazyViewportSlots();
@@ -11178,6 +11254,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         WriteStamp(5u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
         WriteStamp(6u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
         WriteStamp(7u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        TemporalHistoryValid = false;
     }
     else
     {
@@ -11247,10 +11324,14 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         const uint32_t HalfH       = (HeightPx + 1u) >> 1u;
         const uint32_t HalfGroupsX = (HalfW + 7u) / 8u;
         const uint32_t HalfGroupsY = (HalfH + 7u) / 8u;
+        const uint32_t ActiveHalfResProgram =
+            (EngIdx == 3u && HalfResHighEndGiProgramHandle != UINT32_MAX)
+                ? HalfResHighEndGiProgramHandle
+                : HalfResIndirectProgramHandle;
         auto DispatchHalfResIndirect = [&](bool SwapPingPongForFinalStep) -> bool
         {
             const auto HalfSlots = ConstructStepSlots(0ull, SwapPingPongForFinalStep);
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, HalfResIndirectProgramHandle, HalfSlots, HalfGroupsX, HalfGroupsY, 1u))
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ActiveHalfResProgram, HalfSlots, HalfGroupsX, HalfGroupsY, 1u))
             {
                 return false;
             }
@@ -11278,8 +11359,8 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             MultiStepSunFilter ||
             (EngIdx == DirectPbrOrdinal || EngIdx == LowEndGtxOrdinal);
 
-        // Always run full 3-step edge-preserving À-Trous bilateral filtering across GI, AO,
-        // solar shadows, and demodulated studio direct-diffuse shadows (zero single-step collapse).
+        // Phase 8: Full 5-step Temporal SVGF (Step 0 = half-res upsample + temporal reprojection +
+        // moment tracking; Steps 1..4 = variance-guided À-Trous bilateral spatial filter at strides 1/2/4/8).
         if (UseHalfResIndirect)
         {
             // Write half-res indirect samples into PingIndirectIrradianceBuffer (SwapPingPong=true)
@@ -11305,13 +11386,15 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 }
                 const uint64_t UniformOffset = static_cast<uint64_t>(StepIndex + 1u) * UniformStrideBytes;
                 WorldViewportUniformBlockStd140 StepUniforms = Uniforms;
-                const bool FilterSunThisStep = (StepIndex == 0u) ? FirstStepSunFilter : MultiStepSunFilter;
+                const bool FilterSunThisStep  = (StepIndex == 0u) ? FirstStepSunFilter : MultiStepSunFilter;
                 const bool UpsampleHalfResNow = UseHalfResIndirect && (StepIndex == 0u);
+                const bool RunTemporalSvgfNow = TemporalSvgfEnabled && (StepIndex == 0u);
                 StepUniforms.DenoiseStepParams[0] = BilateralDenoiseStrides[StepIndex];
                 StepUniforms.DenoiseStepParams[1] =
                     (IsFinalStep ? EnableFinalToneStackBit : 0u) |
                     (UpsampleHalfResNow ? EnableHalfResIndirectBit : EnableSpatialAoDenoiseBit) |
-                    (FilterSunThisStep ? EnableSpatialSunDenoiseBit : 0u);
+                    (FilterSunThisStep ? EnableSpatialSunDenoiseBit : 0u) |
+                    (RunTemporalSvgfNow ? EnableTemporalSvgfBit : 0u);
                 std::memcpy(UniformBytes + UniformOffset, &StepUniforms, sizeof(StepUniforms));
 
                 const auto StepSlots = ConstructStepSlots(UniformOffset, SwapPingPong);
@@ -11354,6 +11437,18 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             }
         }
         WriteStamp(7u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        if (TemporalSvgfEnabled && MultiStepBilateralDenoise)
+        {
+            TemporalHistoryFlip        = !TemporalHistoryFlip;
+            TemporalHistoryValid       = true;
+            TemporalHistoryWidthPx     = WidthPx;
+            TemporalHistoryHeightPx    = HeightPx;
+            TemporalHistoryEngineIndex = EngIdx;
+        }
+        else
+        {
+            TemporalHistoryValid = false;
+        }
     }
 
     if (MotionBlurActive)

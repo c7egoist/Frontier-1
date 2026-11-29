@@ -109,7 +109,7 @@ namespace
         "MatCap",
         "OpenPBR Direct",
         "GTX SDF GI",
-        "HighEnd BVH4 GI",
+        "HighEnd CWBVH8 GI",
         "Path Tracer (Real-Time)",
         "Path Tracer (Final)",
     }};
@@ -118,7 +118,7 @@ namespace
 
 [[nodiscard]] const char* QueryShadowAlgorithmName(uint32_t AlgIdx) noexcept
 {
-    constexpr std::array<const char*, 5> Names = {{ "Contact PCSS", "PCSS + Filter", "SMRT", "PCF 3x3", "BVH4 Ray" }};
+    constexpr std::array<const char*, 5> Names = {{ "Contact PCSS", "PCSS + Filter", "SMRT", "PCF 3x3", "CWBVH8 Ray" }};
     return Names[std::min<std::size_t>(AlgIdx, Names.size() - 1u)];
 }
 
@@ -1948,7 +1948,7 @@ void ViewportPanel::RenderSettingsSheet(
             { Sheet.X + 16.0f, RowY + 5.0f },
             11.5f,
             WorkspaceSurfaceColors::SecondaryInk,
-            "BVH4 Specular Trace");
+            "CWBVH8 Specular Trace");
         const Rectangle2D SwitchRect{ Sheet.Right() - 16.0f - 44.0f, RowY + 1.0f, 44.0f, 22.0f };
         ControlPointer Ptr = Input.PrimaryPointer;
         if (AnyDropdownOpen) Ptr.Enabled = false;
@@ -2398,7 +2398,7 @@ void ViewportPanel::RenderSettingsSheet(
             "Engine: MatCap",
             "Engine: OpenPBR Direct",
             "Engine: GTX SDF GI",
-            "Engine: HighEnd BVH4 GI",
+            "Engine: HighEnd CWBVH8 GI",
             "Engine: Path Tracer (Real-Time)",
             "Engine: Path Tracer (Final)",
         }};
@@ -2425,7 +2425,7 @@ void ViewportPanel::RenderSettingsSheet(
             "Shadow: PCSS + Filter",
             "Shadow: SMRT",
             "Shadow: PCF 3x3",
-            "Shadow: BVH4 Ray",
+            "Shadow: CWBVH8 Ray",
         }};
         const Rectangle2D DropBounds = DropdownSelector::QuerySheetBounds(
             Overlay, ShadowButtonBounds, ShadowOptions.data(), static_cast<uint32_t>(ShadowOptions.size()));

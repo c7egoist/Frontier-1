@@ -627,7 +627,7 @@ float CameraInspector::Construct(
             "0. MatCap Studio",
             "1. OpenPBR Direct",
             "2. RealTime GI \xC2\xB7 GTX Low-End",
-            "3. RealTime GI \xC2\xB7 BVH4 High-End",
+            "3. RealTime GI \xC2\xB7 CWBVH8 High-End",
             "4. Path Tracer \xC2\xB7 Realtime",
             "5. Path Tracer \xC2\xB7 Final Render"
         }};
