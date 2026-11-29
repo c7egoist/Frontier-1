@@ -136,13 +136,23 @@ struct CameraSettingsData
     float    HiZGtaoStepsPerSide     = 4.0f;   // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
     float    HiZGtaoSearchRadiusM    = 0.85f;  // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
 
-    // Surfel GI settings (WorldRenderEngine::SurfelGi)
-    uint32_t SurfelGiTierIndex       = 1u;     // [0..2] - 0=LowStaticBaked, 1=MidDynamicHiZ, 2=HighFullDynamic
-    uint32_t GiCandidateIndex        = 1u;     // [0..1] - 0=StokesContour, 1=SurfelRadiosity
-    float    SurfelGiIntensity       = 1.00f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
-    float    SurfelMaxTraceDistanceM = 18.0f;  // [m]    - Surfel hemisphere BVH gather reach [4..64]
-    float    EmissiveShadowRayBudget = 2.0f;   // [cnt]  - Emissive ReSTIR shadow/visibility ray budget [1..8]
-    float    SurfelFillGain          = 1.00f;  // [x]    - Sky dome ambient fill [0..3]
+    // Surfel GI settings (WorldRenderEngine::SurfelGi — 6-Pass Adaptive 3D Surfel GI)
+    uint32_t SurfelGiTierIndex        = 1u;     // [0..2] - 0=LowStaticBaked, 1=MidDynamicHiZ, 2=HighFullDynamic
+    uint32_t GiCandidateIndex         = 1u;     // [0..1] - 0=StokesContour, 1=SurfelRadiosity
+    uint32_t SurfelGiRenderMode       = 0u;     // [0..8] - 0=Full, 1=GI, 2=Shadows, 3=Direct, 4=Discs, 5=Refl, 6=Coverage, 7=Split, 8=LOD
+    bool     SurfelFreezeRadiosity    = false;  // [-]    - Freeze Pass 2b surfel radiosity (0 ms GI)
+    bool     SurfelContactRayEnabled  = true;   // [-]    - Short-range CWBVH8 contact AO ray
+    float    SurfelContactRayRangeM   = 0.42f;  // [m]    - Contact ray reach [0..1.5]
+    bool     SurfelDynamicSceneMode   = false;  // [-]    - Faster history decay for dynamic motion
+    float    SurfelReflectionStrength = 1.00f;  // [x]    - CWBVH8 glossy/clearcoat reflection multiplier [0..2]
+    float    SurfelShadowSoftness     = 1.00f;  // [x]    - Area/emissive penumbra softness [0.2..2.5]
+    float    SurfelSplitRatio         = 0.50f;  // [0-1]  - Mode 7 split-screen wipe position [0.05..0.95]
+    float    SurfelLodDetail          = 1.00f;  // [x]    - Adaptive Surfel LOD detail multiplier [0.25..2.0]
+    float    SurfelBaseSpacingM       = 0.24f;  // [m]    - Finest Surfel lattice spacing [0.10..0.60]
+    float    SurfelGiIntensity        = 1.00f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
+    float    SurfelMaxTraceDistanceM  = 18.0f;  // [m]    - Surfel hemisphere BVH gather reach [4..64]
+    float    EmissiveShadowRayBudget  = 2.0f;   // [cnt]  - Emissive ReSTIR shadow/visibility ray budget [1..8]
+    float    SurfelFillGain           = 1.00f;  // [x]    - Sky dome ambient fill [0..3]
 
     // Ray traced & Path Tracer settings (RealTimeGiHighEnd=3, PathTracerGameRealtime=4, PathTracerSceneFinalRender=5)
     uint32_t RayTracerIndex          = 1u;     // [0..2] - 0=BVH4 High-End GI, 1=Path Tracer Realtime, 2=Path Tracer Final

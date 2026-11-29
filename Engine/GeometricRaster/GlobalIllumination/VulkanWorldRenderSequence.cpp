@@ -8,6 +8,7 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
+#include "Engine/GeometricRaster/SurfelGi/HtmlSurfelGiRenderPass.h"
 #include "Engine/Lifecycle/ThoughtLog.h"
 #include "Engine/GeometricRaster/Atmosphere/CloudNoiseVolume.h"
 #include "Engine/GeometricRaster/Atmosphere/J2000BrightStarRepository.h"
@@ -547,6 +548,8 @@ constexpr std::array<uint32_t, BilateralDenoiseStepCount> BilateralDenoiseStride
 //                                                      LIFECYCLE
 //------------------------------------------------------------------------------------------------------------------------
 
+VulkanWorldRenderSequence::VulkanWorldRenderSequence() = default;
+
 VulkanWorldRenderSequence::~VulkanWorldRenderSequence()
 {
     TeardownSequence();
@@ -818,11 +821,11 @@ bool VulkanWorldRenderSequence::InitializeSequence(
             const SpatialAcceleration::GpuCwbvhTriShading64 ZeroShade {};
             UploadToDeviceBuffer(CwbvhTriShadingBuffer, &ZeroShade, sizeof(ZeroShade), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             const SpatialAcceleration::GpuCwbvhTlasNode32 ZeroTlasNode {};
-            UploadHostVisibleBuffer(CwbvhTlasNodeBuffer, &ZeroTlasNode, sizeof(ZeroTlasNode), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(CwbvhTlasNodeBuffer, &ZeroTlasNode, sizeof(ZeroTlasNode), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             const SpatialAcceleration::GpuCwbvhTlasInstance128 ZeroTlasInst {};
-            UploadHostVisibleBuffer(CwbvhTlasInstanceBuffer, &ZeroTlasInst, sizeof(ZeroTlasInst), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(CwbvhTlasInstanceBuffer, &ZeroTlasInst, sizeof(ZeroTlasInst), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             const uint32_t ZeroPrimIdx = 0u;
-            UploadHostVisibleBuffer(CwbvhTlasPrimIndexBuffer, &ZeroPrimIdx, sizeof(ZeroPrimIdx), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(CwbvhTlasPrimIndexBuffer, &ZeroPrimIdx, sizeof(ZeroPrimIdx), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             // Seed 1-element dummy instanced cluster buffers so compute bindings 43..48 are always valid
             UploadToDeviceBuffer(ClusterVertexPoolBuffer, &ZeroFloat4, sizeof(ZeroFloat4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             const std::array<uint32_t, 3u> ZeroTriIdx { 0u, 0u, 0u };
@@ -907,6 +910,13 @@ bool VulkanWorldRenderSequence::InitializeSequence(
                 : "NO",
             HalfResIndirectProgramHandle != UINT32_MAX ? "YES" : "NO");
         std::fflush(stdout);
+
+        HtmlSurfelGiPass = std::make_unique<HtmlSurfelGiRenderPass>();
+        if (!HtmlSurfelGiPass->Initialize(BoundDevice, CompiledShaderDirectory))
+        {
+            std::fprintf(stderr, "[VulkanWorldRenderSequence] WARNING: HtmlSurfelGiRenderPass failed to initialize (falling back to legacy SurfelGI path)\n");
+            HtmlSurfelGiPass.reset();
+        }
         return true;
     }
     return false;
@@ -914,6 +924,11 @@ bool VulkanWorldRenderSequence::InitializeSequence(
 
 void VulkanWorldRenderSequence::TeardownSequence() noexcept
 {
+    if (HtmlSurfelGiPass)
+    {
+        HtmlSurfelGiPass->Teardown();
+        HtmlSurfelGiPass.reset();
+    }
     if (BoundDevice != nullptr && BoundDevice->Ready())
     {
         FlushAllAsyncDispatches();
@@ -1221,13 +1236,29 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
                 const uint64_t DB = Stamps[B] & Mask;
                 return (DB >= DA) ? static_cast<float>(static_cast<double>(DB - DA) * PeriodMs) : 0.0f;
             };
-            LastViewportTiming.GpuSkyLutMs        = DeltaMs(0u, 1u);
-            LastViewportTiming.GpuCloudsMs        = DeltaMs(2u, 3u);
-            LastViewportTiming.GpuPrimaryTraceMs  = DeltaMs(4u, 5u);
-            LastViewportTiming.GpuDenoiseMs       = DeltaMs(6u, 7u);
-            LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(8u, 9u);
-            LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 9u);
-            LastViewportTiming.GpuTimestampsValid = true;
+            if (Slot.UsedHtmlSurfelGi && HtmlSurfelGiPass)
+            {
+                uint64_t MaskedStamps[8u]{};
+                for (uint32_t K = 0u; K < 8u; ++K)
+                {
+                    MaskedStamps[K] = Stamps[K] & Mask;
+                }
+                HtmlSurfelGiPass->PopulateTimingFromTimestamps(
+                    MaskedStamps, 7u, BoundDevice->QueryTimestampPeriodNs(), LastViewportTiming);
+                LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(6u, 7u);
+                LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 7u);
+                LastViewportTiming.GpuTimestampsValid = true;
+            }
+            else
+            {
+                LastViewportTiming.GpuSkyLutMs        = DeltaMs(0u, 1u);
+                LastViewportTiming.GpuCloudsMs        = DeltaMs(2u, 3u);
+                LastViewportTiming.GpuPrimaryTraceMs  = DeltaMs(4u, 5u);
+                LastViewportTiming.GpuDenoiseMs       = DeltaMs(6u, 7u);
+                LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(8u, 9u);
+                LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 9u);
+                LastViewportTiming.GpuTimestampsValid = true;
+            }
         }
     }
 
@@ -1235,6 +1266,7 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
     Slot.CommandBuffer    = VK_NULL_HANDLE;
     Slot.TimelineSignal   = 0ull;
     Slot.HasGpuTimestamps = false;
+    Slot.UsedHtmlSurfelGi = false;
 }
 
 void VulkanWorldRenderSequence::RetirePendingPrecompute(bool BlockIfBusy) noexcept
@@ -6777,17 +6809,17 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
             if (Tlas.TlasInstances.empty())   Tlas.TlasInstances.emplace_back();
             if (Tlas.TlasPrimIndices.empty()) Tlas.TlasPrimIndices.push_back(0u);
 
-            UploadHostVisibleBuffer(
+            UploadToDeviceBuffer(
                 CwbvhTlasNodeBuffer,
                 Tlas.TlasNodes.data(),
                 Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            UploadHostVisibleBuffer(
+            UploadToDeviceBuffer(
                 CwbvhTlasInstanceBuffer,
                 Tlas.TlasInstances.data(),
                 Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            UploadHostVisibleBuffer(
+            UploadToDeviceBuffer(
                 CwbvhTlasPrimIndexBuffer,
                 Tlas.TlasPrimIndices.data(),
                 Tlas.TlasPrimIndices.size() * sizeof(uint32_t),
@@ -6853,9 +6885,9 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
     UploadToDeviceBuffer(CwbvhNodeBuffer, RawBlas.NodesFloat4.data(), RawBlas.NodesFloat4.size() * sizeof(std::array<float, 4u>), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     UploadToDeviceBuffer(CwbvhTriBuffer, RawBlas.TrisFloat4.data(), RawBlas.TrisFloat4.size() * sizeof(std::array<float, 4u>), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     UploadToDeviceBuffer(CwbvhTriShadingBuffer, RawBlas.ShadingAttribs.data(), RawBlas.ShadingAttribs.size() * sizeof(GpuCwbvhTriShading64), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    UploadHostVisibleBuffer(CwbvhTlasNodeBuffer, Tlas.TlasNodes.data(), Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    UploadHostVisibleBuffer(CwbvhTlasInstanceBuffer, Tlas.TlasInstances.data(), Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    UploadHostVisibleBuffer(CwbvhTlasPrimIndexBuffer, Tlas.TlasPrimIndices.data(), Tlas.TlasPrimIndices.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadToDeviceBuffer(CwbvhTlasNodeBuffer, Tlas.TlasNodes.data(), Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadToDeviceBuffer(CwbvhTlasInstanceBuffer, Tlas.TlasInstances.data(), Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadToDeviceBuffer(CwbvhTlasPrimIndexBuffer, Tlas.TlasPrimIndices.data(), Tlas.TlasPrimIndices.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
     UploadedCwbvhNodeCount       = RawBlas.NodeCount;
     UploadedCwbvhTriCount        = static_cast<uint32_t>(RawBlas.TrisFloat4.size() / 3u);
@@ -7732,6 +7764,19 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     {
         LastViewportTiming.SceneSyncGpuMs += LastSceneSyncMilliseconds;
         LastSceneSyncMilliseconds = 0.0f;
+    }
+
+    // Native HTML 6-Pass Adaptive 3D Surfel GI Pipeline (Engine == SurfelGi)
+    if (Config.Engine == WorldRenderEngine::SurfelGi &&
+        Config.DebugChannel == 0u &&
+        !Config.NaniteWireframeOverlay &&
+        Scene.Portals.empty() &&
+        HtmlSurfelGiPass &&
+        HtmlSurfelGiPass->Ready())
+    {
+        return ExecuteHtmlSurfelGiDispatch(
+            Config, FrameIndex, Camera, Scene,
+            CopyToReadbackStaging, CopyToDisplayImage2D, OutDisplayRgba8);
     }
 
     const auto LodSyncStart = std::chrono::steady_clock::now();
@@ -9338,6 +9383,312 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     }
 
     LastDispatchMilliseconds = TotalDispatchMs;
+    return true;
+}
+
+bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
+    const WorldRenderConfiguration& Config,
+    uint32_t                        FrameIndex,
+    const PerspectiveCameraBasis&   Camera,
+    const WorldSceneSpecification&  Scene,
+    bool                            CopyToReadbackStaging,
+    bool                            CopyToDisplayImage2D,
+    std::vector<uint8_t>*           OutDisplayRgba8)
+{
+    const auto StartClock = std::chrono::steady_clock::now();
+    const uint32_t WidthPx  = std::max(1u, Camera.ViewportWidthPx);
+    const uint32_t HeightPx = std::max(1u, Camera.ViewportHeightPx);
+    const uint64_t OutBytes = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
+
+    // 1. Keep CWBVH8 TLAS/BLAS + Phase 7A Cluster Instance Pools live on rigid-body transforms
+    const auto SyncStart = std::chrono::steady_clock::now();
+    SynchronizeCompressedBvh8Accelerator(Scene);
+    SynchronizeInstancedClusterPools(Scene);
+
+    const bool UseInstancedClusterVis =
+        InstancedClusterVisReady &&
+        !ForceLegacyFlatVisBuffer &&
+        (ClusterVisStats.TotalCandidateWorkItems > 0u) &&
+        (ClusterVisPipeline != VK_NULL_HANDLE);
+    const bool UseLegacyFlatVis =
+        !UseInstancedClusterVis &&
+        ForceLegacyFlatVisBuffer &&
+        (PrimaryVisPipeline != VK_NULL_HANDLE);
+
+    if (UseLegacyFlatVis)
+    {
+        // Legacy Flat VisBuffer needs active cut triangles uploaded to ShadedTriangleBuffer
+        RefreshNaniteLodGeometry(Config, Camera, Scene, false);
+    }
+
+    const bool UseHardwarePrimaryVis =
+        (UseInstancedClusterVis || (UseLegacyFlatVis && UploadedTriangleCount > 0u)) &&
+        EnsurePrimaryVisTargets(WidthPx, HeightPx);
+    ClusterVisStats.Active = UseHardwarePrimaryVis && UseInstancedClusterVis;
+    const auto SyncEnd = std::chrono::steady_clock::now();
+    LastViewportTiming.SceneSyncGpuMs += static_cast<float>(
+        std::chrono::duration<double, std::milli>(SyncEnd - SyncStart).count());
+
+    if (CopyToReadbackStaging)
+    {
+        EnsureReadbackBufferCapacity(OutputReadbackStagingBuffer, OutBytes);
+        if (OutputReadbackStagingBuffer.HostAddress == nullptr)
+        {
+            return false;
+        }
+    }
+    if (CopyToDisplayImage2D)
+    {
+        EnsureDisplayOutputImage(WidthPx, HeightPx);
+        if (DisplayOutputImage2D.ImageHandle == VK_NULL_HANDLE)
+        {
+            return false;
+        }
+    }
+
+    // 2. Acquire async frame slot + command buffer
+    const bool     SyncReadbackMode = CopyToReadbackStaging || (OutDisplayRgba8 != nullptr);
+    const uint32_t SlotIdx          = SyncReadbackMode ? 0u : LiveFrameCursor;
+    if (!SyncReadbackMode)
+    {
+        LiveFrameCursor = (LiveFrameCursor + 1u) % kLiveFrameSlots;
+    }
+    RetireLiveFrameSlot(SlotIdx, true);
+    AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
+
+    DispatchEncoder.SelectDescriptorRingSlot(SlotIdx);
+    DispatchEncoder.ResetTransientDescriptors();
+    VkCommandBuffer Cmd = BoundDevice->BeginSingleTimeCommands();
+    if (Cmd == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    const VkQueryPool ActiveQueryPool = ActiveSlot.TimestampQueryPool;
+    const bool        UseGpuTimers    = (ActiveQueryPool != VK_NULL_HANDLE && BoundDevice->QueryTimestampValidBits() > 0u);
+    if (UseGpuTimers)
+    {
+        vkCmdResetQueryPool(Cmd, ActiveQueryPool, 0u, 10u);
+    }
+
+    // 3. Optional Hardware Primary VisBuffer raster pass (Phase 7A ClusterVis or Legacy Flat)
+    const OrthonormalCameraBasis Basis = ComputeCameraBasis(Camera);
+    const float CamOriginTanX[4]  = { Camera.CameraOrigin.X, Camera.CameraOrigin.Y, Camera.CameraOrigin.Z, Basis.TanHalfFovX };
+    const float CamRightTanY[4]   = { Basis.RightAxis.X,     Basis.RightAxis.Y,     Basis.RightAxis.Z,     Basis.TanHalfFovY };
+    const float CamUpNearZ[4]     = { Basis.UpAxis.X,        Basis.UpAxis.Y,        Basis.UpAxis.Z,        std::max(0.05f, Camera.NearClipMeters) };
+    const float CamForwardFarZ[4] = { Basis.ForwardAxis.X,   Basis.ForwardAxis.Y,   Basis.ForwardAxis.Z,   std::max(120.0f, Camera.FarClipMeters) };
+
+    uint32_t VisBufferMode = 0u;
+    if (UseHardwarePrimaryVis)
+    {
+        if (UseInstancedClusterVis)
+        {
+            VisBufferMode = 1u;
+            const int32_t EffectiveForcedLod = (Config.NaniteForcedLodLevel >= 0)
+                ? Config.NaniteForcedLodLevel
+                : (Config.NaniteLodEnabled ? -1 : 0);
+            const float EffectiveMaxErrPx = Config.NaniteLodEnabled
+                ? std::clamp(Config.NanitePixelError, 0.05f, 32.0f)
+                : 0.0f;
+            RecordInstancedClusterVisTwoPhasePass(
+                Cmd, SlotIdx, WidthPx, HeightPx,
+                CamOriginTanX, CamRightTanY, CamUpNearZ, CamForwardFarZ,
+                EffectiveForcedLod, EffectiveMaxErrPx);
+        }
+        else
+        {
+            VisBufferMode = 2u;
+            RecordPrimaryVisRasterPass(
+                Cmd, SlotIdx, WidthPx, HeightPx,
+                CamOriginTanX, CamRightTanY, CamUpNearZ, CamForwardFarZ);
+        }
+
+        VkMemoryBarrier VisToCompute {};
+        VisToCompute.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        VisToCompute.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        VisToCompute.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &VisToCompute, 0u, nullptr, 0u, nullptr);
+    }
+
+    // 4. Record all 6 modular Surfel GI passes (timestamps 0..6)
+    SurfelGiExternalBindings Ext {};
+    Ext.CwbvhNodes              = CwbvhNodeBuffer.BufferHandle;
+    Ext.CwbvhTris               = CwbvhTriBuffer.BufferHandle;
+    Ext.CwbvhTriShading         = CwbvhTriShadingBuffer.BufferHandle;
+    Ext.CwbvhTlasNodes          = CwbvhTlasNodeBuffer.BufferHandle;
+    Ext.CwbvhTlasInstances      = CwbvhTlasInstanceBuffer.BufferHandle;
+    Ext.CwbvhTlasPrimIndices    = CwbvhTlasPrimIndexBuffer.BufferHandle;
+    Ext.CwbvhTlasNodeCount      = UploadedCwbvhTlasNodeCount;
+    Ext.VisBufferMode           = VisBufferMode;
+    Ext.PrimaryVisImageView     = UseHardwarePrimaryVis ? PrimaryVisImage2D.ViewHandle : VK_NULL_HANDLE;
+    Ext.ClusterVertexPool       = ClusterVertexPoolBuffer.BufferHandle;
+    Ext.ClusterIndexPool        = ClusterIndexPoolBuffer.BufferHandle;
+    Ext.ClusterTriAttribPool    = ClusterTriAttribPoolBuffer.BufferHandle;
+    Ext.ClusterHeaderPool       = ClusterHeaderPoolBuffer.BufferHandle;
+    Ext.ClusterInstanceTable    = ClusterInstanceTableBuffer.BufferHandle;
+    Ext.VisibleClusterDrawTable = VisibleClusterDrawBuffer.BufferHandle;
+    Ext.LegacyShadedTriangles   = ShadedTriangleBuffer.BufferHandle;
+
+    if (!HtmlSurfelGiPass->RecordSurfelGiFrame(
+            Cmd, SlotIdx, Config, FrameIndex, Camera, Scene, Ext,
+            UseGpuTimers ? ActiveQueryPool : VK_NULL_HANDLE, 0u))
+    {
+        BoundDevice->FreeCommandBuffer(Cmd);
+        return false;
+    }
+
+    // 5. Copy DisplayRgba8 -> DisplayOutputImage2D (editor viewport) and/or OutputReadbackStagingBuffer (validation)
+    const VkImage SrcImg = HtmlSurfelGiPass->AccessDisplayImage();
+    if (SrcImg != VK_NULL_HANDLE && (CopyToDisplayImage2D || CopyToReadbackStaging))
+    {
+        VkImageMemoryBarrier SrcToXfer {};
+        SrcToXfer.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        SrcToXfer.srcAccessMask       = VK_ACCESS_SHADER_WRITE_BIT;
+        SrcToXfer.dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+        SrcToXfer.oldLayout           = VK_IMAGE_LAYOUT_GENERAL;
+        SrcToXfer.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        SrcToXfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        SrcToXfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        SrcToXfer.image               = SrcImg;
+        SrcToXfer.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+        vkCmdPipelineBarrier(
+            Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0u, 0u, nullptr, 0u, nullptr, 1u, &SrcToXfer);
+
+        if (CopyToDisplayImage2D && DisplayOutputImage2D.ImageHandle != VK_NULL_HANDLE)
+        {
+            VkImageMemoryBarrier DstToXfer {};
+            DstToXfer.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            DstToXfer.srcAccessMask       = 0u;
+            DstToXfer.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+            DstToXfer.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+            DstToXfer.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            DstToXfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            DstToXfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            DstToXfer.image               = DisplayOutputImage2D.ImageHandle;
+            DstToXfer.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+            vkCmdPipelineBarrier(
+                Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0u, 0u, nullptr, 0u, nullptr, 1u, &DstToXfer);
+
+            VkImageCopy CopyRegion {};
+            CopyRegion.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
+            CopyRegion.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
+            CopyRegion.extent         = { WidthPx, HeightPx, 1u };
+            vkCmdCopyImage(
+                Cmd,
+                SrcImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                DisplayOutputImage2D.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                1u, &CopyRegion);
+
+            VkImageMemoryBarrier DstToSampled {};
+            DstToSampled.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            DstToSampled.srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+            DstToSampled.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT;
+            DstToSampled.oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            DstToSampled.newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            DstToSampled.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            DstToSampled.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            DstToSampled.image               = DisplayOutputImage2D.ImageHandle;
+            DstToSampled.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+            vkCmdPipelineBarrier(
+                Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                0u, 0u, nullptr, 0u, nullptr, 1u, &DstToSampled);
+        }
+
+        if (CopyToReadbackStaging && OutputReadbackStagingBuffer.BufferHandle != VK_NULL_HANDLE)
+        {
+            VkBufferImageCopy ImgToBuf {};
+            ImgToBuf.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
+            ImgToBuf.imageExtent      = { WidthPx, HeightPx, 1u };
+            vkCmdCopyImageToBuffer(
+                Cmd, SrcImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                OutputReadbackStagingBuffer.BufferHandle, 1u, &ImgToBuf);
+
+            VkMemoryBarrier TransferToHost {};
+            TransferToHost.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            TransferToHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            TransferToHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(
+                Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                0u, 1u, &TransferToHost, 0u, nullptr, 0u, nullptr);
+        }
+
+        VkImageMemoryBarrier SrcToGen {};
+        SrcToGen.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        SrcToGen.srcAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+        SrcToGen.dstAccessMask       = VK_ACCESS_SHADER_WRITE_BIT;
+        SrcToGen.oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        SrcToGen.newLayout           = VK_IMAGE_LAYOUT_GENERAL;
+        SrcToGen.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        SrcToGen.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        SrcToGen.image               = SrcImg;
+        SrcToGen.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+        vkCmdPipelineBarrier(
+            Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 0u, nullptr, 0u, nullptr, 1u, &SrcToGen);
+    }
+
+    if (UseGpuTimers)
+    {
+        vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ActiveQueryPool, 7u);
+    }
+
+    // 6. Submit async & await when readback requested
+    const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd);
+    ActiveSlot.CommandBuffer    = Cmd;
+    ActiveSlot.TimelineSignal   = SyncPoint;
+    ActiveSlot.HasGpuTimestamps = UseGpuTimers;
+    ActiveSlot.UsedHtmlSurfelGi = true;
+
+    if (SyncReadbackMode)
+    {
+        const uint64_t ReadbackTimeoutNs = QueryHardwareGpuActive() ? 60000000000ull : 180000000000ull;
+        if (!BoundDevice->AwaitTimelineTick(SyncPoint, ReadbackTimeoutNs))
+        {
+            std::fprintf(stderr, "[VulkanWorldRenderSequence] HtmlSurfelGi AwaitTimelineTick timed out (%ux%u)\n", WidthPx, HeightPx);
+            BoundDevice->FreeCommandBuffer(Cmd);
+            ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
+            ActiveSlot.TimelineSignal   = 0ull;
+            ActiveSlot.HasGpuTimestamps = false;
+            ActiveSlot.UsedHtmlSurfelGi = false;
+            return false;
+        }
+        RetireLiveFrameSlot(SlotIdx, false);
+        if (UseHardwarePrimaryVis && UseInstancedClusterVis)
+        {
+            RefreshClusterVisCountersFromHost();
+        }
+    }
+
+    if (CopyToReadbackStaging && OutDisplayRgba8 != nullptr)
+    {
+        OutDisplayRgba8->resize(static_cast<std::size_t>(OutBytes));
+        std::memcpy(OutDisplayRgba8->data(), OutputReadbackStagingBuffer.HostAddress, static_cast<std::size_t>(OutBytes));
+    }
+
+    const auto EndClock = std::chrono::steady_clock::now();
+    const float TotalDispatchMs = static_cast<float>(
+        std::chrono::duration<double, std::milli>(EndClock - StartClock).count());
+
+    LastViewportTiming.RenderWidthPx       = WidthPx;
+    LastViewportTiming.RenderHeightPx      = HeightPx;
+    LastViewportTiming.EngineMode          = static_cast<uint32_t>(Config.Engine);
+    LastViewportTiming.ShadowAlgorithm     = static_cast<uint32_t>(Config.ShadowAlgorithm);
+    LastViewportTiming.QualityTier         = Config.QualityTier;
+    LastViewportTiming.HardwareGpuActive   = QueryHardwareGpuActive();
+    LastViewportTiming.WorldDispatched     = true;
+    LastViewportTiming.AdapterName         = std::string(QueryAdapterTitle());
+    LastViewportTiming.GpuHostSubmitWaitMs = SyncReadbackMode
+        ? std::max(0.0f, TotalDispatchMs - LastViewportTiming.GpuTotalPassMs - LastViewportTiming.SceneSyncGpuMs)
+        : std::max(0.0f, TotalDispatchMs - LastViewportTiming.SceneSyncGpuMs);
+    LastDispatchMilliseconds = TotalDispatchMs;
+    ++FrameSequenceIndex;
     return true;
 }
 

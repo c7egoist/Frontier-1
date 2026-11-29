@@ -951,20 +951,42 @@ float CameraSettingsInspector::Construct(
         }
         else if (ActivePage == 2u)
         {
-            const Rectangle2D S { LeftX, CursorY, InnerWidth, 444.0f };
-            InspectorPrimitives::ConstructSectionSurface(Surface, S, "Adaptive Surfel GI");
+            const Rectangle2D S { LeftX, CursorY, InnerWidth, 836.0f };
+            InspectorPrimitives::ConstructSectionSurface(Surface, S, "Adaptive 3D Surfel GI");
             float Y = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
-            char KpiBuf[16]{}, SubBuf[64]{};
-            std::snprintf(KpiBuf, sizeof(KpiBuf), "%.0f", Data.SurfelMaxTraceDistanceM);
-            std::snprintf(SubBuf, sizeof(SubBuf), "Bounce × %.2f · live CWBVH8 Surfel GI", Data.SurfelGiIntensity);
-            Y = InspectorPrimitives::ConstructMetricReadout(Surface, LeftX + PadX, Y, KpiBuf, "m reach", SubBuf);
-            PaintConeGiStudyWell(Surface, { LeftX + PadX, Y, BodyW, 114.0f }, 6u, Data.SurfelFillGain);
-            Y += 128.0f;
+            char KpiBuf[16]{}, SubBuf[80]{};
+            std::snprintf(KpiBuf, sizeof(KpiBuf), "%.2f", Data.SurfelBaseSpacingM);
+            std::snprintf(SubBuf, sizeof(SubBuf), "Mode %u · Bounce × %.2f · %s",
+                          Data.SurfelGiRenderMode, Data.SurfelGiIntensity,
+                          Data.SurfelFreezeRadiosity ? "FROZEN (0 ms)" : "Live 6-Pass CWBVH8");
+            Y = InspectorPrimitives::ConstructMetricReadout(Surface, LeftX + PadX, Y, KpiBuf, "m cell", SubBuf);
+            PaintConeGiStudyWell(Surface, { LeftX + PadX, Y, BodyW, 102.0f }, 6u, Data.SurfelFillGain);
+            Y += 114.0f;
 
             bool Local = false;
-            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8712u, "Surfel trace reach", "m", "%.0f", 4.0f, 64.0f, Data.SurfelMaxTraceDistanceM, ActiveDragId, Input, Local);
-            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8713u, "Bounce intensity",   "x", "%.2f", 0.0f, 2.5f,  Data.SurfelGiIntensity,       ActiveDragId, Input, Local);
-            (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8714u, "Sky & ambient fill", "x", "%.2f", 0.0f, 3.0f,  Data.SurfelFillGain,          ActiveDragId, Input, Local);
+            static constexpr std::array<const char*, 5u> ModesRowA = {{ "Full", "GI", "Shadow", "Direct", "Discs" }};
+            static constexpr std::array<const char*, 4u> ModesRowB = {{ "Refl", "Cover", "Split", "LOD" }};
+            int32_t PickA = -1, PickB = -1;
+            const uint32_t SelA = (Data.SurfelGiRenderMode < 5u) ? Data.SurfelGiRenderMode : 99u;
+            const uint32_t SelB = (Data.SurfelGiRenderMode >= 5u && Data.SurfelGiRenderMode <= 8u) ? (Data.SurfelGiRenderMode - 5u) : 99u;
+            Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "SURFEL VIEW MODE (0..4)", ModesRowA, SelA, Input, PickA);
+            if (PickA >= 0) { Data.SurfelGiRenderMode = static_cast<uint32_t>(PickA); Local = true; }
+            Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "DIAGNOSTIC MODE (5..8)",  ModesRowB, SelB, Input, PickB);
+            if (PickB >= 0) { Data.SurfelGiRenderMode = static_cast<uint32_t>(5 + PickB); Local = true; }
+
+            Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Freeze radiosity (0 ms)",    Data.SurfelFreezeRadiosity,   Input, Local);
+            Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Contact crevice ray AO",     Data.SurfelContactRayEnabled, Input, Local);
+            Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Dynamic scene mode",         Data.SurfelDynamicSceneMode,  Input, Local);
+
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8712u, "Surfel trace reach",   "m", "%.0f", 4.0f,  64.0f, Data.SurfelMaxTraceDistanceM,  ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8713u, "Bounce intensity",     "x", "%.2f", 0.0f,  2.5f,  Data.SurfelGiIntensity,        ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8715u, "Reflection strength",  "x", "%.2f", 0.0f,  2.0f,  Data.SurfelReflectionStrength, ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8716u, "Shadow softness",      "x", "%.2f", 0.2f,  2.5f,  Data.SurfelShadowSoftness,     ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8717u, "Contact ray range",    "m", "%.2f", 0.0f,  1.5f,  Data.SurfelContactRayRangeM,   ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8718u, "Adaptive LOD detail",  "x", "%.2f", 0.25f, 2.0f,  Data.SurfelLodDetail,          ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8719u, "Base cell spacing",    "m", "%.2f", 0.10f, 0.60f, Data.SurfelBaseSpacingM,       ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8720u, "Split wipe ratio",     "",  "%.2f", 0.05f, 0.95f, Data.SurfelSplitRatio,         ActiveDragId, Input, Local);
+            (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8714u, "Sky & ambient fill", "x", "%.2f", 0.0f,  3.0f,  Data.SurfelFillGain,           ActiveDragId, Input, Local);
             if (Local) { OutMutated = true; SyncLiveNow(); }
             CursorY = S.Bottom() + InspectorMetrics::SectionGap;
         }

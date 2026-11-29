@@ -71,6 +71,14 @@ struct ViewportTimingBreakdown
     float CubeGridPodAtlasVramKb    = 0.0f;  // [KB] - Dynamic/static sparse 8x4x4 Cube-Grid Pod atlas VRAM
     float AvgLightEvalsPerPixel     = 0.0f;  // [cnt]- Average light evaluations per pixel for active lighting mode
     float LightRelativeRmsePct      = 0.0f;  // [%]  - Measured relative RMSE vs ExactReference
+
+    // Native HTML 6-Pass Adaptive 3D Surfel GI per-pass GPU timestamps [ms]
+    float SurfelGiVisGBufferMs      = 0.0f;  // [ms] - Pass 1: SurfelVisibilityGBuffer
+    float SurfelGiLodTransferMs     = 0.0f;  // [ms] - Pass 2a: SurfelLodTransfer
+    float SurfelGiRadiosityMs       = 0.0f;  // [ms] - Pass 2b: SurfelRadiosityIntegrate (0 ms when Frozen)
+    float SurfelGiDirectShadowMs    = 0.0f;  // [ms] - Pass 3: EmissiveDirectShadow
+    float SurfelGiPenumbraFilterMs  = 0.0f;  // [ms] - Pass 4: BlockerPenumbraFilter
+    float SurfelGiSpecularResolveMs = 0.0f;  // [ms] - Pass 5+6: SurfelGiSpecularResolve
 };
 
 struct PhysicsTelemetryReading
@@ -112,11 +120,11 @@ struct PhysicsTelemetryReading
     {
     case 0u: return "MatCap";
     case 1u: return "OpenPBR Direct";
-    case 2u: return "GTX GDF GI";
+    case 2u: return "3D Surfel GI";
     case 3u: return "HighEnd CWBVH8";
     case 4u: return "PT Realtime";
     case 5u: return "PT Final";
-    default: return "GTX GDF GI";
+    default: return "3D Surfel GI";
     }
 }
 

@@ -105,9 +105,19 @@ struct ViewportDisplaySettings
     uint32_t HiZGtaoSliceCount     = 4u;     // [cnt] - Hi-Z GTAO directional slices [2..8]
     uint32_t HiZGtaoStepsPerSide   = 4u;     // [cnt] - Hi-Z GTAO horizon march steps per side [2..8]
     float    HiZGtaoSearchRadiusM  = 0.85f;  // [m]   - Hi-Z GTAO world-space search radius [0.25..3.0]
-    uint32_t GiCandidateIndex      = 1u;     // [idx] - 0=StokesContour, 1=SurfelRadiosity
-    float    SurfelGiIntensity     = 1.0f;   // [x]   - Surfel GI indirect bounce intensity [0..2.5]
-    float    SurfelMaxTraceDistanceM = 18.0f; // [m]  - Surfel hemisphere BVH gather reach [4..64]
+    uint32_t GiCandidateIndex         = 1u;     // [idx] - 0=StokesContour, 1=SurfelRadiosity
+    uint32_t SurfelGiRenderMode       = 0u;     // [0..8]- HTML 3D Surfel GI render/diagnostic mode
+    bool     SurfelFreezeRadiosity    = false;  // [-]   - Freeze Pass 2b surfel radiosity (0 ms GI)
+    bool     SurfelContactRayEnabled  = true;   // [-]   - Short-range CWBVH8 contact AO ray
+    float    SurfelContactRayRangeM   = 0.42f;  // [m]   - Contact ray reach [0..1.5]
+    bool     SurfelDynamicSceneMode   = false;  // [-]   - Dynamic scene responsiveness mode
+    float    SurfelReflectionStrength = 1.0f;   // [x]   - CWBVH8 glossy/clearcoat reflection multiplier [0..2]
+    float    SurfelShadowSoftness     = 1.0f;   // [x]   - Area/emissive penumbra softness [0.2..2.5]
+    float    SurfelSplitRatio         = 0.50f;  // [0-1] - Mode 7 split-screen wipe position [0.05..0.95]
+    float    SurfelLodDetail          = 1.0f;   // [x]   - Adaptive Surfel LOD detail multiplier [0.25..2.0]
+    float    SurfelBaseSpacingM       = 0.24f;  // [m]   - Finest Surfel lattice spacing [0.10..0.60]
+    float    SurfelGiIntensity        = 1.0f;   // [x]   - Surfel GI indirect bounce intensity [0..2.5]
+    float    SurfelMaxTraceDistanceM  = 18.0f;  // [m]   - Surfel hemisphere BVH gather reach [4..64]
     uint32_t EmissiveShadowRayBudget = 2u;   // [cnt] - Emissive shadow/visibility ray budget [1..8]
     uint32_t MatcapChannelIndex    = 0u;     // [idx] - 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
     float    MatcapRimGain         = 0.35f;  // [0-1] - MatCap silhouette rim boost

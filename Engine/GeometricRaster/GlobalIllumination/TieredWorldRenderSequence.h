@@ -89,6 +89,17 @@ struct WorldRenderConfiguration
     float                                 HiZGtaoSearchRadiusM   = 0.85f; // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
     float                                 SurfelGiIntensity      = 1.0f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
     float                                 SurfelMaxTraceDistanceM = 18.0f; // [m]   - Surfel hemisphere BVH gather reach [4..64]
+    uint32_t                              SurfelGiRenderMode      = 0u;    // [0..8] - HTML 3D Surfel GI Diagnostic/Render Mode: 0=Full, 1=GI, 2=Shadows, 3=Direct, 4=Discs, 5=Refl, 6=Coverage, 7=Split, 8=LOD
+    bool                                  SurfelFreezeRadiosity   = false; // [-]    - Freeze Pass 2b surfel radiosity integration (0 ms GI compute)
+    bool                                  SurfelContactRayEnabled = true;  // [-]    - Short-range CWBVH8 sub-surfel crevice contact AO ray
+    float                                 SurfelContactRayRangeM  = 0.42f; // [m]    - Short-range crevice contact ray reach [0..1.5]
+    bool                                  SurfelDynamicSceneMode  = false; // [-]    - Dynamic scene responsiveness mode (faster history decay)
+    float                                 SurfelReflectionStrength = 1.0f; // [x]    - Hybrid CWBVH8 glossy/clearcoat reflection multiplier [0..2]
+    float                                 SurfelShadowSoftness    = 1.0f;  // [x]    - Area/emissive penumbra softness multiplier [0.2..2.5]
+    float                                 SurfelSplitRatio        = 0.50f; // [0-1]  - Mode 7 split-screen wipe position [0.05..0.95]
+    float                                 SurfelLodDetail         = 1.0f;  // [x]    - Adaptive Nanite-style Surfel LOD detail multiplier [0.25..2.0]
+    float                                 SurfelBaseSpacingM      = 0.24f; // [m]    - Adaptive Surfel finest lattice spacing [0.10..0.60]
+    uint32_t                              SurfelWarmupBounces     = 8u;    // [cnt]  - Initial multi-bounce warmup sweeps on scene load [2..12]
     uint32_t                              EmissiveShadowRayBudget = 2u;   // [cnt]  - Emissive shadow/visibility ray budget [1..8]
     uint32_t                              MatcapChannelIndex     = 0u;    // [idx]  - MatCap channel: 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
     float                                 MatcapRimGain          = 0.35f; // [0-1]  - MatCap grazing rim boost [0..1]

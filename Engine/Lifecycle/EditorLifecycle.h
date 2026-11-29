@@ -257,6 +257,16 @@ private:
     uint32_t                                                         LastHiZGtaoSteps     = 4u;
     float                                                            LastHiZGtaoRadiusM   = 0.85f;
     uint32_t                                                         LastGiCandidate      = 1u;
+    uint32_t                                                         LastSurfelRenderMode = 0u;
+    bool                                                             LastSurfelFreezeRad  = false;
+    bool                                                             LastSurfelContactRay = true;
+    float                                                            LastSurfelContactM   = 0.42f;
+    bool                                                             LastSurfelDynMode    = false;
+    float                                                            LastSurfelReflStr    = 1.0f;
+    float                                                            LastSurfelShadowSoft = 1.0f;
+    float                                                            LastSurfelSplitRatio = 0.50f;
+    float                                                            LastSurfelLodDetail  = 1.0f;
+    float                                                            LastSurfelSpacingM   = 0.24f;
     float                                                            LastSurfelGiIntensity = 1.0f;
     float                                                            LastSurfelMaxTraceM  = 18.0f;
     uint32_t                                                         LastEmissiveShadowRays = 2u;

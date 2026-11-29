@@ -1,0 +1,1120 @@
+/*============================================================================================================================================
+                                                        SURFELGICOMMON.SLANG
+============================================================================================================================================*/
+// Shared 1:1 HTML/WebGPU 3D Surfel GI uniforms, CWBVH8 TLAS/BLAS traversal, Toroidal Clipmap SH1 cloud evaluation,
+// unified luminaire (AreaQuad / IES / Tube / Sun / Point) + Karis GGX specular BRDF, and AgX Studio Neutral tonemapper.
+
+#ifndef FRONTIER_SURFEL_GI_COMMON_SLANG
+#define FRONTIER_SURFEL_GI_COMMON_SLANG
+
+#include "../GeometricRaster/TinyBvh8Traversal.slang"
+
+static const float kSurfelPi            = 3.14159265358979323846;
+static const float kSurfelInvPi         = 0.31830988618379067154;
+static const float kSurfelTau           = 6.28318530717958647692;
+static const int   kSurfelClipmapLevels = 6;
+static const int   kSurfelClipmapRes    = 32;
+static const int   kSurfelClipmapMask   = 31;
+static const uint  kSurfelCellsPerLevel = 32768u;
+
+static const uint  kSurfelMatFlagThinGlass = 1u << 0u;
+static const uint  kSurfelMatFlagSkyDome   = 1u << 1u;
+
+// Exact 368-byte UBO (static_assert enforced in HtmlSurfelGiRenderPass.h, 512-byte dynamic ring slice)
+struct GpuSurfelGiFrameUniforms
+{
+    float4 CamOriginTanX;        // [0]   xyz = CameraOrigin,  w = TanHalfFovX
+    float4 CamRightTanY;         // [16]  xyz = CameraRight,   w = TanHalfFovY
+    float4 CamUpNearZ;           // [32]  xyz = CameraUp,      w = NearZ
+    float4 CamForwardFarZ;       // [48]  xyz = CameraForward, w = FarZ
+    float4 PrevCamOriginTanX;    // [64]  xyz = PrevCamOrigin, w = PrevTanHalfFovX
+    float4 PrevCamRightTanY;     // [80]  xyz = PrevCamRight,  w = PrevTanHalfFovY
+    float4 PrevCamUpNearZ;       // [96]  xyz = PrevCamUp,     w = PrevNearZ
+    float4 PrevCamForwardFarZ;   // [112] xyz = PrevCamForward,w = PrevFarZ
+    uint4  ViewportAndFrame;     // [128] x = Width, y = Height, z = FrameIdx, w = RenderMode (0..8)
+    uint4  SceneMeta;            // [144] x = TlasNodeCount, y = LumCount, z = SurfelCount (HighWater), w = IesCount
+    uint4  GridAndVisMeta;       // [160] x = HeaderWordCount, y = VisBufferMode (0=CWBVH8,1=Phase7A,2=LegacyFlat), z = MatCount, w = InstCount
+    float4 SkyTopAndExposure;    // [176] xyz = SkyZenithRgb, w = ExposureGain * 1.38
+    float4 SkyGroundAndFlags;    // [192] xyz = SkyGroundRgb, w = FlagsMask (1=Dust,2=Refl,4=ContactRay,8=HasPrevHist,16=Dynamic,32=Warmup)
+    float4 QualityKnobs;         // [208] x = GiIntensity, y = ShadowSoftness, z = ReflectionStrength, w = SplitRatio
+    float4 GiTraceKnobs;         // [224] x = RaysPerSurfel, y = MaxTraceDistM, z = DiffusionBlend, w = ContactRayRangeM
+    float4 ClipmapMeta;          // [240] x = BaseCellSize (0.40), y = InvBaseCellSize (2.5), z = TimeSec, w = WarmupBounceFlag (>0.5 warmup, <-0.5 dynamic, 0 steady)
+    float4 PostProcessParams;    // [256] x = Saturation, y = Contrast, z = Vignette, w = SkyFillGain
+    int4   ClipmapOrigin[6];     // [272..367] 6 x int4 toroidal clipmap window cell origins
+};
+
+// Exact 80-byte PBR Material record (5 x float4)
+struct GpuSurfelMaterial80
+{
+    float4 AlbedoRoughness;      // xyz = Linear Albedo * BaseWeight, w = Roughness
+    float4 MetalCoatSpecIor;     // x = Metalness, y = CoatWeight, z = CoatRoughness, w = IOR
+    float4 EmissiveRadiancePad;  // xyz = Linear Emissive Radiance (EV100), w = SpecularWeight
+    float4 TransmissionFlags;    // x = TransmissionWeight, y = asfloat(Flags), z = DiffuseRoughness, w = CoatIOR
+    float4 ReservedPad;          // padding to 80 B
+};
+
+// Exact 64-byte Unified Luminaire record (4 x float4)
+struct GpuSurfelLuminaire64
+{
+    float4 CenterAndCategory;    // xyz = Center (or DirToSun), w = Category (0=AreaQuad,1=IES,2=Tube,3=Sun,4=Point)
+    float4 AxisUAndParamU;       // xyz = AxisU, w = ParamU
+    float4 AxisVAndParamV;       // xyz = AxisV, w = ParamV
+    float4 RadianceAndExtra;     // xyz = Radiance/Intensity, w = Extra (TwoSided / ProfileId)
+};
+
+// Exact 32-byte rigid-body motion record per ClusterInstance (Z-up yaw + translation)
+struct GpuSurfelInstanceMotion32
+{
+    float4 CurrTransAndYaw;      // xyz = CurrTranslation, w = CurrYawRad
+    float4 PrevTransAndYaw;      // xyz = PrevTranslation, w = PrevYawRad
+};
+
+struct SurfelPbrMaterial
+{
+    float3 Albedo;
+    float  Roughness;
+    float  Metalness;
+    float  CoatWeight;
+    float  CoatRoughness;
+    float  Ior;
+    float  SpecWeight;
+    float3 Emission;
+    uint   Flags;
+};
+
+SurfelPbrMaterial UnpackSurfelMaterial(StructuredBuffer<GpuSurfelMaterial80> Mats, uint MatSlot, uint MatCount)
+{
+    uint SafeSlot = (MatCount > 0u) ? min(MatSlot, MatCount - 1u) : 0u;
+    GpuSurfelMaterial80 Raw = Mats[SafeSlot];
+    SurfelPbrMaterial M;
+    M.Albedo        = Raw.AlbedoRoughness.xyz;
+    M.Roughness     = clamp(Raw.AlbedoRoughness.w, 0.03, 1.0);
+    M.Metalness     = saturate(Raw.MetalCoatSpecIor.x);
+    M.CoatWeight    = saturate(Raw.MetalCoatSpecIor.y);
+    M.CoatRoughness = clamp(Raw.MetalCoatSpecIor.z, 0.02, 1.0);
+    M.Ior           = max(1.01, Raw.MetalCoatSpecIor.w);
+    M.SpecWeight    = max(0.0, Raw.EmissiveRadiancePad.w);
+    M.Emission      = max(float3(0.0), Raw.EmissiveRadiancePad.xyz);
+    M.Flags         = asuint(Raw.TransmissionFlags.y);
+    return M;
+}
+
+uint SurfelPcgHash(uint V)
+{
+    uint State = V * 747796405u + 2891336453u;
+    uint Word  = ((State >> ((State >> 28u) + 4u)) ^ State) * 277803737u;
+    return (Word >> 22u) ^ Word;
+}
+
+float SurfelHashToUnit(uint H)
+{
+    return float(H & 0x00FFFFFFu) * (1.0 / 16777216.0);
+}
+
+float2 SurfelSampleR2(uint Index, float2 Seed)
+{
+    return frac(Seed + float2(0.7548776662, 0.5698402910) * float(Index + 1u));
+}
+
+float2 SurfelSampleBlueNoise2D(StructuredBuffer<uint> BlueNoise, uint2 Px, uint SampleOrdinal)
+{
+    uint Bx       = Px.x & 127u;
+    uint By       = Px.y & 127u;
+    uint Idx      = ((By * 128u + Bx) >> 1u) & 4095u;
+    uint Word     = BlueNoise[Idx];
+    uint ByteBase = ((Px.x & 1u) != 0u) ? 16u : 0u;
+    float B0      = float((Word >> ByteBase) & 0xFFu) * (1.0 / 255.0);
+    float B1      = float((Word >> (ByteBase + 8u)) & 0xFFu) * (1.0 / 255.0);
+    return SurfelSampleR2(SampleOrdinal, float2(B0, B1));
+}
+
+void SurfelBuildOrthonormalBasis(float3 N, out float3 T, out float3 B)
+{
+    float3 Up = (abs(N.z) < 0.999) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    T = normalize(cross(Up, N));
+    B = cross(N, T);
+}
+
+float3 SurfelSampleCosineHemisphere(float2 Xi, float3 N)
+{
+    float Phi   = kSurfelTau * Xi.x;
+    float CosTh = sqrt(max(0.0, 1.0 - Xi.y));
+    float SinTh = sqrt(max(0.0, Xi.y));
+    float3 T, B;
+    SurfelBuildOrthonormalBasis(N, T, B);
+    return normalize(T * (cos(Phi) * SinTh) + B * (sin(Phi) * SinTh) + N * CosTh);
+}
+
+float3 EvaluateSurfelSkyEnvironment(GpuSurfelGiFrameUniforms U, float3 Dir)
+{
+    float T = saturate(Dir.z * 0.5 + 0.5);
+    float3 Horizon = lerp(U.SkyGroundAndFlags.xyz, U.SkyTopAndExposure.xyz, 0.55);
+    float3 Sky = (Dir.z >= 0.0)
+        ? lerp(Horizon, U.SkyTopAndExposure.xyz, pow(saturate(Dir.z), 0.65))
+        : lerp(Horizon, U.SkyGroundAndFlags.xyz, pow(saturate(-Dir.z), 0.70));
+    return max(float3(0.0), Sky * U.PostProcessParams.w);
+}
+
+// Reconstruct primary camera ray from pixel coordinate (exact Frontier Z-up camera convention)
+float3 SurfelPrimaryCameraRay(GpuSurfelGiFrameUniforms U, uint2 Px)
+{
+    float2 Dims = float2(max(1u, U.ViewportAndFrame.x), max(1u, U.ViewportAndFrame.y));
+    float  NdcX = ((float(Px.x) + 0.5) / Dims.x) * 2.0 - 1.0;
+    float  NdcY = 1.0 - ((float(Px.y) + 0.5) / Dims.y) * 2.0;
+    return normalize(
+        U.CamForwardFarZ.xyz +
+        U.CamRightTanY.xyz * (NdcX * U.CamOriginTanX.w) +
+        U.CamUpNearZ.xyz   * (NdcY * U.CamRightTanY.w));
+}
+
+// Project world point into previous frame pixel space & linear forward depth (clipW)
+bool ProjectToPrevFrame(GpuSurfelGiFrameUniforms U, float3 PrevWorldPos, out float2 OutPrevPxF, out float OutPrevForwardDepth)
+{
+    float3 Rel  = PrevWorldPos - U.PrevCamOriginTanX.xyz;
+    float  Vx   = dot(Rel, U.PrevCamRightTanY.xyz);
+    float  Vy   = dot(Rel, U.PrevCamUpNearZ.xyz);
+    float  Vz   = dot(Rel, U.PrevCamForwardFarZ.xyz);
+    OutPrevForwardDepth = Vz;
+    if (Vz <= 1.0e-4)
+    {
+        OutPrevPxF = float2(-10.0, -10.0);
+        return false;
+    }
+    float NdcX =  Vx / (Vz * max(1.0e-5, U.PrevCamOriginTanX.w));
+    float NdcY =  Vy / (Vz * max(1.0e-5, U.PrevCamRightTanY.w));
+    float2 Uv  = float2(NdcX * 0.5 + 0.5, 0.5 - NdcY * 0.5);
+    float2 Dims = float2(max(1u, U.ViewportAndFrame.x), max(1u, U.ViewportAndFrame.y));
+    OutPrevPxF = Uv * Dims - float2(0.5, 0.5);
+    return true;
+}
+
+float3 ComputeSurfelPrevWorldPos(
+    StructuredBuffer<GpuSurfelInstanceMotion32> InstMotion,
+    uint                                        InstCount,
+    float3                                      WorldPos,
+    uint                                        InstIdx)
+{
+    if (InstIdx >= InstCount)
+    {
+        return WorldPos;
+    }
+    GpuSurfelInstanceMotion32 M = InstMotion[InstIdx];
+    float3 Delta = M.CurrTransAndYaw.xyz - M.PrevTransAndYaw.xyz;
+    float  DYaw  = M.CurrTransAndYaw.w   - M.PrevTransAndYaw.w;
+    if (dot(Delta, Delta) < 1.0e-10 && abs(DYaw) < 1.0e-6)
+    {
+        return WorldPos;
+    }
+    // Undo current Z-up yaw around CurrTrans, reapply PrevYaw around PrevTrans
+    float3 D    = WorldPos - M.CurrTransAndYaw.xyz;
+    float  CurC = cos(M.CurrTransAndYaw.w);
+    float  CurS = sin(M.CurrTransAndYaw.w);
+    float  Lx   =  D.x * CurC + D.y * CurS;
+    float  Ly   = -D.x * CurS + D.y * CurC;
+    float  PrvC = cos(M.PrevTransAndYaw.w);
+    float  PrvS = sin(M.PrevTransAndYaw.w);
+    return float3(
+        M.PrevTransAndYaw.x + Lx * PrvC - Ly * PrvS,
+        M.PrevTransAndYaw.y + Lx * PrvS + Ly * PrvC,
+        M.PrevTransAndYaw.z + D.z);
+}
+
+//------------------------------------------------------------------------------------------------------------------------
+//                                        TWO-LEVEL CWBVH8 TLAS + BLAS RAYTRACING
+//------------------------------------------------------------------------------------------------------------------------
+
+struct SurfelRayHit
+{
+    bool   Hit;
+    float  Distance;
+    float3 WorldPos;
+    float3 WorldNormal;
+    float3 GeomNormal;
+    uint   MatSlot;
+    uint   InstIdx;
+};
+
+SurfelRayHit TraceSurfelClosestHit(
+    StructuredBuffer<float4>                 CwbvhNodes,
+    StructuredBuffer<float4>                 CwbvhTris,
+    StructuredBuffer<GpuCwbvhTriShading64>   CwbvhShading,
+    StructuredBuffer<GpuCwbvhTlasNode32>     TlasNodes,
+    StructuredBuffer<GpuCwbvhTlasInstance128> TlasInstances,
+    StructuredBuffer<uint>                   TlasPrimIndices,
+    uint                                     TlasNodeCount,
+    StructuredBuffer<GpuSurfelMaterial80>    Materials,
+    uint                                     MatCount,
+    float3                                   Origin,
+    float3                                   Dir,
+    float                                    TMin,
+    float                                    TMax,
+    bool                                     SkipThinGlass)
+{
+    SurfelRayHit Best;
+    Best.Hit         = false;
+    Best.Distance    = TMax;
+    Best.WorldPos    = Origin + Dir * TMax;
+    Best.WorldNormal = float3(0.0, 0.0, 1.0);
+    Best.GeomNormal  = float3(0.0, 0.0, 1.0);
+    Best.MatSlot     = 0u;
+    Best.InstIdx     = 0u;
+
+    if (TlasNodeCount == 0u)
+    {
+        return Best;
+    }
+
+    float3 SafeD = select(abs(Dir) > float3(1.0e-10), Dir, float3(1.0e-10));
+    float3 InvD  = 1.0 / SafeD;
+
+    uint  TlasStack[32];
+    float TlasNear[32];
+    int   Sp = 0;
+    TlasStack[0] = 0u;
+    TlasNear[0]  = TMin;
+
+    [loop]
+    while (Sp >= 0)
+    {
+        uint  NodeIdx = TlasStack[Sp];
+        float EntryT  = TlasNear[Sp];
+        Sp -= 1;
+        if (EntryT >= Best.Distance || NodeIdx >= TlasNodeCount)
+        {
+            continue;
+        }
+
+        GpuCwbvhTlasNode32 Node = TlasNodes[NodeIdx];
+        uint PrimCount = asuint(Node.BoundsMaxCount.w);
+        uint LeftFirst = asuint(Node.BoundsMinLeftFirst.w);
+
+        if (PrimCount == 0u)
+        {
+            uint LeftIdx  = LeftFirst;
+            uint RightIdx = LeftFirst + 1u;
+            float TL = 1.0e30, TR = 1.0e30;
+            bool HitL = (LeftIdx < TlasNodeCount) &&
+                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[LeftIdx].BoundsMinLeftFirst.xyz, TlasNodes[LeftIdx].BoundsMaxCount.xyz, TMin, Best.Distance, TL);
+            bool HitR = (RightIdx < TlasNodeCount) &&
+                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[RightIdx].BoundsMinLeftFirst.xyz, TlasNodes[RightIdx].BoundsMaxCount.xyz, TMin, Best.Distance, TR);
+
+            if (HitL && HitR)
+            {
+                if (TL <= TR)
+                {
+                    if (Sp < 30) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                    if (Sp < 30) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                }
+                else
+                {
+                    if (Sp < 30) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                    if (Sp < 30) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                }
+            }
+            else if (HitL && Sp < 31)
+            {
+                TlasStack[++Sp] = LeftIdx;
+                TlasNear[Sp]    = TL;
+            }
+            else if (HitR && Sp < 31)
+            {
+                TlasStack[++Sp] = RightIdx;
+                TlasNear[Sp]    = TR;
+            }
+        }
+        else
+        {
+            for (uint P = 0u; P < PrimCount; ++P)
+            {
+                uint InstSlot = TlasPrimIndices[LeftFirst + P];
+                GpuCwbvhTlasInstance128 Inst = TlasInstances[InstSlot];
+                if ((Inst.InstanceFlags.x & kCwbvhInstanceFlagVisible) == 0u)
+                {
+                    continue;
+                }
+                if (SkipThinGlass && ((Inst.InstanceFlags.x & kCwbvhInstanceFlagCastShadows) == 0u))
+                {
+                    // Skip thin-glass instances when requested (thin glass has CastShadows=false or thin-glass material flag)
+                    SurfelPbrMaterial OvMat = UnpackSurfelMaterial(Materials, Inst.InstanceFlags.y, MatCount);
+                    if ((OvMat.Flags & kSurfelMatFlagThinGlass) != 0u)
+                    {
+                        continue;
+                    }
+                }
+
+                float3 LocalO = float3(
+                    dot(Inst.WorldToLocalRow0.xyz, Origin) + Inst.WorldToLocalRow0.w,
+                    dot(Inst.WorldToLocalRow1.xyz, Origin) + Inst.WorldToLocalRow1.w,
+                    dot(Inst.WorldToLocalRow2.xyz, Origin) + Inst.WorldToLocalRow2.w);
+                float3 LocalD = float3(
+                    dot(Inst.WorldToLocalRow0.xyz, Dir),
+                    dot(Inst.WorldToLocalRow1.xyz, Dir),
+                    dot(Inst.WorldToLocalRow2.xyz, Dir));
+
+                float2 Uv;
+                uint   LocalPrim;
+                float3 LocalGeomN;
+                float  CandT = Best.Distance;
+                bool HitBlas = TraverseSingleBlasCwbvh8(
+                    CwbvhNodes, CwbvhTris,
+                    Inst.BlasOffsets.x, Inst.BlasOffsets.y,
+                    LocalO, LocalD, TMin, CandT, false,
+                    Uv, LocalPrim, LocalGeomN);
+
+                if (HitBlas && CandT < Best.Distance)
+                {
+                    GpuCwbvhTriShading64 Shade = CwbvhShading[Inst.BlasOffsets.z + LocalPrim];
+                    uint RawMat = Shade.MaterialClusterPack.x & 0xFFFFu;
+                    uint FinalMat = ((Inst.InstanceFlags.x & kCwbvhInstanceFlagOverrideMaterial) != 0u)
+                        ? Inst.InstanceFlags.y
+                        : ((RawMat != 0u) ? RawMat : Inst.InstanceFlags.y);
+
+                    if (SkipThinGlass)
+                    {
+                        SurfelPbrMaterial CandMat = UnpackSurfelMaterial(Materials, FinalMat, MatCount);
+                        if ((CandMat.Flags & kSurfelMatFlagThinGlass) != 0u)
+                        {
+                            continue;
+                        }
+                    }
+
+                    // Exact CWBVH8 barycentrics: E1 = v2-v0 (V), E2 = v1-v0 (U), W0 = 1 - U - V
+                    float W0 = max(0.0, 1.0 - Uv.x - Uv.y);
+                    float3 LocalSmoothN = Shade.Normal0AndMeta.xyz * W0 + Shade.Normal1AndUvA.xyz * Uv.x + Shade.Normal2AndUvB.xyz * Uv.y;
+
+                    // Transform normals by transpose(WorldToLocal) (= inverse-transpose of LocalToWorld)
+                    float3 WorldGeomN = float3(
+                        Inst.WorldToLocalRow0.x * LocalGeomN.x + Inst.WorldToLocalRow1.x * LocalGeomN.y + Inst.WorldToLocalRow2.x * LocalGeomN.z,
+                        Inst.WorldToLocalRow0.y * LocalGeomN.x + Inst.WorldToLocalRow1.y * LocalGeomN.y + Inst.WorldToLocalRow2.y * LocalGeomN.z,
+                        Inst.WorldToLocalRow0.z * LocalGeomN.x + Inst.WorldToLocalRow1.z * LocalGeomN.y + Inst.WorldToLocalRow2.z * LocalGeomN.z);
+                    float3 WorldSmoothN = float3(
+                        Inst.WorldToLocalRow0.x * LocalSmoothN.x + Inst.WorldToLocalRow1.x * LocalSmoothN.y + Inst.WorldToLocalRow2.x * LocalSmoothN.z,
+                        Inst.WorldToLocalRow0.y * LocalSmoothN.x + Inst.WorldToLocalRow1.y * LocalSmoothN.y + Inst.WorldToLocalRow2.y * LocalSmoothN.z,
+                        Inst.WorldToLocalRow0.z * LocalSmoothN.x + Inst.WorldToLocalRow1.z * LocalSmoothN.y + Inst.WorldToLocalRow2.z * LocalSmoothN.z);
+
+                    WorldGeomN   = (dot(WorldGeomN, WorldGeomN) > 1.0e-12) ? normalize(WorldGeomN) : float3(0.0, 0.0, 1.0);
+                    WorldSmoothN = (dot(WorldSmoothN, WorldSmoothN) > 1.0e-12) ? normalize(WorldSmoothN) : WorldGeomN;
+
+                    if (dot(WorldGeomN, Dir) > 0.0)
+                    {
+                        WorldGeomN   = -WorldGeomN;
+                        WorldSmoothN = -WorldSmoothN;
+                    }
+                    if (dot(WorldSmoothN, WorldGeomN) < 0.0)
+                    {
+                        WorldSmoothN = WorldGeomN;
+                    }
+
+                    Best.Hit         = true;
+                    Best.Distance    = CandT;
+                    Best.WorldPos    = Origin + Dir * CandT;
+                    Best.WorldNormal = WorldSmoothN;
+                    Best.GeomNormal  = WorldGeomN;
+                    Best.MatSlot     = FinalMat;
+                    Best.InstIdx     = Inst.InstanceFlags.z;
+                }
+            }
+        }
+    }
+    return Best;
+}
+
+struct SurfelShadowHit
+{
+    float3 Transmittance;
+    float  FirstBlockerT;
+};
+
+SurfelShadowHit TraceSurfelShadowTransmittance(
+    StructuredBuffer<float4>                 CwbvhNodes,
+    StructuredBuffer<float4>                 CwbvhTris,
+    StructuredBuffer<GpuCwbvhTlasNode32>     TlasNodes,
+    StructuredBuffer<GpuCwbvhTlasInstance128> TlasInstances,
+    StructuredBuffer<uint>                   TlasPrimIndices,
+    uint                                     TlasNodeCount,
+    float3                                   Origin,
+    float3                                   Dir,
+    float                                    TMin,
+    float                                    TMax)
+{
+    SurfelShadowHit Out;
+    Out.Transmittance = float3(1.0, 1.0, 1.0);
+    Out.FirstBlockerT = -1.0;
+
+    if (TlasNodeCount == 0u || TMax <= TMin)
+    {
+        return Out;
+    }
+
+    float3 SafeD = select(abs(Dir) > float3(1.0e-10), Dir, float3(1.0e-10));
+    float3 InvD  = 1.0 / SafeD;
+
+    uint  TlasStack[32];
+    float TlasNear[32];
+    int   Sp = 0;
+    TlasStack[0] = 0u;
+    TlasNear[0]  = TMin;
+
+    [loop]
+    while (Sp >= 0)
+    {
+        uint  NodeIdx = TlasStack[Sp];
+        float EntryT  = TlasNear[Sp];
+        Sp -= 1;
+        if (EntryT >= TMax || NodeIdx >= TlasNodeCount)
+        {
+            continue;
+        }
+
+        GpuCwbvhTlasNode32 Node = TlasNodes[NodeIdx];
+        uint PrimCount = asuint(Node.BoundsMaxCount.w);
+        uint LeftFirst = asuint(Node.BoundsMinLeftFirst.w);
+
+        if (PrimCount == 0u)
+        {
+            uint LeftIdx  = LeftFirst;
+            uint RightIdx = LeftFirst + 1u;
+            float TL = 1.0e30, TR = 1.0e30;
+            bool HitL = (LeftIdx < TlasNodeCount) &&
+                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[LeftIdx].BoundsMinLeftFirst.xyz, TlasNodes[LeftIdx].BoundsMaxCount.xyz, TMin, TMax, TL);
+            bool HitR = (RightIdx < TlasNodeCount) &&
+                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[RightIdx].BoundsMinLeftFirst.xyz, TlasNodes[RightIdx].BoundsMaxCount.xyz, TMin, TMax, TR);
+
+            if (HitL && HitR)
+            {
+                if (TL <= TR)
+                {
+                    if (Sp < 30) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                    if (Sp < 30) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                }
+                else
+                {
+                    if (Sp < 30) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                    if (Sp < 30) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                }
+            }
+            else if (HitL && Sp < 31) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+            else if (HitR && Sp < 31) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+        }
+        else
+        {
+            for (uint P = 0u; P < PrimCount; ++P)
+            {
+                uint InstSlot = TlasPrimIndices[LeftFirst + P];
+                GpuCwbvhTlasInstance128 Inst = TlasInstances[InstSlot];
+                if ((Inst.InstanceFlags.x & (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows)) !=
+                    (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows))
+                {
+                    continue;
+                }
+
+                float3 LocalO = float3(
+                    dot(Inst.WorldToLocalRow0.xyz, Origin) + Inst.WorldToLocalRow0.w,
+                    dot(Inst.WorldToLocalRow1.xyz, Origin) + Inst.WorldToLocalRow1.w,
+                    dot(Inst.WorldToLocalRow2.xyz, Origin) + Inst.WorldToLocalRow2.w);
+                float3 LocalD = float3(
+                    dot(Inst.WorldToLocalRow0.xyz, Dir),
+                    dot(Inst.WorldToLocalRow1.xyz, Dir),
+                    dot(Inst.WorldToLocalRow2.xyz, Dir));
+
+                float2 Uv;
+                uint   LocalPrim;
+                float3 LocalGeomN;
+                float  HitT = TMax;
+                // AnyHit=false with early return on opaque hit gives exact FirstBlockerT for PCSS blocker penumbra!
+                if (TraverseSingleBlasCwbvh8(
+                        CwbvhNodes, CwbvhTris,
+                        Inst.BlasOffsets.x, Inst.BlasOffsets.y,
+                        LocalO, LocalD, TMin, HitT, true,
+                        Uv, LocalPrim, LocalGeomN))
+                {
+                    Out.Transmittance = float3(0.0, 0.0, 0.0);
+                    Out.FirstBlockerT = max(TMin, EntryT);
+                    return Out;
+                }
+            }
+        }
+    }
+    return Out;
+}
+
+//------------------------------------------------------------------------------------------------------------------------
+//                           TOROIDAL CLIPMAP 3D SURFEL SH1 CLOUD EVALUATOR (1:1 HTML PORT)
+//------------------------------------------------------------------------------------------------------------------------
+
+struct SurfelGatherResult
+{
+    float3 Irradiance;     // Multi-bounce indirect directional SH1 irradiance
+    float3 TotalRadiosity; // Pre-integrated shadowed direct + indirect outgoing radiance
+    float  Coverage;
+    uint   ActiveCount;
+    float3 DiscVisColor;
+};
+
+float ReconstructGeomericsSh1Channel(float L0, float3 L1, float3 N)
+{
+    if (L0 <= 1.0e-6) return 0.0;
+    float R1Len = length(L1);
+    if (R1Len <= 1.0e-6) return L0;
+    float3 R1Dir = L1 / R1Len;
+    float  Q     = 0.5 * (1.0 + dot(R1Dir, N));
+    float  Ratio = clamp(R1Len / L0, 0.0, 0.985);
+    float  P     = 1.0 + 2.0 * Ratio;
+    float  A     = (1.0 - Ratio) / (1.0 + Ratio);
+    return L0 * (A + (1.0 - A) * (P + 1.0) * pow(saturate(Q), P));
+}
+
+float3 ReconstructSurfelDirectionalIrradiance(float3 L0, float3 L1x, float3 L1y, float3 L1z, float3 N)
+{
+    float3 Rx = float3(L1x.x, L1y.x, L1z.x);
+    float3 Rg = float3(L1x.y, L1y.y, L1z.y);
+    float3 Rb = float3(L1x.z, L1y.z, L1z.z);
+    return float3(
+        ReconstructGeomericsSh1Channel(L0.x, Rx, N),
+        ReconstructGeomericsSh1Channel(L0.y, Rg, N),
+        ReconstructGeomericsSh1Channel(L0.z, Rb, N));
+}
+
+float3 SurfelLodLevelColor(uint Level)
+{
+    float H = saturate(float(Level) / 7.0) * 0.80;
+    float R = abs(H * 6.0 - 3.0) - 1.0;
+    float G = 2.0 - abs(H * 6.0 - 2.0);
+    float B = 2.0 - abs(H * 6.0 - 4.0);
+    return clamp(float3(R, G, B), float3(0.10), float3(1.0));
+}
+
+float3 SurfelPaletteColor(uint Id)
+{
+    float H = frac(float(SurfelPcgHash(Id)) * (1.0 / 4294967296.0));
+    float R = abs(H * 6.0 - 3.0) - 1.0;
+    float G = 2.0 - abs(H * 6.0 - 2.0);
+    float B = 2.0 - abs(H * 6.0 - 4.0);
+    return clamp(float3(R, G, B), float3(0.18), float3(1.0));
+}
+
+struct SurfelClipmapCellRef
+{
+    uint CellIdx;
+    int  Level;
+    int3 Cell;
+};
+
+SurfelClipmapCellRef LocateSurfelClipmapCell(GpuSurfelGiFrameUniforms U, float3 P)
+{
+    SurfelClipmapCellRef Ref;
+    Ref.CellIdx = 0u;
+    Ref.Level   = -1;
+    Ref.Cell    = int3(0, 0, 0);
+    float InvCell = U.ClipmapMeta.y;
+    for (int L = 0; L < kSurfelClipmapLevels; ++L)
+    {
+        int3 C   = int3(floor(P * InvCell));
+        int3 Rel = C - U.ClipmapOrigin[L].xyz;
+        if (all(Rel >= int3(0, 0, 0)) && all(Rel < int3(kSurfelClipmapRes, kSurfelClipmapRes, kSurfelClipmapRes)))
+        {
+            int3 Phys = C & int3(kSurfelClipmapMask, kSurfelClipmapMask, kSurfelClipmapMask);
+            Ref.CellIdx = uint(L) * kSurfelCellsPerLevel + uint((Phys.z * kSurfelClipmapRes + Phys.y) * kSurfelClipmapRes + Phys.x);
+            Ref.Level   = L;
+            Ref.Cell    = C;
+            return Ref;
+        }
+        InvCell *= 0.5;
+    }
+    return Ref;
+}
+
+SurfelGatherResult EvaluateWorldSurfelGi(
+    GpuSurfelGiFrameUniforms U,
+    StructuredBuffer<float4> SurfelGeometry,
+    StructuredBuffer<uint>   SurfelGrid,
+    StructuredBuffer<float4> SurfelIrrRead,
+    float3                   P,
+    float3                   ShadingN,
+    float3                   GeomN,
+    uint                     ReceiverInst,
+    bool                     ComputeDiscVis)
+{
+    uint HeaderWords = U.GridAndVisMeta.x;
+    float3 QueryP    = P + GeomN * 0.010;
+
+    float3 AccIrr       = float3(0.0);
+    float3 AccTotRad    = float3(0.0);
+    float  AccWeight    = 0.0;
+    uint   HitCount     = 0u;
+    float  BestDiscDist = 1.0e9;
+    float3 BestDiscCol  = float3(0.0);
+
+    SurfelClipmapCellRef CRef = LocateSurfelClipmapCell(U, QueryP);
+    if (CRef.Level >= 0 && HeaderWords > 0u)
+    {
+        uint Start = SurfelGrid[CRef.CellIdx * 2u + 0u];
+        uint Count = min(SurfelGrid[CRef.CellIdx * 2u + 1u], 512u);
+        for (uint I = 0u; I < Count; ++I)
+        {
+            uint   SIdx  = SurfelGrid[HeaderWords + Start + I];
+            uint   GBase = SIdx * 3u;
+            float4 G0    = SurfelGeometry[GBase + 0u];
+            float4 G1    = SurfelGeometry[GBase + 1u];
+            float4 G2    = SurfelGeometry[GBase + 2u];
+
+            float3 SPos   = G0.xyz;
+            float  RawRad = G0.w;
+            if (RawRad <= 0.0) continue;
+            float  SRad   = RawRad * 1.10;
+            float3 SNorm  = G1.xyz;
+            uint   MetaW  = asuint(G2.w);
+            uint   SInst  = MetaW >> 16u;
+
+            float3 Delta  = P - SPos;
+            float  DistSq = dot(Delta, Delta);
+            if (DistSq >= SRad * SRad) continue;
+
+            float NAlign = dot(GeomN, SNorm);
+            if (NAlign <= -0.32) continue;
+
+            float DNormRec = dot(Delta, GeomN);
+            float DNormSrf = dot(Delta, SNorm);
+            if (DNormSrf < -0.36 * SRad || DNormRec > 0.38 * SRad) continue;
+
+            float NormDist  = max(abs(DNormRec), abs(DNormSrf));
+            float TanDistSq = max(0.0, DistSq - DNormSrf * DNormSrf);
+            float NormSc    = NormDist * 2.55;
+            float UEllipSq  = (TanDistSq + NormSc * NormSc) / max(1.0e-5, SRad * SRad);
+            if (UEllipSq >= 1.0) continue;
+
+            float UEllip = sqrt(UEllipSq);
+            float OneMU  = 1.0 - UEllip;
+            float WEllip = (OneMU * OneMU) * (1.0 + 2.0 * UEllip);
+            float WNorm  = smoothstep(-0.32, 0.42, NAlign);
+            float WInst  = (SInst == ReceiverInst) ? 1.0 : 0.20;
+            float W      = WEllip * WNorm * WInst;
+            if (W <= 1.0e-5) continue;
+
+            uint   IBase = SIdx * 4u;
+            float4 Row0  = SurfelIrrRead[IBase + 0u];
+            float4 Row1  = SurfelIrrRead[IBase + 1u];
+            float4 Row2  = SurfelIrrRead[IBase + 2u];
+            float4 Row3  = SurfelIrrRead[IBase + 3u];
+
+            float3 DirIrr = ReconstructSurfelDirectionalIrradiance(Row0.xyz, Row1.xyz, Row2.xyz, Row3.xyz, ShadingN);
+            float3 TotRad = float3(Row1.w, Row2.w, Row3.w);
+
+            AccIrr    += DirIrr * W;
+            AccTotRad += TotRad * W;
+            AccWeight += W;
+            HitCount  += 1u;
+
+            if (ComputeDiscVis)
+            {
+                bool  LodVis     = (U.ViewportAndFrame.w == 8u);
+                float TanDist    = sqrt(TanDistSq);
+                float DiscR      = RawRad * 0.52;
+                float NormMetric = TanDist / max(0.03, DiscR) + NormDist * 5.0;
+                if (NormMetric < BestDiscDist)
+                {
+                    BestDiscDist = NormMetric;
+                    float Ring   = smoothstep(0.80, 0.94, TanDist / max(0.03, DiscR)) * (1.0 - smoothstep(0.95, 1.06, TanDist / max(0.03, DiscR)));
+                    uint  LodLvl = (MetaW >> 12u) & 0xFu;
+                    float3 Tint  = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
+                    float3 RadLv = LodVis ? float3(0.55) : max(float3(0.14), TotRad * 1.15 + Row0.xyz * 0.38);
+                    float3 LitD  = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
+                    BestDiscCol  = lerp(LitD, Tint * 1.55, Ring * 0.88);
+                }
+            }
+        }
+    }
+
+    SurfelGatherResult Res;
+    float3 SkyRad      = EvaluateSurfelSkyEnvironment(U, ShadingN);
+    float3 SkyFallback = SkyRad * kSurfelPi;
+    if (AccWeight > 1.0e-4)
+    {
+        float3 SurfIrr = AccIrr / AccWeight;
+        float3 SurfTot = AccTotRad / AccWeight;
+        float  Conf    = saturate(AccWeight / 0.03);
+        Res.Irradiance     = lerp(SkyFallback, SurfIrr, Conf);
+        Res.TotalRadiosity = lerp(SkyRad,      SurfTot, Conf);
+    }
+    else
+    {
+        Res.Irradiance     = SkyFallback;
+        Res.TotalRadiosity = SkyRad;
+    }
+    Res.Coverage     = AccWeight;
+    Res.ActiveCount  = HitCount;
+    Res.DiscVisColor = (BestDiscDist < 1.15) ? BestDiscCol : (Res.TotalRadiosity * 0.45);
+    return Res;
+}
+
+//------------------------------------------------------------------------------------------------------------------------
+//                           UNIFIED LUMINAIRE EVALUATION + KARIS AREA GGX + AGX TONEMAP
+//------------------------------------------------------------------------------------------------------------------------
+
+// Frontier PhotometricGridStride layout: [Horizontal(0..31) * 128 + Vertical(0..127)]
+float SampleSurfelIesCandela(StructuredBuffer<float> IesProfiles, uint IesCount, uint ProfileId, float ThetaRad, float PhiRad)
+{
+    if (IesCount == 0u) return 1.0;
+    uint SafeProf = min(ProfileId, IesCount - 1u);
+    uint Base     = SafeProf * 4096u;
+    float Ft      = saturate(ThetaRad * kSurfelInvPi) * 127.0;
+    float Fp      = frac(PhiRad / kSurfelTau) * 32.0;
+    uint  T0      = min(127u, uint(floor(Ft)));
+    uint  T1      = min(127u, T0 + 1u);
+    uint  P0      = uint(floor(Fp)) & 31u;
+    uint  P1      = (P0 + 1u) & 31u;
+    float Wt      = Ft - float(T0);
+    float Wp      = Fp - floor(Fp);
+
+    float C00 = IesProfiles[Base + P0 * 128u + T0];
+    float C10 = IesProfiles[Base + P1 * 128u + T0];
+    float C01 = IesProfiles[Base + P0 * 128u + T1];
+    float C11 = IesProfiles[Base + P1 * 128u + T1];
+    return lerp(lerp(C00, C10, Wp), lerp(C01, C11, Wp), Wt);
+}
+
+float3 SurfelClippedEdgeFormFactor(float3 A, float3 B)
+{
+    float  CosTh    = clamp(dot(A, B), -0.9999, 0.9999);
+    float  Theta    = acos(CosTh);
+    float3 CrossVec = cross(A, B);
+    float  SinLen   = length(CrossVec);
+    return (SinLen > 1.0e-6) ? (CrossVec * (Theta / SinLen)) : float3(0.0);
+}
+
+float3 EvaluateSurfelAreaQuadIrradiance(float3 P, float3 N, GpuSurfelLuminaire64 Lum)
+{
+    float3 AxisU    = Lum.AxisUAndParamU.xyz;
+    float3 AxisV    = Lum.AxisVAndParamV.xyz;
+    float3 Center   = Lum.CenterAndCategory.xyz;
+    float3 EmitN    = normalize(cross(AxisU, AxisV));
+    float3 ToCenter = Center - P;
+    if (Lum.RadianceAndExtra.w < 0.5 && dot(-ToCenter, EmitN) <= 0.0)
+    {
+        return float3(0.0);
+    }
+
+    float3 Poly[4];
+    Poly[0] = (Center - AxisU - AxisV) - P;
+    Poly[1] = (Center + AxisU - AxisV) - P;
+    Poly[2] = (Center + AxisU + AxisV) - P;
+    Poly[3] = (Center - AxisU + AxisV) - P;
+
+    float3 Clipped[8];
+    uint   OutCount = 0u;
+    for (uint I = 0u; I < 4u; ++I)
+    {
+        float3 Cur  = Poly[I];
+        float3 Nxt  = Poly[(I + 1u) & 3u];
+        float  DCur = dot(Cur, N);
+        float  DNxt = dot(Nxt, N);
+        if (DCur >= 0.0) Clipped[OutCount++] = Cur;
+        if ((DCur >= 0.0) != (DNxt >= 0.0))
+        {
+            float T = DCur / (DCur - DNxt);
+            Clipped[OutCount++] = lerp(Cur, Nxt, T);
+        }
+    }
+    if (OutCount < 3u) return float3(0.0);
+
+    for (uint I = 0u; I < OutCount; ++I) Clipped[I] = normalize(Clipped[I]);
+    float3 VecSum = float3(0.0);
+    for (uint I = 0u; I < OutCount; ++I)
+    {
+        uint Nxt = (I + 1u == OutCount) ? 0u : (I + 1u);
+        VecSum += SurfelClippedEdgeFormFactor(Clipped[I], Clipped[Nxt]);
+    }
+    float FormFactor = max(0.0, abs(dot(VecSum, N)) * (0.5 * kSurfelInvPi));
+    return Lum.RadianceAndExtra.xyz * (FormFactor * kSurfelPi);
+}
+
+float SurfelD_GGX(float NDotH, float Alpha)
+{
+    float A2 = Alpha * Alpha;
+    float D  = (NDotH * NDotH) * (A2 - 1.0) + 1.0;
+    return A2 / max(1.0e-6, kSurfelPi * D * D);
+}
+
+float SurfelV_SmithGGXFast(float NDotV, float NDotL, float Alpha)
+{
+    float GgxV = NDotL * (NDotV * (1.0 - Alpha) + Alpha);
+    float GgxL = NDotV * (NDotL * (1.0 - Alpha) + Alpha);
+    return 0.5 / max(1.0e-5, GgxV + GgxL);
+}
+
+float3 SurfelF_Schlick(float CosTheta, float3 F0)
+{
+    return F0 + (float3(1.0) - F0) * pow(saturate(1.0 - CosTheta), 5.0);
+}
+
+struct SurfelDirectEvalPair
+{
+    float3 DiffuseIrradiance;
+    float3 SpecularRadiance;
+    float  Importance;
+};
+
+SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
+    GpuSurfelLuminaire64    Lum,
+    StructuredBuffer<float> IesProfiles,
+    uint                    IesCount,
+    float3                  P,
+    float3                  N,
+    float3                  V,
+    SurfelPbrMaterial       Mat,
+    bool                    ComputeSpec)
+{
+    SurfelDirectEvalPair Out;
+    Out.DiffuseIrradiance = float3(0.0);
+    Out.SpecularRadiance  = float3(0.0);
+    Out.Importance        = 0.0;
+
+    uint   Category = uint(Lum.CenterAndCategory.w + 0.5);
+    float3 ReflDir  = reflect(-V, N);
+    float3 SpecDir  = float3(0.0, 0.0, 1.0);
+    float  SpecAngR = 0.02;
+    float3 SpecLi   = float3(0.0);
+
+    if (Category == 0u) // AreaQuad
+    {
+        float3 AxisU    = Lum.AxisUAndParamU.xyz;
+        float3 AxisV    = Lum.AxisVAndParamV.xyz;
+        float  HalfW    = Lum.AxisUAndParamU.w;
+        float  HalfH    = Lum.AxisVAndParamV.w;
+        float3 EmitN    = normalize(cross(AxisU, AxisV));
+        float3 ToCenter = Lum.CenterAndCategory.xyz - P;
+        if (Lum.RadianceAndExtra.w < 0.5 && dot(-ToCenter, EmitN) <= 0.0) return Out;
+        if (dot(ToCenter, N) + (HalfW + HalfH) <= 0.0) return Out;
+
+        Out.DiffuseIrradiance = EvaluateSurfelAreaQuadIrradiance(P, N, Lum);
+        if (ComputeSpec)
+        {
+            float3 UUnit = AxisU / max(1.0e-4, HalfW);
+            float3 VUnit = AxisV / max(1.0e-4, HalfH);
+            float  Denom = dot(ReflDir, EmitN);
+            float3 Mrp   = Lum.CenterAndCategory.xyz;
+            if (abs(Denom) > 1.0e-4)
+            {
+                float TPlane = dot(Lum.CenterAndCategory.xyz - P, EmitN) / Denom;
+                float3 RefP  = (TPlane > 0.0) ? (P + ReflDir * TPlane - Lum.CenterAndCategory.xyz) : (P - Lum.CenterAndCategory.xyz);
+                Mrp = Lum.CenterAndCategory.xyz + UUnit * clamp(dot(RefP, UUnit), -HalfW, HalfW) + VUnit * clamp(dot(RefP, VUnit), -HalfH, HalfH);
+            }
+            float3 ToMrp  = Mrp - P;
+            float  DistSq = max(0.04, dot(ToMrp, ToMrp));
+            SpecDir = ToMrp * rsqrt(DistSq);
+            float EmitCos = (Lum.RadianceAndExtra.w > 0.5) ? abs(dot(-SpecDir, EmitN)) : max(0.0, dot(-SpecDir, EmitN));
+            float SolidA  = clamp((4.0 * HalfW * HalfH * EmitCos) / DistSq, 0.0, 2.0);
+            SpecLi   = Lum.RadianceAndExtra.xyz * SolidA;
+            SpecAngR = clamp(sqrt(SolidA * kSurfelInvPi), 0.02, 0.85);
+        }
+    }
+    else if (Category == 1u) // Photometric IES
+    {
+        float3 ToLamp  = Lum.CenterAndCategory.xyz - P;
+        float  Range   = Lum.AxisVAndParamV.w;
+        float  DistSq  = max(0.04, dot(ToLamp, ToLamp));
+        if (DistSq < Range * Range)
+        {
+            float  Dist     = sqrt(DistSq);
+            float3 LDir     = ToLamp / Dist;
+            float3 OutDir   = -LDir;
+            float3 BeamAxis = Lum.AxisVAndParamV.xyz;
+            float  CosPolar = clamp(dot(OutDir, BeamAxis), -1.0, 1.0);
+            if (CosPolar > -0.05)
+            {
+                float NDotL = max(0.0, dot(N, LDir));
+                if (NDotL > 0.0 || ComputeSpec)
+                {
+                    float  Theta   = acos(CosPolar);
+                    float3 Bitan   = cross(BeamAxis, Lum.AxisUAndParamU.xyz);
+                    float  Phi     = atan2(dot(OutDir, Bitan), dot(OutDir, Lum.AxisUAndParamU.xyz));
+                    float  Candela = SampleSurfelIesCandela(IesProfiles, IesCount, uint(Lum.RadianceAndExtra.w + 0.5), Theta, (Phi >= 0.0) ? Phi : (Phi + kSurfelTau));
+                    float  Win     = pow(saturate(1.0 - pow(Dist / Range, 4.0)), 2.0);
+                    float3 Li      = Lum.RadianceAndExtra.xyz * (Candela * Win / DistSq);
+                    Out.DiffuseIrradiance = Li * NDotL;
+                    if (ComputeSpec)
+                    {
+                        SpecDir  = LDir;
+                        SpecLi   = Li;
+                        SpecAngR = clamp(Lum.AxisUAndParamU.w / max(0.35, Dist), 0.015, 0.35);
+                    }
+                }
+            }
+        }
+    }
+    else if (Category == 3u) // Directional Sun
+    {
+        float3 LDir  = normalize(Lum.CenterAndCategory.xyz);
+        float  NDotL = max(0.0, dot(N, LDir));
+        if (NDotL > 0.0)
+        {
+            Out.DiffuseIrradiance = Lum.RadianceAndExtra.xyz * NDotL;
+            if (ComputeSpec)
+            {
+                SpecDir  = LDir;
+                SpecLi   = Lum.RadianceAndExtra.xyz;
+                SpecAngR = clamp(Lum.AxisUAndParamU.w, 0.005, 0.25);
+            }
+        }
+    }
+    else // Category 4: Point Light (or Category 2 fallback)
+    {
+        float3 ToLamp = Lum.CenterAndCategory.xyz - P;
+        float  Range  = max(0.5, Lum.AxisVAndParamV.w);
+        float  DistSq = max(0.04, dot(ToLamp, ToLamp));
+        if (DistSq < Range * Range)
+        {
+            float  Dist  = sqrt(DistSq);
+            float3 LDir  = ToLamp / Dist;
+            float  NDotL = max(0.0, dot(N, LDir));
+            if (NDotL > 0.0 || ComputeSpec)
+            {
+                float  Win = pow(saturate(1.0 - pow(Dist / Range, 4.0)), 2.0);
+                float3 Li  = Lum.RadianceAndExtra.xyz * (Win / DistSq);
+                Out.DiffuseIrradiance = Li * NDotL;
+                if (ComputeSpec)
+                {
+                    SpecDir  = LDir;
+                    SpecLi   = Li;
+                    SpecAngR = clamp(Lum.AxisUAndParamU.w / max(0.25, Dist), 0.015, 0.40);
+                }
+            }
+        }
+    }
+
+    if (ComputeSpec && max(SpecLi.x, max(SpecLi.y, SpecLi.z)) > 1.0e-5)
+    {
+        float NDotL = max(0.0, dot(N, SpecDir));
+        float NDotV = max(1.0e-4, dot(N, V));
+        if (NDotL > 0.0)
+        {
+            float3 H        = normalize(V + SpecDir);
+            float  NDotH    = max(0.0, dot(N, H));
+            float  VDotH    = max(0.0, dot(V, H));
+            float  DielecF0 = pow((Mat.Ior - 1.0) / (Mat.Ior + 1.0), 2.0) * Mat.SpecWeight;
+            float3 F0       = lerp(float3(DielecF0), Mat.Albedo, Mat.Metalness);
+
+            float  Alpha    = max(0.035, Mat.Roughness * Mat.Roughness);
+            float  AlphaP   = clamp(Alpha + SpecAngR * 0.55, 0.035, 1.0);
+            float  AreaNorm = (Alpha * Alpha) / (AlphaP * AlphaP);
+            float  D        = SurfelD_GGX(NDotH, AlphaP) * AreaNorm;
+            float  Vis      = SurfelV_SmithGGXFast(NDotV, NDotL, Alpha);
+            float3 F        = SurfelF_Schlick(VDotH, F0);
+            float3 BrdfSpec = F * (D * Vis * NDotL);
+
+            if (Mat.CoatWeight > 0.01)
+            {
+                float  AlphaC    = max(0.03, Mat.CoatRoughness * Mat.CoatRoughness);
+                float  AlphaCP   = clamp(AlphaC + SpecAngR * 0.55, 0.03, 1.0);
+                float  AreaNormC = (AlphaC * AlphaC) / (AlphaCP * AlphaCP);
+                float  Dc        = SurfelD_GGX(NDotH, AlphaCP) * AreaNormC;
+                float  Vc        = SurfelV_SmithGGXFast(NDotV, NDotL, AlphaC);
+                float3 Fc        = SurfelF_Schlick(VDotH, float3(0.04)) * Mat.CoatWeight;
+                BrdfSpec         = BrdfSpec * (float3(1.0) - Fc) + Fc * (Dc * Vc * NDotL);
+            }
+            Out.SpecularRadiance = min(float3(14.0), SpecLi * BrdfSpec);
+        }
+    }
+
+    float LumaDiff = dot(Out.DiffuseIrradiance, float3(0.2126, 0.7152, 0.0722));
+    float LumaSpec = dot(Out.SpecularRadiance,  float3(0.2126, 0.7152, 0.0722));
+    Out.Importance = LumaDiff + LumaSpec * 0.85;
+    return Out;
+}
+
+struct SurfelEmitterSample
+{
+    float3 RayDir;
+    float  RayDist;
+    float  SourceRadius;
+};
+
+SurfelEmitterSample SampleSurfelLuminaireShadowRay(GpuSurfelLuminaire64 Lum, float3 Origin, float2 Xi, float SoftnessScale)
+{
+    SurfelEmitterSample Out;
+    uint  Cat = uint(Lum.CenterAndCategory.w + 0.5);
+    float S   = clamp(SoftnessScale, 0.1, 2.5);
+
+    if (Cat == 3u) // Directional Sun
+    {
+        float3 SunDir = normalize(Lum.CenterAndCategory.xyz);
+        float  AngR   = clamp(Lum.AxisUAndParamU.w * S, 0.004, 0.30);
+        float3 T, B;
+        SurfelBuildOrthonormalBasis(SunDir, T, B);
+        float R   = sqrt(Xi.x) * AngR;
+        float Phi = kSurfelTau * Xi.y;
+        Out.RayDir       = normalize(SunDir + (T * cos(Phi) + B * sin(Phi)) * R);
+        Out.RayDist      = 250.0;
+        Out.SourceRadius = AngR * 20.0;
+        return Out;
+    }
+
+    float3 TargetPos = Lum.CenterAndCategory.xyz;
+    float  SrcRad    = 0.15;
+    if (Cat == 0u) // AreaQuad
+    {
+        float Su = (Xi.x * 2.0 - 1.0) * min(1.0, S);
+        float Sv = (Xi.y * 2.0 - 1.0) * min(1.0, S);
+        TargetPos = Lum.CenterAndCategory.xyz + Lum.AxisUAndParamU.xyz * Su + Lum.AxisVAndParamV.xyz * Sv;
+        SrcRad    = length(float2(Lum.AxisUAndParamU.w, Lum.AxisVAndParamV.w)) * 0.5 * S;
+    }
+    else if (Cat == 1u) // IES
+    {
+        float3 T, B;
+        SurfelBuildOrthonormalBasis(normalize(Lum.AxisVAndParamV.xyz), T, B);
+        float R   = sqrt(Xi.x) * Lum.AxisUAndParamU.w * S;
+        float Phi = kSurfelTau * Xi.y;
+        TargetPos = Lum.CenterAndCategory.xyz + (T * cos(Phi) + B * sin(Phi)) * R;
+        SrcRad    = Lum.AxisUAndParamU.w * S;
+    }
+    else // Point
+    {
+        float3 ToL = Lum.CenterAndCategory.xyz - Origin;
+        float3 Dir = (dot(ToL, ToL) > 1.0e-6) ? normalize(ToL) : float3(0.0, 0.0, 1.0);
+        float3 T, B;
+        SurfelBuildOrthonormalBasis(Dir, T, B);
+        float R   = sqrt(Xi.x) * Lum.AxisUAndParamU.w * S;
+        float Phi = kSurfelTau * Xi.y;
+        TargetPos = Lum.CenterAndCategory.xyz + (T * cos(Phi) + B * sin(Phi)) * R;
+        SrcRad    = Lum.AxisUAndParamU.w * S;
+    }
+
+    float3 ToS = TargetPos - Origin;
+    float  Dist = length(ToS);
+    Out.RayDir       = (Dist > 1.0e-4) ? (ToS / Dist) : float3(0.0, 0.0, 1.0);
+    Out.RayDist      = max(0.015, Dist - 0.025);
+    Out.SourceRadius = SrcRad;
+    return Out;
+}
+
+// Bit-for-bit HTML DisplayPresentOverlay.wgsl AgX Studio Neutral Filmic Curve
+float3 SurfelAgxStudioNeutralTonemap(float3 HdrIn)
+{
+    // Note: WGSL mat3x3f(c0, c1, c2) is column-major! In Slang mul(row-major M, v): rows are transposed from WGSL columns.
+    float3x3 M = float3x3(
+        0.842479062253094, 0.0784335999999992, 0.0792237451477643,
+        0.0423282422610123, 0.878468636469772, 0.0791661274605434,
+        0.0423756549057051, 0.0784336,         0.879142973793104);
+    float3x3 MInv = float3x3(
+         1.19687900512017,  -0.0980208811401368, -0.0990297440797205,
+        -0.0528968517574562, 1.15190312990417,   -0.0989611768448433,
+        -0.0529716355144438,-0.0980434501171241,  1.15107367264116);
+
+    float3 V = max(float3(1.0e-6), mul(M, HdrIn));
+    V = saturate((log2(V) + 12.47393) / 16.5);
+    float3 V2 = V * V;
+    float3 V4 = V2 * V2;
+    V = 15.5 * V4 * V2 - 40.14 * V4 * V + 31.96 * V4 - 6.868 * V2 * V + 0.4298 * V2 + 0.1191 * V - 0.00232;
+    float3 LinOut = max(float3(0.0), mul(MInv, pow(max(float3(0.0), V), float3(2.2))));
+    float  Luma   = dot(LinOut, float3(0.2126, 0.7152, 0.0722));
+    return max(float3(0.0), lerp(float3(Luma), LinOut, 1.12));
+}
+
+float3 SurfelLinearToSrgb(float3 C)
+{
+    float3 Lo = C * 12.92;
+    float3 Hi = 1.055 * pow(max(C, float3(0.0)), float3(1.0 / 2.4)) - 0.055;
+    return select(C > float3(0.0031308), Hi, Lo);
+}
+
+#endif

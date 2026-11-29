@@ -30,6 +30,8 @@
 namespace Frontier::GeometricRaster
 {
 
+class HtmlSurfelGiRenderPass;
+
 //------------------------------------------------------------------------------------------------------------------------
 //                                           VULKAN WORLD RENDER SEQUENCE
 //------------------------------------------------------------------------------------------------------------------------
@@ -37,7 +39,7 @@ namespace Frontier::GeometricRaster
 class VulkanWorldRenderSequence
 {
 public:
-    VulkanWorldRenderSequence() = default;
+    VulkanWorldRenderSequence();
     ~VulkanWorldRenderSequence();
 
     VulkanWorldRenderSequence(const VulkanWorldRenderSequence&)            = delete;
@@ -139,6 +141,8 @@ public:
         uint32_t                       DebugChannel,
         std::vector<uint8_t>&          OutDisplayRgba8);
 
+    [[nodiscard]] const HtmlSurfelGiRenderPass* QueryHtmlSurfelGiPass() const noexcept { return HtmlSurfelGiPass.get(); }
+
 private:
     enum PrecomputeUpdateBits : uint32_t
     {
@@ -205,6 +209,7 @@ private:
         VkCommandBuffer      CommandBuffer       = VK_NULL_HANDLE;
         uint64_t             TimelineSignal      = 0ull;
         bool                 HasGpuTimestamps    = false;
+        bool                 UsedHtmlSurfelGi    = false;
     };
 
     struct TopBranchGateRule
@@ -577,6 +582,17 @@ private:
     ViewportTimingBreakdown LastViewportTiming           {};
     UnifiedLightingSystem  UnifiedLights                 {};
     std::array<UnifiedLightModeMetrics, 5u> CachedLightModeMetrics {};
+
+    // Native HTML 6-Pass Adaptive 3D Surfel GI Pipeline (Engine == SurfelGi)
+    std::unique_ptr<HtmlSurfelGiRenderPass> HtmlSurfelGiPass {};
+    [[nodiscard]] bool ExecuteHtmlSurfelGiDispatch(
+        const WorldRenderConfiguration& Config,
+        uint32_t                        FrameIndex,
+        const PerspectiveCameraBasis&   Camera,
+        const WorldSceneSpecification&  Scene,
+        bool                            CopyToReadbackStaging,
+        bool                            CopyToDisplayImage2D,
+        std::vector<uint8_t>*           OutDisplayRgba8);
 };
 
 } // namespace Frontier::GeometricRaster

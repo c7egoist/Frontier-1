@@ -2644,8 +2644,18 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     RenderConfig.HiZGtaoSliceCount      = std::clamp(DisplayCfg.HiZGtaoSliceCount, 2u, 8u);
     RenderConfig.HiZGtaoStepsPerSide    = std::clamp(DisplayCfg.HiZGtaoStepsPerSide, 2u, 8u);
     RenderConfig.HiZGtaoSearchRadiusM   = std::clamp(DisplayCfg.HiZGtaoSearchRadiusM, 0.25f, 3.0f);
-    RenderConfig.SurfelGiIntensity      = std::clamp(DisplayCfg.SurfelGiIntensity, 0.0f, 2.5f);
-    RenderConfig.SurfelMaxTraceDistanceM = std::clamp(DisplayCfg.SurfelMaxTraceDistanceM, 4.0f, 64.0f);
+    RenderConfig.SurfelGiIntensity        = std::clamp(DisplayCfg.SurfelGiIntensity, 0.0f, 2.5f);
+    RenderConfig.SurfelMaxTraceDistanceM  = std::clamp(DisplayCfg.SurfelMaxTraceDistanceM, 4.0f, 64.0f);
+    RenderConfig.SurfelGiRenderMode       = std::min<uint32_t>(DisplayCfg.SurfelGiRenderMode, 8u);
+    RenderConfig.SurfelFreezeRadiosity    = DisplayCfg.SurfelFreezeRadiosity;
+    RenderConfig.SurfelContactRayEnabled  = DisplayCfg.SurfelContactRayEnabled;
+    RenderConfig.SurfelContactRayRangeM   = std::clamp(DisplayCfg.SurfelContactRayRangeM, 0.0f, 1.5f);
+    RenderConfig.SurfelDynamicSceneMode   = DisplayCfg.SurfelDynamicSceneMode;
+    RenderConfig.SurfelReflectionStrength = std::clamp(DisplayCfg.SurfelReflectionStrength, 0.0f, 2.0f);
+    RenderConfig.SurfelShadowSoftness     = std::clamp(DisplayCfg.SurfelShadowSoftness, 0.2f, 2.5f);
+    RenderConfig.SurfelSplitRatio         = std::clamp(DisplayCfg.SurfelSplitRatio, 0.05f, 0.95f);
+    RenderConfig.SurfelLodDetail          = std::clamp(DisplayCfg.SurfelLodDetail, 0.25f, 2.0f);
+    RenderConfig.SurfelBaseSpacingM       = std::clamp(DisplayCfg.SurfelBaseSpacingM, 0.10f, 0.60f);
     RenderConfig.EmissiveShadowRayBudget = std::clamp(DisplayCfg.EmissiveShadowRayBudget, 1u, 8u);
     RenderConfig.MatcapChannelIndex     = std::min(3u, DisplayCfg.MatcapChannelIndex);
     RenderConfig.MatcapRimGain          = std::clamp(DisplayCfg.MatcapRimGain, 0.0f, 1.0f);
@@ -3269,6 +3279,16 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 DisplayCfg.HiZGtaoStepsPerSide != LastHiZGtaoSteps ||
                 std::abs(DisplayCfg.HiZGtaoSearchRadiusM - LastHiZGtaoRadiusM) > 0.001f ||
                 DisplayCfg.GiCandidateIndex != LastGiCandidate ||
+                DisplayCfg.SurfelGiRenderMode != LastSurfelRenderMode ||
+                DisplayCfg.SurfelFreezeRadiosity != LastSurfelFreezeRad ||
+                DisplayCfg.SurfelContactRayEnabled != LastSurfelContactRay ||
+                std::abs(DisplayCfg.SurfelContactRayRangeM - LastSurfelContactM) > 0.001f ||
+                DisplayCfg.SurfelDynamicSceneMode != LastSurfelDynMode ||
+                std::abs(DisplayCfg.SurfelReflectionStrength - LastSurfelReflStr) > 0.001f ||
+                std::abs(DisplayCfg.SurfelShadowSoftness - LastSurfelShadowSoft) > 0.001f ||
+                std::abs(DisplayCfg.SurfelSplitRatio - LastSurfelSplitRatio) > 0.001f ||
+                std::abs(DisplayCfg.SurfelLodDetail - LastSurfelLodDetail) > 0.001f ||
+                std::abs(DisplayCfg.SurfelBaseSpacingM - LastSurfelSpacingM) > 0.001f ||
                 std::abs(DisplayCfg.SurfelGiIntensity - LastSurfelGiIntensity) > 0.001f ||
                 std::abs(DisplayCfg.SurfelMaxTraceDistanceM - LastSurfelMaxTraceM) > 0.01f ||
                 DisplayCfg.EmissiveShadowRayBudget != LastEmissiveShadowRays ||
@@ -3323,6 +3343,16 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             LastHiZGtaoSteps       = DisplayCfg.HiZGtaoStepsPerSide;
             LastHiZGtaoRadiusM     = DisplayCfg.HiZGtaoSearchRadiusM;
             LastGiCandidate        = DisplayCfg.GiCandidateIndex;
+            LastSurfelRenderMode   = DisplayCfg.SurfelGiRenderMode;
+            LastSurfelFreezeRad    = DisplayCfg.SurfelFreezeRadiosity;
+            LastSurfelContactRay   = DisplayCfg.SurfelContactRayEnabled;
+            LastSurfelContactM     = DisplayCfg.SurfelContactRayRangeM;
+            LastSurfelDynMode      = DisplayCfg.SurfelDynamicSceneMode;
+            LastSurfelReflStr      = DisplayCfg.SurfelReflectionStrength;
+            LastSurfelShadowSoft   = DisplayCfg.SurfelShadowSoftness;
+            LastSurfelSplitRatio   = DisplayCfg.SurfelSplitRatio;
+            LastSurfelLodDetail    = DisplayCfg.SurfelLodDetail;
+            LastSurfelSpacingM     = DisplayCfg.SurfelBaseSpacingM;
             LastSurfelGiIntensity  = DisplayCfg.SurfelGiIntensity;
             LastSurfelMaxTraceM    = DisplayCfg.SurfelMaxTraceDistanceM;
             LastEmissiveShadowRays = DisplayCfg.EmissiveShadowRayBudget;

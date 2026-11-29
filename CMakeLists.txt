@@ -535,6 +535,8 @@ function(frontier_compile_modular_slang_shader DOMAIN_REL_PATH ENTRY_NAME SHADER
         "${FRONTIER_MODULAR_SHADER_DIR}/Colour/*.slang"
         "${FRONTIER_MODULAR_SHADER_DIR}/Compute/*.slang"
         "${FRONTIER_MODULAR_SHADER_DIR}/DistanceField/*.slang"
+        "${FRONTIER_MODULAR_SHADER_DIR}/SurfelGi/*.slang"
+        "${FRONTIER_MODULAR_SHADER_DIR}/GeometricRaster/*.slang"
     )
     add_custom_command(
         OUTPUT "${OUT_SPV}"
@@ -548,7 +550,10 @@ function(frontier_compile_modular_slang_shader DOMAIN_REL_PATH ENTRY_NAME SHADER
             -I "${FRONTIER_MODULAR_SHADER_DIR}/Colour"
             -I "${FRONTIER_MODULAR_SHADER_DIR}/Compute"
             -I "${FRONTIER_MODULAR_SHADER_DIR}/DistanceField"
+            -I "${FRONTIER_MODULAR_SHADER_DIR}/SurfelGi"
+            -I "${FRONTIER_MODULAR_SHADER_DIR}/GeometricRaster"
             -I "${FRONTIER_MODULAR_SHADER_DIR}"
+            -I "${CMAKE_SOURCE_DIR}"
             -target spirv
             -profile spirv_1_3+spvGroupNonUniformArithmetic+spvInt64Atomics
             -emit-spirv-directly
@@ -577,6 +582,12 @@ frontier_compile_modular_slang_shader(Visibility/DepthPyramidDownsample.slang   
 frontier_compile_modular_slang_shader(Visibility/ClusterVisibilityCull.slang                     ClusterCullComputeEntry         compute  ClusterVisibilityCull.comp.spv)
 frontier_compile_modular_slang_shader(Visibility/HardwareVisibilityRasterization.slang           VisibilityVertexEntry           vertex   HardwareVisibilityRasterization.vert.spv)
 frontier_compile_modular_slang_shader(Visibility/HardwareVisibilityRasterization.slang           VisibilityFragmentEntry         fragment HardwareVisibilityRasterization.frag.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelVisibilityGBuffer.slang                     ComputeEntry                    compute  SurfelVisibilityGBuffer.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelLodTransfer.slang                           ComputeEntry                    compute  SurfelLodTransfer.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelRadiosityIntegrate.slang                    ComputeEntry                    compute  SurfelRadiosityIntegrate.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/EmissiveDirectShadow.slang                        ComputeEntry                    compute  EmissiveDirectShadow.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/BlockerPenumbraFilter.slang                       ComputeEntry                    compute  BlockerPenumbraFilter.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelGiSpecularResolve.slang                     ComputeEntry                    compute  SurfelGiSpecularResolve.comp.spv)
 frontier_compile_modular_slang_shader(Visibility/MicroFaceSoftwareRasterization.slang            MicroFaceComputeEntry           compute  MicroFaceSoftwareRasterization.comp.spv)
 frontier_compile_modular_slang_shader(Visibility/AnalyticBarycentricResolve.slang                AnalyticResolveComputeEntry     compute  AnalyticBarycentricResolve.comp.spv)
 frontier_compile_modular_slang_shader(DirectLighting/SolarFrustumShadow.slang                    SolarShadowComputeEntry         compute  SolarFrustumShadow.comp.spv)
@@ -1035,6 +1046,11 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/GeometricRaster/GlobalIllumination/DeterministicPathTraceSequence.cpp
     Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.cpp
     Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.cpp
+    Engine/GeometricRaster/SurfelGi/SurfelLatticeSampler.cpp
+    Engine/GeometricRaster/SurfelGi/SurfelLodHierarchy.cpp
+    Engine/GeometricRaster/SurfelGi/ToroidalSurfelClipmap.cpp
+    Engine/GeometricRaster/SurfelGi/UnifiedLuminairePacker.cpp
+    Engine/GeometricRaster/SurfelGi/HtmlSurfelGiRenderPass.cpp
     Engine/GeometricRaster/Atmosphere/CelestialEphemerisSolver.cpp
     Engine/GeometricRaster/Atmosphere/AtmosphericWindSolver.cpp
     Engine/GeometricRaster/Atmosphere/AtmosphericSkySequence.cpp
@@ -1809,6 +1825,15 @@ if(BUILD_TESTING)
     target_compile_definitions(SvgfAndSphericalShadowValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
     target_link_libraries(SvgfAndSphericalShadowValidation PRIVATE AutoSpaceProject)
     add_test(NAME SvgfAndSphericalShadowValidation COMMAND SvgfAndSphericalShadowValidation)
+
+    add_executable(HtmlSurfelGiValidation Exhibits/HtmlSurfelGiValidation.cpp)
+    target_include_directories(HtmlSurfelGiValidation PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
+        "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
+    target_compile_definitions(HtmlSurfelGiValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(HtmlSurfelGiValidation PRIVATE AutoSpaceProject)
+    add_test(NAME HtmlSurfelGiValidation COMMAND HtmlSurfelGiValidation)
 
     add_executable(PortalVehicleVerification Exhibits/PortalVehicleVerification.cpp)
     target_include_directories(PortalVehicleVerification PRIVATE
