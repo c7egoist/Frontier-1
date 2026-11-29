@@ -59,7 +59,13 @@ struct ViewportTimingBreakdown
     float GpuTotalPassMs            = 0.0f;  // [ms] - VkQueryPool total GPU time across world passes
     float GpuSkyLutMs               = 0.0f;  // [ms] - SkyView transmittance LUT compute pass
     float GpuCloudsMs               = 0.0f;  // [ms] - Downsampled volumetric cloud deck compute pass
-    float GpuPrimaryTraceMs         = 0.0f;  // [ms] - Primary raytrace/shade/shadow pass
+    float GpuPrimaryTraceMs         = 0.0f;  // [ms] - Combined Vis+Surfel+Primary+Spec+Restir+HalfGi trace stage
+    float GpuVisRasterMs            = 0.0f;  // [ms] - Hardware Primary/Cluster VisBuffer rasterization pass
+    float GpuSurfelGiMs             = 0.0f;  // [ms] - Surfel Maintain + Spawn + Integrate passes
+    float GpuPrimaryShadeMs         = 0.0f;  // [ms] - Primary G-buffer shade / PT pass
+    float GpuSpecularGiMs           = 0.0f;  // [ms] - Dedicated Unified Specular GI compute pass
+    float GpuRestirDiMs             = 0.0f;  // [ms] - Lean ReSTIR-DI reuse pass (0 when Option 1 fast Light-BVH used)
+    float GpuHalfResGiMs            = 0.0f;  // [ms] - Half-res indirect GI pass
     float GpuDenoiseMs              = 0.0f;  // [ms] - Spatial shadow denoise & composite passes
     float GpuReadbackCopyMs         = 0.0f;  // [ms] - VRAM -> host-cached staging copy
     float GpuHostSubmitWaitMs       = 0.0f;  // [ms] - CPU uniform pack, cmd encode, timeline wait & memcpy
@@ -221,7 +227,7 @@ inline void InitializeTimingLogFile(const std::filesystem::path& LogPath, std::s
     LogChannel.HeaderText.append(AdapterName.data(), AdapterName.size());
     LogChannel.HeaderText += " | HardwareGPU: ";
     LogChannel.HeaderText += (HwGpu ? "YES\n" : "NO\n");
-    LogChannel.HeaderText += "# Columns: Frame | FPS | TotalMs | Engine | Shadow | Res | WorldGpuTotalMs | SkyLutMs | CloudsMs | TraceMs | DenoiseMs | CopyMs | HostWaitMs | SceneSyncMs | TickMs | EnvSyncMs | GizmoMs | UiBuildMs | InspectorMs(HIT/BUILD) | PresentMs\n";
+    LogChannel.HeaderText += "# Columns: Frame | FPS | TotalMs | Engine | Shadow | Res | WorldGpuTotalMs | SkyLutMs | CloudsMs | TraceMs(Vis/Srf/Pri/Spc/Rst/HGi) | DenoiseMs | CopyMs | HostWaitMs | SceneSyncMs | TickMs | EnvSyncMs | GizmoMs | UiBuildMs | InspectorMs(HIT/BUILD) | PresentMs\n";
     LogChannel.PendingFlush = false;
 }
 
@@ -242,12 +248,12 @@ inline void AppendTimingLogLine(const std::filesystem::path& LogPath, const View
         return;
     }
     const float Fps = (T.TotalFrameMs > 0.01f) ? (1000.0f / T.TotalFrameMs) : 0.0f;
-    char Line[640]{};
+    char Line[768]{};
     const int Written = std::snprintf(
         Line,
         sizeof(Line),
         "[%s] F=%llu | %5.1f fps | Total=%6.2f ms | %s/%s Q%u | %ux%u | "
-        "GPU(Tot=%5.2f Sky=%4.2f Cld=%4.2f Trc=%5.2f Den=%4.2f Cpy=%4.2f HostWait=%5.2f) | "
+        "GPU(Tot=%5.2f Sky=%4.2f Cld=%4.2f Trc=%5.2f[Vis=%4.2f Srf=%4.2f Pri=%4.2f Spc=%4.2f Rst=%4.2f HGi=%4.2f] Den=%4.2f Cpy=%4.2f HostWait=%5.2f) | "
         "SceneSync=%5.2f Tick=%4.2f EnvSync=%4.2f Gizmo=%4.2f UI=%4.2f Insp=%4.2f(%s %llu/%llu) Present=%5.2f\n",
         ReasonTag != nullptr ? ReasonTag : "SAMPLE",
         static_cast<unsigned long long>(T.FrameIndex),
@@ -262,6 +268,12 @@ inline void AppendTimingLogLine(const std::filesystem::path& LogPath, const View
         T.GpuSkyLutMs,
         T.GpuCloudsMs,
         T.GpuPrimaryTraceMs,
+        T.GpuVisRasterMs,
+        T.GpuSurfelGiMs,
+        T.GpuPrimaryShadeMs,
+        T.GpuSpecularGiMs,
+        T.GpuRestirDiMs,
+        T.GpuHalfResGiMs,
         T.GpuDenoiseMs,
         T.GpuReadbackCopyMs,
         T.GpuHostSubmitWaitMs,

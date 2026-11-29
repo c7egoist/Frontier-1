@@ -114,6 +114,7 @@ float EvaluateLightBvhNodeImportance(GpuEmissiveLightBvhNode64 Node, float3 P, f
     return Flux * GeomFront * EmitFactor / DistSq;
 }
 
+[noinline]
 bool SampleEmissiveLightBvh(
     float3      P,
     float3      N,
@@ -346,6 +347,7 @@ void EvaluateSplitOpenPbrBrdfForEmissive(
     }
 }
 
+[noinline]
 float EvaluateEmissiveSampleRadiometry(
     uint               TriIdx,
     float2             BaryUV,
@@ -422,6 +424,7 @@ float EvaluateEmissiveSampleRadiometry(
 //                           FAST SECONDARY EMISSIVE DIFFUSE (MIRROR REFLECTIONS & BOUNCE-1 GI)
 //------------------------------------------------------------------------------------------------------------------------
 
+[noinline]
 float3 EvaluateFastSecondaryEmissiveDiffuse(float3 SafePos, float3 N, float3 DiffAlbedo, uint RngSeed)
 {
     uint NodeCount = WorldUniforms.GiPortalCounts.x;
@@ -436,7 +439,7 @@ float3 EvaluateFastSecondaryEmissiveDiffuse(float3 SafePos, float3 N, float3 Dif
 
     float3 SumIrrad = float3(0.0);
     [loop]
-    for (uint S = 0u; S < 4u; ++S)
+    for (uint S = 0u; S < 2u; ++S)
     {
         uint   TriIdx;
         float2 BaryUV;
@@ -471,13 +474,14 @@ float3 EvaluateFastSecondaryEmissiveDiffuse(float3 SafePos, float3 N, float3 Dif
         SumIrrad += ET.LinearRadiance.xyz * (FrontierInvPi * Geom / max(1.0e-10, AreaPdf));
     }
 
-    return min(DiffAlbedo * (SumIrrad * 0.25), float3(6.0));
+    return min(DiffAlbedo * (SumIrrad * 0.5), float3(6.0));
 }
 
 //------------------------------------------------------------------------------------------------------------------------
 //                                     PATH TRACER LIGHT-BVH NEE (ENGINES 4 & 5)
 //------------------------------------------------------------------------------------------------------------------------
 
+[noinline]
 float3 EvaluatePathTracerEmissiveLightBvhNee(
     float3             SafePos,
     float3             GeomN,
@@ -500,9 +504,9 @@ float3 EvaluatePathTracerEmissiveLightBvhNee(
     float3 DiffAlbedo = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metalness) * (1.0 - TransW);
     float3 SumRad     = float3(0.0);
 
-    // Unbiased 4-candidate Talbot (2005) RIS over Light-BVH per shadow ray:
-    // matches exact OpenPBR diffuse + GGX specular target PDF with zero extra raytraces.
-    const uint RisCandidates = 4u;
+    // Unbiased 2-candidate Talbot (2005) RIS over Light-BVH per shadow ray:
+    // matches exact OpenPBR diffuse + GGX specular target PDF with 2x fewer tree walks per ray.
+    const uint RisCandidates = 2u;
 
     [loop]
     for (uint S = 0u; S < SampleCount; ++S)
@@ -560,9 +564,10 @@ float3 EvaluatePathTracerEmissiveLightBvhNee(
 }
 
 //------------------------------------------------------------------------------------------------------------------------
-//                           PASS 1: INITIAL RESTIR-DI RESERVOIR GENERATION (ENGINES 1-3)
+//                      PASS 1: LEAN 0-RAY INITIAL RESTIR-DI RESERVOIR PASS (ENGINE 3 / OPT-IN)
 //------------------------------------------------------------------------------------------------------------------------
 
+[noinline]
 GpuRestirDiReservoir32 GenerateInitialRestirDiReservoir(
     float3             SafePos,
     float3             GeomN,
@@ -581,20 +586,19 @@ GpuRestirDiReservoir32 GenerateInitialRestirDiReservoir(
         return R;
     }
 
-    // Engine 1 (OpenPbrDirect) is strictly temporally deterministic (zero frame-seq jitter -> F1 vs F0 RMSE = 0).
+    // Engine 1 (OpenPbrDirect) stays strictly temporally deterministic (zero frame-seq jitter -> F1 vs F0 RMSE = 0).
     // Engines 2 & 3 (SurfelGi, HighEndRaytraced) advance seeds per frame for temporal ReSTIR-DI convergence.
     uint FrameSeed = (EngineMode >= 2u) ? (QueryTemporalFrameSeq() * 1664525u) : 0u;
     uint RngState  = (PixelXY.x * 1973u + PixelXY.y * 9277u + FrameSeed + 0x9E3779B9u) | 1u;
     (void)RestirPcgNext(RngState);
 
-    uint CandidateCount = (EngineMode == 1u) ? 16u : 8u;
+    // Lean 1-ray-total ReSTIR-DI: 4 Light-BVH candidates (8 on deterministic E1) with ZERO initial shadow ray!
+    uint CandidateCount = (EngineMode == 1u) ? 8u : 4u;
     bool IncludeSpec    = (clamp(Mat.SpecParams.x, 0.025, 1.0) >= 0.04);
 
     uint   BestTri    = RestirInvalidTriIdx;
     float2 BestUV     = float2(0.333333, 0.333333);
     float  BestTarget = 0.0;
-    float3 BestDir    = N;
-    float  BestDist   = 0.0;
     float  WeightSum  = 0.0;
 
     [loop]
@@ -625,8 +629,6 @@ GpuRestirDiReservoir32 GenerateInitialRestirDiReservoir(
             BestTri    = TriIdx;
             BestUV     = BaryUV;
             BestTarget = TargetPdf;
-            BestDir    = LightDir;
-            BestDist   = Dist;
         }
     }
 
@@ -635,23 +637,61 @@ GpuRestirDiReservoir32 GenerateInitialRestirDiReservoir(
 
     if (BestTri != RestirInvalidTriIdx && BestTarget > 1.0e-10 && WeightSum > 1.0e-10)
     {
-        float MaxT = max(0.02, BestDist - 0.025);
-        bool  Visible = !TraceSceneAnyHit(SafePos, BestDir, 0.014, MaxT);
-        if (Visible)
-        {
-            R.SampleMeta.x = BestTri;
-            R.SampleMeta.y = PackBaryUV32(BestUV);
-            R.SampleMeta.w = (MaterialSlot << 1u) | 1u;
-            R.WeightPack.x = WeightSum / max(1.0e-10, BestTarget * float(CandidateCount));
-            R.WeightPack.y = BestTarget;
-        }
+        R.SampleMeta.x = BestTri;
+        R.SampleMeta.y = PackBaryUV32(BestUV);
+        R.SampleMeta.w = (MaterialSlot << 1u); // bit0=0 => single final visibility ray in RestirDiReuseEntry
+        R.WeightPack.x = WeightSum / max(1.0e-10, BestTarget * float(CandidateCount));
+        R.WeightPack.y = BestTarget;
     }
 
     return R;
 }
 
+// Standalone compute entrypoint for initial reservoir generation (keeps Light-BVH completely out of Primary megakernels!)
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void RestirDiInitialEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
+{
+    uint Width  = uint(WorldUniforms.CameraUpWidth.w + 0.5);
+    uint Height = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
+    if (DispatchThreadID.x >= Width || DispatchThreadID.y >= Height)
+    {
+        return;
+    }
+
+    uint PixelIdx   = DispatchThreadID.y * Width + DispatchThreadID.x;
+    uint NodeCount  = WorldUniforms.GiPortalCounts.x;
+    uint TriCount   = WorldUniforms.GiPortalCounts.y;
+    uint EngineMode = WorldUniforms.EngineShadowReflPad.x;
+    if (NodeCount == 0u || TriCount == 0u || EngineMode == 0u || EngineMode >= 4u)
+    {
+        return;
+    }
+
+    float4 PosMask = GBufPosMask[PixelIdx];
+    if (PosMask.w <= 0.0)
+    {
+        return;
+    }
+
+    uint   MatCount = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
+    uint   MatSlot  = min(RestirDiInitialBuffer[PixelIdx].SampleMeta.w >> 1u, MatCount - 1u);
+    GpuWorldMaterial80 Mat = MaterialEntries[MatSlot];
+
+    float3 Pos       = PosMask.xyz;
+    float3 N         = normalize(GBufNormAo[PixelIdx].xyz);
+    float3 CamOrigin = WorldUniforms.CameraOriginTanX.xyz;
+    float3 ToCam     = CamOrigin - Pos;
+    float  CamDist   = max(0.25, length(ToCam));
+    float3 V         = ToCam / CamDist;
+    float3 SafePos   = Pos + N * 0.015;
+
+    RestirDiInitialBuffer[PixelIdx] = GenerateInitialRestirDiReservoir(
+        SafePos, N, N, V, Mat, MatSlot, DispatchThreadID.xy, EngineMode);
+}
+
 //------------------------------------------------------------------------------------------------------------------------
-//                      PASS 2: PAIRWISE-MIS SPATIOTEMPORAL RESTIR-DI REUSE (ENGINES 1-3)
+//      PASS 2: OPTION-1 FAST LIGHT-BVH DIRECT (E1/E2) & LEAN 1-RAY PAIRWISE-MIS RESTIR-DI REUSE (E3 / OPT-IN)
 //------------------------------------------------------------------------------------------------------------------------
 
 [shader("compute")]
@@ -665,20 +705,22 @@ void RestirDiReuseEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         return;
     }
 
-    uint PixelIdx  = DispatchThreadID.y * Width + DispatchThreadID.x;
-    uint NodeCount = WorldUniforms.GiPortalCounts.x;
-    uint TriCount  = WorldUniforms.GiPortalCounts.y;
+    uint PixelIdx   = DispatchThreadID.y * Width + DispatchThreadID.x;
+    uint NodeCount  = WorldUniforms.GiPortalCounts.x;
+    uint TriCount   = WorldUniforms.GiPortalCounts.y;
     uint EngineMode = WorldUniforms.EngineShadowReflPad.x;
     if (NodeCount == 0u || TriCount == 0u || EngineMode == 0u || EngineMode >= 4u)
     {
-        RestirDiHistoryWrite[PixelIdx] = MakeEmptyRestirReservoir(0u);
         return;
     }
 
     float4 PosMask = GBufPosMask[PixelIdx];
     if (PosMask.w <= 0.0)
     {
-        RestirDiHistoryWrite[PixelIdx] = MakeEmptyRestirReservoir(0u);
+        if ((WorldUniforms.GiControlParams.x & 1u) != 0u)
+        {
+            RestirDiHistoryWrite[PixelIdx] = MakeEmptyRestirReservoir(0u);
+        }
         return;
     }
 
@@ -695,6 +737,93 @@ void RestirDiReuseEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     float3 V          = ToCam / CamDist;
     float3 SafePos    = Pos + N * 0.015;
     bool   IncludeSpec = (clamp(Mat.SpecParams.x, 0.025, 1.0) >= 0.04);
+
+    //--------------------------------------------------------------------------------------------------------------------
+    // OPTION 1 FAST PATH (Engines 1 & 2 default): Direct Light-BVH Talbot RIS with ZERO temporal/spatial ReSTIR overhead!
+    //   - Engine 2 (SurfelGi): 1 temporal-jittered shadow ray (4 RIS candidates) denoised cleanly by SVGF.
+    //   - Engine 1 (OpenPbrDirect): 2 deterministic stratified shadow rays (4 RIS candidates each, F1 == F0 bit-exact).
+    //--------------------------------------------------------------------------------------------------------------------
+    bool UseRestirDiPath = ((WorldUniforms.GiControlParams.x & 1u) != 0u);
+    if (!UseRestirDiPath)
+    {
+        // Purely spatial hash (ZERO frame-to-frame jitter because PingDirectDiffuse & AccumulationHdrBuffer
+        // are spatially A-Trous/bilateral filtered without temporal reprojection -> rock-solid 0-strobe lighting!)
+        uint RngFast     = (DispatchThreadID.x * 1973u + DispatchThreadID.y * 9277u + 0x9E3779B9u) | 1u;
+        (void)RestirPcgNext(RngFast);
+
+        uint RaySamples  = (EngineMode == 1u) ? 2u : 1u;
+        uint RisCands    = 4u;
+        float3 SumDiff   = float3(0.0);
+        float3 SumSpec   = float3(0.0);
+
+        [loop]
+        for (uint S = 0u; S < RaySamples; ++S)
+        {
+            uint   BestTri    = RestirInvalidTriIdx;
+            float2 BestUV     = float2(0.333333, 0.333333);
+            float  BestTarget = 0.0;
+            float3 BestDiff   = float3(0.0);
+            float3 BestSpec   = float3(0.0);
+            float3 BestDir    = N;
+            float  BestDist   = 0.0;
+            float  WeightSum  = 0.0;
+
+            [loop]
+            for (uint C = 0u; C < RisCands; ++C)
+            {
+                uint   TriIdx;
+                float2 BaryUV;
+                float  AreaPdf;
+                if (!SampleEmissiveLightBvh(SafePos, N, RngFast, NodeCount, TriCount, TriIdx, BaryUV, AreaPdf))
+                {
+                    continue;
+                }
+                float3 DiffI, SpecH, LPos, LDir;
+                float  Dist;
+                float  TargetPdf = EvaluateEmissiveSampleRadiometry(
+                    TriIdx, BaryUV, SafePos, N, V, Mat, IncludeSpec,
+                    DiffI, SpecH, LPos, LDir, Dist);
+                if (TargetPdf <= 1.0e-10 || Dist <= 0.02)
+                {
+                    continue;
+                }
+                float RisW = TargetPdf / max(1.0e-10, AreaPdf);
+                WeightSum += RisW;
+                if (RestirPcgFloat01(RngFast) * WeightSum < RisW)
+                {
+                    BestTri    = TriIdx;
+                    BestUV     = BaryUV;
+                    BestTarget = TargetPdf;
+                    BestDiff   = DiffI;
+                    BestSpec   = SpecH;
+                    BestDir    = LDir;
+                    BestDist   = Dist;
+                }
+            }
+
+            if (BestTri != RestirInvalidTriIdx && BestTarget > 1.0e-10 && WeightSum > 1.0e-10)
+            {
+                if (!TraceSceneAnyHit(SafePos, BestDir, 0.014, max(0.02, BestDist - 0.025)))
+                {
+                    float UnbiasedW = WeightSum / max(1.0e-10, BestTarget * float(RisCands));
+                    SumDiff += BestDiff * UnbiasedW;
+                    SumSpec += BestSpec * UnbiasedW;
+                }
+            }
+        }
+
+        float InvS      = 1.0 / float(RaySamples);
+        float SpecRough = clamp(Mat.SpecParams.x, 0.025, 1.0);
+        float SpecCap   = (EngineMode == 1u && SpecRough > 0.12) ? 8.0 : 24.0;
+        float3 OutDiff  = min(SumDiff * InvS, float3(32.0));
+        float3 OutSpec  = min(SumSpec * InvS, float3(SpecCap));
+
+        float4 CurDirDiff = PingDirectDiffuse[PixelIdx];
+        PingDirectDiffuse[PixelIdx] = float4(CurDirDiff.xyz + OutDiff, max(CurDirDiff.w, 1.0));
+        float4 CurSpecPack = AccumulationHdrBuffer[PixelIdx];
+        AccumulationHdrBuffer[PixelIdx] = float4(CurSpecPack.xyz + OutSpec, CurSpecPack.w);
+        return;
+    }
 
     uint FrameSeed = (EngineMode >= 2u) ? (QueryTemporalFrameSeq() * 2246822519u) : 0u;
     uint RngState  = (DispatchThreadID.x * 374761393u + DispatchThreadID.y * 668265263u + FrameSeed + 0x27D4EB2Fu) | 1u;
@@ -809,15 +938,15 @@ void RestirDiReuseEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     RestirDiHistoryWrite[PixelIdx] = BaseR;
 
     //--------------------------------------------------------------------------------------------------------------------
-    // Step B: Rao-Blackwellized Pairwise-MIS Spatial Reuse (Engines 1, 2, 3)
+    // Step B: Lean 4-Tap Pairwise-MIS Spatial Reuse (Engine 3 / Opt-in ReSTIR-DI)
     //--------------------------------------------------------------------------------------------------------------------
-    uint  MaxTaps      = 8u;
-    float SearchRadius = (EngineMode == 1u) ? 14.0 : 16.0;
+    uint  MaxTaps      = 4u;
+    float SearchRadius = (EngineMode == 1u) ? 12.0 : 14.0;
     float BaseAngle    = (EngineMode == 1u)
         ? (frac(float(DispatchThreadID.x) * 0.7548776662 + float(DispatchThreadID.y) * 0.5698402910) * FrontierTau)
         : (RestirPcgFloat01(RngState) * FrontierTau);
 
-    uint   ValidIds[8];
+    uint   ValidIds[4];
     uint   ValidCount = 0u;
     [loop]
     for (uint Tap = 0u; Tap < MaxTaps; ++Tap)
@@ -925,48 +1054,54 @@ void RestirDiReuseEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // Step C: Final Visibility + Rao-Blackwellized Radiometric Accumulation (Diff -> PingDirectDiffuse, Spec -> GBufDirectBase)
+    // Step C: Single-Ray Combined Reservoir Final Visibility (1 CWBVH8 shadow ray TOTAL per pixel!)
     //--------------------------------------------------------------------------------------------------------------------
     float3 OutDiffIrrad = float3(0.0);
     float3 OutSpecHdr   = float3(0.0);
 
-    // 1. Canonical / Temporal contribution (already visibility-tested if bit0 == 1!)
-    if (BaseR.SampleMeta.x != RestirInvalidTriIdx && BaseR.WeightPack.x > 0.0 && CanonicalMisSum > 1.0e-6)
+    float  CanonTarget = max(0.0, BaseR.WeightPack.y);
+    float  CanonWeight = (BaseR.SampleMeta.x != RestirInvalidTriIdx && BaseR.WeightPack.x > 0.0 && CanonicalMisSum > 1.0e-6)
+        ? (CanonicalMisSum * CanonTarget * BaseR.WeightPack.x)
+        : 0.0;
+    float  TotalWeight = CanonWeight + NeighWeightSum;
+
+    uint   FinalTri    = RestirInvalidTriIdx;
+    float2 FinalUV     = float2(0.333333, 0.333333);
+    float  FinalTarget = 0.0;
+
+    if (TotalWeight > 1.0e-10)
     {
-        float3 DiffI, SpecH, LPos, LDir;
-        float  Dist;
-        float2 BaseUV = UnpackBaryUV32(BaseR.SampleMeta.y);
-        float  Target = EvaluateEmissiveSampleRadiometry(
-            BaseR.SampleMeta.x, BaseUV, SafePos, N, V, Mat, IncludeSpec,
-            DiffI, SpecH, LPos, LDir, Dist);
-        if (Target > 1.0e-10 && Dist > 0.02)
+        bool PickCanon = (CanonWeight > 0.0) &&
+            ((NeighBestTri == RestirInvalidTriIdx || NeighWeightSum <= 1.0e-10) ||
+             (RestirPcgFloat01(RngState) * TotalWeight < CanonWeight));
+        if (PickCanon)
         {
-            bool AlreadyVis = ((BaseR.SampleMeta.w & 1u) != 0u);
-            bool Visible    = AlreadyVis ? true : !TraceSceneAnyHit(SafePos, LDir, 0.014, max(0.02, Dist - 0.025));
-            if (Visible)
-            {
-                float EffW = BaseR.WeightPack.x * CanonicalMisSum;
-                OutDiffIrrad += DiffI * EffW;
-                OutSpecHdr   += SpecH * EffW;
-            }
+            FinalTri    = BaseR.SampleMeta.x;
+            FinalUV     = UnpackBaryUV32(BaseR.SampleMeta.y);
+            FinalTarget = CanonTarget;
+        }
+        else if (NeighBestTri != RestirInvalidTriIdx && NeighBestTarget > 1.0e-10)
+        {
+            FinalTri    = NeighBestTri;
+            FinalUV     = NeighBestUV;
+            FinalTarget = NeighBestTarget;
         }
     }
 
-    // 2. Spatially resampled neighbor contribution (1 visibility ray at current pixel)
-    if (NeighBestTri != RestirInvalidTriIdx && NeighWeightSum > 1.0e-10 && NeighBestTarget > 1.0e-10)
+    if (FinalTri != RestirInvalidTriIdx && FinalTarget > 1.0e-10)
     {
         float3 DiffI, SpecH, LPos, LDir;
         float  Dist;
         float  Target = EvaluateEmissiveSampleRadiometry(
-            NeighBestTri, NeighBestUV, SafePos, N, V, Mat, IncludeSpec,
+            FinalTri, FinalUV, SafePos, N, V, Mat, IncludeSpec,
             DiffI, SpecH, LPos, LDir, Dist);
         if (Target > 1.0e-10 && Dist > 0.02)
         {
             if (!TraceSceneAnyHit(SafePos, LDir, 0.014, max(0.02, Dist - 0.025)))
             {
-                float EffW = NeighWeightSum / max(1.0e-10, NeighBestTarget);
-                OutDiffIrrad += DiffI * EffW;
-                OutSpecHdr   += SpecH * EffW;
+                float EffW = TotalWeight / max(1.0e-10, Target);
+                OutDiffIrrad = DiffI * EffW;
+                OutSpecHdr   = SpecH * EffW;
             }
         }
     }

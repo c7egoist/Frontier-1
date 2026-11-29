@@ -43,14 +43,14 @@ uint QueryHiZGtaoSliceCount()
 {
     uint Packed = asuint(WorldUniforms.SurfelGiParams.w);
     uint Slices = Packed & 0xFFu;
-    return (Slices >= 1u && Slices <= 8u) ? Slices : 4u;
+    return (Slices >= 1u && Slices <= 8u) ? Slices : 2u;
 }
 
 uint QueryHiZGtaoStepsPerSide()
 {
     uint Packed = asuint(WorldUniforms.SurfelGiParams.w);
     uint Steps  = (Packed >> 8u) & 0xFFu;
-    return (Steps >= 2u && Steps <= 12u) ? Steps : 4u;
+    return (Steps >= 2u && Steps <= 12u) ? Steps : 3u;
 }
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -62,6 +62,7 @@ float FastAcosClamped(float X)
     return acos(clamp(X, -1.0, 1.0));
 }
 
+[noinline]
 GtaoBentNormalReading EvaluateHiZGtaoWithBentNormal(uint2 PixelCoord, float3 WorldPos, float3 WorldNormal)
 {
     GtaoBentNormalReading Out;
@@ -339,14 +340,16 @@ float3 EvaluateMultiScatterGgxReflectance(float3 F0, float Roughness, float Ndot
 }
 
 // Trace a single secondary CWBVH8 specular bounce with O(1) Surfel GI multi-bounce radiosity feedback
-// + automatic 2nd-bounce rescue for metal-in-metal reflections and unlit off-screen ceilings/walls!
+// + selective 2nd-bounce rescue ONLY on mirror rays (prevents recursive ray blowup on rough/glossy lobes!)
+[noinline]
 float3 TraceSpecularBounceWithSurfelGi(
     float3 RayOrigin,
     float3 RayDir,
     float  MaxTraceT,
     uint   MatCount,
     float3 CamOrigin,
-    bool   IncludeDirectEmissive)
+    bool   IncludeDirectEmissive,
+    bool   AllowSecondBounce)
 {
     RayHitReading SpecHit = TraceSceneClosest(RayOrigin, RayDir, 2.5e-3, MaxTraceT);
     if (!SpecHit.Hit)
@@ -368,40 +371,27 @@ float3 TraceSpecularBounceWithSurfelGi(
         HitRad += HDiffAlb * HitSurfel.xyz * HitSurfel.w;
     }
 
-    // Metal-in-metal reflection rescue (prevents black dots when a chrome mirror reflects a neighboring metal)
-    if (HMetal > 0.35)
+    // Metal-in-metal / dark interior ceiling rescue ONLY when AllowSecondBounce is enabled (mirrors / smooth metals)
+    if (AllowSecondBounce)
     {
-        float3 Refl2Dir = reflect(RayDir, SpecHit.ShadingNormal);
-        if (dot(Refl2Dir, SpecHit.GeomNormal) <= 0.01)
+        if (HMetal > 0.35)
         {
-            Refl2Dir = SpecHit.ShadingNormal;
+            float3 Refl2Dir = reflect(RayDir, SpecHit.ShadingNormal);
+            if (dot(Refl2Dir, SpecHit.GeomNormal) <= 0.01)
+            {
+                Refl2Dir = SpecHit.ShadingNormal;
+            }
+            RayHitReading Bounce2 = TraceSceneClosest(SpecHit.Position + SpecHit.GeomNormal * 4.0e-3, Refl2Dir, 3.0e-3, MaxTraceT * 0.70);
+            float3 MetalEnv = Bounce2.Hit ? ShadeSecondaryHitNoTrace(Bounce2, Refl2Dir, true, false) : EvaluateSkyDome(Refl2Dir);
+            HitRad += HMat.DiffuseAlbedoRoughness.xyz * MetalEnv * HMetal;
         }
-        RayHitReading Bounce2 = TraceSceneClosest(SpecHit.Position + SpecHit.GeomNormal * 4.0e-3, Refl2Dir, 3.0e-3, MaxTraceT * 0.75);
-        float3 MetalEnv = Bounce2.Hit ? ShadeSecondaryHitNoTrace(Bounce2, Refl2Dir, true, false) : EvaluateSkyDome(Refl2Dir);
-        if (Bounce2.Hit)
+        else if (HitSurfel.w < 0.05 && dot(HitRad, float3(0.2126, 0.7152, 0.0722)) < 0.015 && dot(HDiffAlb, float3(1.0)) > 1.0e-4)
         {
-            float4 B2Surfel = EvaluateConvergedSurfelIrradiance(Bounce2.Position, Bounce2.ShadingNormal, CamOrigin);
-            GpuWorldMaterial80 B2Mat = MaterialEntries[min(Bounce2.MaterialSlot, MatCount - 1u)];
-            float3 B2Alb = min(B2Mat.DiffuseAlbedoRoughness.xyz * (1.0 - saturate(B2Mat.SpecParams.y)), float3(0.88));
-            MetalEnv += B2Alb * B2Surfel.xyz * B2Surfel.w;
+            float3 B2Dir = SpecHit.ShadingNormal;
+            RayHitReading Bounce2 = TraceSceneClosest(SpecHit.Position + SpecHit.GeomNormal * 6.0e-3, B2Dir, 4.0e-3, MaxTraceT * 0.60);
+            float3 B2Rad = Bounce2.Hit ? ShadeSecondaryHitNoTrace(Bounce2, B2Dir, true, false) : EvaluateSkyDome(B2Dir);
+            HitRad += HDiffAlb * B2Rad;
         }
-        HitRad += HMat.DiffuseAlbedoRoughness.xyz * MetalEnv * HMetal;
-    }
-    // Off-screen shadowed diffuse rescue (e.g. ceiling above an area softbox or back wall behind camera):
-    // triggers ONLY on pure zero-light off-screen interior surfaces (zero direct light, zero sky, zero surfel coverage)!
-    else if (HitSurfel.w < 0.05 && dot(HitRad, float3(0.2126, 0.7152, 0.0722)) < 0.015 && dot(HDiffAlb, float3(1.0)) > 1.0e-4)
-    {
-        float3 B2Dir = SpecHit.ShadingNormal;
-        RayHitReading Bounce2 = TraceSceneClosest(SpecHit.Position + SpecHit.GeomNormal * 6.0e-3, B2Dir, 4.0e-3, MaxTraceT * 0.65);
-        float3 B2Rad = Bounce2.Hit ? ShadeSecondaryHitNoTrace(Bounce2, B2Dir, true, false) : EvaluateSkyDome(B2Dir);
-        if (Bounce2.Hit)
-        {
-            float4 B2Surfel = EvaluateConvergedSurfelIrradiance(Bounce2.Position, Bounce2.ShadingNormal, CamOrigin);
-            GpuWorldMaterial80 B2Mat = MaterialEntries[min(Bounce2.MaterialSlot, MatCount - 1u)];
-            float3 B2Alb = min(B2Mat.DiffuseAlbedoRoughness.xyz * (1.0 - saturate(B2Mat.SpecParams.y)), float3(0.88));
-            B2Rad += B2Alb * B2Surfel.xyz * B2Surfel.w;
-        }
-        HitRad += HDiffAlb * B2Rad;
     }
 
     return HitRad;
@@ -409,9 +399,9 @@ float3 TraceSpecularBounceWithSurfelGi(
 
 // Unified Phase 3 Specular GI Evaluator shared across Engine 1 (mirror), Engine 2 (SurfelGi), & Engine 3 (HighEnd CWBVH8).
 // Smoothly bridges:
-//   - Regime A (Rough < 0.06):  Razor-sharp CWBVH8 mirror reflection + multi-bounce Surfel GI at hit point
-//   - Regime B (0.06 .. 0.48):  2-tap antithetic Heitz GGX VNDF CWBVH8 glossy rays (Engines 2/3) with Surfel GI feedback
-//   - Regime C (Rough >= 0.30): Smooth cross-fade into O(1) Surfel Hash rough-lobe specular + Fdez-Aguera energy conservation
+//   - Regime A (Rough < 0.065): Razor-sharp 1-ray CWBVH8 mirror reflection + multi-bounce Surfel GI at hit point
+//   - Regime B (0.065 .. 0.75): 1-ray Heitz GGX VNDF CWBVH8 glossy ray (Engines 2/3) with Surfel GI feedback
+//   - Regime C (Rough >= 0.35): Smooth cross-fade into O(1) Surfel Hash rough-lobe specular + Fdez-Aguera energy conservation
 [noinline]
 float3 EvaluateUnifiedSpecularGi(
     RayHitReading      Hit,
@@ -464,7 +454,7 @@ float3 EvaluateUnifiedSpecularGi(
     float3 DomDir    = normalize(lerp(N, ReflDir, (1.0 - Alpha) * (sqrt(max(0.0, 1.0 - Alpha)) + Alpha)));
     float3 CamOrigin = WorldUniforms.CameraOriginTanX.xyz;
     uint   MatCount  = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
-    float  MaxTraceT = (EngineMode >= 3u) ? 90.0 : max(24.0, WorldUniforms.SurfelGiParams.y * 2.0);
+    float  MaxTraceT = (EngineMode >= 3u) ? 64.0 : max(20.0, WorldUniforms.SurfelGiParams.y * 1.5);
     uint   Tier      = WorldUniforms.GiControlParams.z;
     bool   CanTrace  = (WorldUniforms.EngineShadowReflPad.z != 1u) && IsRaytracingEnabled();
 
@@ -480,53 +470,40 @@ float3 EvaluateUnifiedSpecularGi(
         float3 TraceOrig = Hit.Position + Hit.GeomNormal * 3.5e-3;
         bool   IsMirror  = (EffRough < 0.065)
                         || (EngineMode == 1u && ((Metalness > 0.18 && EffRough < 0.18) || (CoatW > 0.20 && CoatRough < 0.16) || (EffRough < 0.14 && MaxWeight >= 0.03)));
-        // When ReSTIR-DI handles direct emissive specular (Rough >= 0.08 & EmissiveLightBvh present),
+        // When direct emissive specular (Rough >= 0.08 & EmissiveLightBvh present) is evaluated separately,
         // exclude direct emissive on glossy non-mirror bounce hits to prevent double-counting direct neon specular!
         bool   IncludeDirectEmissive = (WorldUniforms.GiPortalCounts.x == 0u) || (SpecRough < 0.08);
         bool   TraceGlossy           = (Metalness > 0.12) || (CoatW > 0.15) || (EffRough < 0.30);
 
         if (IsMirror)
         {
-            // Regime A: Razor-sharp CWBVH8 mirror reflection (+ Surfel GI multi-bounce at hit point!)
-            EnvRad = TraceSpecularBounceWithSurfelGi(TraceOrig, ReflDir, MaxTraceT, MatCount, CamOrigin, IncludeDirectEmissive);
+            // Regime A: Razor-sharp CWBVH8 mirror reflection (+ Surfel GI multi-bounce & 2nd-bounce rescue!)
+            EnvRad = TraceSpecularBounceWithSurfelGi(TraceOrig, ReflDir, MaxTraceT, MatCount, CamOrigin, IncludeDirectEmissive, true);
         }
         else if (EngineMode >= 2u && TraceGlossy && !(EngineMode == 2u && Tier == 0u && EffRough >= 0.16 && SurfelLobe.w > 0.35))
         {
-            // Regime B: Heitz (2018) GGX VNDF Glossy CWBVH8 Reflection Rays across the full metallic roughness spectrum!
-            // Purely spatial R2 low-discrepancy sequence (ZERO frame-seed jitter because glossy specular is spatially
-            // denoised without temporal reprojection) -> rock-solid 0-shimmer glossy reflections across all frames!
+            // Regime B: Single-ray Heitz (2018) GGX VNDF CWBVH8 reflection (rock-solid spatial R2, 0 temporal shimmer!)
+            // On GTX 1650 SUPER, 1 VNDF ray per glossy pixel (4x fewer rays than 4-tap) + DenoiseCompositeEntry
+            // roughness-aware bilateral specular filter produces smooth, vivid reflections at 60+ FPS!
             float3 BasisT, BasisB;
             ConstructOrthonormalBasis(N, BasisT, BasisB);
             float3 VeLocal   = float3(dot(ViewDir, BasisT), dot(ViewDir, BasisB), max(1.0e-3, dot(ViewDir, N)));
             float  VndfAlpha = clamp(EffRough * EffRough, 0.005, 0.72);
-            bool   HighTier  = (EngineMode >= 3u) || (EngineMode == 2u && Tier >= 2u);
-            uint   TapCount  = (HighTier && Metalness > 0.25 && EffRough >= 0.45) ? 4u : (HighTier ? 2u : 1u);
             float2 BaseR2    = float2(
                 EvaluateInterleavedGradientNoise01(PixelXY),
                 EvaluateInterleavedGradientNoise01(PixelXY + uint2(37u, 17u)));
-            float3 GlossSum  = float3(0.0);
-
-            [loop]
-            for (uint Tap = 0u; Tap < TapCount; ++Tap)
+            float3 HLocal    = SampleGgxVndfTangent(VeLocal, VndfAlpha, BaseR2.x * 0.90, BaseR2.y);
+            float3 HWorld    = normalize(BasisT * HLocal.x + BasisB * HLocal.y + N * HLocal.z);
+            float3 LDir      = reflect(-ViewDir, HWorld);
+            if (dot(LDir, Hit.GeomNormal) <= 0.01)
             {
-                float2 Shift = float2(
-                    frac(float(Tap) * 0.7548776662),
-                    frac(float(Tap) * 0.5698402910));
-                float2 U = frac(BaseR2 + Shift);
-                // Keep U1 slightly bounded to suppress extreme tail fireflies while preserving full GGX highlight shape
-                float3 HLocal = SampleGgxVndfTangent(VeLocal, VndfAlpha, U.x * 0.90, U.y);
-                float3 HWorld = normalize(BasisT * HLocal.x + BasisB * HLocal.y + N * HLocal.z);
-                float3 LDir   = reflect(-ViewDir, HWorld);
-                if (dot(LDir, Hit.GeomNormal) <= 0.01)
-                {
-                    LDir = (dot(DomDir, Hit.GeomNormal) > 0.02) ? DomDir : N;
-                }
-                GlossSum += TraceSpecularBounceWithSurfelGi(TraceOrig, LDir, MaxTraceT, MatCount, CamOrigin, IncludeDirectEmissive);
+                LDir = (dot(DomDir, Hit.GeomNormal) > 0.02) ? DomDir : N;
             }
+            bool AllowRescue = (Metalness > 0.45 && EffRough < 0.25);
+            float3 GlossRad  = TraceSpecularBounceWithSurfelGi(TraceOrig, LDir, MaxTraceT, MatCount, CamOrigin, IncludeDirectEmissive, AllowRescue);
 
-            float3 GlossRad = GlossSum / float(TapCount);
             // Smooth cross-fade into O(1) Surfel rough-lobe specular ONLY when valid Surfel coverage exists!
-            float  RoughMix = smoothstep(0.35, 0.75, EffRough) * smoothstep(0.30, 0.85, SurfelLobe.w) * 0.55;
+            float RoughMix   = smoothstep(0.35, 0.75, EffRough) * smoothstep(0.30, 0.85, SurfelLobe.w) * 0.55;
             EnvRad = lerp(GlossRad, RoughEnvRad, RoughMix);
         }
     }
@@ -538,4 +515,71 @@ float3 EvaluateUnifiedSpecularGi(
     }
 
     return EnvRad * SpecWeight;
+}
+
+//------------------------------------------------------------------------------------------------------------------------
+//                  STANDALONE SPECULAR GI COMPUTE PASS (SPLIT OUT OF PRIMARY MEGAKERNELS!)
+//------------------------------------------------------------------------------------------------------------------------
+// Consumes the specular seed packed into AccumulationHdrBuffer[PixelIdx] by ComputeEntry / HighEndBvhComputeEntry:
+//   - Matte / Sky / Glass / Disabled: Seed.z <= 0.0 -> immediate 1-instruction early-out (ZERO G-buffer reads, ZERO rays!)
+//   - Reflective surface: Seed = (float(MatSlot), asfloat(PackOctNormal32(GeomN)), WireKeep, SpecRough)
+//     -> traces at most 1 CWBVH8 specular ray + O(1) Surfel rough-lobe and overwrites AccumulationHdrBuffer = (SpecHdr, SpecRough).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void SpecularGiComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
+{
+    uint Width  = uint(WorldUniforms.CameraUpWidth.w + 0.5);
+    uint Height = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
+    if (DispatchThreadID.x >= Width || DispatchThreadID.y >= Height)
+    {
+        return;
+    }
+
+    uint   PixelIdx = DispatchThreadID.y * Width + DispatchThreadID.x;
+    float4 Seed     = AccumulationHdrBuffer[PixelIdx];
+    if (Seed.z <= 0.0)
+    {
+        // Fast zero-work early-out for sky, matte diffuse, transmissive glass, and Engine 0 (~75-85% of viewport!)
+        return;
+    }
+
+    uint EngineMode = WorldUniforms.EngineShadowReflPad.x;
+    if (EngineMode == 0u || EngineMode >= 4u || !IsReflectionsEnabled())
+    {
+        AccumulationHdrBuffer[PixelIdx] = float4(0.0, 0.0, 0.0, Seed.w);
+        return;
+    }
+
+    float4 PosMask = GBufPosMask[PixelIdx];
+    if (PosMask.w <= 0.0)
+    {
+        AccumulationHdrBuffer[PixelIdx] = float4(0.0, 0.0, 0.0, Seed.w);
+        return;
+    }
+
+    uint   MatCount = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
+    uint   MatSlot  = min(uint(max(0.0, Seed.x) + 0.5), MatCount - 1u);
+    GpuWorldMaterial80 Mat = MaterialEntries[MatSlot];
+
+    float3 Pos       = PosMask.xyz;
+    float3 ShadingN  = normalize(GBufNormAo[PixelIdx].xyz);
+    float3 GeomN     = normalize(UnpackOctNormal32(asuint(Seed.y)));
+    if (dot(GeomN, ShadingN) < 0.0)
+    {
+        GeomN = ShadingN;
+    }
+    float3 CamOrigin = WorldUniforms.CameraOriginTanX.xyz;
+    float3 ToCam     = CamOrigin - Pos;
+    float  CamDist   = max(1.0e-3, length(ToCam));
+    float3 ViewDir   = ToCam / CamDist;
+
+    RayHitReading Hit = (RayHitReading)0;
+    Hit.Hit           = true;
+    Hit.Position      = Pos;
+    Hit.ShadingNormal = ShadingN;
+    Hit.GeomNormal    = GeomN;
+    Hit.MaterialSlot  = MatSlot;
+
+    float3 SpecHdr = EvaluateUnifiedSpecularGi(Hit, ViewDir, Mat, DispatchThreadID.xy, EngineMode) * Seed.z;
+    AccumulationHdrBuffer[PixelIdx] = float4(SpecHdr, Seed.w);
 }

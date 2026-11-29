@@ -270,12 +270,23 @@ private:
         uint64_t              ByteCount,
         VkBufferUsageFlags    UsageMask);
 
+    bool ReadBackDeviceBuffer(
+        const DeviceBufferResource& SourceBuffer,
+        void*                       OutData,
+        uint64_t                    ByteCount);
+
+    bool ZeroDeviceBuffer(
+        DeviceBufferResource& TargetBuffer,
+        uint64_t              ByteCount);
+
     bool EnsureCloudLayerProgram();
     bool EnsureMotionBlurProgram();
     bool EnsureSkyLutPrograms();
     bool EnsureStellarPrograms();
     bool EnsureBackgroundSkyProgram();
     bool EnsureVolumetricMediaProgram();
+    bool EnsureSpecularGiProgram();
+    bool EnsureRestirDiInitialProgram();
     bool EnsureRestirDiReuseProgram();
     bool EnsureSurfelGiPrograms();
 
@@ -361,6 +372,8 @@ private:
     uint32_t               DenoiseProgramHandle          = UINT32_MAX;
     uint32_t               BackgroundSkyProgramHandle    = UINT32_MAX;
     uint32_t               VolumetricMediaProgramHandle  = UINT32_MAX;
+    uint32_t               SpecularGiProgramHandle       = UINT32_MAX;
+    uint32_t               RestirDiInitialProgramHandle  = UINT32_MAX;
     uint32_t               RestirDiReuseProgramHandle    = UINT32_MAX;
     uint32_t               SurfelMaintainProgramHandle   = UINT32_MAX;
     uint32_t               SurfelSpawnProgramHandle      = UINT32_MAX;

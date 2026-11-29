@@ -483,6 +483,8 @@ frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HighEndBvh
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   CloudComputeEntry         compute  WorldViewportCloudCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HalfResIndirectEntry      compute  WorldViewportHalfResIndirectCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HalfResHighEndGiEntry     compute  WorldViewportHalfResHighEndGiCompute.comp.spv)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SpecularGiComputeEntry    compute  WorldViewportSpecularGiCompute.comp.spv)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   RestirDiInitialEntry      compute  WorldViewportRestirDiInitial.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   RestirDiReuseEntry        compute  WorldViewportRestirDiReuse.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SurfelMaintainEntry       compute  WorldViewportSurfelMaintain.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SurfelSpawnEntry          compute  WorldViewportSurfelSpawn.comp.spv)
