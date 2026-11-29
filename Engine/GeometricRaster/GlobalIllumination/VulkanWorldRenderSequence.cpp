@@ -8,6 +8,7 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
+#include "Engine/GeometricRaster/DirectLighting/EmissiveLightBvhBuilder.h"
 #include "Engine/Lifecycle/ThoughtLog.h"
 #include "Engine/GeometricRaster/Atmosphere/CloudNoiseVolume.h"
 #include "Engine/GeometricRaster/Atmosphere/J2000BrightStarRepository.h"
@@ -213,7 +214,7 @@ struct WorldViewportUniformBlockStd140
     float                        PrevCameraRightTanY[4]           {}; // xyz=PrevRight, w=PrevTanHalfFovY
     float                        PrevCameraUpPad[4]               {}; // xyz=PrevUp, w=TemporalHistoryValid
     GpuCockpitDisplaySurfaceStd140 CockpitDisplays[4]             {}; // [0]=HMI, [1]=Cluster, [2]=WindshieldHUD, [3]=OnScreenHUD
-    uint32_t                     GiPortalCounts[4]                {}; // x=EmissiveClusters, y=Reserved, z=Surfels, w=Portals|(ClipRanges<<8)
+    uint32_t                     GiPortalCounts[4]                {}; // x=EmissiveLightBvhNodes, y=EmissiveTris, z=Surfels, w=Portals|(ClipRanges<<8)
     uint32_t                     SurfelStepControl[4]             {}; // x=SurfelPhase, y=EmissiveTris, z=Flags, w=CwbvhTlasNodeCount
 };
 static_assert(sizeof(WorldViewportUniformBlockStd140) == 3440u, "WorldViewportUniformBlockStd140 must equal 3440 bytes.");
@@ -329,34 +330,15 @@ static_assert(sizeof(GpuDrawIndirectCmd16) == 16u, "GpuDrawIndirectCmd16 must eq
     return Out;
 }
 
-[[nodiscard]] std::array<VkDescriptorType, 53u> MakeWorldComputeSlotTypes() noexcept
+[[nodiscard]] std::array<VkDescriptorType, 56u> MakeWorldComputeSlotTypes() noexcept
 {
-    std::array<VkDescriptorType, 53u> SlotTypes {};
+    std::array<VkDescriptorType, 56u> SlotTypes {};
     SlotTypes.fill(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     SlotTypes[0]  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     SlotTypes[27] = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;          // PrimaryVisImg2D
     SlotTypes[36] = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; // PrimaryVisDepthTex2D (Reversed-Z D32 for Hi-Z GTAO & SSR)
     return SlotTypes;
 }
-
-struct GpuEmissiveTriangle80
-{
-    float VertexAPad[4]     {}; // xyz = V0, w = float(ClusterOrdinal)
-    float VertexBPad[4]     {}; // xyz = V1, w = AreaM2
-    float VertexCPad[4]     {}; // xyz = V2, w = Reserved
-    float UnitNormalPad[4]  {}; // xyz = Outward Unit Normal, w = Reserved
-    float LinearRadiance[4] {}; // xyz = Linear Radiance RGB, w = LumWeight
-};
-static_assert(sizeof(GpuEmissiveTriangle80) == 80u, "GpuEmissiveTriangle80 must equal 80 bytes.");
-
-struct GpuEmissiveCluster64
-{
-    float    CenterRadius[4]     {}; // xyz = Flux-weighted Center, w = BoundRadiusMeters
-    float    MeanNormalSphere[4] {}; // xyz = Mean Normal, w = AnalyticalSphereRadius (>0 => spherical luminaire)
-    float    MeanRadianceArea[4] {}; // xyz = Mean Linear Radiance, w = TotalAreaM2
-    uint32_t TriRangeMask[4]    {}; // x = FirstTri, y = TriCount, z = Flags (bit0=Spherical), w = ClusterInstanceIdx
-};
-static_assert(sizeof(GpuEmissiveCluster64) == 64u, "GpuEmissiveCluster64 must equal 64 bytes.");
 
 struct GpuSurfel96
 {
@@ -629,6 +611,7 @@ bool VulkanWorldRenderSequence::InitializeSequence(
     CloudLayerProgramHandle           = UINT32_MAX;
     BackgroundSkyProgramHandle        = UINT32_MAX;
     VolumetricMediaProgramHandle      = UINT32_MAX;
+    RestirDiReuseProgramHandle        = UINT32_MAX;
     MotionBlurProgramHandle           = UINT32_MAX;
     TransmittanceLutProgramHandle     = UINT32_MAX;
     MultiScatterLutProgramHandle      = UINT32_MAX;
@@ -803,8 +786,8 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         CachedCockpitDisplayAtlasGen = 0ull;
         const GpuEmissiveTriangle80 ZeroEmTri {};
         UploadHostVisibleBuffer(EmissiveTriangleBuffer, &ZeroEmTri, sizeof(ZeroEmTri), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        const GpuEmissiveCluster64 ZeroEmCluster {};
-        UploadHostVisibleBuffer(EmissiveClusterBuffer, &ZeroEmCluster, sizeof(ZeroEmCluster), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuEmissiveLightBvhNode64 ZeroEmNode {};
+        UploadHostVisibleBuffer(EmissiveLightBvhBuffer, &ZeroEmNode, sizeof(ZeroEmNode), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         const GpuSurfel96 ZeroSurfel {};
         UploadHostVisibleBuffer(SurfelRadiosityBuffer, &ZeroSurfel, sizeof(ZeroSurfel), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         const GpuPortalPair544 ZeroPortal {};
@@ -869,7 +852,7 @@ bool VulkanWorldRenderSequence::InitializeSequence(
             CachedCwbvhTlasTransformSig  = 0ull;
         }
         UploadedEmissiveTriCount      = 0u;
-        UploadedEmissiveClusterCount  = 0u;
+        UploadedEmissiveLightBvhNodes = 0u;
         UploadedSurfelCount           = 0u;
         UploadedPortalPairCount       = 0u;
         UploadedClipRangeCount        = 0u;
@@ -959,7 +942,7 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         BoundDevice->ReleaseBuffer(BakedLensFlareAtlasBuffer);
         BoundDevice->ReleaseBuffer(CockpitDisplayAtlasBuffer);
         BoundDevice->ReleaseBuffer(EmissiveTriangleBuffer);
-        BoundDevice->ReleaseBuffer(EmissiveClusterBuffer);
+        BoundDevice->ReleaseBuffer(EmissiveLightBvhBuffer);
         BoundDevice->ReleaseBuffer(SurfelRadiosityBuffer);
         BoundDevice->ReleaseBuffer(PortalPairBuffer);
         BoundDevice->ReleaseBuffer(ClipInstanceRangeBuffer);
@@ -993,6 +976,9 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         BoundDevice->ReleaseBuffer(TemporalIndirectBufferB);
         BoundDevice->ReleaseBuffer(TemporalMomentsBufferA);
         BoundDevice->ReleaseBuffer(TemporalMomentsBufferB);
+        BoundDevice->ReleaseBuffer(RestirDiInitialBuffer);
+        BoundDevice->ReleaseBuffer(RestirDiHistoryBufferA);
+        BoundDevice->ReleaseBuffer(RestirDiHistoryBufferB);
         ReleaseInstancedClusterResources();
         BoundDevice->ReleaseImage2D(DisplayOutputImage2D);
     }
@@ -1022,6 +1008,7 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     DenoiseProgramHandle              = UINT32_MAX;
     BackgroundSkyProgramHandle        = UINT32_MAX;
     VolumetricMediaProgramHandle      = UINT32_MAX;
+    RestirDiReuseProgramHandle        = UINT32_MAX;
     MotionBlurProgramHandle           = UINT32_MAX;
     TransmittanceLutProgramHandle     = UINT32_MAX;
     MultiScatterLutProgramHandle      = UINT32_MAX;
@@ -3382,6 +3369,37 @@ bool VulkanWorldRenderSequence::EnsureVolumetricMediaProgram()
     return false;
 }
 
+bool VulkanWorldRenderSequence::EnsureRestirDiReuseProgram()
+{
+    if (RestirDiReuseProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    const auto SlotTypes = MakeWorldComputeSlotTypes();
+    if (ActiveEventPump)
+    {
+        ActiveEventPump();
+    }
+    RestirDiReuseProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldViewportRestirDiReuse.comp.spv",
+        SlotTypes,
+        "RestirDiReuseEntry");
+    if (ActiveEventPump)
+    {
+        ActiveEventPump();
+    }
+    if (RestirDiReuseProgramHandle != UINT32_MAX)
+    {
+        DispatchEncoder.PersistProgramCache();
+        return true;
+    }
+    return false;
+}
+
 bool VulkanWorldRenderSequence::UploadDualDeviceBuffers(
     DeviceBufferResource& TargetBufferA,
     const void*           SourceDataA,
@@ -5460,6 +5478,9 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     EnsureDeviceBufferCapacity(TemporalIndirectBufferB, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(TemporalMomentsBufferA, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(TemporalMomentsBufferB, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(RestirDiInitialBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(RestirDiHistoryBufferA, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(RestirDiHistoryBufferB, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(CloudRadiometricBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
     if (!EnsureSamplerResources() || !EnsurePrimaryVisTargets(std::max(16u, PrimaryVisImage2D.WidthPx), std::max(16u, PrimaryVisImage2D.HeightPx)))
@@ -5529,7 +5550,7 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     uint8_t* UniformHostBytes = reinterpret_cast<uint8_t*>(PrecomputeUniformBuffer.HostAddress);
     EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
-    auto ConstructPrecomputeSlots = [&](uint64_t UniOffs) -> std::array<ComputeSlotDescriptor, 53u>
+    auto ConstructPrecomputeSlots = [&](uint64_t UniOffs) -> std::array<ComputeSlotDescriptor, 56u>
     {
         return {{
             {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PrecomputeUniformBuffer.BufferHandle,         sizeof(WorldViewportUniformBlockStd140), UniOffs },
@@ -5562,7 +5583,7 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
             { 27u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisImage2D.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 28u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CockpitDisplayAtlasBuffer.BufferHandle,       VK_WHOLE_SIZE },
             { 29u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveTriangleBuffer.BufferHandle,          VK_WHOLE_SIZE },
-            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveClusterBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveLightBvhBuffer.BufferHandle,          VK_WHOLE_SIZE },
             { 31u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelRadiosityBuffer.BufferHandle,           VK_WHOLE_SIZE },
             { 32u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PortalPairBuffer.BufferHandle,                VK_WHOLE_SIZE },
             { 33u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClipInstanceRangeBuffer.BufferHandle,         VK_WHOLE_SIZE },
@@ -5585,6 +5606,9 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
             { 50u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalIndirectBufferB.BufferHandle,         VK_WHOLE_SIZE },
             { 51u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalMomentsBufferA.BufferHandle,          VK_WHOLE_SIZE },
             { 52u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalMomentsBufferB.BufferHandle,          VK_WHOLE_SIZE },
+            { 53u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RestirDiInitialBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 54u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RestirDiHistoryBufferA.BufferHandle,          VK_WHOLE_SIZE },
+            { 55u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RestirDiHistoryBufferB.BufferHandle,          VK_WHOLE_SIZE },
         }};
     };
 
@@ -5689,12 +5713,15 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
 
     auto TransformPointByInst = [](const RigidClusterInstance& Inst, const Mathematics::Axis3D& LocalP) noexcept -> Mathematics::Axis3D
     {
-        const float Rad  = Inst.RotationZDegrees * Constants::DegToRadFloat;
-        const float CosZ = std::cos(Rad);
-        const float SinZ = std::sin(Rad);
-        const float SX   = LocalP.X * Inst.UniformScale;
-        const float SY   = LocalP.Y * Inst.UniformScale;
-        const float SZ   = LocalP.Z * Inst.UniformScale;
+        const float Rad    = Inst.RotationZDegrees * Constants::DegToRadFloat;
+        const float CosZ   = std::cos(Rad);
+        const float SinZ   = std::sin(Rad);
+        const float ScaleX = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.X));
+        const float ScaleY = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Y));
+        const float ScaleZ = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Z));
+        const float SX     = LocalP.X * ScaleX;
+        const float SY     = LocalP.Y * ScaleY;
+        const float SZ     = LocalP.Z * ScaleZ;
         return {
             Inst.WorldTranslation.X + (SX * CosZ - SY * SinZ),
             Inst.WorldTranslation.Y + (SX * SinZ + SY * CosZ),
@@ -5703,8 +5730,8 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
     };
 
     // -------------------------------------------------------------------------
-    // 1. Live World-Space Emissive Triangles & Stokes/Spherical Luminaire Clusters
-    //    Fast O(N_instances + N_lights) input signature skips the entire triangle scan on static/orbit frames!
+    // 1. Live World-Space Emissive Mesh Extraction + Conty Estevez & Kulla (2018)
+    //    SAOH Light-BVH Build (arbitrary emissive geometry, 1..65,536 triangles)
     // -------------------------------------------------------------------------
     auto HashBytes64 = [](const void* Ptr, std::size_t Len, uint64_t Seed = Constants::Fnv1a64OffsetBasis) noexcept -> uint64_t
     {
@@ -5722,7 +5749,6 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
     const uint32_t MatSlotCount = Scene.MaterialRegister.QuerySlotCount();
     EmissiveInputSig = HashBytes64(&CachedMaterialEntriesSignature, sizeof(CachedMaterialEntriesSignature), EmissiveInputSig);
     EmissiveInputSig = HashBytes64(&MatSlotCount, sizeof(MatSlotCount), EmissiveInputSig);
-    // Mix live emissive material properties directly in case materials mutated without SynchronizeMaterialEntriesIfChanged
     std::vector<Mathematics::LinearRGB> EmissiveMatRadiance(MatSlotCount);
     std::vector<float>                  EmissiveMatLum(MatSlotCount, 0.0f);
     bool                                AnyEmissiveMaterial = false;
@@ -5755,6 +5781,7 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
         EmissiveInputSig = HashBytes64(&Inst.WorldTranslation, sizeof(Inst.WorldTranslation), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Inst.RotationZDegrees, sizeof(Inst.RotationZDegrees), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Inst.UniformScale, sizeof(Inst.UniformScale), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.NonUniformScale, sizeof(Inst.NonUniformScale), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Inst.LocalHalfExtents, sizeof(Inst.LocalHalfExtents), EmissiveInputSig);
     }
     for (const auto& Quad : Scene.AreaLights)
@@ -5773,65 +5800,23 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
         EmissiveInputSig = HashBytes64(&PrimCount, sizeof(PrimCount), EmissiveInputSig);
     }
 
-    if (EmissiveInputSig != LastEmissiveInputSignature || EmissiveClusterBuffer.BufferHandle == VK_NULL_HANDLE)
+    if (EmissiveInputSig != LastEmissiveInputSignature || EmissiveLightBvhBuffer.BufferHandle == VK_NULL_HANDLE)
     {
-    std::vector<GpuEmissiveTriangle80> EmissiveTris;
-    std::vector<GpuEmissiveCluster64>  EmissiveClusters;
-    EmissiveTris.reserve(512u);
-    EmissiveClusters.reserve(32u);
+        std::vector<GpuEmissiveTriangle80>    EmissiveTris;
+        std::vector<GpuEmissiveLightBvhNode64> EmissiveNodes;
+        EmissiveTris.reserve(1024u);
 
-    constexpr uint32_t MaxGpuEmissiveTris     = 512u;
-    constexpr uint32_t MaxGpuEmissiveClusters = 32u;
+        constexpr uint32_t MaxGpuEmissiveTris = 65536u;
 
-    auto AppendClusterFromTris = [&](
-        uint32_t StartIdx,
-        uint32_t EndIdx,
-        uint32_t InstOrdinal,
-        float    SphereRadiusM)
-    {
-        if (EndIdx <= StartIdx || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
-        {
-            return;
-        }
-        Mathematics::Axis3D FluxCenter { 0.0f, 0.0f, 0.0f };
-        Mathematics::Axis3D MeanNormal { 0.0f, 0.0f, 0.0f };
-        float MeanR = 0.0f, MeanG = 0.0f, MeanB = 0.0f;
-        float TotalWeight = 0.0f;
-        float TotalArea   = 0.0f;
-        for (uint32_t K = StartIdx; K < EndIdx; ++K)
-        {
-            const auto& T = EmissiveTris[K];
-            const Mathematics::Axis3D Centroid {
-                (T.VertexAPad[0] + T.VertexBPad[0] + T.VertexCPad[0]) * (1.0f / 3.0f),
-                (T.VertexAPad[1] + T.VertexBPad[1] + T.VertexCPad[1]) * (1.0f / 3.0f),
-                (T.VertexAPad[2] + T.VertexBPad[2] + T.VertexCPad[2]) * (1.0f / 3.0f)
-            };
-            const float Area = std::max(1.0e-5f, T.VertexBPad[3]);
-            const float W    = Area * std::max(0.01f, T.LinearRadiance[3]);
-            FluxCenter  = FluxCenter + Centroid * W;
-            MeanNormal  = MeanNormal + Mathematics::Axis3D{ T.UnitNormalPad[0], T.UnitNormalPad[1], T.UnitNormalPad[2] } * Area;
-            MeanR      += T.LinearRadiance[0] * Area;
-            MeanG      += T.LinearRadiance[1] * Area;
-            MeanB      += T.LinearRadiance[2] * Area;
-            TotalWeight += W;
-            TotalArea   += Area;
-        }
-        if (TotalWeight <= 1.0e-6f || TotalArea <= 1.0e-6f)
-        {
-            EmissiveTris.resize(StartIdx);
-            return;
-        }
-        FluxCenter = FluxCenter * (1.0f / TotalWeight);
-        // Avoid double-lighting physical softbox silk meshes lying right on an explicit Scene.AreaLights plane,
-        // without swallowing vehicle headlights/taillights or desk screens meters below the ceiling!
-        if (SphereRadiusM <= 0.0f)
+        // Avoid double-lighting softbox silk meshes co-located with explicit Scene.AreaLights or PhotometricRadiators
+        auto IsCoLocatedWithExplicitLight = [&](const Mathematics::Axis3D& Centroid) -> bool
         {
             for (const auto& Quad : Scene.AreaLights)
             {
                 const Mathematics::Axis3D QuadNormal = Mathematics::NormalizeAxis(
                     Mathematics::EvaluateCross(Quad.RightTangent, Quad.UpBitangent),
                     { 0.0f, 0.0f, -1.0f });
-                const Mathematics::Axis3D Delta = FluxCenter - Quad.CenterWorld;
+                const Mathematics::Axis3D Delta = Centroid - Quad.CenterWorld;
                 const float PlaneDist = std::fabs(Mathematics::EvaluateDot(Delta, QuadNormal));
                 const float ProjU     = std::fabs(Mathematics::EvaluateDot(Delta, Quad.RightTangent));
                 const float ProjV     = std::fabs(Mathematics::EvaluateDot(Delta, Quad.UpBitangent));
@@ -5839,261 +5824,184 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
                     ProjU <= std::max(0.55f, Quad.HalfWidthMeters * 1.12f) &&
                     ProjV <= std::max(0.55f, Quad.HalfHeightMeters * 1.12f))
                 {
-                    EmissiveTris.resize(StartIdx);
-                    return;
+                    return true;
                 }
             }
             for (const auto& Lamp : Scene.PhotometricRadiators)
             {
-                if (Mathematics::EvaluateLength(FluxCenter - Lamp.PositionWorld) <= 0.55f)
+                if (Mathematics::EvaluateLength(Centroid - Lamp.PositionWorld) <= 0.55f)
                 {
-                    EmissiveTris.resize(StartIdx);
-                    return;
+                    return true;
                 }
             }
-        }
-        const Mathematics::Axis3D UnitMeanN = Mathematics::NormalizeAxis(MeanNormal, { 0.0f, 0.0f, 1.0f });
-        float MaxRad = SphereRadiusM;
-        for (uint32_t K = StartIdx; K < EndIdx; ++K)
-        {
-            const auto& T = EmissiveTris[K];
-            const Mathematics::Axis3D C0{ T.VertexAPad[0], T.VertexAPad[1], T.VertexAPad[2] };
-            const Mathematics::Axis3D C1{ T.VertexBPad[0], T.VertexBPad[1], T.VertexBPad[2] };
-            const Mathematics::Axis3D C2{ T.VertexCPad[0], T.VertexCPad[1], T.VertexCPad[2] };
-            MaxRad = std::max(MaxRad, Mathematics::EvaluateLength(C0 - FluxCenter));
-            MaxRad = std::max(MaxRad, Mathematics::EvaluateLength(C1 - FluxCenter));
-            MaxRad = std::max(MaxRad, Mathematics::EvaluateLength(C2 - FluxCenter));
-        }
+            return false;
+        };
 
-        GpuEmissiveCluster64 Cl {};
-        Cl.CenterRadius[0]     = FluxCenter.X;
-        Cl.CenterRadius[1]     = FluxCenter.Y;
-        Cl.CenterRadius[2]     = FluxCenter.Z;
-        Cl.CenterRadius[3]     = std::max(0.05f, MaxRad);
-        Cl.MeanNormalSphere[0] = UnitMeanN.X;
-        Cl.MeanNormalSphere[1] = UnitMeanN.Y;
-        Cl.MeanNormalSphere[2] = UnitMeanN.Z;
-        Cl.MeanNormalSphere[3] = SphereRadiusM;
-        Cl.MeanRadianceArea[0] = MeanR / TotalArea;
-        Cl.MeanRadianceArea[1] = MeanG / TotalArea;
-        Cl.MeanRadianceArea[2] = MeanB / TotalArea;
-        Cl.MeanRadianceArea[3] = TotalArea;
-        Cl.TriRangeMask[0]    = StartIdx;
-        Cl.TriRangeMask[1]    = EndIdx - StartIdx;
-        Cl.TriRangeMask[2]    = (SphereRadiusM > 0.0f) ? 1u : 0u;
-        Cl.TriRangeMask[3]    = InstOrdinal;
-        EmissiveClusters.push_back(Cl);
-    };
-
-    if (AnyEmissiveMaterial && !Scene.ClusterInstances.empty())
-    {
-        for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
-        {
-            const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
-            if (!Inst.VisibilityEnabled || Inst.PyramidAsset == nullptr || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
-            {
-                continue;
-            }
-            const auto& Asset = *Inst.PyramidAsset;
-            // Fast analytical spherical luminaire path (e.g. DynamicEmissiveOrb): exact live position & color every frame!
-            if (Inst.AnalyticalShapeCode == 2u)
-            {
-                const uint16_t MatId = Inst.MaterialSlot;
-                if (MatId < MatSlotCount && EmissiveMatLum[MatId] > 0.15f)
-                {
-                    const auto Em = EmissiveMatRadiance[MatId];
-                    {
-                        const float SphereR = std::max(0.05f, Inst.LocalHalfExtents.X * Inst.UniformScale);
-                        GpuEmissiveCluster64 Cl {};
-                        Cl.CenterRadius[0]     = Inst.WorldTranslation.X;
-                        Cl.CenterRadius[1]     = Inst.WorldTranslation.Y;
-                        Cl.CenterRadius[2]     = Inst.WorldTranslation.Z;
-                        Cl.CenterRadius[3]     = SphereR;
-                        Cl.MeanNormalSphere[0] = 0.0f;
-                        Cl.MeanNormalSphere[1] = 0.0f;
-                        Cl.MeanNormalSphere[2] = 1.0f;
-                        Cl.MeanNormalSphere[3] = SphereR;
-                        Cl.MeanRadianceArea[0] = Em.R;
-                        Cl.MeanRadianceArea[1] = Em.G;
-                        Cl.MeanRadianceArea[2] = Em.B;
-                        Cl.MeanRadianceArea[3] = 4.0f * Constants::PiFloat * SphereR * SphereR;
-                        Cl.TriRangeMask[0]    = 0u;
-                        Cl.TriRangeMask[1]    = 0u;
-                        Cl.TriRangeMask[2]    = 1u; // Exact spherical emitter (0 triangles needed)
-                        Cl.TriRangeMask[3]    = InstIdx;
-                        EmissiveClusters.push_back(Cl);
-                        continue;
-                    }
-                }
-            }
-
-            // Collect world-space emissive triangles grouped by material slot (O(1) precomputed emissive lookup!)
-            struct EmissiveMaterialBucket
-            {
-                uint16_t                           MaterialId = 0u;
-                std::vector<GpuEmissiveTriangle80> Triangles  {};
-                Mathematics::Axis3D                BMin       {  1.0e9f,  1.0e9f,  1.0e9f };
-                Mathematics::Axis3D                BMax       { -1.0e9f, -1.0e9f, -1.0e9f };
-            };
-            std::vector<EmissiveMaterialBucket> InstBuckets;
-            for (const auto& Clust : Asset.Clusters)
-            {
-                if (Clust.HierarchyLevel != 0u)
-                {
-                    continue;
-                }
-                for (uint32_t K = 0u; K < Clust.TriangleCount; ++K)
-                {
-                    const uint32_t TriIdx = Clust.TriangleStartOffset + K;
-                    if (TriIdx >= Asset.Triangles.size())
-                    {
-                        break;
-                    }
-                    const auto& Tri = Asset.Triangles[TriIdx];
-                    const uint16_t MatId = (Tri.MaterialOrdinal < MatSlotCount)
-                        ? Tri.MaterialOrdinal
-                        : Inst.MaterialSlot;
-                    if (MatId >= MatSlotCount || EmissiveMatLum[MatId] <= 0.04f)
-                    {
-                        continue;
-                    }
-                    const auto  Em  = EmissiveMatRadiance[MatId];
-                    const float Lum = EmissiveMatLum[MatId];
-                    EmissiveMaterialBucket* Bucket = nullptr;
-                    for (auto& Existing : InstBuckets)
-                    {
-                        if (Existing.MaterialId == MatId)
-                        {
-                            Bucket = &Existing;
-                            break;
-                        }
-                    }
-                    if (Bucket == nullptr)
-                    {
-                        if (InstBuckets.size() >= 6u)
-                        {
-                            continue;
-                        }
-                        InstBuckets.push_back(EmissiveMaterialBucket{ MatId, {}, { 1.0e9f, 1.0e9f, 1.0e9f }, { -1.0e9f, -1.0e9f, -1.0e9f } });
-                        Bucket = &InstBuckets.back();
-                    }
-                    if (Bucket->Triangles.size() >= 32u)
-                    {
-                        continue;
-                    }
-                    const Mathematics::Axis3D V0 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex0]);
-                    const Mathematics::Axis3D V1 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex1]);
-                    const Mathematics::Axis3D V2 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex2]);
-                    const Mathematics::Axis3D CrossN = Mathematics::EvaluateCross(V1 - V0, V2 - V0);
-                    const float Area = 0.5f * Mathematics::EvaluateLength(CrossN);
-                    if (Area <= 1.0e-5f)
-                    {
-                        continue;
-                    }
-                    const Mathematics::Axis3D UnitN = Mathematics::NormalizeAxis(CrossN, { 0.0f, 0.0f, 1.0f });
-                    GpuEmissiveTriangle80 OutT {};
-                    OutT.VertexAPad[0]     = V0.X; OutT.VertexAPad[1] = V0.Y; OutT.VertexAPad[2] = V0.Z; OutT.VertexAPad[3] = static_cast<float>(InstIdx);
-                    OutT.VertexBPad[0]     = V1.X; OutT.VertexBPad[1] = V1.Y; OutT.VertexBPad[2] = V1.Z; OutT.VertexBPad[3] = Area;
-                    OutT.VertexCPad[0]     = V2.X; OutT.VertexCPad[1] = V2.Y; OutT.VertexCPad[2] = V2.Z; OutT.VertexCPad[3] = 0.0f;
-                    OutT.UnitNormalPad[0]  = UnitN.X; OutT.UnitNormalPad[1] = UnitN.Y; OutT.UnitNormalPad[2] = UnitN.Z; OutT.UnitNormalPad[3] = 0.0f;
-                    OutT.LinearRadiance[0] = Em.R; OutT.LinearRadiance[1] = Em.G; OutT.LinearRadiance[2] = Em.B; OutT.LinearRadiance[3] = Lum;
-                    Bucket->Triangles.push_back(OutT);
-                    Bucket->BMin.X = std::min({ Bucket->BMin.X, V0.X, V1.X, V2.X }); Bucket->BMax.X = std::max({ Bucket->BMax.X, V0.X, V1.X, V2.X });
-                    Bucket->BMin.Y = std::min({ Bucket->BMin.Y, V0.Y, V1.Y, V2.Y }); Bucket->BMax.Y = std::max({ Bucket->BMax.Y, V0.Y, V1.Y, V2.Y });
-                    Bucket->BMin.Z = std::min({ Bucket->BMin.Z, V0.Z, V1.Z, V2.Z }); Bucket->BMax.Z = std::max({ Bucket->BMax.Z, V0.Z, V1.Z, V2.Z });
-                }
-            }
-            for (const auto& Bucket : InstBuckets)
-            {
-                if (Bucket.Triangles.empty() || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
-                {
-                    break;
-                }
-                const uint32_t FirstClusterTri = static_cast<uint32_t>(EmissiveTris.size());
-                for (const auto& TriEntry : Bucket.Triangles)
-                {
-                    if (EmissiveTris.size() >= MaxGpuEmissiveTris)
-                    {
-                        break;
-                    }
-                    EmissiveTris.push_back(TriEntry);
-                }
-                const uint32_t AddedCount = static_cast<uint32_t>(EmissiveTris.size()) - FirstClusterTri;
-                if (AddedCount > 0u)
-                {
-                    const float ExtX = Bucket.BMax.X - Bucket.BMin.X;
-                    const float ExtY = Bucket.BMax.Y - Bucket.BMin.Y;
-                    const float ExtZ = Bucket.BMax.Z - Bucket.BMin.Z;
-                    const float MaxExt = std::max({ ExtX, ExtY, ExtZ });
-                    const float MinExt = std::min({ ExtX, ExtY, ExtZ });
-                    const float DetectedSphereR = (AddedCount >= 12u && MaxExt < 2.2f && MinExt > MaxExt * 0.72f)
-                        ? (0.5f * (ExtX + ExtY + ExtZ) * (1.0f / 3.0f))
-                        : 0.0f;
-                    AppendClusterFromTris(FirstClusterTri, static_cast<uint32_t>(EmissiveTris.size()), InstIdx, DetectedSphereR);
-                }
-            }
-        }
-    }
-    else if (AnyEmissiveMaterial)
-    {
-        uint32_t FirstFallback = 0u;
-        for (const auto& Prim : Scene.SceneTree.Primitives)
+        auto AppendEmissiveTriangle = [&](
+            const Mathematics::Axis3D&   V0,
+            const Mathematics::Axis3D&   V1,
+            const Mathematics::Axis3D&   V2,
+            const Mathematics::LinearRGB& Em,
+            float                        Lum,
+            uint32_t                     InstOrdinal,
+            bool                         SkipExplicitLightCheck)
         {
             if (EmissiveTris.size() >= MaxGpuEmissiveTris)
             {
-                break;
+                return;
             }
-            if (Prim.MaterialOrdinal >= MatSlotCount || EmissiveMatLum[Prim.MaterialOrdinal] <= 0.04f)
-            {
-                continue;
-            }
-            const auto  Em  = EmissiveMatRadiance[Prim.MaterialOrdinal];
-            const float Lum = EmissiveMatLum[Prim.MaterialOrdinal];
-            const Mathematics::Axis3D V0 = Prim.Corner0;
-            const Mathematics::Axis3D V1 = Prim.Corner0 + Prim.Edge01;
-            const Mathematics::Axis3D V2 = Prim.Corner0 + Prim.Edge02;
-            const Mathematics::Axis3D CrossN = Mathematics::EvaluateCross(Prim.Edge01, Prim.Edge02);
+            const Mathematics::Axis3D CrossN = Mathematics::EvaluateCross(V1 - V0, V2 - V0);
             const float Area = 0.5f * Mathematics::EvaluateLength(CrossN);
             if (Area <= 1.0e-5f)
             {
-                continue;
+                return;
+            }
+            const Mathematics::Axis3D Centroid {
+                (V0.X + V1.X + V2.X) * (1.0f / 3.0f),
+                (V0.Y + V1.Y + V2.Y) * (1.0f / 3.0f),
+                (V0.Z + V1.Z + V2.Z) * (1.0f / 3.0f)
+            };
+            if (!SkipExplicitLightCheck && IsCoLocatedWithExplicitLight(Centroid))
+            {
+                return;
             }
             const Mathematics::Axis3D UnitN = Mathematics::NormalizeAxis(CrossN, { 0.0f, 0.0f, 1.0f });
             GpuEmissiveTriangle80 OutT {};
-            OutT.VertexAPad[0]     = V0.X; OutT.VertexAPad[1] = V0.Y; OutT.VertexAPad[2] = V0.Z; OutT.VertexAPad[3] = 0.0f;
-            OutT.VertexBPad[0]     = V1.X; OutT.VertexBPad[1] = V1.Y; OutT.VertexBPad[2] = V1.Z; OutT.VertexBPad[3] = Area;
-            OutT.VertexCPad[0]     = V2.X; OutT.VertexCPad[1] = V2.Y; OutT.VertexCPad[2] = V2.Z; OutT.VertexCPad[3] = 0.0f;
+            OutT.VertexAPad[0]     = V0.X;    OutT.VertexAPad[1] = V0.Y;    OutT.VertexAPad[2] = V0.Z;    OutT.VertexAPad[3] = static_cast<float>(InstOrdinal);
+            OutT.VertexBPad[0]     = V1.X;    OutT.VertexBPad[1] = V1.Y;    OutT.VertexBPad[2] = V1.Z;    OutT.VertexBPad[3] = Area;
+            OutT.VertexCPad[0]     = V2.X;    OutT.VertexCPad[1] = V2.Y;    OutT.VertexCPad[2] = V2.Z;    OutT.VertexCPad[3] = 0.0f;
             OutT.UnitNormalPad[0]  = UnitN.X; OutT.UnitNormalPad[1] = UnitN.Y; OutT.UnitNormalPad[2] = UnitN.Z; OutT.UnitNormalPad[3] = 0.0f;
-            OutT.LinearRadiance[0] = Em.R; OutT.LinearRadiance[1] = Em.G; OutT.LinearRadiance[2] = Em.B; OutT.LinearRadiance[3] = Lum;
+            OutT.LinearRadiance[0] = Em.R;    OutT.LinearRadiance[1] = Em.G; OutT.LinearRadiance[2] = Em.B; OutT.LinearRadiance[3] = Lum;
             EmissiveTris.push_back(OutT);
-        }
-        if (!EmissiveTris.empty())
-        {
-            AppendClusterFromTris(FirstFallback, static_cast<uint32_t>(EmissiveTris.size()), 0u, 0.0f);
-        }
-    }
+        };
 
-    UploadedEmissiveTriCount     = static_cast<uint32_t>(EmissiveTris.size());
-    UploadedEmissiveClusterCount = static_cast<uint32_t>(EmissiveClusters.size());
-    if (EmissiveTris.empty())
-    {
-        EmissiveTris.emplace_back();
-    }
-    if (EmissiveClusters.empty())
-    {
-        EmissiveClusters.emplace_back();
-    }
-    uint64_t EmissiveSig = HashBytes64(EmissiveClusters.data(), EmissiveClusters.size() * sizeof(GpuEmissiveCluster64));
-    EmissiveSig = HashBytes64(EmissiveTris.data(), EmissiveTris.size() * sizeof(GpuEmissiveTriangle80), EmissiveSig);
-    EmissiveSig ^= (static_cast<uint64_t>(UploadedEmissiveClusterCount) << 32u) | UploadedEmissiveTriCount;
-    const bool EmissivesChanged = (EmissiveSig != CachedEmissiveBufferSignature) || (EmissiveClusterBuffer.BufferHandle == VK_NULL_HANDLE);
-    if (EmissivesChanged)
-    {
-        UploadHostVisibleBuffer(EmissiveTriangleBuffer, EmissiveTris.data(), EmissiveTris.size() * sizeof(GpuEmissiveTriangle80), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        UploadHostVisibleBuffer(EmissiveClusterBuffer, EmissiveClusters.data(), EmissiveClusters.size() * sizeof(GpuEmissiveCluster64), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        CachedEmissiveBufferSignature = EmissiveSig;
-    }
-    LastEmissiveInputSignature = EmissiveInputSig;
+        auto AppendAnalyticalIcoSphere = [&](
+            const Mathematics::Axis3D&   Center,
+            float                        Radius,
+            const Mathematics::LinearRGB& Em,
+            float                        Lum,
+            uint32_t                     InstOrdinal)
+        {
+            static constexpr float kPhi = 1.6180339887498948f;
+            static constexpr float kRawV[12][3] = {
+                { -1,  kPhi,  0 }, {  1,  kPhi,  0 }, { -1, -kPhi,  0 }, {  1, -kPhi,  0 },
+                {  0, -1,  kPhi }, {  0,  1,  kPhi }, {  0, -1, -kPhi }, {  0,  1, -kPhi },
+                {  kPhi,  0, -1 }, {  kPhi,  0,  1 }, { -kPhi,  0, -1 }, { -kPhi,  0,  1 }
+            };
+            static constexpr uint32_t kIcoF[20][3] = {
+                {0,11,5},{0,5,1},{0,1,7},{0,7,10},{0,10,11},
+                {1,5,9},{5,11,4},{11,10,2},{10,7,6},{7,1,8},
+                {3,9,4},{3,4,2},{3,2,6},{3,6,8},{3,8,9},
+                {4,9,5},{2,4,11},{6,2,10},{8,6,7},{9,8,1}
+            };
+            Mathematics::Axis3D V[12];
+            for (uint32_t I = 0u; I < 12u; ++I)
+            {
+                const Mathematics::Axis3D Dir = Mathematics::NormalizeAxis({ kRawV[I][0], kRawV[I][1], kRawV[I][2] });
+                V[I] = Center + Dir * Radius;
+            }
+            for (uint32_t F = 0u; F < 20u; ++F)
+            {
+                AppendEmissiveTriangle(V[kIcoF[F][0]], V[kIcoF[F][1]], V[kIcoF[F][2]], Em, Lum, InstOrdinal, true);
+            }
+        };
+
+        if (AnyEmissiveMaterial && !Scene.ClusterInstances.empty())
+        {
+            for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
+            {
+                const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
+                if (!Inst.VisibilityEnabled || Inst.PyramidAsset == nullptr || EmissiveTris.size() >= MaxGpuEmissiveTris)
+                {
+                    continue;
+                }
+                const auto& Asset = *Inst.PyramidAsset;
+                const std::size_t CountBeforeInst = EmissiveTris.size();
+
+                if (Inst.AnalyticalShapeCode == 2u)
+                {
+                    const uint16_t MatId = Inst.MaterialSlot;
+                    if (MatId < MatSlotCount && EmissiveMatLum[MatId] > 0.04f)
+                    {
+                        const float SphereR = std::max(0.05f, Inst.LocalHalfExtents.X * Inst.UniformScale);
+                        AppendAnalyticalIcoSphere(Inst.WorldTranslation, SphereR, EmissiveMatRadiance[MatId], EmissiveMatLum[MatId], InstIdx);
+                        continue;
+                    }
+                }
+
+                for (const auto& Clust : Asset.Clusters)
+                {
+                    if (Clust.HierarchyLevel != 0u)
+                    {
+                        continue;
+                    }
+                    for (uint32_t K = 0u; K < Clust.TriangleCount; ++K)
+                    {
+                        const uint32_t TriIdx = Clust.TriangleStartOffset + K;
+                        if (TriIdx >= Asset.Triangles.size())
+                        {
+                            break;
+                        }
+                        const auto& Tri = Asset.Triangles[TriIdx];
+                        // Per-triangle MaterialOrdinal == 0 means inherit RigidClusterInstance::MaterialSlot
+                        const uint16_t MatId = (Tri.MaterialOrdinal > 0u && Tri.MaterialOrdinal < MatSlotCount)
+                            ? Tri.MaterialOrdinal
+                            : Inst.MaterialSlot;
+                        if (MatId >= MatSlotCount || EmissiveMatLum[MatId] <= 0.04f)
+                        {
+                            continue;
+                        }
+                        const Mathematics::Axis3D V0 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex0]);
+                        const Mathematics::Axis3D V1 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex1]);
+                        const Mathematics::Axis3D V2 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex2]);
+                        AppendEmissiveTriangle(V0, V1, V2, EmissiveMatRadiance[MatId], EmissiveMatLum[MatId], InstIdx, false);
+                    }
+                }
+                (void)CountBeforeInst;
+            }
+        }
+        else if (AnyEmissiveMaterial)
+        {
+            for (const auto& Prim : Scene.SceneTree.Primitives)
+            {
+                if (EmissiveTris.size() >= MaxGpuEmissiveTris)
+                {
+                    break;
+                }
+                if (Prim.MaterialOrdinal >= MatSlotCount || EmissiveMatLum[Prim.MaterialOrdinal] <= 0.04f)
+                {
+                    continue;
+                }
+                const Mathematics::Axis3D V0 = Prim.Corner0;
+                const Mathematics::Axis3D V1 = Prim.Corner0 + Prim.Edge01;
+                const Mathematics::Axis3D V2 = Prim.Corner0 + Prim.Edge02;
+                AppendEmissiveTriangle(V0, V1, V2, EmissiveMatRadiance[Prim.MaterialOrdinal], EmissiveMatLum[Prim.MaterialOrdinal], 0u, false);
+            }
+        }
+
+        const EmissiveLightBvhBuildStats BvhStats = BuildEmissiveLightBvh(EmissiveTris, EmissiveNodes);
+        UploadedEmissiveTriCount      = BvhStats.TriangleCount;
+        UploadedEmissiveLightBvhNodes = BvhStats.NodeCount;
+        if (EmissiveTris.empty())
+        {
+            EmissiveTris.emplace_back();
+        }
+        if (EmissiveNodes.empty())
+        {
+            EmissiveNodes.emplace_back();
+        }
+        uint64_t EmissiveSig = HashBytes64(EmissiveNodes.data(), EmissiveNodes.size() * sizeof(GpuEmissiveLightBvhNode64));
+        EmissiveSig = HashBytes64(EmissiveTris.data(), EmissiveTris.size() * sizeof(GpuEmissiveTriangle80), EmissiveSig);
+        EmissiveSig ^= (static_cast<uint64_t>(UploadedEmissiveLightBvhNodes) << 32u) | UploadedEmissiveTriCount;
+        const bool EmissivesChanged = (EmissiveSig != CachedEmissiveBufferSignature) || (EmissiveLightBvhBuffer.BufferHandle == VK_NULL_HANDLE);
+        if (EmissivesChanged)
+        {
+            UploadHostVisibleBuffer(EmissiveTriangleBuffer, EmissiveTris.data(), EmissiveTris.size() * sizeof(GpuEmissiveTriangle80), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadHostVisibleBuffer(EmissiveLightBvhBuffer, EmissiveNodes.data(), EmissiveNodes.size() * sizeof(GpuEmissiveLightBvhNode64), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            CachedEmissiveBufferSignature = EmissiveSig;
+            TemporalHistoryValid = false;
+        }
+        LastEmissiveInputSignature = EmissiveInputSig;
     }
 
     // -------------------------------------------------------------------------
@@ -7772,9 +7680,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     const float    CloudScale = std::clamp(Scene.Atmosphere.Clouds.CloudRenderScale, 0.25f, 1.0f);
     const uint32_t CloudW     = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(WidthPx)  * CloudScale)));
     const uint32_t CloudH     = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(HeightPx) * CloudScale)));
-    const uint64_t OutBytes   = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
-    const uint64_t AccBytes   = static_cast<uint64_t>(WidthPx) * HeightPx * 16ull;
-    const uint64_t CloudBytes = static_cast<uint64_t>(CloudW) * CloudH * 16ull;
+    const uint64_t OutBytes    = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
+    const uint64_t AccBytes    = static_cast<uint64_t>(WidthPx) * HeightPx * 16ull;
+    const uint64_t RestirBytes = static_cast<uint64_t>(WidthPx) * HeightPx * 32ull;
+    const uint64_t CloudBytes  = static_cast<uint64_t>(CloudW) * CloudH * 16ull;
     EnsureDeviceBufferCapacity(OutputPixelBuffer, OutBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     if (CopyToReadbackStaging)
     {
@@ -7800,6 +7709,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     EnsureDeviceBufferCapacity(TemporalIndirectBufferB, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(TemporalMomentsBufferA, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(TemporalMomentsBufferB, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(RestirDiInitialBuffer, RestirBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(RestirDiHistoryBufferA, RestirBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(RestirDiHistoryBufferB, RestirBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(CloudRadiometricBuffer, CloudBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     const uint32_t StarTileCols  = (std::max(1u, WidthPx) + 15u) / 16u;
     const uint32_t StarTileRows  = (std::max(1u, HeightPx) + 15u) / 16u;
@@ -7818,6 +7730,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         TemporalIndirectBufferB.BufferHandle == VK_NULL_HANDLE ||
         TemporalMomentsBufferA.BufferHandle == VK_NULL_HANDLE ||
         TemporalMomentsBufferB.BufferHandle == VK_NULL_HANDLE ||
+        RestirDiInitialBuffer.BufferHandle == VK_NULL_HANDLE ||
+        RestirDiHistoryBufferA.BufferHandle == VK_NULL_HANDLE ||
+        RestirDiHistoryBufferB.BufferHandle == VK_NULL_HANDLE ||
         CloudRadiometricBuffer.BufferHandle == VK_NULL_HANDLE ||
         StellarTileBinsBuffer.BufferHandle == VK_NULL_HANDLE)
     {
@@ -8633,8 +8548,8 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         }
     }
 
-    Uniforms.GiPortalCounts[0]    = UploadedEmissiveClusterCount;
-    Uniforms.GiPortalCounts[1]    = 0u;
+    Uniforms.GiPortalCounts[0]    = UploadedEmissiveLightBvhNodes;
+    Uniforms.GiPortalCounts[1]    = UploadedEmissiveTriCount;
     Uniforms.GiPortalCounts[2]    = UploadedSurfelCount;
     Uniforms.GiPortalCounts[3]    = (UploadedPortalPairCount & 0xFFu) | ((UploadedClipRangeCount & 0xFFu) << 8u);
     Uniforms.SurfelStepControl[0] = 0u;
@@ -8648,7 +8563,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     const uint32_t HighEndBvhOrdinalPre  = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiHighEnd);
     const bool     PathTracePre          = (EngIdxPre == 4u || EngIdxPre == 5u) && (Config.DebugChannel == 0u);
 
-    auto BuildLazyViewportSlots = []() -> std::array<VkDescriptorType, 53u>
+    auto BuildLazyViewportSlots = []() -> std::array<VkDescriptorType, 56u>
     {
         return MakeWorldComputeSlotTypes();
     };
@@ -8797,7 +8712,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     WriteStamp(1u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
     EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    auto ConstructStepSlots = [&](uint64_t UniOffset, bool SwapPingPong) -> std::array<ComputeSlotDescriptor, 53u>
+    auto ConstructStepSlots = [&](uint64_t UniOffset, bool SwapPingPong) -> std::array<ComputeSlotDescriptor, 56u>
     {
         const auto& InShadow      = SwapPingPong ? PongShadowAoBuffer : PingShadowAoBuffer;
         const auto& OutShadow     = SwapPingPong ? PingShadowAoBuffer : PongShadowAoBuffer;
@@ -8809,6 +8724,8 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         const auto& CurrTempInd   = TemporalHistoryFlip ? TemporalIndirectBufferA : TemporalIndirectBufferB;
         const auto& PrevTempMom   = TemporalHistoryFlip ? TemporalMomentsBufferB  : TemporalMomentsBufferA;
         const auto& CurrTempMom   = TemporalHistoryFlip ? TemporalMomentsBufferA  : TemporalMomentsBufferB;
+        const auto& PrevRestirDi  = TemporalHistoryFlip ? RestirDiHistoryBufferB  : RestirDiHistoryBufferA;
+        const auto& CurrRestirDi  = TemporalHistoryFlip ? RestirDiHistoryBufferA  : RestirDiHistoryBufferB;
         return {{
             {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, ActiveSlot.UniformBuffer.BufferHandle,        sizeof(WorldViewportUniformBlockStd140), UniOffset },
             {  1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BvhEntryBuffer.BufferHandle,                  VK_WHOLE_SIZE },
@@ -8840,7 +8757,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             { 27u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisImage2D.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 28u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CockpitDisplayAtlasBuffer.BufferHandle,       VK_WHOLE_SIZE },
             { 29u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveTriangleBuffer.BufferHandle,          VK_WHOLE_SIZE },
-            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveClusterBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveLightBvhBuffer.BufferHandle,          VK_WHOLE_SIZE },
             { 31u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelRadiosityBuffer.BufferHandle,           VK_WHOLE_SIZE },
             { 32u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PortalPairBuffer.BufferHandle,                VK_WHOLE_SIZE },
             { 33u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClipInstanceRangeBuffer.BufferHandle,         VK_WHOLE_SIZE },
@@ -8863,6 +8780,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             { 50u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CurrTempInd.BufferHandle,                     AccBytes      },
             { 51u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PrevTempMom.BufferHandle,                     AccBytes      },
             { 52u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CurrTempMom.BufferHandle,                     AccBytes      },
+            { 53u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RestirDiInitialBuffer.BufferHandle,           RestirBytes   },
+            { 54u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PrevRestirDi.BufferHandle,                    RestirBytes   },
+            { 55u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CurrRestirDi.BufferHandle,                    RestirBytes   },
         }};
     };
 
@@ -9013,6 +8933,22 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             return false;
         }
         InsertComputeSyncBarrier();
+
+        // Phase 1: Emissive Mesh Light-BVH + Rao-Blackwellized Pairwise-MIS ReSTIR-DI Spatiotemporal Reuse (Engines 1-3)
+        const bool RunRestirDiReuse =
+            (EngIdx >= static_cast<uint32_t>(WorldRenderEngine::OpenPbrDirect) &&
+             EngIdx <= static_cast<uint32_t>(WorldRenderEngine::RealTimeGiHighEnd)) &&
+            (UploadedEmissiveLightBvhNodes > 0u && UploadedEmissiveTriCount > 0u) &&
+            EnsureRestirDiReuseProgram();
+        if (RunRestirDiReuse)
+        {
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, RestirDiReuseProgramHandle, InitialSlots, GroupsX, GroupsY, 1u))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
+            InsertComputeSyncBarrier();
+        }
 
         if (UseBackgroundSkyComposite)
         {

@@ -404,13 +404,13 @@ int main()
     auto& CamSet = Reg.AccessCameraSettings(CamSetTok);
     CamSet.PbrFillGain = 1.65f;
     CamSet.RendererIndex = 2u; // Switch to Ray Traced
-    CamSet.RayGiSamples  = 12.0f;
+    CamSet.PathTraceMaxBounces = 5.0f;
     Inspectors.QueryCameraSettings().SetActivePage(1u); // Tracer page
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, CamSetTok, OutDir / "27-CameraSettings-RayTraced.png"), "27-CameraSettings-RayTraced.png");
     Inspectors.QueryCameraSettings().SetActivePage(0u);
     CamSet.RendererIndex = 0u; // Switch back to PBR and verify PBR settings survived untouched
     AllOk &= VerifyRequirement(
-        std::fabs(CamSet.PbrFillGain - 1.65f) < 1e-4f && std::fabs(CamSet.RayGiSamples - 12.0f) < 1e-4f,
+        std::fabs(CamSet.PbrFillGain - 1.65f) < 1e-4f && std::fabs(CamSet.PathTraceMaxBounces - 5.0f) < 1e-4f,
         "Switching Camera Settings renderer preserves per-renderer parameters independently");
 
     // 5. F78 Camera Mount page (Page 2 / 5: On tripod vs Floating diagram + XYZ table)

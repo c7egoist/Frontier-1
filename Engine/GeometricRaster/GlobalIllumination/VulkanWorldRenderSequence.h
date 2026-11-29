@@ -139,6 +139,9 @@ public:
         uint32_t                       DebugChannel,
         std::vector<uint8_t>&          OutDisplayRgba8);
 
+    [[nodiscard]] uint32_t QueryUploadedEmissiveTriangleCount() const noexcept { return UploadedEmissiveTriCount; }
+    [[nodiscard]] uint32_t QueryUploadedEmissiveLightBvhNodeCount() const noexcept { return UploadedEmissiveLightBvhNodes; }
+
 private:
     enum PrecomputeUpdateBits : uint32_t
     {
@@ -247,6 +250,7 @@ private:
     bool EnsureStellarPrograms();
     bool EnsureBackgroundSkyProgram();
     bool EnsureVolumetricMediaProgram();
+    bool EnsureRestirDiReuseProgram();
 
     bool UploadDualDeviceBuffers(
         DeviceBufferResource& TargetBufferA,
@@ -330,6 +334,7 @@ private:
     uint32_t               DenoiseProgramHandle          = UINT32_MAX;
     uint32_t               BackgroundSkyProgramHandle    = UINT32_MAX;
     uint32_t               VolumetricMediaProgramHandle  = UINT32_MAX;
+    uint32_t               RestirDiReuseProgramHandle    = UINT32_MAX;
     uint32_t               MotionBlurProgramHandle       = UINT32_MAX;
     uint32_t               TransmittanceLutProgramHandle = UINT32_MAX;
     uint32_t               MultiScatterLutProgramHandle  = UINT32_MAX;
@@ -383,7 +388,7 @@ private:
     DeviceBufferResource   ActiveClusterMaskBuffer         {};
     DeviceBufferResource   CockpitDisplayAtlasBuffer       {};
     DeviceBufferResource   EmissiveTriangleBuffer          {};
-    DeviceBufferResource   EmissiveClusterBuffer           {};
+    DeviceBufferResource   EmissiveLightBvhBuffer          {};
     DeviceBufferResource   SurfelRadiosityBuffer           {};
     DeviceBufferResource   PortalPairBuffer                {};
     DeviceBufferResource   ClipInstanceRangeBuffer         {};
@@ -399,6 +404,10 @@ private:
     DeviceBufferResource   TemporalIndirectBufferB         {};
     DeviceBufferResource   TemporalMomentsBufferA          {};
     DeviceBufferResource   TemporalMomentsBufferB          {};
+    // Phase 1: ReSTIR-DI Spatiotemporal Reservoir Ping-Pong Buffers (slots 53..55, 32 B/pixel)
+    DeviceBufferResource   RestirDiInitialBuffer           {};
+    DeviceBufferResource   RestirDiHistoryBufferA          {};
+    DeviceBufferResource   RestirDiHistoryBufferB          {};
     uint32_t               UploadedCwbvhNodeCount          = 0u;
     uint32_t               UploadedCwbvhTriCount           = 0u;
     uint32_t               UploadedCwbvhTlasNodeCount      = 0u;
@@ -420,7 +429,7 @@ private:
     void SynchronizeCompressedBvh8Accelerator(const WorldSceneSpecification& Scene);
     uint64_t               CachedCockpitDisplayAtlasGen    = 0ull;
     uint32_t               UploadedEmissiveTriCount        = 0u;
-    uint32_t               UploadedEmissiveClusterCount    = 0u;
+    uint32_t               UploadedEmissiveLightBvhNodes   = 0u;
     uint32_t               UploadedSurfelCount             = 0u;
     uint32_t               UploadedPortalPairCount         = 0u;
     uint32_t               UploadedClipRangeCount          = 0u;
