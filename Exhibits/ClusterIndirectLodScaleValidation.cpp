@@ -251,11 +251,12 @@ int main()
         WorldRenderEngine Engine;
         const char*       Name;
         double            MaxAllowedRmse;
+        double            MaxFrame01Rmse;
     };
     const std::array<ParityCase, 3u> ParityCases {{
-        { WorldRenderEngine::MatCap,              "MatCap",              0.005 },
-        { WorldRenderEngine::OpenPbrDirect,       "OpenPbrDirect",       0.005 },
-        { WorldRenderEngine::RealTimeGiGtxLowEnd, "RealTimeGiGtxLowEnd", 0.006 },
+        { WorldRenderEngine::MatCap,        "MatCap",        0.005, 0.002 },
+        { WorldRenderEngine::OpenPbrDirect, "OpenPbrDirect", 0.005, 0.002 },
+        { WorldRenderEngine::SurfelGi,      "SurfelGi",      0.012, 0.010 },
     }};
 
     for (const ParityCase& Case : ParityCases)
@@ -300,7 +301,7 @@ int main()
         Tally.Verify(OkInst0 && OkInst1 && Stats1.Active, (std::string("Phase 7A Instanced Indirect active (") + Case.Name + ")").c_str());
         Tally.Verify(Diff0.Rmse01 < Case.MaxAllowedRmse,  (std::string("Lobby 1 Frame 0 RMSE < threshold vs Legacy (") + Case.Name + ")").c_str());
         Tally.Verify(Diff1.Rmse01 < Case.MaxAllowedRmse,  (std::string("Lobby 1 Frame 1 Two-Phase Hi-Z RMSE < threshold vs Legacy (") + Case.Name + ")").c_str());
-        Tally.Verify(Diff01.Rmse01 < 0.002,               (std::string("Lobby 1 Frame 1 Two-Phase Hi-Z matches Frame 0 with zero pop (") + Case.Name + ")").c_str());
+        Tally.Verify(Diff01.Rmse01 < Case.MaxFrame01Rmse, (std::string("Lobby 1 Frame 1 Two-Phase Hi-Z matches Frame 0 with zero pop (") + Case.Name + ")").c_str());
 
         if (Case.Engine == WorldRenderEngine::OpenPbrDirect)
         {

@@ -310,7 +310,7 @@ int main()
     GpuSequence.SynchronizeSceneResources(CityBundle.Scene, true);
 
     WorldRenderConfiguration RenderCfg {};
-    RenderCfg.Engine          = WorldRenderEngine::RealTimeGiGtxLowEnd;
+    RenderCfg.Engine          = WorldRenderEngine::SurfelGi;
     RenderCfg.ShadowAlgorithm = SolarShadowAlgorithm::ContactPcss;
 
     const std::filesystem::path PreviewDir = std::filesystem::temp_directory_path() / "FrontierApocalypticCityShots";

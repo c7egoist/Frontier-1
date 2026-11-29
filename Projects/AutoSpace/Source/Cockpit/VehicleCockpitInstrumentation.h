@@ -38,7 +38,7 @@ enum class HmiEngineSyncMode : uint8_t
 {
     SyncToMain = 0u,
     ForceOpenPbr,
-    ForceSdfGi,
+    ForceSurfelGi,
     ForceMatCap,
     ForcePathTracer,
     Count
@@ -86,9 +86,9 @@ struct CockpitTelemetryReading
     bool        InteriorViewActive    = false;
     std::string ActiveCameraLabel     {};
     Frontier::GeometricRaster::WorldRenderEngine MainRenderEngine =
-        Frontier::GeometricRaster::WorldRenderEngine::RealTimeGiGtxLowEnd;
+        Frontier::GeometricRaster::WorldRenderEngine::SurfelGi;
     Frontier::GeometricRaster::WorldRenderEngine ActiveHmiRenderEngine =
-        Frontier::GeometricRaster::WorldRenderEngine::RealTimeGiGtxLowEnd;
+        Frontier::GeometricRaster::WorldRenderEngine::SurfelGi;
 };
 
 struct HmiRayHitResult

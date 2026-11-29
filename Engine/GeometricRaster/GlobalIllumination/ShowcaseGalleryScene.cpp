@@ -415,64 +415,6 @@ constexpr float    MarginSpanFraction         = 0.065f;  // [-]     - Exterior A
 constexpr float    MinimumMarginMeters        = 0.08f;   // [m]     - Minimum exterior AABB padding around asset
 constexpr float    MaximumMarginMeters        = 0.32f;   // [m]     - Maximum exterior AABB padding around asset
 
-[[nodiscard]] bool BakeAssetSignedLocalSdfFromSmoothTriangles(
-    std::span<const CachedLocalSmoothTriangle>     LocalTriangles,
-    Mathematics::Scalar3D                          DimensionsMeters,
-    DistanceFieldSpace::LocalSignedDistanceVolume& OutVolume)
-{
-    if (LocalTriangles.empty())
-    {
-        return false;
-    }
-
-    std::vector<SpatialAcceleration::RayTrianglePrimitive> LocalPrimitives;
-    LocalPrimitives.reserve(LocalTriangles.size());
-    for (uint32_t TriangleIndex = 0u; TriangleIndex < static_cast<uint32_t>(LocalTriangles.size()); ++TriangleIndex)
-    {
-        const CachedLocalSmoothTriangle& SourceTriangle = LocalTriangles[TriangleIndex];
-        SpatialAcceleration::RayTrianglePrimitive Primitive {};
-        Primitive.Corner0          = SourceTriangle.Corner0;
-        Primitive.Edge01           = SourceTriangle.Corner1 - SourceTriangle.Corner0;
-        Primitive.Edge02           = SourceTriangle.Corner2 - SourceTriangle.Corner0;
-        Primitive.SourceFaceIndex  = TriangleIndex;
-        Primitive.MaterialOrdinal  = (SourceTriangle.MaterialSlotOverride != UnassignedMaterialOverride)
-            ? SourceTriangle.MaterialSlotOverride
-            : 0u;
-        Primitive.OpaqueMask       = 1u;
-        Primitive.PrimitiveOrdinal = TriangleIndex;
-        LocalPrimitives.push_back(Primitive);
-    }
-
-    // 💡 Bake unsigned surface distance so open panels, thin trim, and wheel arches never invent negative interior pockets
-    const float MaximumSpanMeters = std::max({
-        MinimumBakeSpanMeters,
-        DimensionsMeters.X,
-        DimensionsMeters.Y,
-        DimensionsMeters.Z
-    });
-    const float VoxelPitchMeters  = std::max(
-        MinimumVoxelPitchMeters,
-        MaximumSpanMeters / static_cast<float>(MaximumAxisResolution));
-
-    const auto ResolveAxisResolution = [VoxelPitchMeters](float SpanMeters) noexcept -> uint32_t
-    {
-        const uint32_t UnalignedCells = static_cast<uint32_t>(
-            std::lround(std::max(MinimumAxisExtentMeters, SpanMeters) / VoxelPitchMeters));
-        const uint32_t AlignedCells   =
-            ((UnalignedCells + (ResolutionAlignmentQuantum - 1u)) / ResolutionAlignmentQuantum) * ResolutionAlignmentQuantum;
-        return std::clamp(AlignedCells, MinimumAxisResolution, MaximumAxisResolution);
-    };
-
-    const uint32_t ResolutionX  = ResolveAxisResolution(DimensionsMeters.X);
-    const uint32_t ResolutionY  = ResolveAxisResolution(DimensionsMeters.Y);
-    const uint32_t ResolutionZ  = ResolveAxisResolution(DimensionsMeters.Z);
-    const float    MarginMeters = std::clamp(
-        MaximumSpanMeters * MarginSpanFraction,
-        MinimumMarginMeters,
-        MaximumMarginMeters);
-    return OutVolume.BakeFromTrianglesAspect(LocalPrimitives, ResolutionX, ResolutionY, ResolutionZ, MarginMeters);
-}
-
 void BuildCameraRay(
     const PerspectiveCameraBasis& Cam,
     float                         NormalizedU,
@@ -784,10 +726,7 @@ bool LoadWorldSceneFromSpaceFile(
             }
             if (FaceCount > 64u && !Entry.GlassShell)
             {
-                (void)BakeAssetSignedLocalSdfFromSmoothTriangles(
-                    Entry.LocalSmoothTriangles,
-                    Entry.AuthoredDimensions,
-                    GeomAsset->LocalSdf);
+                // Pure BVH + Surfel GI: zero per-asset local SDF baking at runtime
             }
         }
         else
@@ -805,7 +744,6 @@ bool LoadWorldSceneFromSpaceFile(
             EnsureObjectLocalSmoothTriangles(Entry);
         }
 
-        const bool BakedLocalSdfPresent = !GeomAsset->LocalSdf.HalfDistanceSamples.empty();
         RigidClusterInstance Inst {};
         Inst.PyramidAsset        = &GeomAsset->Pyramid;
         Inst.WorldTranslation    = Entry.CenterWorld;
@@ -820,8 +758,7 @@ bool LoadWorldSceneFromSpaceFile(
             std::max(0.02f, Entry.AuthoredDimensions.Y * 0.5f),
             std::max(0.02f, Entry.AuthoredDimensions.Z * 0.5f),
         };
-        Inst.AnalyticalShapeCode = BakedLocalSdfPresent ? 0u : EncodeAnalyticalShapeCode(Entry.PrimitiveShape);
-        Inst.LocalSdfVolume      = BakedLocalSdfPresent ? &GeomAsset->LocalSdf : nullptr;
+        Inst.AnalyticalShapeCode = EncodeAnalyticalShapeCode(Entry.PrimitiveShape);
         OutBundle.Scene.ClusterInstances.push_back(Inst);
         OutBundle.DynamicGeometryAssets.push_back(std::move(GeomAsset));
         OutBundle.Objects.push_back(std::move(Entry));
@@ -1247,10 +1184,6 @@ void BuildVehicleClearSkyDefaultScene(
         (void)VehicleGeom->Pyramid.BuildFromPolygonNetwork(VehicleGeom->Network, 5u);
         const uint16_t GlassSlot = VehicleSlots[static_cast<std::size_t>(Codecs::VehicleSurfaceSlot::VehicleGlass)];
         VehicleGeom->Pyramid.ConfigureMaterialCoarsestAllowedLevel(static_cast<uint8_t>(GlassSlot & 0xFFu), 2u);
-        (void)BakeAssetSignedLocalSdfFromSmoothTriangles(
-            VehicleEntry.LocalSmoothTriangles,
-            VehicleEntry.AuthoredDimensions,
-            VehicleGeom->LocalSdf);
     }
     else
     {
@@ -1264,7 +1197,6 @@ void BuildVehicleClearSkyDefaultScene(
     }
 
     {
-        const bool VehicleSdfPresent = !VehicleGeom->LocalSdf.HalfDistanceSamples.empty();
         RigidClusterInstance VehicleInst {};
         VehicleInst.PyramidAsset        = &VehicleGeom->Pyramid;
         VehicleInst.WorldTranslation    = VehicleEntry.CenterWorld;
@@ -1279,8 +1211,7 @@ void BuildVehicleClearSkyDefaultScene(
             std::max(0.05f, VehicleEntry.AuthoredDimensions.Y * 0.5f),
             std::max(0.05f, VehicleEntry.AuthoredDimensions.Z * 0.5f),
         };
-        VehicleInst.AnalyticalShapeCode = VehicleSdfPresent ? 0u : 1u;
-        VehicleInst.LocalSdfVolume      = VehicleSdfPresent ? &VehicleGeom->LocalSdf : nullptr;
+        VehicleInst.AnalyticalShapeCode = 1u;
         OutBundle.Scene.ClusterInstances.push_back(VehicleInst);
     }
     OutBundle.DynamicGeometryAssets.push_back(std::move(VehicleGeom));
@@ -1840,39 +1771,11 @@ void RebuildShowcaseSceneAcceleration(ShowcaseWorldSceneBundle& InOutBundle)
         GeometrySpace::AppendBoxPrimitive(FallbackNet, { 0.0f, 0.20f, -50.0f }, { 0.05f, 0.05f, 0.05f }, {}, {});
         (void)InOutBundle.Scene.SceneTree.BuildFromPolygonNetwork(FallbackNet);
         InOutBundle.Scene.CompressedSceneTree.Reset();
-        InOutBundle.Scene.GtxInteriorBoxes.clear();
     }
     else
     {
         (void)InOutBundle.Scene.SceneTree.BuildFromTrianglePrimitivesWithNormals(WorldPrims, WorldNormals);
         (void)InOutBundle.Scene.CompressedSceneTree.BuildFromPrimitives(WorldPrims, WorldNormals);
-        InOutBundle.Scene.GtxInteriorBoxes.clear();
-        for (const ShowcaseWorldAssetEntry& Obj : InOutBundle.Objects)
-        {
-            if (Obj.GlassShell || Obj.ClusterInstanceIndex >= InOutBundle.Scene.ClusterInstances.size())
-            {
-                continue;
-            }
-            const auto& Inst = InOutBundle.Scene.ClusterInstances[Obj.ClusterInstanceIndex];
-            if (Inst.UniformScale <= 1.0e-4f)
-            {
-                continue;
-            }
-            // Skip floor horizontal slab; register vertical walls, roof baffle, pedestal, and specimen bounding volumes for GtxLowEnd SDF
-            const Mathematics::Axis3D HalfExt {
-                Obj.DimensionsMeters.X * 0.5f,
-                Obj.DimensionsMeters.Y * 0.5f,
-                Obj.DimensionsMeters.Z * 0.5f,
-            };
-            if (HalfExt.Z < 0.12f && Obj.CenterWorld.Z < -0.20f)
-            {
-                continue;
-            }
-            DistanceFieldSpace::ClosedOccluderBox Box {};
-            Box.CenterWorld = Obj.CenterWorld;
-            Box.HalfExtent  = HalfExt;
-            InOutBundle.Scene.GtxInteriorBoxes.push_back(Box);
-        }
     }
 }
 
@@ -2353,7 +2256,6 @@ bool SynchronizeShowcaseGallerySceneLive(
                     SpawnInst.NonUniformScale     = { 1.0f, 1.0f, 1.0f };
                     SpawnInst.LocalHalfExtents    = { Dims.X * 0.5f, Dims.Y * 0.5f, Dims.Z * 0.5f };
                     SpawnInst.AnalyticalShapeCode = EncodeAnalyticalShapeCode(Shape);
-                    SpawnInst.LocalSdfVolume      = nullptr;
                     InOutBundle.Scene.ClusterInstances.push_back(SpawnInst);
                 }
                 InOutBundle.DynamicGeometryAssets.push_back(std::move(DynAsset));

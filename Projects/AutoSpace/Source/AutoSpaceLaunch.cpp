@@ -234,7 +234,6 @@ int main(int ArgumentCount, char** ArgumentVector)
     uint32_t              OverrideWidthPx     = 0u;
     uint32_t              OverrideHeightPx    = 0u;
     uint32_t              DebugChannel        = 0u;
-    uint32_t              SdfShadowMarchSteps = 22u;
     uint32_t              InitialCameraPreset = 0u;
     double                InitialSimTimeSec   = -1.0;
     std::string           DriveTestScenario   {};
@@ -242,7 +241,7 @@ int main(int ArgumentCount, char** ArgumentVector)
     float                 PortalStraddleM     = -1.0f;
     AutoSpace::StudioLobbyId InitialLobby     = AutoSpace::StudioLobbyId::StudioLobby1Cyclorama;
     Frontier::GeometricRaster::WorldRenderEngine ActiveRenderEngine =
-        Frontier::GeometricRaster::WorldRenderEngine::RealTimeGiGtxLowEnd;
+        Frontier::GeometricRaster::WorldRenderEngine::SurfelGi;
     bool                  ExplicitRenderEngine = false;
     AutoSpace::HmiControlPanel HmiPanel   {};
     int32_t               AutoClickHmiBtnIdx  = -1;
@@ -307,14 +306,6 @@ int main(int ArgumentCount, char** ArgumentVector)
                 DebugChannel = static_cast<uint32_t>(Parsed);
             }
         }
-        else if (Arg.starts_with("--sdf-shadow-steps="))
-        {
-            const long Parsed = std::strtol(RawArg + 19, nullptr, 10);
-            if (Parsed >= 16L && Parsed <= 96L)
-            {
-                SdfShadowMarchSteps = static_cast<uint32_t>(Parsed);
-            }
-        }
         else if (Arg.starts_with("--sim-time="))
         {
             const double Parsed = std::strtod(RawArg + 11, nullptr);
@@ -353,8 +344,8 @@ int main(int ArgumentCount, char** ArgumentVector)
             ExplicitRenderEngine = true;
             if (Mode == "pbr" || Mode == "openpbr")
                 ActiveRenderEngine = Frontier::GeometricRaster::WorldRenderEngine::OpenPbrDirect;
-            else if (Mode == "sdf" || Mode == "gi" || Mode == "sdfgi")
-                ActiveRenderEngine = Frontier::GeometricRaster::WorldRenderEngine::RealTimeGiGtxLowEnd;
+            else if (Mode == "surfel" || Mode == "gi" || Mode == "surfelgi")
+                ActiveRenderEngine = Frontier::GeometricRaster::WorldRenderEngine::SurfelGi;
             else if (Mode == "matcap")
                 ActiveRenderEngine = Frontier::GeometricRaster::WorldRenderEngine::MatCap;
             else if (Mode == "pathtrace" || Mode == "pt")
@@ -373,7 +364,7 @@ int main(int ArgumentCount, char** ArgumentVector)
             const std::string_view Eng = Arg.substr(13u);
             if (Eng == "sync")       HmiPanel.EngineMode = AutoSpace::HmiEngineSyncMode::SyncToMain;
             else if (Eng == "pbr")   HmiPanel.EngineMode = AutoSpace::HmiEngineSyncMode::ForceOpenPbr;
-            else if (Eng == "sdf")   HmiPanel.EngineMode = AutoSpace::HmiEngineSyncMode::ForceSdfGi;
+            else if (Eng == "surfel")HmiPanel.EngineMode = AutoSpace::HmiEngineSyncMode::ForceSurfelGi;
             else if (Eng == "matcap")HmiPanel.EngineMode = AutoSpace::HmiEngineSyncMode::ForceMatCap;
             else if (Eng == "pt")    HmiPanel.EngineMode = AutoSpace::HmiEngineSyncMode::ForcePathTracer;
         }
@@ -808,7 +799,7 @@ int main(int ArgumentCount, char** ArgumentVector)
         else if (InputReading.QueryKeyPressed(Frontier::Input::InputLogicalKey::F6))
         {
             ExplicitRenderEngine = true;
-            ActiveRenderEngine   = Frontier::GeometricRaster::WorldRenderEngine::RealTimeGiGtxLowEnd;
+            ActiveRenderEngine   = Frontier::GeometricRaster::WorldRenderEngine::SurfelGi;
         }
         else if (InputReading.QueryKeyPressed(Frontier::Input::InputLogicalKey::F7))
         {
@@ -1176,7 +1167,7 @@ int main(int ArgumentCount, char** ArgumentVector)
         RenderConfiguration.Engine = ExplicitRenderEngine
             ? ActiveRenderEngine
             : (GpuWorldReady
-                   ? Frontier::GeometricRaster::WorldRenderEngine::RealTimeGiGtxLowEnd
+                   ? Frontier::GeometricRaster::WorldRenderEngine::SurfelGi
                    : Frontier::GeometricRaster::WorldRenderEngine::OpenPbrDirect);
         RenderConfiguration.ShadowAlgorithm       = Frontier::GeometricRaster::SolarShadowAlgorithm::WideTreeRayQuery;
         RenderConfiguration.ReflectionSource      = Frontier::GeometricRaster::SpecularReflectionSource::WideTreeRaytrace;
@@ -1184,8 +1175,7 @@ int main(int ArgumentCount, char** ArgumentVector)
         RenderConfiguration.AutoBakeStaticClipmap = false;
         RenderConfiguration.ReflectionsEnabled    = true;
         RenderConfiguration.RaytracingEnabled     = true;
-        RenderConfiguration.SdfGiIntensity        = 1.05f;
-        RenderConfiguration.SdfShadowMarchSteps   = SdfShadowMarchSteps;
+        RenderConfiguration.SurfelGiIntensity     = 1.05f;
         RenderConfiguration.ExposureGain          = QueryLobbyExposureGain(ActiveLobby);
         RenderConfiguration.DebugChannel          = DebugChannel;
 
@@ -1252,7 +1242,6 @@ int main(int ArgumentCount, char** ArgumentVector)
                 Frontier::GeometricRaster::WorldRenderConfiguration HmiCfg = RenderConfiguration;
                 HmiCfg.Engine              = ActiveHmiEngine;
                 HmiCfg.DebugChannel        = 0u;
-                HmiCfg.SdfShadowMarchSteps = std::min(SdfShadowMarchSteps, 32u);
                 const auto HmiCam = AutoSpace::VehicleCockpitInstrumentation::BuildHmiFeedCamera(
                     HeroPosWorld,
                     HeroYawWorldDeg,

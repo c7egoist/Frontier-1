@@ -9,12 +9,8 @@
 //                                                        INCLUDES
 //------------------------------------------------------------------------------------------------------------------------
 
-#include "Engine/DistanceFieldSpace/ArticulatedCapsuleRig.h"
-#include "Engine/DistanceFieldSpace/LocalSignedDistanceVolume.h"
 #include "Engine/GeometricRaster/Atmosphere/VolumetricCloudSequence.h"
-#include "Engine/GeometricRaster/DirectLighting/HybridConeShadowSequence.h"
 #include "Engine/GeometricRaster/DirectLighting/LinearCosineLightIntegration.h"
-#include "Engine/GeometricRaster/DirectLighting/SdfEmissivePenumbraSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/SpecularReflectionSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/StokesContourIrradianceSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/SurfelRadiosityLatticeSequence.h"
@@ -39,24 +35,31 @@ namespace Frontier::GeometricRaster
 
 enum class WorldRenderTier : uint8_t
 {
-    Tier1GtxCalibrated    = 0u, // [-] - OpenPbrDirect + ContactPcss shadows + BVH4/Sky reflections (Zero GI)
-    Tier2RtxDeterministic = 1u, // [-] - OpenPbrDirect + WideTreeRayQuery shadows + BVH4/Sky reflections (Zero GI)
+    Tier1GtxCalibrated    = 0u, // [-] - OpenPbrDirect + ContactPcss shadows + BVH/Sky reflections (Zero GI)
+    Tier2RtxDeterministic = 1u, // [-] - OpenPbrDirect + WideTreeRayQuery shadows + BVH/Sky reflections (Zero GI)
 };
 
 enum class WorldRenderEngine : uint8_t
 {
-    MatCap                     = 0u, // [-] - Order 1: Studio MatCap Normal/Roughness Shading (Zero GI, Zero SDF)
-    OpenPbrDirect              = 1u, // [-] - Order 1: Standalone Direct OpenPBR + LTC + .ies + Shadow Lab (Zero GI, Zero SDF)
-    RealTimeGiGtxLowEnd        = 2u, // [-] - Order 2: GtxLowEnd Hybrid Cone Shadow (<=3.7 MB C0 SDF + Capsule Rig) + Stokes/Surfel GI
-    RealTimeGiHighEnd          = 3u, // [-] - Order 2: HighEnd 0 MB SDF + BVH4 Vogel Shadows + Skinned BVH4 Refit + Dual-Cascade GI
+    MatCap                     = 0u, // [-] - Order 1: Studio MatCap Normal/Roughness Shading (Zero GI)
+    OpenPbrDirect              = 1u, // [-] - Order 1: Standalone Direct OpenPBR + LTC + .ies + Emissive Light-BVH ReSTIR-DI
+    SurfelGi                   = 2u, // [-] - Order 2: Adaptive 3D Surfel GI + Hi-Z GTAO + Emissive Light-BVH ReSTIR-DI (Zero SDF)
+    RealTimeGiHighEnd          = 3u, // [-] - Order 2: High-End CWBVH8 Real-Time GI + Temporal SVGF + ReSTIR-DI (Zero SDF)
     PathTracerGameRealtime     = 4u, // [-] - Order 3: Unified Deterministic Path Tracer (GameRealtime: Blue-Noise (0,m,2) + A-Trous + Reprojection)
-    PathTracerSceneFinalRender = 5u, // [-] - Order 3: Unified Deterministic Path Tracer (SceneFinalRender: Shared (0,m,2) exact convergence)
+    PathTracerSceneFinalRender = 5u, // [-] - Order 3: Unified Deterministic Path Tracer (SceneFinalRender: Exact progressive convergence)
+};
+
+enum class SurfelGiQualityTier : uint8_t
+{
+    LowStaticBaked  = 0u, // [-] - Low: Baked .Irradiance surfel lookup + Hi-Z GTAO
+    MidDynamicHiZ   = 1u, // [-] - Mid: Dynamic adaptive 3D Surfel GI + Hi-Z GTAO + bent normals
+    HighFullDynamic = 2u, // [-] - High: High-density dynamic Surfel GI + glossy CWBVH8 specular GI + SVGF
 };
 
 enum class RealTimeGiCandidate : uint8_t
 {
-    StokesContour   = 0u, // [-] - Candidate 1: Sutherland-Hodgman Clipped Spherical-Polygon Stokes Contour + Bounce Patches
-    SurfelRadiosity = 1u, // [-] - Candidate 2: 2-Bounce Bunnell Disk Radiosity + Dual-Cascade C1-Hermite Octahedral Lattice
+    StokesContour   = 0u, // [-] - Candidate 1: Closed-form Stokes contour + virtual diffuse bounce patches
+    SurfelRadiosity = 1u, // [-] - Candidate 2: Adaptive 3D Surfel Radiosity GI
 };
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -69,7 +72,7 @@ struct WorldRenderConfiguration
     SolarShadowAlgorithm                  ShadowAlgorithm     = SolarShadowAlgorithm::WideTreeRayQuery;
     SpecularReflectionSource              ReflectionSource    = SpecularReflectionSource::WideTreeRaytrace;
     RealTimeGiCandidate                   GiCandidate         = RealTimeGiCandidate::SurfelRadiosity;
-    DirectLighting::SdfShadowPenumbraMode SdfPenumbraMode     = DirectLighting::SdfShadowPenumbraMode::AnalyticSdfConePenumbra;
+    SurfelGiQualityTier                   SurfelGiTier        = SurfelGiQualityTier::MidDynamicHiZ;
     uint32_t                              DebugChannel           = 0u;   // [0..27] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23=LightErrorX8, 24=ToroidalClipmap, 25=StaticVsDynamic, 26=CubeGridPodsLod, 27=SplitCompare
     UnifiedLightingMode                   LightingMode           = UnifiedLightingMode::UnifiedAll3;
     LightClipmapScalePreset               LightClipmapScale      = LightClipmapScalePreset::Auto;
@@ -78,17 +81,15 @@ struct WorldRenderConfiguration
     float                                 StaticClipmapErrorGate = 0.18f; // [-]    - Static toroidal clipmap high-error cell promotion gate
     float                                 LightErrorHeatmapGain  = 8.0f;  // [x]    - Amplification factor for DebugChannel 23 (Error x8)
     bool                                  ReflectionsEnabled     = true;  // [-]    - Specular reflection toggle
-    bool                                  RaytracingEnabled      = true; // [-]     - Hardware/BVH raytracing toggle
-    bool                                  XeGtaoEnabled          = false; // [-]    - XeGTAO screen-space AO for direct PBR (no GI contribution)
-    float                                 XeGtaoStrength         = 1.0f;  // [x]    - XeGTAO occlusion strength multiplier [0..2]
-    uint32_t                              XeGtaoSliceCount       = 4u;    // [cnt]  - XeGTAO directional slices [2..8]
-    uint32_t                              XeGtaoStepsPerSide     = 4u;    // [cnt]  - XeGTAO horizon march steps per side [2..8]
-    float                                 XeGtaoSearchRadiusM    = 0.85f; // [m]    - XeGTAO world-space search radius [0.25..3.0]
-    uint32_t                              SdfConeSteps           = 6u;    // [cnt]  - GDF voxel cone GI march steps [3..12]
-    uint32_t                              SdfShadowMarchSteps    = 22u;   // [cnt]  - Signed SDF cone shadow march steps [16..96], UI [16..96], default 22
-    float                                 SdfGiIntensity         = 1.0f;  // [x]    - GDF voxel cone GI indirect scale [0..2.5]
-    float                                 SdfAoRadiusM           = 1.55f; // [m]    - SDF UDF ambient occlusion reach [0.35..3.0]
-    float                                 SdfAoContrast          = 1.50f; // [x]    - SDF UDF ambient occlusion contrast exponent [0.40..3.0]
+    bool                                  RaytracingEnabled      = true;  // [-]    - Hardware/BVH raytracing toggle
+    bool                                  HiZGtaoEnabled         = true;  // [-]    - Hi-Z GTAO screen-space horizon AO + bent normals
+    float                                 HiZGtaoStrength        = 1.0f;  // [x]    - Hi-Z GTAO occlusion strength multiplier [0..2]
+    uint32_t                              HiZGtaoSliceCount      = 4u;    // [cnt]  - Hi-Z GTAO directional slices [2..8]
+    uint32_t                              HiZGtaoStepsPerSide    = 4u;    // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
+    float                                 HiZGtaoSearchRadiusM   = 0.85f; // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
+    float                                 SurfelGiIntensity      = 1.0f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
+    float                                 SurfelMaxTraceDistanceM = 18.0f; // [m]   - Surfel hemisphere BVH gather reach [4..64]
+    uint32_t                              EmissiveShadowRayBudget = 2u;   // [cnt]  - Emissive shadow/visibility ray budget [1..8]
     uint32_t                              MatcapChannelIndex     = 0u;    // [idx]  - MatCap channel: 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
     float                                 MatcapRimGain          = 0.35f; // [0-1]  - MatCap grazing rim boost [0..1]
     uint32_t                              QualityTier            = 1u;    // [0..4] - Quality tier
@@ -159,11 +160,6 @@ struct WorldSceneSpecification
 
     // Exact multi-world 2D planar portals (Rectangle / Circle / Hexagon / RegularPolygon / CustomCutout)
     std::vector<World::PortalPairSpecification>                 Portals                       {};
-
-    // Order 2 GtxLowEnd-ONLY optional distance-field & capsule rig bindings (strictly ignored / 0 MB on RealTimeGiHighEnd)
-    DistanceFieldSpace::RigidLocalVolumePlacement               GtxVehicleVolume    {};
-    DistanceFieldSpace::ArticulatedCapsuleRig                   GtxCharacterRig     {};
-    std::vector<DistanceFieldSpace::ClosedOccluderBox>          GtxInteriorBoxes    {};
 };
 
 struct WorldRenderOutput

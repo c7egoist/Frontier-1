@@ -118,7 +118,7 @@ struct CameraInstanceData
 // Camera Settings (F77/F78): linked end-to-end to ViewportDisplaySettings -> WorldRenderConfiguration -> WorldViewportRadiometricCompute.slang
 struct CameraSettingsData
 {
-    uint32_t RendererIndex           = 0u;     // [0..3] - 0=PBR (OpenPbrDirect), 1=SDF (RealTimeGiGtxLowEnd), 2=Ray (BVH4/PathTracer), 3=MatCap
+    uint32_t RendererIndex           = 0u;     // [0..3] - 0=PBR (OpenPbrDirect), 1=Surfel GI (SurfelGi), 2=Ray (CWBVH8/PathTracer), 3=MatCap
     uint32_t QualityTierIndex        = 3u;     // [0..4] - Low, Medium, Standard, High, Ultra (ViewportDisplaySettings::QualityTier)
 
     // PBR raster settings (OpenPbrDirect)
@@ -129,22 +129,20 @@ struct CameraSettingsData
     uint32_t ReflectionSourceIndex   = 0u;     // [0..1] - 0=BVH4 Raytrace, 1=Sky Environment
     float    PbrFillGain             = 1.00f;  // [x]    - Sky dome fill gain [0..3] (.slang EvaluateSkyDome)
 
-    // Real XeGTAO screen-space ambient occlusion (.slang EvaluateGroundTruthAmbientOcclusion)
-    bool     XeGtaoEnabled           = false;  // [-]    - Enable XeGTAO screen-space AO
-    float    XeGtaoStrength          = 1.00f;  // [x]    - XeGTAO power exponent [0..2]
-    float    XeGtaoSliceCount        = 4.0f;   // [cnt]  - XeGTAO directional slices [2..8]
-    float    XeGtaoStepsPerSide      = 4.0f;   // [cnt]  - XeGTAO horizon march steps per side [2..8]
-    float    XeGtaoSearchRadiusM     = 0.85f;  // [m]    - XeGTAO world-space search radius [0.25..3.0]
+    // Real Hi-Z GTAO screen-space ambient occlusion (.slang EvaluateGroundTruthAmbientOcclusion)
+    bool     HiZGtaoEnabled          = true;   // [-]    - Enable Hi-Z GTAO screen-space AO + bent normals
+    float    HiZGtaoStrength         = 1.00f;  // [x]    - Hi-Z GTAO power exponent [0..2]
+    float    HiZGtaoSliceCount       = 4.0f;   // [cnt]  - Hi-Z GTAO directional slices [2..8]
+    float    HiZGtaoStepsPerSide     = 4.0f;   // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
+    float    HiZGtaoSearchRadiusM    = 0.85f;  // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
 
-    // SDF tracing settings (RealTimeGiGtxLowEnd)
-    uint32_t SdfPenumbraIndex        = 3u;     // [0..5] - 0=PointSdf, 1=AnalyticCone, 2=Clipmap, 3=ConeGi, 4=HybridSobol, 5=McRef96
+    // Surfel GI settings (WorldRenderEngine::SurfelGi)
+    uint32_t SurfelGiTierIndex       = 1u;     // [0..2] - 0=LowStaticBaked, 1=MidDynamicHiZ, 2=HighFullDynamic
     uint32_t GiCandidateIndex        = 1u;     // [0..1] - 0=StokesContour, 1=SurfelRadiosity
-    float    SdfConeSteps            = 6.0f;   // [cnt]  - GDF voxel cone GI march steps [3..12] (.slang EvaluateGdfVoxelConeGi)
-    float    SdfShadowMarchSteps     = 22.0f;  // [cnt]  - Signed SDF cone shadow march steps [16..96] (.slang TraceGlobalDistanceConeVisibility)
-    float    SdfGiIntensity          = 1.00f;  // [x]    - GDF voxel cone GI intensity [0..2.5]
-    float    SdfAoRadiusM            = 1.55f;  // [m]    - SDF UDF ambient occlusion reach [0.35..3.5]
-    float    SdfAoContrast           = 1.50f;  // [x]    - SDF UDF ambient occlusion contrast [0.40..3.5]
-    float    SdfFillGain             = 1.00f;  // [x]    - Sky dome ambient fill [0..3]
+    float    SurfelGiIntensity       = 1.00f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
+    float    SurfelMaxTraceDistanceM = 18.0f;  // [m]    - Surfel hemisphere BVH gather reach [4..64]
+    float    EmissiveShadowRayBudget = 2.0f;   // [cnt]  - Emissive ReSTIR shadow/visibility ray budget [1..8]
+    float    SurfelFillGain          = 1.00f;  // [x]    - Sky dome ambient fill [0..3]
 
     // Ray traced & Path Tracer settings (RealTimeGiHighEnd=3, PathTracerGameRealtime=4, PathTracerSceneFinalRender=5)
     uint32_t RayTracerIndex          = 1u;     // [0..2] - 0=BVH4 High-End GI, 1=Path Tracer Realtime, 2=Path Tracer Final
@@ -341,7 +339,6 @@ struct NativeGeometryData
     uint32_t               LodTierCount       = 3u;
     float                  LodPixelError      = 1.25f;  // [px]  - Per-instance cluster LOD cut budget
     float                  CreaseAngleDegrees = 49.0f;  // [deg] - Smooth normal crease threshold
-    bool                   LocalSdfEnabled    = true;   // [-]   - Participates in local SDF occlusion/collision
     bool                   DoubleSided        = false;  // [-]   - Disable backface culling
 };
 
@@ -358,7 +355,6 @@ struct ImportedGeometryData
     uint32_t               TriangleCount       = 48200u;
     uint32_t               UvChannelCount      = 2u;
     bool                   BuildClusterPyramid = true;
-    bool                   BuildLocalSdf       = true;
     bool                   RecomputeNormals    = false;
     uint32_t               ImportRevision      = 1u;
 };

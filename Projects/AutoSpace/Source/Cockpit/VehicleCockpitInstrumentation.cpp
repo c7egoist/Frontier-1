@@ -355,11 +355,11 @@ const char* VehicleCockpitInstrumentation::RenderEngineShortLabel(WorldRenderEng
     {
         case WorldRenderEngine::MatCap:               return "MATCAP";
         case WorldRenderEngine::OpenPbrDirect:        return "PBR";
-        case WorldRenderEngine::RealTimeGiGtxLowEnd:  return "SDF+GI";
+        case WorldRenderEngine::SurfelGi:             return "SURFEL";
         case WorldRenderEngine::RealTimeGiHighEnd:          return "RT-GI";
         case WorldRenderEngine::PathTracerGameRealtime:     return "PATHTRACE";
         case WorldRenderEngine::PathTracerSceneFinalRender: return "PATHTRACE";
-        default:                                            return "SDF+GI";
+        default:                                            return "SURFEL";
     }
 }
 
@@ -371,7 +371,7 @@ WorldRenderEngine VehicleCockpitInstrumentation::ResolveHmiRenderEngine(
     {
         case HmiEngineSyncMode::SyncToMain:      return MainEngine;
         case HmiEngineSyncMode::ForceOpenPbr:    return WorldRenderEngine::OpenPbrDirect;
-        case HmiEngineSyncMode::ForceSdfGi:      return WorldRenderEngine::RealTimeGiGtxLowEnd;
+        case HmiEngineSyncMode::ForceSurfelGi:   return WorldRenderEngine::SurfelGi;
         case HmiEngineSyncMode::ForceMatCap:     return WorldRenderEngine::MatCap;
         case HmiEngineSyncMode::ForcePathTracer: return WorldRenderEngine::PathTracerGameRealtime;
         default:                                 return MainEngine;

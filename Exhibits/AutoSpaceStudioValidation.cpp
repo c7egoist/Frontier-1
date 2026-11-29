@@ -480,14 +480,15 @@ void CompositeOccludedParticleClouds(
         GpuSequence->SynchronizeSceneResources(Scene, true);
 
         WorldRenderConfiguration Cfg {};
-        Cfg.Engine                = WorldRenderEngine::RealTimeGiGtxLowEnd;
+        Cfg.Engine                = WorldRenderEngine::SurfelGi;
+        Cfg.SurfelGiTier          = SurfelGiQualityTier::MidDynamicHiZ;
         Cfg.ShadowAlgorithm       = SolarShadowAlgorithm::WideTreeRayQuery;
         Cfg.ReflectionSource      = SpecularReflectionSource::WideTreeRaytrace;
         Cfg.LightingMode          = UnifiedLightingMode::ExactReference; // Simple studio lobby: direct lights, no clustering/baking
         Cfg.AutoBakeStaticClipmap = false;
         Cfg.ReflectionsEnabled    = true;
         Cfg.RaytracingEnabled     = true;
-        Cfg.SdfGiIntensity        = 1.05f;
+        Cfg.SurfelGiIntensity     = 1.05f;
         Cfg.ExposureGain          = ExposureGain;
 
         if (!GpuSequence->RenderWorldViewportWithEngine(Cfg, FrameIndex, Cam, Scene, OutRgba8))

@@ -443,7 +443,6 @@ function(frontier_compile_slang_shader SLANG_FILE ENTRY_NAME SHADER_UNIT OUT_SPV
             "${FRONTIER_SHADER_SRC_DIR}/${SLANG_FILE}"
             "${FRONTIER_SHADER_SRC_DIR}/TinyBvh8Traversal.slang"
             "${FRONTIER_SHADER_SRC_DIR}/MatCapEvaluation.slang"
-            "${CMAKE_SOURCE_DIR}/Engine/Shaders/DistanceField/GlobalDistanceBrickShared.slang"
             "${CMAKE_SOURCE_DIR}/Engine/Shaders/Atmosphere/SkyViewTransmittanceCompute.slang"
             "${CMAKE_SOURCE_DIR}/Engine/Shaders/Atmosphere/CloudNoise.slang"
             "${CMAKE_SOURCE_DIR}/Engine/Shaders/Atmosphere/CloudDensity.slang"
@@ -477,20 +476,15 @@ frontier_compile_slang_shader(StretchRelaxCompute.slang               ComputeEnt
 frontier_compile_slang_shader(ConcaveSkylineCompute.slang             ComputeEntry  compute  ConcaveSkylineCompute.comp.spv)
 frontier_compile_slang_shader(CameraVisualEffects.slang               ComputeEntry  compute  CameraVisualEffects.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   ComputeEntry              compute  WorldViewportRadiometricCompute.comp.spv)
-frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HighEndBvhComputeEntry    compute  WorldViewportHighEndCompute.comp.spv -DFRONTIER_DISABLE_GDF_SHADOWS=1)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HighEndBvhComputeEntry    compute  WorldViewportHighEndCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   CloudComputeEntry         compute  WorldViewportCloudCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HalfResIndirectEntry      compute  WorldViewportHalfResIndirectCompute.comp.spv)
-frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HalfResHighEndGiEntry     compute  WorldViewportHalfResHighEndGiCompute.comp.spv -DFRONTIER_DISABLE_GDF_SHADOWS=1)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HalfResHighEndGiEntry     compute  WorldViewportHalfResHighEndGiCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   DenoiseCompositeEntry         compute  WorldViewportDenoiseCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   BackgroundSkyCompositeEntry   compute  WorldViewportBackgroundSkyCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   VolumetricMediaCompositeEntry compute  WorldViewportVolumetricMediaCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   ShadowCascadeComputeEntry compute  WorldViewportShadowCascadeCompute.comp.spv)
-frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   GlobalDistanceBakeEntry   compute  WorldViewportGlobalDistanceBake.comp.spv)
-frontier_compile_slang_shader(../DistanceField/GlobalDistanceBrickCullCompute.slang  BrickCullEntry  compute  GlobalDistanceBrickCull.comp.spv)
-frontier_compile_slang_shader(../DistanceField/GlobalDistanceBrickBuildCompute.slang BrickBuildEntry compute  GlobalDistanceBrickBuild.comp.spv)
-frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   GlobalRadiosityBakeEntry  compute  WorldViewportGlobalRadiosityBake.comp.spv)
-frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SurfelRadiositySolveEntry compute  WorldViewportSurfelRadiositySolve.comp.spv)
-frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   ViewportPathTraceEntry    compute  WorldViewportPathTraceCompute.comp.spv -DFRONTIER_DISABLE_GDF_SHADOWS=1)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   ViewportPathTraceEntry    compute  WorldViewportPathTraceCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   MotionBlurPostEntry       compute  WorldViewportMotionBlurCompute.comp.spv)
 frontier_compile_slang_shader(WorldPrimaryVisRaster.slang             PrimaryVisVertexEntry       vertex   WorldPrimaryVisRaster.vert.spv)
 frontier_compile_slang_shader(WorldPrimaryVisRaster.slang             PrimaryVisFragmentEntry     fragment WorldPrimaryVisRaster.frag.spv)
@@ -994,11 +988,7 @@ function(frontier_compile_world_module_slang_shader SLANG_REL_PATH ENTRY_NAME SH
 endfunction()
 
 frontier_compile_world_module_slang_shader(DirectLighting/RefitWideBoundingTreeCompute.slang            ComputeEntry           compute  RefitWideBoundingTreeCompute.comp.spv)
-frontier_compile_world_module_slang_shader(DirectLighting/HybridConeShadowCompute.slang                 ComputeEntry           compute  HybridConeShadowCompute.comp.spv)
-frontier_compile_world_module_slang_shader(DirectLighting/SdfEmissivePenumbraCompute.slang              ComputeEntry           compute  SdfEmissivePenumbraCompute.comp.spv)
 frontier_compile_world_module_slang_shader(DirectLighting/BakeStaticLightClipmapCompute.slang           ComputeEntry           compute  BakeStaticLightClipmapCompute.comp.spv)
-frontier_compile_world_module_slang_shader(GlobalIllumination/StokesContourIrradianceCompute.slang      ComputeEntry           compute  StokesContourIrradianceCompute.comp.spv)
-frontier_compile_world_module_slang_shader(GlobalIllumination/SurfelRadiosityLatticeCompute.slang       ComputeEntry           compute  SurfelRadiosityLatticeCompute.comp.spv)
 frontier_compile_world_module_slang_shader(GlobalIllumination/DeterministicRadianceIntegration.slang    IntegrateRadiance      compute  DeterministicRadianceIntegration.comp.spv)
 frontier_compile_world_module_slang_shader(GlobalIllumination/DeterministicRadianceIntegration.slang    ReprojectHistory       compute  DeterministicHistoryReproject.comp.spv)
 frontier_compile_world_module_slang_shader(GlobalIllumination/DeterministicRadianceIntegration.slang    ResolveSurfaceFeatures compute  DeterministicSurfaceFeatures.comp.spv)
@@ -1035,8 +1025,6 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/GeometricRaster/Visibility/VisibilityMaterialResolve.cpp
     Engine/GeometricRaster/DirectLighting/SolarShadowSequence.cpp
     Engine/GeometricRaster/DirectLighting/LinearCosineLightIntegration.cpp
-    Engine/GeometricRaster/DirectLighting/HybridConeShadowSequence.cpp
-    Engine/GeometricRaster/DirectLighting/SdfEmissivePenumbraSequence.cpp
     Engine/GeometricRaster/DirectLighting/PhotometricLightTree.cpp
     Engine/GeometricRaster/DirectLighting/CubeGridPodAtlas.cpp
     Engine/GeometricRaster/DirectLighting/StaticToroidalLightClipmap.cpp
@@ -1196,7 +1184,6 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/Workspaces/ParametricSketcher/Document/SketcherSpecimen.cpp
     Engine/DistanceFieldSpace/CompiledSurfaceField.cpp
     Engine/DistanceFieldSpace/LocalSignedDistanceVolume.cpp
-    Engine/DistanceFieldSpace/GlobalDistanceFieldVolume.cpp
     Engine/SpatialAcceleration/ClusterPyramid.cpp
     Engine/SpatialAcceleration/WideBoundingTree.cpp
     Engine/SpatialAcceleration/CompressedWideTree.cpp
@@ -1723,10 +1710,6 @@ if(BUILD_TESTING)
         frontier_register_exhibit(ProjectBrowserValidation              Exhibits/ProjectBrowserValidation.cpp)
     endif()
     frontier_register_exhibit(DirectPbrWorldValidation                  Exhibits/DirectPbrWorldValidation.cpp)
-    frontier_register_exhibit(GtxSdfGiShadowValidation                  Exhibits/GtxSdfGiShadowValidation.cpp)
-    frontier_register_exhibit(GtxGlobalDistanceFieldViewportValidation  Exhibits/GtxGlobalDistanceFieldViewportValidation.cpp)
-    frontier_register_exhibit(DynamicClipmapNaniteViewportValidation    Exhibits/DynamicClipmapNaniteViewportValidation.cpp)
-    frontier_register_exhibit(SdfEmissivePenumbraValidation             Exhibits/SdfEmissivePenumbraValidation.cpp)
     frontier_register_exhibit(DeterministicPathTracerValidation         Exhibits/DeterministicPathTracerValidation.cpp)
     frontier_register_exhibit(ApocalypticCityValidation                 Exhibits/ApocalypticCityValidation.cpp)
     frontier_register_exhibit(WindCloudsFogValidation                   Exhibits/WindCloudsFogValidation.cpp)
@@ -1809,14 +1792,6 @@ if(BUILD_TESTING)
     target_link_libraries(OutlinerSpecimenIconsValidation PRIVATE AutoSpaceProject)
     add_test(NAME OutlinerSpecimenIconsValidation COMMAND OutlinerSpecimenIconsValidation)
 
-    add_executable(TinyBvh8AndCrispSdfShadowValidation Exhibits/TinyBvh8AndCrispSdfShadowValidation.cpp)
-    target_include_directories(TinyBvh8AndCrispSdfShadowValidation PRIVATE
-        "${CMAKE_SOURCE_DIR}"
-        "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
-        "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
-    target_compile_definitions(TinyBvh8AndCrispSdfShadowValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
-    target_link_libraries(TinyBvh8AndCrispSdfShadowValidation PRIVATE AutoSpaceProject)
-
     add_executable(ClusterIndirectLodScaleValidation Exhibits/ClusterIndirectLodScaleValidation.cpp)
     target_include_directories(ClusterIndirectLodScaleValidation PRIVATE
         "${CMAKE_SOURCE_DIR}"
@@ -1825,7 +1800,6 @@ if(BUILD_TESTING)
     target_compile_definitions(ClusterIndirectLodScaleValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
     target_link_libraries(ClusterIndirectLodScaleValidation PRIVATE AutoSpaceProject)
     add_test(NAME ClusterIndirectLodScaleValidation COMMAND ClusterIndirectLodScaleValidation)
-    add_test(NAME TinyBvh8AndCrispSdfShadowValidation COMMAND TinyBvh8AndCrispSdfShadowValidation)
 
     add_executable(SvgfAndSphericalShadowValidation Exhibits/SvgfAndSphericalShadowValidation.cpp)
     target_include_directories(SvgfAndSphericalShadowValidation PRIVATE

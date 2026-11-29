@@ -1,10 +1,10 @@
-# Engine/DistanceFieldSpace — Order 2 `GtxLowEnd`-Only Local Distance Volumes & Articulated Capsule Rigs
+# Engine/DistanceFieldSpace — Offline/CAD Signed Distance Baking Primitives
 
-This directory provides compact, self-contained signed/unsigned distance primitives used **exclusively** by the Order 2 `GtxLowEnd` (`RealTimeGiGtxLowEnd`) tier (`Documentation/Plans/WorldRenderingRedoPlan.md` §4.1).
+This directory provides compact signed distance primitives retained strictly for offline/CAD geometry baking and serialization codecs (`CompiledSurfaceField`, `SolidArcFieldCompiler`, `SolidArcContainerCodec`, `GeometryCodec`).
 
-**Hardware Tier Invariant:** Order 1 (`MatCap`, `OpenPbrDirect`), Order 2 `HighEnd` (`RealTimeGiHighEnd`), and Order 3 (`DeterministicPathTracer`) allocate **`0` bytes** of `LocalSignedDistanceVolume`.
+**Runtime Rendering Invariant:** All real-time world render engines (`MatCap`, `OpenPbrDirect`, `SurfelGi`, `RealTimeGiHighEnd`, and `PathTracer*`) allocate **`0` bytes** of runtime SDF/GDF volumes and perform all lighting, shadows, and GI directly over CWBVH8 + Surfel GI + Hi-Z GTAO (`Engine/GeometricRaster/GlobalIllumination/SURFEL_GI_ARCHITECTURE_PLAN.md`).
 
 ## Units
 
-- `LocalSignedDistanceVolume.{h,cpp}` — Per-asset compact `48^3` binary16 (`221,184 B` << `3.7 MB` budget) local distance volume baked via BVH4 closest-triangle queries, with $C^0$-continuous Euclidean outer-box clamping $\sqrt{d_{\partial\Omega}^2 + d_{\text{box}}^2}$ eliminating AABB boundary seams.
-- `ArticulatedCapsuleRig.h` — Sub-`0.01 ms` live deforming tapered bone-capsule rig (`TaperedLimbCapsule32`, `ArticulatedCapsuleRig`) and fixed-topology humanoid generator (`BuildArticulatedHumanoidPose`) shared between `GtxLowEnd` `SmoothMin` capsule cones and `HighEnd` skinned `BVH4` AABB refits.
+- `LocalSignedDistanceVolume.{h,cpp}` — Per-asset compact `48^3` binary16 local signed distance volume used by offline CAD/SolidArc codecs.
+- `CompiledSurfaceField.{h,cpp}` — Compiled implicit surface representation for SolidArc/CAD baking pipelines.

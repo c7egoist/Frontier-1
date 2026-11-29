@@ -49,7 +49,6 @@ float ImportedGeometryInspector::Construct(
     Desc.TriangleCount  = Instance.TriangleCount;
     Desc.ClusterCount   = std::max(1u, (Instance.TriangleCount + 127u) / 128u);
     Desc.LodLevels      = Instance.BuildClusterPyramid ? 3u : 1u;
-    Desc.HasLocalSdf    = Instance.BuildLocalSdf;
     Desc.SurfaceBinding = &Instance.Surface;
     Desc.Scene          = &Scene;
 
@@ -58,7 +57,7 @@ float ImportedGeometryInspector::Construct(
         const float PadX = 25.0f;
         const float BX   = WX + PadX;
         const float BW   = WW - PadX * 2.0f;
-        const Rectangle2D Card { WX, CY, WW, 304.0f };
+        const Rectangle2D Card { WX, CY, WW, 266.0f };
         GeometryUi::ConstructGeomCard(Srf, Card);
         WorkspaceAppearance::ConstructWeightedText(Srf, FontWeightClass::Regular, { BX, Card.Y + 24.0f }, 15.0f, InspectorMetrics::HeadingInk, "Import pipeline");
         float Y = Card.Y + 58.0f;
@@ -70,8 +69,7 @@ float ImportedGeometryInspector::Construct(
 
         Y = InspectorPrimitives::ConstructScalarFieldRow(Srf, BX, Y, BW, 8860u, "Import scale", "x",       "%.2f", 0.01f, 10.0f, Instance.ImportScaleFactor,  DragId, Inp, Mut);
         Y = InspectorPrimitives::ConstructScalarFieldRow(Srf, BX, Y, BW, 8861u, "Crease angle", "\xC2\xB0","%.0f", 0.0f,  90.0f, Instance.CreaseAngleDegrees, DragId, Inp, Mut);
-        Y = InspectorPrimitives::ConstructToggleFieldRow(Srf, BX, Y, BW, "Build cluster pyramid", Instance.BuildClusterPyramid, Inp, Mut);
-        (void)InspectorPrimitives::ConstructToggleFieldRow(Srf, BX, Y, BW, "Build local SDF",     Instance.BuildLocalSdf,       Inp, Mut);
+        (void)InspectorPrimitives::ConstructToggleFieldRow(Srf, BX, Y, BW, "Build cluster pyramid", Instance.BuildClusterPyramid, Inp, Mut);
         if (Mut)
         {
             Entry.ScaleX = std::max(0.01f, Instance.ImportScaleFactor);

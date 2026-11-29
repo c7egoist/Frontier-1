@@ -983,7 +983,7 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
             WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Medium, { CX, CY }, 11.0f, WorkspaceSurfaceColors::PrimaryInk, "Render Settings");
             CY += 24.0f;
 
-            static constexpr const char* kEngines[6] = { "MatCap", "OpenPBR Direct", "GTX SDF GI", "HighEnd BVH4", "Game Realtime", "Scene Final" };
+            static constexpr const char* kEngines[6] = { "MatCap", "OpenPBR Direct", "Surfel GI", "HighEnd CWBVH8", "Game Realtime", "Scene Final" };
             const uint32_t EngIdx = (Disp.RenderEngineIndex < 6u) ? Disp.RenderEngineIndex : 2u;
             const Rectangle2D EngRow{ CX, CY, CW, 26.0f };
             Surface.FillRectangle(EngRow, WorkspaceSurfaceColors::ControlWell, 10.0f);
@@ -992,13 +992,13 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
             if (HitTest(EngRow)) { Disp.RenderEngineIndex = (EngIdx + 1u) % 6u; }
             CY += 32.0f;
 
-            static constexpr const char* kSdfModes[6] = { "0. Point SDF", "1. Analytic Cone", "2. Voxel Clipmap", "3. Voxel + Cone GI", "4. Hybrid Sobol", "5. MC PT Ref" };
-            const uint32_t SdfIdx = (Disp.SdfShadowPenumbraIndex < 6u) ? Disp.SdfShadowPenumbraIndex : 3u;
-            const Rectangle2D SdfRow{ CX, CY, CW, 26.0f };
-            Surface.FillRectangle(SdfRow, WorkspaceSurfaceColors::ControlWell, 10.0f);
-            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { CX + 10.0f, CY + 6.0f }, 9.5f, WorkspaceSurfaceColors::SecondaryInk, "SDF Shadow");
-            WorkspaceAppearance::ConstructRightAlignedText(Surface, FontWeightClass::Medium, { CX + CW - 10.0f, CY + 6.0f }, 9.5f, WorkspaceSurfaceColors::PrimaryInk, kSdfModes[SdfIdx]);
-            if (HitTest(SdfRow)) { Disp.SdfShadowPenumbraIndex = (SdfIdx + 1u) % 6u; }
+            static constexpr const char* kSurfelTiers[3] = { "0. Low Baked", "1. Mid Dynamic", "2. High Full" };
+            const uint32_t SurfelIdx = (Disp.SurfelGiTierIndex < 3u) ? Disp.SurfelGiTierIndex : 1u;
+            const Rectangle2D SurfelRow{ CX, CY, CW, 26.0f };
+            Surface.FillRectangle(SurfelRow, WorkspaceSurfaceColors::ControlWell, 10.0f);
+            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { CX + 10.0f, CY + 6.0f }, 9.5f, WorkspaceSurfaceColors::SecondaryInk, "Surfel Tier");
+            WorkspaceAppearance::ConstructRightAlignedText(Surface, FontWeightClass::Medium, { CX + CW - 10.0f, CY + 6.0f }, 9.5f, WorkspaceSurfaceColors::PrimaryInk, kSurfelTiers[SurfelIdx]);
+            if (HitTest(SurfelRow)) { Disp.SurfelGiTierIndex = (SurfelIdx + 1u) % 3u; }
             CY += 32.0f;
 
             static constexpr const char* kQuals[5] = { "Low", "Med", "Std", "High", "Ultra" };
@@ -2631,7 +2631,7 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     GeometricRaster::WorldRenderConfiguration RenderConfig {};
     RenderConfig.Engine           = static_cast<GeometricRaster::WorldRenderEngine>(std::min(5u, DisplayCfg.RenderEngineIndex));
     RenderConfig.ShadowAlgorithm  = static_cast<GeometricRaster::SolarShadowAlgorithm>(std::min(4u, DisplayCfg.ShadowAlgorithmIndex));
-    RenderConfig.SdfPenumbraMode  = static_cast<GeometricRaster::DirectLighting::SdfShadowPenumbraMode>(std::min(5u, DisplayCfg.SdfShadowPenumbraIndex));
+    RenderConfig.SurfelGiTier     = static_cast<GeometricRaster::SurfelGiQualityTier>(std::min(2u, DisplayCfg.SurfelGiTierIndex));
     RenderConfig.ReflectionSource = (DisplayCfg.ReflectionsEnabled && DisplayCfg.RaytracingEnabled && DisplayCfg.ReflectionSourceIndex == 0u)
         ? GeometricRaster::SpecularReflectionSource::WideTreeRaytrace
         : GeometricRaster::SpecularReflectionSource::SkyEnvironment;
@@ -2639,16 +2639,14 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     RenderConfig.GiCandidate            = (DisplayCfg.GiCandidateIndex == 0u)
         ? GeometricRaster::RealTimeGiCandidate::StokesContour
         : GeometricRaster::RealTimeGiCandidate::SurfelRadiosity;
-    RenderConfig.XeGtaoEnabled          = DisplayCfg.XeGtaoEnabled;
-    RenderConfig.XeGtaoStrength         = DisplayCfg.XeGtaoStrength;
-    RenderConfig.XeGtaoSliceCount       = std::clamp(DisplayCfg.XeGtaoSliceCount, 2u, 8u);
-    RenderConfig.XeGtaoStepsPerSide     = std::clamp(DisplayCfg.XeGtaoStepsPerSide, 2u, 8u);
-    RenderConfig.XeGtaoSearchRadiusM    = std::clamp(DisplayCfg.XeGtaoSearchRadiusM, 0.25f, 3.0f);
-    RenderConfig.SdfConeSteps           = std::clamp(DisplayCfg.SdfConeSteps, 3u, 12u);
-    RenderConfig.SdfShadowMarchSteps    = std::clamp(DisplayCfg.SdfShadowMarchSteps, 16u, 96u);
-    RenderConfig.SdfGiIntensity         = std::clamp(DisplayCfg.SdfGiIntensity, 0.0f, 2.5f);
-    RenderConfig.SdfAoRadiusM           = std::clamp(DisplayCfg.SdfAoRadiusM, 0.35f, 3.5f);
-    RenderConfig.SdfAoContrast          = std::clamp(DisplayCfg.SdfAoContrast, 0.40f, 3.5f);
+    RenderConfig.HiZGtaoEnabled         = DisplayCfg.HiZGtaoEnabled;
+    RenderConfig.HiZGtaoStrength        = DisplayCfg.HiZGtaoStrength;
+    RenderConfig.HiZGtaoSliceCount      = std::clamp(DisplayCfg.HiZGtaoSliceCount, 2u, 8u);
+    RenderConfig.HiZGtaoStepsPerSide    = std::clamp(DisplayCfg.HiZGtaoStepsPerSide, 2u, 8u);
+    RenderConfig.HiZGtaoSearchRadiusM   = std::clamp(DisplayCfg.HiZGtaoSearchRadiusM, 0.25f, 3.0f);
+    RenderConfig.SurfelGiIntensity      = std::clamp(DisplayCfg.SurfelGiIntensity, 0.0f, 2.5f);
+    RenderConfig.SurfelMaxTraceDistanceM = std::clamp(DisplayCfg.SurfelMaxTraceDistanceM, 4.0f, 64.0f);
+    RenderConfig.EmissiveShadowRayBudget = std::clamp(DisplayCfg.EmissiveShadowRayBudget, 1u, 8u);
     RenderConfig.MatcapChannelIndex     = std::min(3u, DisplayCfg.MatcapChannelIndex);
     RenderConfig.MatcapRimGain          = std::clamp(DisplayCfg.MatcapRimGain, 0.0f, 1.0f);
     RenderConfig.PathTraceSamples       = std::clamp(DisplayCfg.PathTraceBatchSpp, 1u, 8u);
@@ -3256,7 +3254,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 DisplayCfg.DebugChannelIndex != LastViewportDebug ||
                 DisplayCfg.RenderEngineIndex != LastRenderEngine ||
                 DisplayCfg.ShadowAlgorithmIndex != LastShadowAlgorithm ||
-                DisplayCfg.SdfShadowPenumbraIndex != LastSdfPenumbraIndex ||
+                DisplayCfg.SurfelGiTierIndex != LastSurfelGiTier ||
                 DisplayCfg.ReflectionSourceIndex != LastReflectionSource ||
                 DisplayCfg.TraceResolutionIndex != LastTraceResolutionIdx ||
                 DisplayCfg.ClusterLodEnabled != LastClusterLodEnabled ||
@@ -3265,17 +3263,15 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 DisplayCfg.ClusterWireframeOverlay != LastClusterWireframe ||
                 DisplayCfg.PathTraceTargetSpp != LastPathTraceTargetSpp ||
                 DisplayCfg.PathTraceBatchSpp != LastPathTraceBatchSpp ||
-                DisplayCfg.XeGtaoEnabled != LastXeGtaoEnabled ||
-                std::abs(DisplayCfg.XeGtaoStrength - LastXeGtaoStrength) > 0.001f ||
-                DisplayCfg.XeGtaoSliceCount != LastXeGtaoSlices ||
-                DisplayCfg.XeGtaoStepsPerSide != LastXeGtaoSteps ||
-                std::abs(DisplayCfg.XeGtaoSearchRadiusM - LastXeGtaoRadiusM) > 0.001f ||
+                DisplayCfg.HiZGtaoEnabled != LastHiZGtaoEnabled ||
+                std::abs(DisplayCfg.HiZGtaoStrength - LastHiZGtaoStrength) > 0.001f ||
+                DisplayCfg.HiZGtaoSliceCount != LastHiZGtaoSlices ||
+                DisplayCfg.HiZGtaoStepsPerSide != LastHiZGtaoSteps ||
+                std::abs(DisplayCfg.HiZGtaoSearchRadiusM - LastHiZGtaoRadiusM) > 0.001f ||
                 DisplayCfg.GiCandidateIndex != LastGiCandidate ||
-                DisplayCfg.SdfConeSteps != LastSdfConeSteps ||
-                DisplayCfg.SdfShadowMarchSteps != LastSdfShadowSteps ||
-                std::abs(DisplayCfg.SdfGiIntensity - LastSdfGiIntensity) > 0.001f ||
-                std::abs(DisplayCfg.SdfAoRadiusM - LastSdfAoRadiusM) > 0.001f ||
-                std::abs(DisplayCfg.SdfAoContrast - LastSdfAoContrast) > 0.001f ||
+                std::abs(DisplayCfg.SurfelGiIntensity - LastSurfelGiIntensity) > 0.001f ||
+                std::abs(DisplayCfg.SurfelMaxTraceDistanceM - LastSurfelMaxTraceM) > 0.01f ||
+                DisplayCfg.EmissiveShadowRayBudget != LastEmissiveShadowRays ||
                 DisplayCfg.MatcapChannelIndex != LastMatcapChannel ||
                 std::abs(DisplayCfg.MatcapRimGain - LastMatcapRimGain) > 0.001f ||
                 std::abs(DisplayCfg.CameraFocalLengthMm - LastCameraFocalMm) > 0.01f ||
@@ -3312,7 +3308,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             LastViewportDebug      = DisplayCfg.DebugChannelIndex;
             LastRenderEngine       = DisplayCfg.RenderEngineIndex;
             LastShadowAlgorithm    = DisplayCfg.ShadowAlgorithmIndex;
-            LastSdfPenumbraIndex   = DisplayCfg.SdfShadowPenumbraIndex;
+            LastSurfelGiTier       = DisplayCfg.SurfelGiTierIndex;
             LastReflectionSource   = DisplayCfg.ReflectionSourceIndex;
             LastTraceResolutionIdx = DisplayCfg.TraceResolutionIndex;
             LastClusterLodEnabled  = DisplayCfg.ClusterLodEnabled;
@@ -3321,17 +3317,15 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             LastClusterWireframe   = DisplayCfg.ClusterWireframeOverlay;
             LastPathTraceTargetSpp = DisplayCfg.PathTraceTargetSpp;
             LastPathTraceBatchSpp  = DisplayCfg.PathTraceBatchSpp;
-            LastXeGtaoEnabled      = DisplayCfg.XeGtaoEnabled;
-            LastXeGtaoStrength     = DisplayCfg.XeGtaoStrength;
-            LastXeGtaoSlices       = DisplayCfg.XeGtaoSliceCount;
-            LastXeGtaoSteps        = DisplayCfg.XeGtaoStepsPerSide;
-            LastXeGtaoRadiusM      = DisplayCfg.XeGtaoSearchRadiusM;
+            LastHiZGtaoEnabled     = DisplayCfg.HiZGtaoEnabled;
+            LastHiZGtaoStrength    = DisplayCfg.HiZGtaoStrength;
+            LastHiZGtaoSlices      = DisplayCfg.HiZGtaoSliceCount;
+            LastHiZGtaoSteps       = DisplayCfg.HiZGtaoStepsPerSide;
+            LastHiZGtaoRadiusM     = DisplayCfg.HiZGtaoSearchRadiusM;
             LastGiCandidate        = DisplayCfg.GiCandidateIndex;
-            LastSdfConeSteps       = DisplayCfg.SdfConeSteps;
-            LastSdfShadowSteps     = DisplayCfg.SdfShadowMarchSteps;
-            LastSdfGiIntensity     = DisplayCfg.SdfGiIntensity;
-            LastSdfAoRadiusM       = DisplayCfg.SdfAoRadiusM;
-            LastSdfAoContrast      = DisplayCfg.SdfAoContrast;
+            LastSurfelGiIntensity  = DisplayCfg.SurfelGiIntensity;
+            LastSurfelMaxTraceM    = DisplayCfg.SurfelMaxTraceDistanceM;
+            LastEmissiveShadowRays = DisplayCfg.EmissiveShadowRayBudget;
             LastMatcapChannel      = DisplayCfg.MatcapChannelIndex;
             LastMatcapRimGain      = DisplayCfg.MatcapRimGain;
             LastCameraFocalMm      = DisplayCfg.CameraFocalLengthMm;
@@ -3638,7 +3632,7 @@ void EditorLifecycle::RecordFramePresentationTiming(
         const auto& Disp = Panes->Viewport.QueryDisplaySettings();
         const uint64_t DispRev =
             (static_cast<uint64_t>(Disp.RenderEngineIndex) << 24u) ^
-            (static_cast<uint64_t>(Disp.SdfShadowPenumbraIndex) << 16u) ^
+            (static_cast<uint64_t>(Disp.SurfelGiTierIndex) << 16u) ^
             (static_cast<uint64_t>(Disp.QualityTier) << 8u) ^
             static_cast<uint64_t>(Disp.PathTraceTargetSpp);
         Panes->Inspector.AssignExternalRevision(DispRev);

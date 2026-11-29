@@ -170,28 +170,20 @@ int main()
                      DiskLobby1, DiskLobby1Cams, DiskLobby1Summary, Diag),
                  "Loaded Lobby 1 Cyclorama directly from disk");
 
-    uint32_t AdoptedSignedCount = 0u;
-    uint32_t NegativeInteriorVolumes = 0u;
+    uint32_t LoadedClusterInstances = 0u;
+    uint32_t TotalLoadedClusters = 0u;
     for (const auto& Inst : DiskLobby1.Scene.ClusterInstances)
     {
-        if (Inst.LocalSdfVolume != nullptr && !Inst.LocalSdfVolume->DistanceSamples.empty())
+        if (Inst.PyramidAsset != nullptr && !Inst.PyramidAsset->Clusters.empty())
         {
-            ++AdoptedSignedCount;
-            float MinSample = 1.0e6f;
-            for (float S : Inst.LocalSdfVolume->DistanceSamples)
-            {
-                MinSample = std::min(MinSample, S);
-            }
-            if (MinSample < -0.005f)
-            {
-                ++NegativeInteriorVolumes;
-            }
+            ++LoadedClusterInstances;
+            TotalLoadedClusters += static_cast<uint32_t>(Inst.PyramidAsset->Clusters.size());
         }
     }
-    std::printf("[NativeSpaceRoundTrip] Lobby 1 adopted embedded SDF instances=%u (with true negative interiors=%u)\n",
-                AdoptedSignedCount, NegativeInteriorVolumes);
-    Tally.Verify(AdoptedSignedCount >= 5u && NegativeInteriorVolumes >= 3u,
-                 "Disk-loaded .GeometrySpace assets adopt embedded true-signed LocalSignedDistanceVolume directly");
+    std::printf("[NativeSpaceRoundTrip] Lobby 1 loaded native .GeometrySpace instances=%u (clusters=%u, zero runtime SDF)\n",
+                LoadedClusterInstances, TotalLoadedClusters);
+    Tally.Verify(LoadedClusterInstances >= 5u && TotalLoadedClusters >= 10u,
+                 "Disk-loaded .GeometrySpace assets load full cluster pyramids directly without runtime SDF bloat");
 
     // Build Procedural Lobby 1 for direct pixel-by-pixel Vulkan 1.3 parity comparison
     LobbyPolicy ProcPolicy = LobbyPolicyEngine::BuildDefault(StudioLobbyId::StudioLobby1Cyclorama);
@@ -214,7 +206,7 @@ int main()
     }
 
     WorldRenderConfiguration RenderOpt {};
-    RenderOpt.Engine           = WorldRenderEngine::RealTimeGiGtxLowEnd;
+    RenderOpt.Engine           = WorldRenderEngine::SurfelGi;
     RenderOpt.ShadowAlgorithm  = SolarShadowAlgorithm::ContactPcss;
     RenderOpt.LightingMode     = UnifiedLightingMode::ExactReference;
     RenderOpt.ExposureGain     = 1.18f;

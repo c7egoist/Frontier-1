@@ -810,80 +810,24 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
     }
 
     //====================================================================================================================
-    // ENGINE 1/2/3: OPENPBR DIRECT + ORDER 2 TIERED REAL-TIME GI (GtxLowEnd Hybrid SDF vs HighEnd 0-MB-SDF BVH4)
+    // ENGINE 1/2/3: OPENPBR DIRECT + ORDER 2 PURE-BVH REAL-TIME GI (Surfel GI & High-End CWBVH8, 0 MB SDF)
     //====================================================================================================================
     const bool Order2Active =
-        (Config.Engine == WorldRenderEngine::RealTimeGiGtxLowEnd ||
+        (Config.Engine == WorldRenderEngine::SurfelGi ||
          Config.Engine == WorldRenderEngine::RealTimeGiHighEnd);
     const bool HighEndZeroSdf = (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd);
-
-    if (Config.Engine == WorldRenderEngine::RealTimeGiGtxLowEnd &&
-        PreparedScene.GtxVehicleVolume.ActiveToggle &&
-        PreparedScene.GtxVehicleVolume.VolumeAsset != nullptr)
-    {
-        Result.SdfAllocatedBytes = PreparedScene.GtxVehicleVolume.VolumeAsset->QueryCompactMemoryBytes();
-    }
 
     const SolarShadowAlgorithm EffectiveShadowAlgo = HighEndZeroSdf
         ? SolarShadowAlgorithm::WideTreeRayQuery
         : Config.ShadowAlgorithm;
 
-    DirectLighting::HybridOccluderEnvironment Order2Occluders {};
+    const SpatialAcceleration::CompressedWideTree* Order2SceneBvh =
+        (!PreparedScene.CompressedSceneTree.Primitives.empty()) ? &PreparedScene.CompressedSceneTree : nullptr;
     GlobalIllumination::StokesContourIrradianceSequence Order2Stokes {};
     GlobalIllumination::SurfelRadiosityLatticeSequence  Order2Surfels {};
     GlobalIllumination::StokesContourTierSettings       StokesSettings {};
     GlobalIllumination::SurfelLatticeTierSettings       SurfelSettings {};
     std::vector<Mathematics::LinearRGB>                 MatEmissionBySlot {};
-    std::vector<float>                                  GtxSolarVisibility {};
-
-    if (Order2Active && !PreparedScene.CompressedSceneTree.Primitives.empty())
-    {
-        Order2Occluders.SceneBvh            = &PreparedScene.CompressedSceneTree;
-        Order2Occluders.ForbidDistanceField = HighEndZeroSdf;
-        if (!HighEndZeroSdf)
-        {
-            Order2Occluders.InteriorBoxes    = PreparedScene.GtxInteriorBoxes;
-            Order2Occluders.VehiclePlacement = PreparedScene.GtxVehicleVolume;
-            Order2Occluders.CharacterRig     = &PreparedScene.GtxCharacterRig;
-
-            // Precompute GtxLowEnd SDF Directional Shadow (Modes 0..5, defaulting to Candidate 1 AnalyticSdfConePenumbra)
-            if (std::max({ PreparedScene.Sun.SolarIrradiance.R, PreparedScene.Sun.SolarIrradiance.G, PreparedScene.Sun.SolarIrradiance.B }) > 1.0e-4f)
-            {
-                GtxSolarVisibility.assign(TotalPixels, 1.0f);
-                const Mathematics::Axis3D UnitSun   = Mathematics::NormalizeAxis(PreparedScene.Sun.DirectionToSun, { 0.0f, 0.0f, 1.0f });
-                const float               TanSunRad = std::tan(std::clamp(PreparedScene.Sun.SunAngularRadiusRadians, 1.0e-4f, 0.25f));
-
-                DirectLighting::DualCascadeClipmapVolume OptionalClipmap {};
-                const bool NeedsVoxelClipmap =
-                    (Config.SdfPenumbraMode == DirectLighting::SdfShadowPenumbraMode::VoxelSdfClipmapPenumbra ||
-                     Config.SdfPenumbraMode == DirectLighting::SdfShadowPenumbraMode::VoxelSdfPenumbraPlusConeGi);
-                if (NeedsVoxelClipmap)
-                {
-                    const Mathematics::Axis3D FocusCenter =
-                        (PreparedScene.SceneTree.RootBoundsMin + PreparedScene.SceneTree.RootBoundsMax) * 0.5f;
-                    OptionalClipmap.BuildFromHybridEnvironment(Order2Occluders, FocusCenter, 2.2f, 3.6f);
-                }
-
-                for (std::size_t Off = 0u; Off < TotalPixels; ++Off)
-                {
-                    const auto& Hit = PrimarySamples[Off];
-                    if (Hit.ValidHit && Hit.MaterialSlot < MatCount)
-                    {
-                        const uint32_t PixelKey = static_cast<uint32_t>(Off * 2654435761u + 0x9E3779B9u);
-                        GtxSolarVisibility[Off] = DirectLighting::EvaluateWorldDirectionalSdfShadow(
-                            Config.SdfPenumbraMode,
-                            Order2Occluders,
-                            NeedsVoxelClipmap ? &OptionalClipmap : nullptr,
-                            Hit.WorldPosition,
-                            Hit.TangentFrame.NormalZ,
-                            UnitSun,
-                            TanSunRad,
-                            PixelKey);
-                    }
-                }
-            }
-        }
-    }
 
     Result.DirectLighting = LinearCosineLightIntegration::EvaluateDirectLightingFrameWithAlgorithm(
         EffectiveShadowAlgo,
@@ -901,10 +845,10 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
         { 0.0f, 0.0f, 0.0f },
         PreparedScene.PhotometricRadiators,
         PreparedScene.PhotometricProfiles,
-        GtxSolarVisibility,
+        {},
         Order2Active);
 
-    if (Order2Active && !PreparedScene.CompressedSceneTree.Primitives.empty())
+    if (Order2Active && Order2SceneBvh != nullptr)
     {
         std::vector<Mathematics::LinearRGB> MatAlbedoBySlot(MatCount);
         MatEmissionBySlot.resize(MatCount);
@@ -920,7 +864,7 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
             MatEmissionBySlot[M] = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(AuthMat.PorosityLight);
         }
 
-        StokesSettings.HighEndZeroSdfTier = HighEndZeroSdf;
+        StokesSettings.HighEndZeroSdfTier = true;
         StokesSettings.SunDirection       = Mathematics::NormalizeAxis(PreparedScene.Sun.DirectionToSun, { 0.0f, 0.0f, 1.0f });
         StokesSettings.SunRadiance        = {
             PreparedScene.Sun.SolarIrradiance.R,
@@ -928,7 +872,7 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
             PreparedScene.Sun.SolarIrradiance.B,
         };
         StokesSettings.AreaLights         = PreparedScene.AreaLights;
-        SurfelSettings.HighEndZeroSdfTier = HighEndZeroSdf;
+        SurfelSettings.HighEndZeroSdfTier = true;
         SurfelSettings.SunDirection       = Mathematics::NormalizeAxis(PreparedScene.Sun.DirectionToSun, { 0.0f, 0.0f, 1.0f });
         SurfelSettings.SunRadiance        = {
             PreparedScene.Sun.SolarIrradiance.R,
@@ -940,20 +884,20 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
         if (Config.GiCandidate == RealTimeGiCandidate::StokesContour)
         {
             Order2Stokes.BuildFromScene(
-                PreparedScene.CompressedSceneTree.Primitives, MatAlbedoBySlot, MatEmissionBySlot, Order2Occluders, StokesSettings);
+                PreparedScene.CompressedSceneTree.Primitives, MatAlbedoBySlot, MatEmissionBySlot, Order2SceneBvh, StokesSettings);
         }
         else
         {
             Order2Surfels.BuildRelaxedLatticeFromScene(
-                PreparedScene.CompressedSceneTree.Primitives, MatAlbedoBySlot, MatEmissionBySlot, Order2Occluders, SurfelSettings);
+                PreparedScene.CompressedSceneTree.Primitives, MatAlbedoBySlot, MatEmissionBySlot, Order2SceneBvh, SurfelSettings);
         }
     }
 
     SpecularSecondaryGiContext SpecGiContext {};
     const SpecularSecondaryGiContext* SpecGiPtr = nullptr;
-    if (Order2Active && !PreparedScene.CompressedSceneTree.Primitives.empty())
+    if (Order2Active && Order2SceneBvh != nullptr)
     {
-        SpecGiContext.OccluderEnv    = &Order2Occluders;
+        SpecGiContext.SceneBvh       = Order2SceneBvh;
         SpecGiContext.StokesSettings = StokesSettings;
         SpecGiContext.SurfelSettings = SurfelSettings;
         if (Config.GiCandidate == RealTimeGiCandidate::StokesContour)
@@ -1086,14 +1030,14 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
                                          (1.0f - Mat.Transmission.TransmissionWeight) *
                                          Mat.Diffuse.BaseWeight;
 
-                if (Order2Active && !PreparedScene.CompressedSceneTree.Primitives.empty())
+                if (Order2Active && Order2SceneBvh != nullptr)
                 {
                     const Mathematics::LinearRGB TotalGiE =
                         (Config.GiCandidate == RealTimeGiCandidate::StokesContour)
                             ? Order2Stokes.EvaluateTotalIrradiance(
-                                  Hit.WorldPosition, Hit.TangentFrame.NormalZ, Order2Occluders, StokesSettings)
+                                  Hit.WorldPosition, Hit.TangentFrame.NormalZ, Order2SceneBvh, StokesSettings)
                             : Order2Surfels.EvaluateTotalIrradiance(
-                                  Hit.WorldPosition, Hit.TangentFrame.NormalZ, Order2Occluders, SurfelSettings);
+                                  Hit.WorldPosition, Hit.TangentFrame.NormalZ, Order2SceneBvh, SurfelSettings);
 
                     const float AoMod = 0.45f + 0.55f * DiffAo;
                     const Mathematics::LinearRGB IndirectRgb {

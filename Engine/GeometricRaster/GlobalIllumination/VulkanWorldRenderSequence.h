@@ -10,7 +10,6 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/Components/Diagnostics/ViewportTimingTelemetry.h"
-#include "Engine/DistanceFieldSpace/GlobalDistanceFieldVolume.h"
 #include "Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h"
 #include "Engine/GeometricRaster/DirectLighting/UnifiedLightHierarchy.h"
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
@@ -60,23 +59,6 @@ public:
     [[nodiscard]] uint32_t                   QueryProgressiveSampleCount() const noexcept { return ProgressiveSampleCount; }
     void                                       ResetProgressiveAccumulation() noexcept { ProgressiveSampleCount = 0u; }
 
-    // Live Global Distance Field & dynamic instance SDF telemetry (proves 0 asset SDF rebuilds during motion).
-    struct GlobalDistanceFieldStats
-    {
-        uint32_t LocalAssetVoxelUploadCount     = 0u; // [cnt] - Static baked LocalSignedDistanceVolume uploads
-        uint32_t DynamicInstanceUploadCount     = 0u; // [cnt] - Per-instance 144 B rigid/scale transform uploads
-        uint32_t CascadeBakeCount               = 0u; // [cnt] - GPU 64^3 Fine+Coarse GDF cascade bake dispatches
-        uint32_t CoarseCascadeBakeCount         = 0u; // [cnt] - GPU 64^3 Coarse GDF cascade bake dispatches
-        uint32_t SolarShadowBakeCount           = 0u; // [cnt] - GPU 1024^2 solar shadow cascade bake dispatches
-        uint32_t ToroidalSlabScrollCount        = 0u; // [cnt] - Incremental toroidal dirty-slab cascade scroll updates
-        uint32_t LastFineUpdatedVoxelCount      = 0u; // [cnt] - Fine cascade voxels baked on latest Fine update
-        uint32_t LastCoarseUpdatedVoxelCount    = 0u; // [cnt] - Coarse cascade voxels baked on latest Coarse update
-        float    FineCascadeCenterWorld[3]      {};   // [m]   - Active Fine GDF cascade center (voxel-snapped)
-        float    FineCascadeHalfSpanMeters      = 0.0f;
-        float    CoarseCascadeCenterWorld[3]    {};   // [m]   - Active Coarse GDF cascade center (voxel-snapped)
-        float    CoarseCascadeHalfSpanMeters    = 0.0f;
-    };
-
     // Live Nanite-like cluster LOD state of the geometry the viewport actually traced last frame.
     struct NaniteViewportLodStats
     {
@@ -111,13 +93,19 @@ public:
         uint32_t LastCulledHiZ                 = 0u;    // [cnt] - Candidate clusters remaining occluded after Phase 2 Hi-Z
     };
     [[nodiscard]] const InstancedClusterVisStats& QueryInstancedClusterVisStats() const noexcept { return ClusterVisStats; }
-    void SetForceLegacyFlatVisBuffer(bool ForceLegacy) noexcept { ForceLegacyFlatVisBuffer = ForceLegacy; }
+    void SetForceLegacyFlatVisBuffer(bool ForceLegacy) noexcept
+    {
+        if (ForceLegacyFlatVisBuffer != ForceLegacy)
+        {
+            ForceLegacyFlatVisBuffer = ForceLegacy;
+            TemporalHistoryValid     = false;
+        }
+    }
     void SetInstancedClusterLodMaxErrorPx(float MaxErrorPx) noexcept { InstancedClusterLodMaxErrorPx = MaxErrorPx; }
     void SetInstancedClusterHiZEnabled(bool Enabled) noexcept { InstancedClusterHiZEnabled = Enabled; if (!Enabled) PrevHiZValid = false; }
     void SetInstancedClusterBackfaceCullEnabled(bool Enabled) noexcept { InstancedClusterBackfaceCullEnabled = Enabled; }
 
     [[nodiscard]] const NaniteViewportLodStats&   QueryNaniteLodStats() const noexcept { return NaniteLodStats; }
-    [[nodiscard]] const GlobalDistanceFieldStats& QueryGlobalDistanceFieldStats() const noexcept { return DistanceFieldStats; }
     [[nodiscard]] const ViewportTimingBreakdown&  QueryLastTimingBreakdown() const noexcept { return LastViewportTiming; }
     [[nodiscard]] const UnifiedLightingSystem&    QueryUnifiedLightingSystem() const noexcept { return UnifiedLights; }
     [[nodiscard]] const std::array<UnifiedLightModeMetrics, 5u>& QueryUnifiedLightMetrics() const noexcept { return CachedLightModeMetrics; }
@@ -156,11 +144,6 @@ private:
     {
         kPrecomputeFineShadow    = 1u << 0u,
         kPrecomputeCoarseShadow  = 1u << 1u,
-        kPrecomputeFineGdf       = 1u << 2u,
-        kPrecomputeCoarseGdf     = 1u << 3u,
-        kPrecomputeRadiosity     = 1u << 4u,
-        kPrecomputeSecondBounce       = 1u << 5u,
-        kPrecomputeRadiosityFull      = 1u << 6u,
         kPrecomputeStaticLightClipmap = 1u << 7u,
         kPrecomputeFullMask           = 0xFFu,
     };
@@ -183,13 +166,6 @@ private:
         std::size_t                                SourceClusterCount  = 0u;
         std::size_t                                SourceTriangleCount = 0u;
         std::vector<CachedLocalLevelSubtree>       LevelSubtrees       {};
-    };
-
-    struct PreparedPyramidDistanceVolume
-    {
-        const SpatialAcceleration::ClusterPyramid*     PyramidAsset        = nullptr; // [-]     - Source cluster pyramid key
-        std::size_t                                    SourceTriangleCount = 0u;      // [count] - Triangle count when baked
-        DistanceFieldSpace::LocalSignedDistanceVolume  Volume              {};        // [m]     - Value-owned unsigned UDF grid
     };
 
     struct ResidentClusterInstanceSpan
@@ -284,8 +260,6 @@ private:
 
     [[nodiscard]] const CachedAssetClusterHierarchy& AcquireAssetClusterHierarchy(
         const SpatialAcceleration::ClusterPyramid* PyramidAsset);
-    [[nodiscard]] const DistanceFieldSpace::LocalSignedDistanceVolume* AcquirePyramidDistanceVolume(
-        const SpatialAcceleration::ClusterPyramid* PyramidAsset);
     [[nodiscard]] uint64_t ComputeResidentClusterTransformSignature(
         const WorldSceneSpecification& Scene) const noexcept;
     [[nodiscard]] uint64_t ComputeResidentClusterTopologySignature(
@@ -293,8 +267,8 @@ private:
     [[nodiscard]] bool AssembleResidentClusterSceneBvh(
         const WorldSceneSpecification& Scene,
         bool                           ForceReassemble);
-    [[nodiscard]] bool EnsureVolume3DResources();
-    void               ReleaseVolume3DResources() noexcept;
+    [[nodiscard]] bool EnsureSamplerResources();
+    void               ReleaseSamplerResources() noexcept;
     void               RetireLiveFrameSlot(uint32_t SlotIndex, bool BlockIfBusy) noexcept;
     void               RetirePendingPrecompute(bool BlockIfBusy) noexcept;
     void               RetirePendingTransform(bool BlockIfBusy) noexcept;
@@ -310,11 +284,9 @@ private:
         uint32_t                       WidthPx,
         uint32_t                       HeightPx);
     void UploadSolarCascadeDepth(const WorldSceneSpecification& Scene);
-    [[nodiscard]] bool SynchronizeLocalSdfResources(const WorldSceneSpecification& Scene);
     [[nodiscard]] bool DispatchGpuScenePrecompute(
         const WorldSceneSpecification& Scene,
-        bool                           RebuildGeometryFields = true,
-        uint32_t                       UpdateMask            = kPrecomputeFullMask);
+        uint32_t                       UpdateMask = kPrecomputeFullMask);
     [[nodiscard]] Mathematics::Axis3D ResolveDynamicClipFocusWorld(
         const PerspectiveCameraBasis*  OptionalCamera,
         const WorldSceneSpecification& Scene) const noexcept;
@@ -364,12 +336,7 @@ private:
     uint32_t               SkyViewLutProgramHandle       = UINT32_MAX;
     uint32_t               StellarClearProgramHandle       = UINT32_MAX;
     uint32_t               StellarCullProgramHandle        = UINT32_MAX;
-    uint32_t               ShadowCascadeProgramHandle      = UINT32_MAX;
-    uint32_t               GlobalDistanceBakeProgramHandle     = UINT32_MAX;
-    uint32_t               GdfBrickCullProgramHandle           = UINT32_MAX;
-    uint32_t               GdfBrickBuildProgramHandle          = UINT32_MAX;
-    uint32_t               GlobalRadiosityProgramHandle        = UINT32_MAX;
-    uint32_t               SurfelRadiositySolveProgramHandle   = UINT32_MAX;
+    uint32_t               ShadowCascadeProgramHandle          = UINT32_MAX;
     uint32_t               HighEndBvhProgramHandle             = UINT32_MAX;
     uint32_t               ViewportPathTraceProgramHandle      = UINT32_MAX;
     uint32_t               InstanceTransformBvhProgramHandle   = UINT32_MAX;
@@ -409,28 +376,17 @@ private:
     DeviceBufferResource   StellarTileBinsBuffer           {};
     DeviceBufferResource   PhotometricProfileTableBuffer   {};
     DeviceBufferResource   PhotometricLampEntryBuffer      {};
-    DeviceBufferResource   GlobalDistanceFieldBuffer       {};
-    DeviceBufferResource   GlobalRadiosityFieldBuffer      {};
     DeviceBufferResource   PingIndirectIrradianceBuffer    {};
     DeviceBufferResource   PongIndirectIrradianceBuffer    {};
     DeviceBufferResource   PingDirectDiffuseBuffer         {};
     DeviceBufferResource   PongDirectDiffuseBuffer         {};
-    DeviceBufferResource   GlobalSurfaceShellBuffer        {};
-    DeviceBufferResource   LocalAssetSdfVoxelBuffer        {};
-    DeviceBufferResource   DynamicLocalSdfInstanceBuffer   {};
     DeviceBufferResource   ActiveClusterMaskBuffer         {};
     DeviceBufferResource   CockpitDisplayAtlasBuffer       {};
     DeviceBufferResource   EmissiveTriangleBuffer          {};
     DeviceBufferResource   EmissiveClusterBuffer           {};
-    DeviceBufferResource   DeformingBoneCapsuleBuffer      {};
     DeviceBufferResource   SurfelRadiosityBuffer           {};
     DeviceBufferResource   PortalPairBuffer                {};
     DeviceBufferResource   ClipInstanceRangeBuffer         {};
-    DeviceBufferResource   GdfBrickUniformBuffer           {};
-    DeviceBufferResource   GdfDirtyBrickCoordBuffer        {};
-    DeviceBufferResource   GdfBrickCullBucketBuffer        {};
-    DeviceBufferResource   GdfCascade0PersistentBucketsBuf {};
-    DeviceBufferResource   GdfBrickIndirectArgsBuffer      {};
     // Phase 6B: Two-level tinybvh BVH8_CWBVH + SBVH + split 48 B / 64 B triangle buffers
     DeviceBufferResource   CwbvhNodeBuffer                 {};
     DeviceBufferResource   CwbvhTriBuffer                  {};
@@ -438,7 +394,7 @@ private:
     DeviceBufferResource   CwbvhTlasNodeBuffer             {};
     DeviceBufferResource   CwbvhTlasInstanceBuffer         {};
     DeviceBufferResource   CwbvhTlasPrimIndexBuffer        {};
-    // Phase 8: 72-slot SVGF Temporal Reprojection Ping-Pong Buffers (slots 68..71)
+    // SVGF Temporal Reprojection Ping-Pong Buffers (slots 49..52)
     DeviceBufferResource   TemporalIndirectBufferA         {};
     DeviceBufferResource   TemporalIndirectBufferB         {};
     DeviceBufferResource   TemporalMomentsBufferA          {};
@@ -450,7 +406,6 @@ private:
     uint32_t               UploadedCwbvhUniqueBlasCount    = 0u;
     uint64_t               CachedCwbvhBlasTableSig         = 0ull;
     uint64_t               CachedCwbvhTlasTransformSig     = 0ull;
-    uint64_t               CachedBoneCapsuleSignature      = 0ull;
     struct CachedCwbvhBlasEntry
     {
         uint64_t                                          OpaqueSig = 0ull;
@@ -466,7 +421,6 @@ private:
     uint64_t               CachedCockpitDisplayAtlasGen    = 0ull;
     uint32_t               UploadedEmissiveTriCount        = 0u;
     uint32_t               UploadedEmissiveClusterCount    = 0u;
-    uint32_t               UploadedBoneCapsuleCount        = 0u;
     uint32_t               UploadedSurfelCount             = 0u;
     uint32_t               UploadedPortalPairCount         = 0u;
     uint32_t               UploadedClipRangeCount          = 0u;
@@ -477,7 +431,7 @@ private:
     uint64_t               CachedPortalBufferSignature     = 0ull;
     uint64_t               CachedClipBufferSignature       = 0ull;
     uint64_t               CachedSurfelLightSignature      = 0ull;
-    bool                   SurfelRadiosityDirty            = true;
+    uint64_t               LastEmissiveInputSignature      = 0ull;
 
     void SynchronizeStokesSurfelPortalBuffers(const WorldSceneSpecification& Scene);
 
@@ -561,35 +515,7 @@ private:
         float           MaxLodErrorPx);
     void               RefreshClusterVisCountersFromHost() noexcept;
 
-    // Hardware VK_IMAGE_TYPE_3D 4-Cascade 128^3 GDF, 16^3 Brick-Min Summaries & Radiosity volume textures
-    DeviceImageResource    GdfFineImage3D                  {};
-    DeviceImageResource    GdfCoarseImage3D                {};
-    DeviceImageResource    GdfCascade2Image3D              {};
-    DeviceImageResource    GdfCascade3Image3D              {};
-    std::array<DeviceImageResource, 4u> GdfBrickMinImages3D {};
-    DeviceImageResource    RadiosityMip0Image3D            {};
-    DeviceImageResource    RadiosityMip0ScratchImage3D     {};
-    DeviceImageResource    RadiosityCoarseImage3D          {};
-    std::array<VkImageView, 3u> RadiosityCoarseMipViews    { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
-    DeviceImageResource    DummyFloat1x1x1Image3D          {};
-    DeviceImageResource    DummyRgba1x1x1Image3D           {};
-    VkSampler              LinearRepeatSampler3D           = VK_NULL_HANDLE;
-    VkSampler              LinearClampSampler3D            = VK_NULL_HANDLE;
     VkSampler              NearestClampSampler2D           = VK_NULL_HANDLE;
-    bool                   Volume3DResourcesInitialized    = false;
-
-    DistanceFieldSpace::GlobalDistanceFieldSchedule                   GdfSchedule          {};
-    std::vector<DistanceFieldSpace::DistanceOccluderBoundsEntry>      ActiveGdfBounds      {};
-    std::array<std::array<float, 4u>, 4u>                             CascadeCenterSpan    {};
-    std::array<std::array<int32_t, 4u>, 4u>                           CascadeMinCell       {};
-    bool                                                              PendingGdfBrickSync  = true;
-
-    [[nodiscard]] bool DispatchSparseBrickGlobalDistanceUpdate(
-        VkCommandBuffer                Cmd,
-        const WorldSceneSpecification& Scene,
-        const Mathematics::Axis3D&     FocusWorld,
-        bool                           ForceFullReset,
-        uint32_t                       RingSliceIdx);
 
     // Async timeline rings (zero AwaitTimelineTick on live interactive frames)
     std::array<AsyncLiveFrameSlot, kLiveFrameSlots> LiveFrameSlots {};
@@ -603,34 +529,14 @@ private:
 
     OrthographicShadowCascade CachedFineSunCascade         {};
     OrthographicShadowCascade CachedSunCascade             {};
-    float                  CachedFineGdfCenterSpan[4]      { 0.0f, 0.0f, 0.0f, 3.5f };
-    float                  CachedCoarseGdfCenterSpan[4]    { 0.0f, 0.0f, 0.0f, 8.75f };
-    int32_t                CachedFineToroidalMinCell[4]    { -48, -48, -48, 0 };
-    int32_t                CachedCoarseToroidalMinCell[4]  { -48, -48, -48, 0 };
     uint64_t               CachedMaterialEntriesSignature  = 0ull;
-    bool                   FineToroidalValid               = false;
-    bool                   CoarseToroidalValid             = false;
-    bool                   PendingFineGeometryReset        = true;
-    bool                   PendingCoarseGeometryReset      = true;
-    bool                   PendingRadiosityRefresh         = false;
-    bool                   GlobalDistanceFieldReady        = false;
     bool                   SkyViewLutValid                 = false;
     std::array<uint8_t, 128u> LastSkyViewUniformSnapshot   {};
-    uint64_t               LastRadiosityLightingSignature  = 0ull;
-    uint64_t               LastEmissiveInputSignature      = 0ull;
-    uint64_t               CachedLocalSdfAssetSignature    = 0ull;
-    uint64_t               CachedDynamicSdfSignature       = 0ull;
     Mathematics::Axis3D    ActiveClipFocusWorld            { 0.0f, 0.0f, 0.0f };
     Mathematics::Axis3D    LastFineShadowFocusWorld        { 0.0f, 0.0f, 0.0f };
     Mathematics::Axis3D    LastCoarseShadowFocusWorld      { 0.0f, 0.0f, 0.0f };
-    Mathematics::Axis3D    LastFineGdfFocusWorld           { 0.0f, 0.0f, 0.0f };
-    Mathematics::Axis3D    LastCoarseGdfFocusWorld         { 0.0f, 0.0f, 0.0f };
     bool                   ActiveClipFocusInitialized      = false;
     bool                   CascadeFocusInitialized         = false;
-    uint32_t               UploadedLocalSdfInstanceCount    = 0u;
-    float                  ActiveAnalyticGroundPlaneZ       = UnsetAnalyticGroundPlaneZ;
-    uint32_t               ActiveAnalyticGroundMaterialSlot = 0u;
-    std::vector<std::pair<const DistanceFieldSpace::LocalSignedDistanceVolume*, uint32_t>> CachedLocalSdfOffsets {};
     Mathematics::Axis3D    LastSyncedSunDir              { 0.0f, 0.0f, 0.0f };
     uint32_t               UploadedPhotometricProfiles   = 0u;
     uint32_t               UploadedPhotometricLamps      = 0u;
@@ -642,9 +548,7 @@ private:
     uint32_t               UploadedCatalogStarCount      = 0u;
     bool                   SceneUploadedOnce             = false;
     NaniteViewportLodStats   NaniteLodStats              {};
-    GlobalDistanceFieldStats DistanceFieldStats          {};
     std::vector<CachedAssetClusterHierarchy> AssetClusterTreeCache   {};
-    std::deque<PreparedPyramidDistanceVolume> PreparedPyramidVolumes {};
     std::vector<ResidentClusterInstanceSpan> ResidentClusterInstances {};
     std::vector<TopBranchGateRule>           TopBranchGateRules    {};
     std::vector<uint32_t>  FinestClusterMaskWords        {};
@@ -658,7 +562,7 @@ private:
     uint32_t               FrameSequenceIndex            = 0u;
     uint32_t               ProgressiveSampleCount        = 0u;
     uint32_t               LastEngineOrdinal             = UINT32_MAX;
-    uint32_t               LastPenumbraOrdinal           = UINT32_MAX;
+    uint32_t               LastSurfelTierOrdinal         = UINT32_MAX;
     Mathematics::Axis3D    LastCameraOrigin              {};
     Mathematics::Axis3D    LastCameraForward             {};
     OrthonormalCameraBasis PrevMotionBlurCameraBasis     {};

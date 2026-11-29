@@ -202,7 +202,7 @@ int main()
     GpuSeq.SynchronizeSceneResources(Bundle.Scene, true);
 
     WorldRenderConfiguration RenderOpt {};
-    RenderOpt.Engine               = WorldRenderEngine::RealTimeGiGtxLowEnd;
+    RenderOpt.Engine               = WorldRenderEngine::SurfelGi;
     RenderOpt.ShadowAlgorithm      = SolarShadowAlgorithm::ContactPcss;
     RenderOpt.LightingMode         = UnifiedLightingMode::ExactReference;
     RenderOpt.ExposureGain         = Result.PreferredExposureGain;

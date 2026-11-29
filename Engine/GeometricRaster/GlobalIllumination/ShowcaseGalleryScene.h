@@ -49,7 +49,6 @@ struct ShowcaseGeometryAsset
 {
     GeometrySpace::PolygonNetwork                  Network  {}; // [-] - Authored polygon network primitive
     SpatialAcceleration::ClusterPyramid            Pyramid  {}; // [-] - Built 3-level cluster pyramid
-    DistanceFieldSpace::LocalSignedDistanceVolume  LocalSdf {}; // [-] - Optional per-asset signed local SDF volume
 };
 
 struct CachedLocalSmoothTriangle

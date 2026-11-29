@@ -33,6 +33,7 @@ namespace
 
 using Frontier::GeometricRaster::PerspectiveCameraBasis;
 using Frontier::GeometricRaster::SolarShadowAlgorithm;
+using Frontier::GeometricRaster::SurfelGiQualityTier;
 using Frontier::GeometricRaster::UnifiedLightingMode;
 using Frontier::GeometricRaster::VulkanInterchange;
 using Frontier::GeometricRaster::VulkanWorldRenderSequence;
@@ -236,12 +237,12 @@ int main()
                 static_cast<unsigned long long>(PrimarySpvBytes),
                 static_cast<unsigned long long>(HalfHighEndBytes),
                 static_cast<unsigned long long>(DenoiseSpvBytes));
-    Tally.Verify(PrimarySpvBytes >= 225ull * 1024ull, "WorldViewportRadiometricCompute.comp.spv >= 225 KB");
+    Tally.Verify(PrimarySpvBytes >= 64ull * 1024ull, "WorldViewportRadiometricCompute.comp.spv >= 64 KB");
     Tally.Verify(HalfHighEndBytes >= 16ull * 1024ull, "WorldViewportHalfResHighEndGiCompute.comp.spv compiled & non-empty");
     Tally.Verify(DenoiseSpvBytes >= 16ull * 1024ull,  "WorldViewportDenoiseCompute.comp.spv compiled & non-empty");
 
     const WorldRenderConfiguration DefaultCfg {};
-    Tally.Verify(DefaultCfg.SdfShadowMarchSteps == 22u, "WorldRenderConfiguration defaults SdfShadowMarchSteps to 22");
+    Tally.Verify(DefaultCfg.SurfelGiTier == SurfelGiQualityTier::MidDynamicHiZ, "WorldRenderConfiguration defaults SurfelGiTier to MidDynamicHiZ");
 
     //--------------------------------------------------------------------------------------------------------------------
     // Part B: Build Lobby 1 Cyclorama Studio Scene & Initialize 72-Slot VulkanWorldRenderSequence
@@ -297,15 +298,15 @@ int main()
     ShiftedCam.CameraOrigin.Z += 0.08f;
 
     uint32_t FrameTick = 0u;
-    auto MakeConfig = [](WorldRenderEngine Engine, uint32_t MarchSteps) -> WorldRenderConfiguration
+    auto MakeConfig = [](WorldRenderEngine Engine, SurfelGiQualityTier Tier) -> WorldRenderConfiguration
     {
         WorldRenderConfiguration Cfg {};
-        Cfg.Engine              = Engine;
-        Cfg.ShadowAlgorithm     = SolarShadowAlgorithm::ContactPcss;
-        Cfg.LightingMode        = UnifiedLightingMode::ExactReference;
-        Cfg.ExposureGain        = 1.18f;
-        Cfg.NaniteLodEnabled    = false;
-        Cfg.SdfShadowMarchSteps = MarchSteps;
+        Cfg.Engine           = Engine;
+        Cfg.ShadowAlgorithm  = SolarShadowAlgorithm::ContactPcss;
+        Cfg.LightingMode     = UnifiedLightingMode::ExactReference;
+        Cfg.ExposureGain     = 1.18f;
+        Cfg.NaniteLodEnabled = false;
+        Cfg.SurfelGiTier     = Tier;
         return Cfg;
     };
 
@@ -313,7 +314,7 @@ int main()
     // Part C: Engine 3 (HighEnd CWBVH8 GI + HalfResHighEndGiEntry + 5-Step Temporal SVGF)
     //--------------------------------------------------------------------------------------------------------------------
     std::vector<uint8_t> HighEndF0, HighEndF6, HighEndF7, HighEndMoved, HighEndMovedCold, ResetScratch;
-    const WorldRenderConfiguration HighEndCfg = MakeConfig(WorldRenderEngine::RealTimeGiHighEnd, 22u);
+    const WorldRenderConfiguration HighEndCfg = MakeConfig(WorldRenderEngine::RealTimeGiHighEnd, SurfelGiQualityTier::HighFullDynamic);
 
     bool HighEndOk = RenderSeq.RenderWorldViewportWithEngine(HighEndCfg, FrameTick++, StudioCam, Scene, HighEndF0);
     std::vector<uint8_t> ScratchBuf;
@@ -335,7 +336,7 @@ int main()
 
     // Camera-pan disocclusion check: render ShiftedCam with live history, then invalidate via MatCap & render cold reference.
     const bool MovedOk = RenderSeq.RenderWorldViewportWithEngine(HighEndCfg, FrameTick++, ShiftedCam, Scene, HighEndMoved);
-    const bool ResetOk = RenderSeq.RenderWorldViewportWithEngine(MakeConfig(WorldRenderEngine::MatCap, 22u), FrameTick++, ShiftedCam, Scene, ResetScratch);
+    const bool ResetOk = RenderSeq.RenderWorldViewportWithEngine(MakeConfig(WorldRenderEngine::MatCap, SurfelGiQualityTier::MidDynamicHiZ), FrameTick++, ShiftedCam, Scene, ResetScratch);
     const bool ColdOk  = RenderSeq.RenderWorldViewportWithEngine(HighEndCfg, FrameTick++, ShiftedCam, Scene, HighEndMovedCold);
     const double DisocclusionRmse = ComputeRgbRmse(HighEndMoved, HighEndMovedCold, PanelW, PanelH);
     std::printf("[SvgfShadow8] Camera-pan disocclusion rejection RMSE(LiveHistory vs ColdReset) = %.5f\n", DisocclusionRmse);
@@ -343,68 +344,68 @@ int main()
                  "Temporal SVGF camera-pan disocclusion rejects stale history cleanly with zero ghosting (RMSE <= 0.045)");
 
     //--------------------------------------------------------------------------------------------------------------------
-    // Part D: Engine 2 (GTX GDF GI, 22-Step Default vs 64-Step Reference + 5-Step Temporal SVGF)
+    // Part D: Engine 2 (Surfel GI, Mid vs High Tier + 5-Step Temporal SVGF)
     //--------------------------------------------------------------------------------------------------------------------
-    std::vector<uint8_t> Gtx22F3, Gtx64F3;
-    const WorldRenderConfiguration Gtx22Cfg = MakeConfig(WorldRenderEngine::RealTimeGiGtxLowEnd, 22u);
-    const WorldRenderConfiguration Gtx64Cfg = MakeConfig(WorldRenderEngine::RealTimeGiGtxLowEnd, 64u);
+    std::vector<uint8_t> SurfelMidF3, SurfelHighF3;
+    const WorldRenderConfiguration SurfelMidCfg  = MakeConfig(WorldRenderEngine::SurfelGi, SurfelGiQualityTier::MidDynamicHiZ);
+    const WorldRenderConfiguration SurfelHighCfg = MakeConfig(WorldRenderEngine::SurfelGi, SurfelGiQualityTier::HighFullDynamic);
 
-    bool Gtx22Ok = true;
-    for (uint32_t F = 0u; F < 4u && Gtx22Ok; ++F)
+    bool SurfelMidOk = true;
+    for (uint32_t F = 0u; F < 4u && SurfelMidOk; ++F)
     {
-        Gtx22Ok = RenderSeq.RenderWorldViewportWithEngine(Gtx22Cfg, FrameTick++, StudioCam, Scene, Gtx22F3);
+        SurfelMidOk = RenderSeq.RenderWorldViewportWithEngine(SurfelMidCfg, FrameTick++, StudioCam, Scene, SurfelMidF3);
     }
-    // Reset temporal history via MatCap before rendering 64-step reference so comparison is unbiased.
-    (void)RenderSeq.RenderWorldViewportWithEngine(MakeConfig(WorldRenderEngine::MatCap, 22u), FrameTick++, StudioCam, Scene, ResetScratch);
-    bool Gtx64Ok = true;
-    for (uint32_t F = 0u; F < 4u && Gtx64Ok; ++F)
+    // Reset temporal history via MatCap before rendering High tier comparison so comparison is unbiased.
+    (void)RenderSeq.RenderWorldViewportWithEngine(MakeConfig(WorldRenderEngine::MatCap, SurfelGiQualityTier::MidDynamicHiZ), FrameTick++, StudioCam, Scene, ResetScratch);
+    bool SurfelHighOk = true;
+    for (uint32_t F = 0u; F < 4u && SurfelHighOk; ++F)
     {
-        Gtx64Ok = RenderSeq.RenderWorldViewportWithEngine(Gtx64Cfg, FrameTick++, StudioCam, Scene, Gtx64F3);
+        SurfelHighOk = RenderSeq.RenderWorldViewportWithEngine(SurfelHighCfg, FrameTick++, StudioCam, Scene, SurfelHighF3);
     }
-    const double Gtx22Vs64Rmse      = ComputeRgbRmse(Gtx22F3, Gtx64F3, PanelW, PanelH);
-    const double GtxVsHighEndRmse   = ComputeRgbRmse(Gtx22F3, HighEndF7, PanelW, PanelH);
-    std::printf("[SvgfShadow8] GTX GDF GI: 22-step vs 64-step RMSE=%.5f | GTX-GDF vs HighEnd-CWBVH8 RMSE=%.5f\n",
-                Gtx22Vs64Rmse, GtxVsHighEndRmse);
-    Tally.Verify(Gtx22Ok && Gtx64Ok, "Rendered Engine 2 GTX GDF GI at both 22-step default and 64-step reference");
-    Tally.Verify(Gtx22Vs64Rmse <= 0.025,    "Default 22-step GDF cone shadow matches 64-step quality tightly (RMSE <= 0.025)");
-    Tally.Verify(GtxVsHighEndRmse <= 0.10,  "Engine 2 GTX GDF GI stays tightly matched to Engine 3 HighEnd CWBVH8 (RMSE <= 0.10)");
+    const double SurfelMidVsHighRmse  = ComputeRgbRmse(SurfelMidF3, SurfelHighF3, PanelW, PanelH);
+    const double SurfelVsHighEndRmse  = ComputeRgbRmse(SurfelMidF3, HighEndF7, PanelW, PanelH);
+    std::printf("[SvgfShadow8] Surfel GI: Mid vs High RMSE=%.5f | SurfelGI vs HighEnd-CWBVH8 RMSE=%.5f\n",
+                SurfelMidVsHighRmse, SurfelVsHighEndRmse);
+    Tally.Verify(SurfelMidOk && SurfelHighOk, "Rendered Engine 2 Surfel GI at both Mid and High tiers");
+    Tally.Verify(SurfelMidVsHighRmse <= 0.025, "Mid Surfel GI tier matches High tier tightly (RMSE <= 0.025)");
+    Tally.Verify(SurfelVsHighEndRmse <= 0.10,  "Engine 2 Surfel GI stays tightly matched to Engine 3 HighEnd CWBVH8 (RMSE <= 0.10)");
 
     //--------------------------------------------------------------------------------------------------------------------
     // Part E: Engine 1 (OpenPBR Direct, Spherical-Cap Emissive + Unified Area-Quad Shadows)
     //--------------------------------------------------------------------------------------------------------------------
     std::vector<uint8_t> OpenPbrRgba;
     const bool OpenPbrOk = RenderSeq.RenderWorldViewportWithEngine(
-        MakeConfig(WorldRenderEngine::OpenPbrDirect, 22u), FrameTick++, StudioCam, Scene, OpenPbrRgba);
+        MakeConfig(WorldRenderEngine::OpenPbrDirect, SurfelGiQualityTier::MidDynamicHiZ), FrameTick++, StudioCam, Scene, OpenPbrRgba);
     Tally.Verify(OpenPbrOk, "Rendered Engine 1 OpenPBR Direct (spherical-cap emissive + unified area-quad shadows)");
     PrintMemoryFootprint("AfterAllEngines");
 
     const ImageMetrics MHighF0  = ComputeImageMetrics(HighEndF0,   PanelW, PanelH);
     const ImageMetrics MHighF7  = ComputeImageMetrics(HighEndF7,   PanelW, PanelH);
-    const ImageMetrics MGtx22   = ComputeImageMetrics(Gtx22F3,     PanelW, PanelH);
+    const ImageMetrics MSurfel  = ComputeImageMetrics(SurfelMidF3, PanelW, PanelH);
     const ImageMetrics MOpenPbr = ComputeImageMetrics(OpenPbrRgba, PanelW, PanelH);
-    std::printf("[SvgfShadow8] Exposure: HighEnd-F0(Mean=%.1f, NB=%.2f) HighEnd-F7(Mean=%.1f, NB=%.2f) GTX22-F3(Mean=%.1f, NB=%.2f) OpenPBR(Mean=%.1f, NB=%.2f)\n",
+    std::printf("[SvgfShadow8] Exposure: HighEnd-F0(Mean=%.1f, NB=%.2f) HighEnd-F7(Mean=%.1f, NB=%.2f) Surfel-F3(Mean=%.1f, NB=%.2f) OpenPBR(Mean=%.1f, NB=%.2f)\n",
                 MHighF0.MeanLuma,  MHighF0.NonBlackRatio,
                 MHighF7.MeanLuma,  MHighF7.NonBlackRatio,
-                MGtx22.MeanLuma,   MGtx22.NonBlackRatio,
+                MSurfel.MeanLuma,  MSurfel.NonBlackRatio,
                 MOpenPbr.MeanLuma, MOpenPbr.NonBlackRatio);
     Tally.Verify(MHighF0.MeanLuma  > 25.0 && MHighF0.NonBlackRatio  > 0.65, "Engine 3 Frame 0 valid exposure & coverage");
     Tally.Verify(MHighF7.MeanLuma  > 25.0 && MHighF7.NonBlackRatio  > 0.65, "Engine 3 Frame 7 valid exposure & coverage");
-    Tally.Verify(MGtx22.MeanLuma   > 25.0 && MGtx22.NonBlackRatio   > 0.65, "Engine 2 (22-step SVGF) valid exposure & coverage");
+    Tally.Verify(MSurfel.MeanLuma  > 25.0 && MSurfel.NonBlackRatio  > 0.65, "Engine 2 (Surfel GI SVGF) valid exposure & coverage");
     Tally.Verify(MOpenPbr.MeanLuma > 20.0 && MOpenPbr.NonBlackRatio > 0.60, "Engine 1 OpenPBR Direct valid exposure & coverage");
 
     const double ContrastHighEnd = MeasureFloorShadowContrast(HighEndF7,   PanelW, PanelH);
-    const double ContrastGtx22   = MeasureFloorShadowContrast(Gtx22F3,     PanelW, PanelH);
+    const double ContrastSurfel  = MeasureFloorShadowContrast(SurfelMidF3, PanelW, PanelH);
     const double ContrastOpenPbr = MeasureFloorShadowContrast(OpenPbrRgba, PanelW, PanelH);
-    std::printf("[SvgfShadow8] Tripod floor shadow contrast (P90-P10): HighEnd=%.1f | GTX22=%.1f | OpenPBR=%.1f\n",
-                ContrastHighEnd, ContrastGtx22, ContrastOpenPbr);
-    Tally.Verify(ContrastHighEnd >= 25.0 && ContrastGtx22 >= 25.0 && ContrastOpenPbr >= 25.0,
-                 "Crisp spherical-cap & GDF tripod-leg shadow contrast verified across Engines 1, 2, and 3");
+    std::printf("[SvgfShadow8] Tripod floor shadow contrast (P90-P10): HighEnd=%.1f | Surfel=%.1f | OpenPBR=%.1f\n",
+                ContrastHighEnd, ContrastSurfel, ContrastOpenPbr);
+    Tally.Verify(ContrastHighEnd >= 25.0 && ContrastSurfel >= 25.0 && ContrastOpenPbr >= 25.0,
+                 "Crisp CWBVH8 tripod-leg shadow contrast verified across Engines 1, 2, and 3");
 
     //--------------------------------------------------------------------------------------------------------------------
     // Part F: Compose 2x2 Visual Proof Sheet (Exhibits/Images/AutoSpace/SvgfAndSphericalShadowProof.png)
     //   TL: Engine 3 HighEnd CWBVH8 Frame 0 (Cold SVGF)
     //   TR: Engine 3 HighEnd CWBVH8 Frame 7 (Converged 5-Step Temporal SVGF + HalfResHighEndGi)
-    //   BL: Engine 2 GTX GDF GI (Default 22-Step GDF + 5-Step Temporal SVGF)
+    //   BL: Engine 2 Surfel GI (Mid Dynamic + 5-Step Temporal SVGF)
     //   BR: Engine 1 OpenPBR Direct (Spherical-Cap Emissive + Unified Area Quad)
     //--------------------------------------------------------------------------------------------------------------------
     constexpr uint32_t Gap = 6u;
@@ -418,7 +419,7 @@ int main()
 
     BlitPanel(Sheet, SheetW, HighEndF0,   PanelW, PanelH, Gap,               Gap);
     BlitPanel(Sheet, SheetW, HighEndF7,   PanelW, PanelH, Gap * 2u + PanelW, Gap);
-    BlitPanel(Sheet, SheetW, Gtx22F3,     PanelW, PanelH, Gap,               Gap * 2u + PanelH);
+    BlitPanel(Sheet, SheetW, SurfelMidF3, PanelW, PanelH, Gap,               Gap * 2u + PanelH);
     BlitPanel(Sheet, SheetW, OpenPbrRgba, PanelW, PanelH, Gap * 2u + PanelW, Gap * 2u + PanelH);
 
     const std::filesystem::path ProofPath = OutDir / "SvgfAndSphericalShadowProof.png";

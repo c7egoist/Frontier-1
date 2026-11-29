@@ -633,7 +633,7 @@ float CameraInspector::Construct(
         }};
         static constexpr std::array<const char*, 5u> TierLabels     = {{ "Low", "Medium", "Standard", "High", "Ultra" }};
         static constexpr std::array<const char*, 5u> ShadowLabels   = {{ "Contact PCSS", "Plane PCSS", "SMRT Raymarch", "PCF Filter", "BVH RayQuery" }};
-        static constexpr std::array<const char*, 6u> PenumbraLabels = {{ "Point SDF", "Analytic Cone", "Clipmap", "Voxel + Cone GI", "Hybrid Sobol", "MC Reference 96" }};
+        static constexpr std::array<const char*, 3u> SurfelTiers    = {{ "Low (Baked)", "Mid (Dynamic + GTAO)", "High (Full Dynamic)" }};
         static constexpr std::array<const char*, 2u> ReflLabels     = {{ "WideTree", "Sky Environment" }};
         static constexpr std::array<const char*, 3u> TraceLabels    = {{ "Full", "Half (1/2)", "Quarter (1/4)" }};
         static constexpr std::array<float, 5u>       ScaleSteps     = {{ 50.0f, 75.0f, 100.0f, 125.0f, 150.0f }};
@@ -641,7 +641,7 @@ float CameraInspector::Construct(
         const uint32_t EngIdx   = DisplaySettings ? std::min<uint32_t>(DisplaySettings->RenderEngineIndex, 5u) : 2u;
         const uint32_t TierIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->QualityTier, 4u) : 1u;
         const uint32_t ShadIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->ShadowAlgorithmIndex, 4u) : 0u;
-        const uint32_t PenIdx   = DisplaySettings ? std::min<uint32_t>(DisplaySettings->SdfShadowPenumbraIndex, 5u) : 3u;
+        const uint32_t SurfIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->SurfelGiTierIndex, 2u) : 1u;
         const uint32_t ReflIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->ReflectionSourceIndex, 1u) : 0u;
         const uint32_t TraceIdx = DisplaySettings ? std::min<uint32_t>(DisplaySettings->TraceResolutionIndex, 2u) : 0u;
         const float    ScalePct = DisplaySettings ? DisplaySettings->RenderScalePercent : 100.0f;
@@ -658,8 +658,8 @@ float CameraInspector::Construct(
         RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Shadow algorithm", ShadowLabels[ShadIdx], Input, Clicked);
         if (Clicked && DisplaySettings) { DisplaySettings->ShadowAlgorithmIndex = (ShadIdx + 1u) % 5u; OutMutated = true; }
 
-        RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "SDF penumbra mode", PenumbraLabels[PenIdx], Input, Clicked);
-        if (Clicked && DisplaySettings) { DisplaySettings->SdfShadowPenumbraIndex = (PenIdx + 1u) % 6u; OutMutated = true; }
+        RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Surfel GI tier", SurfelTiers[SurfIdx], Input, Clicked);
+        if (Clicked && DisplaySettings) { DisplaySettings->SurfelGiTierIndex = (SurfIdx + 1u) % 3u; OutMutated = true; }
 
         RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Reflection source", ReflLabels[ReflIdx], Input, Clicked);
         if (Clicked && DisplaySettings) { DisplaySettings->ReflectionSourceIndex = (ReflIdx + 1u) % 2u; OutMutated = true; }

@@ -188,89 +188,6 @@ namespace
     return Net;
 }
 
-[[nodiscard]] bool BakeSignedVolumeForPyramid(
-    const Frontier::SpatialAcceleration::ClusterPyramid& Pyramid,
-    Frontier::DistanceFieldSpace::LocalSignedDistanceVolume& OutVolume)
-{
-    using namespace Frontier::Mathematics;
-    using namespace Frontier::SpatialAcceleration;
-
-    if (Pyramid.Positions.empty() || Pyramid.Triangles.empty())
-    {
-        return false;
-    }
-
-    Axis3D MinPt { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
-    Axis3D MaxPt { std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest() };
-    for (const Axis3D& P : Pyramid.Positions)
-    {
-        MinPt.X = std::min(MinPt.X, P.X);
-        MinPt.Y = std::min(MinPt.Y, P.Y);
-        MinPt.Z = std::min(MinPt.Z, P.Z);
-        MaxPt.X = std::max(MaxPt.X, P.X);
-        MaxPt.Y = std::max(MaxPt.Y, P.Y);
-        MaxPt.Z = std::max(MaxPt.Z, P.Z);
-    }
-
-    const float SpanX = std::max(0.08f, MaxPt.X - MinPt.X);
-    const float SpanY = std::max(0.08f, MaxPt.Y - MinPt.Y);
-    const float SpanZ = std::max(0.08f, MaxPt.Z - MinPt.Z);
-    const float MaxSpan = std::max({ SpanX, SpanY, SpanZ });
-    if (MaxSpan > 22.0f)
-    {
-        // Large room/terrain enclosures stay handled by analytic ground + Global Distance Field cascades
-        return false;
-    }
-
-    std::vector<RayTrianglePrimitive> LocalPrims;
-    LocalPrims.reserve(Pyramid.Triangles.size());
-    for (const auto& Cls : Pyramid.Clusters)
-    {
-        if (Cls.HierarchyLevel != 0u)
-        {
-            continue;
-        }
-        for (uint32_t T = 0u; T < Cls.TriangleCount; ++T)
-        {
-            const uint32_t TriIdx = Cls.TriangleStartOffset + T;
-            if (TriIdx >= Pyramid.Triangles.size())
-            {
-                break;
-            }
-            const auto& SrcTri = Pyramid.Triangles[TriIdx];
-            if (SrcTri.VertexIndex0 >= Pyramid.Positions.size() ||
-                SrcTri.VertexIndex1 >= Pyramid.Positions.size() ||
-                SrcTri.VertexIndex2 >= Pyramid.Positions.size())
-            {
-                continue;
-            }
-            const Axis3D V0 = Pyramid.Positions[SrcTri.VertexIndex0];
-            const Axis3D V1 = Pyramid.Positions[SrcTri.VertexIndex1];
-            const Axis3D V2 = Pyramid.Positions[SrcTri.VertexIndex2];
-            RayTrianglePrimitive Prim {};
-            Prim.Corner0          = V0;
-            Prim.Edge01           = V1 - V0;
-            Prim.Edge02           = V2 - V0;
-            Prim.SourceFaceIndex  = static_cast<uint32_t>(LocalPrims.size());
-            Prim.PrimitiveOrdinal = static_cast<uint32_t>(LocalPrims.size());
-            Prim.MaterialOrdinal  = SrcTri.MaterialOrdinal;
-            Prim.OpaqueMask       = 1u;
-            LocalPrims.push_back(Prim);
-        }
-    }
-    if (LocalPrims.empty())
-    {
-        return false;
-    }
-
-    // Near-isotropic compact aspect-matched resolution (16..48 voxels/axis -> 16 KB..160 KB FP16)
-    const float Pitch = std::max(0.06f, MaxSpan / 44.0f);
-    const uint32_t ResX = std::clamp<uint32_t>(static_cast<uint32_t>(std::ceil((SpanX + 0.36f) / Pitch)), 16u, 48u);
-    const uint32_t ResY = std::clamp<uint32_t>(static_cast<uint32_t>(std::ceil((SpanY + 0.36f) / Pitch)), 16u, 48u);
-    const uint32_t ResZ = std::clamp<uint32_t>(static_cast<uint32_t>(std::ceil((SpanZ + 0.36f) / Pitch)), 16u, 48u);
-    return OutVolume.BakeSignedFromTrianglesAspect(LocalPrims, ResX, ResY, ResZ, 0.18f);
-}
-
 void PopulateLocalSmoothTrianglesFromPyramid(
     const Frontier::SpatialAcceleration::ClusterPyramid&                  Pyramid,
     std::vector<Frontier::GeometricRaster::CachedLocalSmoothTriangle>&    OutSmoothTris)
@@ -510,12 +427,8 @@ bool AutoSpaceSpaceResourceArchive::BakeLobbyToDisk(
         }
         const auto& Inst = SrcScene.ClusterInstances[Idx];
         const std::string DisplayTitle = SrcGeo->DisplayTitle.empty() ? SrcGeo->StableId : SrcGeo->DisplayTitle;
-        const bool ShouldEmbedSdf =
-            Inst.CastShadows &&
-            !Inst.TransparentGlass &&
-            Inst.AnalyticalShapeCode == DistanceShapeBakedVolume;
 
-        const uint64_t GeoHash = ComputePyramidContentHash(SrcGeo->Pyramid) ^ (ShouldEmbedSdf ? 0xA5A55A5Au : 0u);
+        const uint64_t GeoHash = ComputePyramidContentHash(SrcGeo->Pyramid);
         std::string GeoRelPath;
         auto Found = WrittenGeoByHash.find(GeoHash);
         if (Found != WrittenGeoByHash.end())
@@ -542,14 +455,9 @@ bool AutoSpaceSpaceResourceArchive::BakeLobbyToDisk(
                 {
                     GeoDoc.Network.NetworkTitle = DisplayTitle;
                 }
-                GeoDoc.ClusterHierarchy = SrcGeo->Pyramid;
-                GeoDoc.ClustersIncluded = HasFullClusterHierarchy;
-
-                if (ShouldEmbedSdf && BakeSignedVolumeForPyramid(SrcGeo->Pyramid, GeoDoc.SignedDistanceVolume))
-                {
-                    GeoDoc.SignedDistanceIncluded = true;
-                    ++OutSummary.EmbeddedSignedVolumes;
-                }
+                GeoDoc.ClusterHierarchy       = SrcGeo->Pyramid;
+                GeoDoc.ClustersIncluded       = HasFullClusterHierarchy;
+                GeoDoc.SignedDistanceIncluded = false;
 
                 if (!GeometryEncoder::EncodeToFile(GeoDiskPath, GeoDoc, OutDiagnostic))
                 {
@@ -772,11 +680,6 @@ bool AutoSpaceSpaceResourceArchive::LoadLobbyFromDisk(
             auto DynAsset = std::make_unique<ShowcaseGeometryAsset>();
             DynAsset->Network  = std::move(GeoDoc.Network);
             DynAsset->Pyramid  = std::move(GeoDoc.ClusterHierarchy);
-            if (GeoDoc.SignedDistanceIncluded)
-            {
-                DynAsset->LocalSdf = std::move(GeoDoc.SignedDistanceVolume);
-                ++OutSummary.EmbeddedSignedVolumes;
-            }
             AssetIdx = OutBundle.DynamicGeometryAssets.size();
             OutBundle.DynamicGeometryAssets.push_back(std::move(DynAsset));
             LoadedGeoIndexByRelPath.emplace(Place.GeometrySpacePath, AssetIdx);
@@ -805,10 +708,6 @@ bool AutoSpaceSpaceResourceArchive::LoadLobbyFromDisk(
             std::max(0.025f, Place.DimensionsMeters.Y * 0.5f),
             std::max(0.025f, Place.DimensionsMeters.Z * 0.5f)
         };
-        if (!Asset.LocalSdf.DistanceSamples.empty())
-        {
-            Inst.LocalSdfVolume = &Asset.LocalSdf;
-        }
         Inst.CastShadows         = Place.CastShadows;
         Inst.VisibilityEnabled   = Place.VisibilityEnabled;
 

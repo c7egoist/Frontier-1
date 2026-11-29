@@ -108,7 +108,7 @@ namespace
     constexpr std::array<const char*, 6> Names = {{
         "MatCap",
         "OpenPBR Direct",
-        "GTX SDF GI",
+        "Surfel GI",
         "HighEnd CWBVH8 GI",
         "Path Tracer (Real-Time)",
         "Path Tracer (Final)",
@@ -122,15 +122,12 @@ namespace
     return Names[std::min<std::size_t>(AlgIdx, Names.size() - 1u)];
 }
 
-[[nodiscard]] const char* QuerySdfPenumbraName(uint32_t ModeIdx) noexcept
+[[nodiscard]] const char* QuerySurfelGiTierName(uint32_t ModeIdx) noexcept
 {
-    constexpr std::array<const char*, 6> Names = {{
-        "0. Point SDF",
-        "1. Analytic SDF Cone",
-        "2. Voxel SDF Clipmap",
-        "3. Voxel SDF + Cone GI",
-        "4. Hybrid Sobol Cap",
-        "5. SDF MC Ref (96spp)",
+    constexpr std::array<const char*, 3> Names = {{
+        "Low (Baked .Irradiance)",
+        "Mid (Dynamic + Hi-Z GTAO)",
+        "High (Full Dynamic + Specular GI)",
     }};
     return Names[std::min<std::size_t>(ModeIdx, Names.size() - 1u)];
 }
@@ -1883,7 +1880,7 @@ void ViewportPanel::RenderSettingsSheet(
         RowY += 36.0f;
     }
 
-    const bool AnyDropdownOpen = (EngineDropdownOpen || ShadowDropdownOpen || SdfPenumbraDropdownOpen || DebugDropdownOpen);
+    const bool AnyDropdownOpen = (EngineDropdownOpen || ShadowDropdownOpen || SurfelTierDropdownOpen || DebugDropdownOpen);
 
     // ExclusiveSelector rows for Global Illumination, Reflections, Anti-Aliasing, Raytracing
     auto ConstructToggleRow = [&](const char* Label, bool& ToggleRef)
@@ -1910,12 +1907,12 @@ void ViewportPanel::RenderSettingsSheet(
     ConstructToggleRow("Reflections",         DisplaySettings.ReflectionsEnabled);
     ConstructToggleRow("Anti-aliasing",       DisplaySettings.AntiAliasingEnabled);
     ConstructToggleRow("Raytracing",          DisplaySettings.RaytracingEnabled);
-    ConstructToggleRow("XeGTAO (PBR AO)",     DisplaySettings.XeGtaoEnabled);
-    if (DisplaySettings.XeGtaoEnabled)
+    ConstructToggleRow("Hi-Z GTAO",           DisplaySettings.HiZGtaoEnabled);
+    if (DisplaySettings.HiZGtaoEnabled)
     {
         WorkspaceAppearance::ConstructWeightedText(
             Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
-            WorkspaceSurfaceColors::SecondaryInk, "XeGTAO Strength");
+            WorkspaceSurfaceColors::SecondaryInk, "GTAO Strength");
         constexpr std::array<const char*, 4> StrLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
         constexpr std::array<float, 4>       StrValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
         const float StrGroupW   = 172.0f;
@@ -1924,7 +1921,7 @@ void ViewportPanel::RenderSettingsSheet(
         for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
         {
             const Rectangle2D Capsule{ StrGroupX + static_cast<float>(Idx) * (StrCapsuleW + 4.0f), RowY + 1.0f, StrCapsuleW, 22.0f };
-            const bool        Active = (std::fabs(DisplaySettings.XeGtaoStrength - StrValues[Idx]) < 0.01f);
+            const bool        Active = (std::fabs(DisplaySettings.HiZGtaoStrength - StrValues[Idx]) < 0.01f);
             Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
             Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
             const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, StrLabels[Idx]);
@@ -1933,7 +1930,7 @@ void ViewportPanel::RenderSettingsSheet(
                 Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, StrLabels[Idx]);
             if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
             {
-                DisplaySettings.XeGtaoStrength = StrValues[Idx];
+                DisplaySettings.HiZGtaoStrength = StrValues[Idx];
             }
         }
         RowY += 32.0f;
@@ -2232,7 +2229,7 @@ void ViewportPanel::RenderSettingsSheet(
         {
             EngineDropdownOpen      = !EngineDropdownOpen;
             ShadowDropdownOpen      = false;
-            SdfPenumbraDropdownOpen = false;
+            SurfelTierDropdownOpen  = false;
             DebugDropdownOpen       = false;
         }
     }
@@ -2254,23 +2251,23 @@ void ViewportPanel::RenderSettingsSheet(
         {
             ShadowDropdownOpen      = !ShadowDropdownOpen;
             EngineDropdownOpen      = false;
-            SdfPenumbraDropdownOpen = false;
+            SurfelTierDropdownOpen  = false;
             DebugDropdownOpen       = false;
         }
     }
     RowY += 34.0f;
 
-    // 2b. 6-Mode SDF Shadow & Penumbra Dropdown Button
-    const Rectangle2D SdfPenumbraBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
-    SdfPenumbraButtonBounds      = SdfPenumbraBtn;
-    std::string SdfPenumbraLabel = "SDF Penumbra: ";
-    SdfPenumbraLabel += QuerySdfPenumbraName(DisplaySettings.SdfShadowPenumbraIndex);
+    // 2b. Surfel GI Quality Tier Dropdown Button
+    const Rectangle2D SurfelTierBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
+    SurfelTierButtonBounds      = SurfelTierBtn;
+    std::string SurfelTierLabel = "Surfel Tier: ";
+    SurfelTierLabel += QuerySurfelGiTierName(DisplaySettings.SurfelGiTierIndex);
     {
         ControlPointer Ptr = Input.PrimaryPointer;
-        if (AnyDropdownOpen) Ptr.Enabled = SdfPenumbraBtn.Contains(Cursor);
-        if (DropdownSelector::ConstructButton(Overlay, SdfPenumbraBtn, SdfPenumbraLabel.c_str(), SdfPenumbraDropdownOpen, Ptr).Pressed)
+        if (AnyDropdownOpen) Ptr.Enabled = SurfelTierBtn.Contains(Cursor);
+        if (DropdownSelector::ConstructButton(Overlay, SurfelTierBtn, SurfelTierLabel.c_str(), SurfelTierDropdownOpen, Ptr).Pressed)
         {
-            SdfPenumbraDropdownOpen = !SdfPenumbraDropdownOpen;
+            SurfelTierDropdownOpen  = !SurfelTierDropdownOpen;
             EngineDropdownOpen      = false;
             ShadowDropdownOpen      = false;
             DebugDropdownOpen       = false;
@@ -2295,7 +2292,7 @@ void ViewportPanel::RenderSettingsSheet(
             DebugDropdownOpen       = !DebugDropdownOpen;
             EngineDropdownOpen      = false;
             ShadowDropdownOpen      = false;
-            SdfPenumbraDropdownOpen = false;
+            SurfelTierDropdownOpen  = false;
         }
     }
     RowY += 36.0f;
@@ -2443,30 +2440,27 @@ void ViewportPanel::RenderSettingsSheet(
             ShadowDropdownOpen = false;
         }
     }
-    else if (SdfPenumbraDropdownOpen)
+    else if (SurfelTierDropdownOpen)
     {
-        constexpr std::array<const char*, 6> SdfOptions = {{
-            "0. Point-Sample SDF (No Penumbra)",
-            "1. Analytic SDF Cone Penumbra",
-            "2. 3D Voxel SDF Clipmap Penumbra",
-            "3. 3D Voxel SDF Penumbra + Cone GI",
-            "4. Hybrid SDF + Sobol Spherical Cap",
-            "5. SDF Monte Carlo PT Ref (96 SPP)",
+        constexpr std::array<const char*, 3> TierOptions = {{
+            "0. Low (Baked .Irradiance Surfels)",
+            "1. Mid (Dynamic Surfels + Hi-Z GTAO)",
+            "2. High (Full Dynamic + Specular GI)",
         }};
         const Rectangle2D DropBounds = DropdownSelector::QuerySheetBounds(
-            Overlay, SdfPenumbraButtonBounds, SdfOptions.data(), static_cast<uint32_t>(SdfOptions.size()));
-        const uint32_t    CurIdx     = DisplaySettings.SdfShadowPenumbraIndex % static_cast<uint32_t>(SdfOptions.size());
+            Overlay, SurfelTierButtonBounds, TierOptions.data(), static_cast<uint32_t>(TierOptions.size()));
+        const uint32_t    CurIdx     = DisplaySettings.SurfelGiTierIndex % static_cast<uint32_t>(TierOptions.size());
         uint32_t          ChosenIdx  = CurIdx;
         if (DropdownSelector::ConstructOptionSheet(
-                Overlay, SdfPenumbraButtonBounds, SdfOptions.data(), static_cast<uint32_t>(SdfOptions.size()),
+                Overlay, SurfelTierButtonBounds, TierOptions.data(), static_cast<uint32_t>(TierOptions.size()),
                 CurIdx, Input.PrimaryPointer, ChosenIdx).Clicked)
         {
-            DisplaySettings.SdfShadowPenumbraIndex = ChosenIdx;
-            SdfPenumbraDropdownOpen                = false;
+            DisplaySettings.SurfelGiTierIndex = ChosenIdx;
+            SurfelTierDropdownOpen            = false;
         }
-        else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !SdfPenumbraButtonBounds.Contains(Cursor))
+        else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !SurfelTierButtonBounds.Contains(Cursor))
         {
-            SdfPenumbraDropdownOpen = false;
+            SurfelTierDropdownOpen = false;
         }
     }
     else if (DebugDropdownOpen)
@@ -3093,19 +3087,19 @@ void ViewportPanel::Render(
             const Rectangle2D SheetRect{ SheetX, RenderBtn.Bottom() + 6.0f, SheetW, SheetH };
             const Rectangle2D EngineSheetRect      = DropdownSelector::QuerySheetBounds(EngineButtonBounds, 6u);
             const Rectangle2D ShadowSheetRect      = DropdownSelector::QuerySheetBounds(ShadowButtonBounds, 5u);
-            const Rectangle2D SdfPenumbraSheetRect = DropdownSelector::QuerySheetBounds(SdfPenumbraButtonBounds, 6u);
+            const Rectangle2D SurfelTierSheetRect  = DropdownSelector::QuerySheetBounds(SurfelTierButtonBounds, 3u);
             const Rectangle2D DebugSheetRect       = DropdownSelector::QuerySheetBounds(DebugButtonBounds, 23u);
             const bool InDropdown =
                 (EngineDropdownOpen      && EngineSheetRect.Contains(Cursor)) ||
                 (ShadowDropdownOpen      && ShadowSheetRect.Contains(Cursor)) ||
-                (SdfPenumbraDropdownOpen && SdfPenumbraSheetRect.Contains(Cursor)) ||
+                (SurfelTierDropdownOpen  && SurfelTierSheetRect.Contains(Cursor)) ||
                 (DebugDropdownOpen       && DebugSheetRect.Contains(Cursor));
             if (!SheetRect.Contains(Cursor) && !InDropdown)
             {
-                RenderSettingsSheetOpen       = false;
+                RenderSettingsSheetOpen = false;
                 EngineDropdownOpen      = false;
                 ShadowDropdownOpen      = false;
-                SdfPenumbraDropdownOpen = false;
+                SurfelTierDropdownOpen  = false;
                 DebugDropdownOpen       = false;
             }
         }

@@ -356,55 +356,7 @@ void PopulateCenteredAssetEntry(
         }
     }
 
-    if (MaxLocalUdfAxisRes >= MinimumUdfBakeResolution && !InOutEntry.LocalSmoothTriangles.empty())
-    {
-        std::vector<SpatialAcceleration::RayTrianglePrimitive> LocalPrimitives;
-        LocalPrimitives.reserve(InOutEntry.LocalSmoothTriangles.size());
-        for (uint32_t TriangleIndex = 0u; TriangleIndex < static_cast<uint32_t>(InOutEntry.LocalSmoothTriangles.size()); ++TriangleIndex)
-        {
-            const CachedLocalSmoothTriangle& SourceTriangle = InOutEntry.LocalSmoothTriangles[TriangleIndex];
-            SpatialAcceleration::RayTrianglePrimitive Primitive {};
-            Primitive.Corner0          = SourceTriangle.Corner0;
-            Primitive.Edge01           = SourceTriangle.Corner1 - SourceTriangle.Corner0;
-            Primitive.Edge02           = SourceTriangle.Corner2 - SourceTriangle.Corner0;
-            Primitive.SourceFaceIndex  = TriangleIndex;
-            Primitive.MaterialOrdinal  = (SourceTriangle.MaterialSlotOverride != UnassignedMaterialOverride)
-                ? SourceTriangle.MaterialSlotOverride
-                : 0u;
-            Primitive.OpaqueMask       = 1u;
-            Primitive.PrimitiveOrdinal = TriangleIndex;
-            LocalPrimitives.push_back(Primitive);
-        }
-
-        // 💡 Unsigned local surface distance prevents hollow drivable interiors and skybridges from sealing into solid boxes
-        const float MaximumSpanMeters = std::max({
-            MinimumUdfSpanMeters,
-            InOutEntry.DimensionsMeters.X,
-            InOutEntry.DimensionsMeters.Y,
-            InOutEntry.DimensionsMeters.Z
-        });
-        const float VoxelPitchMeters  = std::max(
-            MinimumUdfVoxelPitchMeters,
-            MaximumSpanMeters / static_cast<float>(MaxLocalUdfAxisRes));
-        const auto ResolveAxisResolution = [VoxelPitchMeters, MaxLocalUdfAxisRes](float SpanMeters) noexcept -> uint32_t
-        {
-            const uint32_t UnalignedCells = static_cast<uint32_t>(
-                std::lround(std::max(MinimumUdfAxisExtentMeters, SpanMeters) / VoxelPitchMeters));
-            const uint32_t AlignedCells   =
-                ((UnalignedCells + (UdfResolutionAlignment - 1u)) / UdfResolutionAlignment) * UdfResolutionAlignment;
-            return std::clamp(AlignedCells, MinimumUdfAxisCells, MaxLocalUdfAxisRes);
-        };
-        const float MarginMeters = std::clamp(
-            MaximumSpanMeters * UdfMarginSpanFraction,
-            MinimumUdfMarginMeters,
-            MaximumUdfMarginMeters);
-        (void)InOutGeom.LocalSdf.BakeFromTrianglesAspect(
-            LocalPrimitives,
-            ResolveAxisResolution(InOutEntry.DimensionsMeters.X),
-            ResolveAxisResolution(InOutEntry.DimensionsMeters.Y),
-            ResolveAxisResolution(InOutEntry.DimensionsMeters.Z),
-            MarginMeters);
-    }
+    (void)MaxLocalUdfAxisRes;
 }
 
 uint32_t RegisterDynamicAssetInBundle(
@@ -431,9 +383,7 @@ uint32_t RegisterDynamicAssetInBundle(
         std::max(0.03f, Entry.AuthoredDimensions.Y * 0.5f),
         std::max(0.03f, Entry.AuthoredDimensions.Z * 0.5f),
     };
-    const bool LocalSdfPresent = !GeomAsset->LocalSdf.HalfDistanceSamples.empty() || !GeomAsset->LocalSdf.DistanceSamples.empty();
-    Inst.AnalyticalShapeCode   = LocalSdfPresent ? DistanceShapeBakedVolume : AnalyticalShapeCode;
-    Inst.LocalSdfVolume        = LocalSdfPresent ? &GeomAsset->LocalSdf : nullptr;
+    Inst.AnalyticalShapeCode   = AnalyticalShapeCode;
 
     InOutBundle.Scene.ClusterInstances.push_back(Inst);
     InOutBundle.DynamicGeometryAssets.push_back(std::move(GeomAsset));

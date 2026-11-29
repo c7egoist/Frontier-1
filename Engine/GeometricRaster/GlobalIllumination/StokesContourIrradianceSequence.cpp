@@ -66,63 +66,81 @@ void SampleOwenSobol02(uint32_t SampleIdx, uint32_t Seed, float& OutU, float& Ou
     OutV   = static_cast<float>(SobolY >> 8u) * (1.0f / 16777216.0f);
 }
 
-[[nodiscard]] float EvaluateSegmentVisibility(
-    Mathematics::Axis3D                              ShadingPos,
-    Mathematics::Axis3D                              ShadingNormal,
-    Mathematics::Axis3D                              TargetPos,
-    float                                            SourceRadius,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const StokesContourTierSettings&                 Settings) noexcept
+inline void ConstructOrthonormalBasisLocal(
+    Mathematics::Axis3D  AxisN,
+    Mathematics::Axis3D& OutTanU,
+    Mathematics::Axis3D& OutBitV) noexcept
 {
-    if (Settings.HighEndZeroSdfTier)
+    const Mathematics::Axis3D Up = (std::fabs(AxisN.Z) < 0.9f)
+        ? Mathematics::Axis3D { 0.0f, 0.0f, 1.0f }
+        : Mathematics::Axis3D { 1.0f, 0.0f, 0.0f };
+    OutTanU = Mathematics::NormalizeAxis(Mathematics::EvaluateCross(Up, AxisN), { 1.0f, 0.0f, 0.0f });
+    OutBitV = Mathematics::NormalizeAxis(Mathematics::EvaluateCross(AxisN, OutTanU), { 0.0f, 1.0f, 0.0f });
+}
+
+[[nodiscard]] float EvaluateBvhSegmentVisibilityLocal(
+    const SpatialAcceleration::CompressedWideTree& SceneBvh,
+    Mathematics::Axis3D                            ShadingPos,
+    Mathematics::Axis3D                            ShadingNormal,
+    Mathematics::Axis3D                            TargetPos) noexcept
+{
+    const Mathematics::Axis3D Origin = ShadingPos + ShadingNormal * 0.02f;
+    const Mathematics::Axis3D Delta  = TargetPos - Origin;
+    const float Dist = Mathematics::EvaluateLength(Delta);
+    if (Dist <= 0.03f)
     {
-        if (Occluders.SceneBvh == nullptr)
-        {
-            return 1.0f;
-        }
-        return DirectLighting::EvaluateHighEndBvhLuminaireVisibility(
-            *Occluders.SceneBvh, ShadingPos, ShadingNormal, TargetPos);
+        return 1.0f;
     }
-    return DirectLighting::EvaluateGtxHybridLuminaireVisibility(
-        Occluders, ShadingPos, ShadingNormal, TargetPos, SourceRadius);
+    SpatialAcceleration::RaySegmentQuery Ray {};
+    Ray.Origin          = Origin;
+    Ray.UnitDirection   = Delta * (1.0f / Dist);
+    Ray.MinimumDistance = 1.0e-3f;
+    Ray.MaximumDistance = std::max(0.01f, Dist - 0.03f);
+    return SceneBvh.QueryRayOccluded(Ray) ? 0.0f : 1.0f;
+}
+
+[[nodiscard]] float EvaluateSegmentVisibility(
+    Mathematics::Axis3D                            ShadingPos,
+    Mathematics::Axis3D                            ShadingNormal,
+    Mathematics::Axis3D                            TargetPos,
+    float                                          /*SourceRadius*/,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const StokesContourTierSettings&               /*Settings*/) noexcept
+{
+    if (SceneBvh == nullptr)
+    {
+        return 1.0f;
+    }
+    return EvaluateBvhSegmentVisibilityLocal(*SceneBvh, ShadingPos, ShadingNormal, TargetPos);
 }
 
 [[nodiscard]] float EvaluateClusterVisibility(
-    const EmissiveLuminaireCluster&                  Cluster,
-    Mathematics::Axis3D                              ShadingPos,
-    Mathematics::Axis3D                              ShadingNormal,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const StokesContourTierSettings&                 Settings) noexcept
+    const EmissiveLuminaireCluster&                Cluster,
+    Mathematics::Axis3D                            ShadingPos,
+    Mathematics::Axis3D                            ShadingNormal,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const StokesContourTierSettings&               /*Settings*/) noexcept
 {
-    if (Settings.HighEndZeroSdfTier)
+    if (SceneBvh == nullptr)
     {
-        if (Occluders.SceneBvh == nullptr)
-        {
-            return 1.0f;
-        }
-        // Multi-sample 3-point visibility across luminaire extent eliminates binary hard step on wide softboxes
-        const float VisA = DirectLighting::EvaluateHighEndBvhLuminaireVisibility(
-            *Occluders.SceneBvh, ShadingPos, ShadingNormal, Cluster.SamplePosA);
-        if (Cluster.BoundingRadius <= 0.14f)
-        {
-            return VisA;
-        }
-        const float VisB = DirectLighting::EvaluateHighEndBvhLuminaireVisibility(
-            *Occluders.SceneBvh, ShadingPos, ShadingNormal, Cluster.SamplePosB);
-        const float VisC = DirectLighting::EvaluateHighEndBvhLuminaireVisibility(
-            *Occluders.SceneBvh, ShadingPos, ShadingNormal, Cluster.SamplePosC);
-        return (VisA + VisB + VisC) * (1.0f / 3.0f);
+        return 1.0f;
     }
-    return DirectLighting::EvaluateGtxHybridLuminaireVisibility(
-        Occluders, ShadingPos, ShadingNormal, Cluster.RepresentativePos, Cluster.BoundingRadius);
+    const float VisA = EvaluateBvhSegmentVisibilityLocal(*SceneBvh, ShadingPos, ShadingNormal, Cluster.SamplePosA);
+    if (Cluster.BoundingRadius <= 0.14f)
+    {
+        return VisA;
+    }
+    const float VisB = EvaluateBvhSegmentVisibilityLocal(*SceneBvh, ShadingPos, ShadingNormal, Cluster.SamplePosB);
+    const float VisC = EvaluateBvhSegmentVisibilityLocal(*SceneBvh, ShadingPos, ShadingNormal, Cluster.SamplePosC);
+    return (VisA + VisB + VisC) * (1.0f / 3.0f);
 }
 
 [[nodiscard]] Mathematics::LinearRGB EvaluateAreaLightPatchIrradiance(
-    Mathematics::Axis3D                     PatchPos,
-    Mathematics::Axis3D                     PatchNormal,
-    std::span<const PolygonalAreaQuadLight> AreaLights,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const StokesContourTierSettings&        Settings) noexcept
+    Mathematics::Axis3D                            PatchPos,
+    Mathematics::Axis3D                            PatchNormal,
+    std::span<const PolygonalAreaQuadLight>        AreaLights,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const StokesContourTierSettings&               Settings) noexcept
 {
     Mathematics::LinearRGB Total { 0.0f, 0.0f, 0.0f };
     for (const auto& Quad : AreaLights)
@@ -137,7 +155,7 @@ void SampleOwenSobol02(uint32_t SampleIdx, uint32_t Seed, float& OutU, float& Ou
         const Mathematics::Axis3D C3    = Quad.CenterWorld - HalfU + HalfV;
         const float Radius = std::hypot(Quad.HalfWidthMeters, Quad.HalfHeightMeters);
         const float Vis    = EvaluateSegmentVisibility(
-            PatchPos, PatchNormal, Quad.CenterWorld, Radius, Occluders, Settings);
+            PatchPos, PatchNormal, Quad.CenterWorld, Radius, SceneBvh, Settings);
         if (Vis <= 1.0e-4f)
         {
             continue;
@@ -234,7 +252,7 @@ void StokesContourIrradianceSequence::BuildFromScene(
     std::span<const SpatialAcceleration::RayTrianglePrimitive> Primitives,
     std::span<const Mathematics::LinearRGB>                    MaterialDiffuseAlbedos,
     std::span<const Mathematics::LinearRGB>                    MaterialEmissiveRadiance,
-    const DirectLighting::HybridOccluderEnvironment&           Occluders,
+    const SpatialAcceleration::CompressedWideTree*             SceneBvh,
     const StokesContourTierSettings&                           Settings)
 {
     EmissiveTriangles.clear();
@@ -334,7 +352,7 @@ void StokesContourIrradianceSequence::BuildFromScene(
     {
         auto& Cl = Clusters[CIdx];
         Mathematics::Axis3D TanU {}, BitV {};
-        DistanceFieldSpace::ConstructLimbBasis(Cl.RepresentativeNormal, TanU, BitV);
+        ConstructOrthonormalBasisLocal(Cl.RepresentativeNormal, TanU, BitV);
         float MinU = 0.0f, MaxU = 0.0f, MinV = 0.0f, MaxV = 0.0f;
         for (const auto& Emit : EmissiveTriangles)
         {
@@ -405,16 +423,15 @@ void StokesContourIrradianceSequence::BuildFromScene(
     }
 
     // Bounce 1: Illuminate every diffuse patch via closed-form Stokes luminaire contour + AreaLights + solar shadow
-    DirectLighting::HybridConeShadowSetup SunSetup {};
     for (auto& Patch : BouncePatches)
     {
         Mathematics::LinearRGB DirectIrrad = EvaluateDirectEmissiveIrradiance(
-            Patch.Position, Patch.Normal, Occluders, Settings);
+            Patch.Position, Patch.Normal, SceneBvh, Settings);
 
         if (!Settings.AreaLights.empty())
         {
             DirectIrrad = DirectIrrad + EvaluateAreaLightPatchIrradiance(
-                Patch.Position, Patch.Normal, Settings.AreaLights, Occluders, Settings);
+                Patch.Position, Patch.Normal, Settings.AreaLights, SceneBvh, Settings);
         }
 
         if (EvaluatePeakChannel(Settings.SunRadiance) > 1.0e-3f)
@@ -422,13 +439,16 @@ void StokesContourIrradianceSequence::BuildFromScene(
             const float NdotL = std::max(0.0f, Mathematics::EvaluateDot(Patch.Normal, Settings.SunDirection));
             if (NdotL > 0.0f)
             {
-                const float SunVis = Settings.HighEndZeroSdfTier
-                    ? ((Occluders.SceneBvh != nullptr)
-                        ? DirectLighting::EvaluateHighEndBvhDirectionalShadow(
-                            *Occluders.SceneBvh, Patch.Position, Patch.Normal, Settings.SunDirection, 17u, SunSetup)
-                        : 1.0f)
-                    : DirectLighting::EvaluateGtxHybridDirectionalShadow(
-                        Occluders, Patch.Position, Patch.Normal, Settings.SunDirection, SunSetup);
+                float SunVis = 1.0f;
+                if (SceneBvh != nullptr)
+                {
+                    SpatialAcceleration::RaySegmentQuery SunRay {};
+                    SunRay.Origin          = Patch.Position + Patch.Normal * 0.02f;
+                    SunRay.UnitDirection   = Settings.SunDirection;
+                    SunRay.MinimumDistance = 1.0e-3f;
+                    SunRay.MaximumDistance = 200.0f;
+                    SunVis = SceneBvh->QueryRayOccluded(SunRay) ? 0.0f : 1.0f;
+                }
                 DirectIrrad = DirectIrrad + Settings.SunRadiance * (NdotL * SunVis);
             }
         }
@@ -463,7 +483,7 @@ void StokesContourIrradianceSequence::BuildFromScene(
 
             const float PatchRad = std::sqrt(Src.Area * (1.0f / Constants::PiFloat));
             const float Vis      = EvaluateSegmentVisibility(
-                Dst.Position, Dst.Normal, Src.Position, PatchRad, Occluders, Settings);
+                Dst.Position, Dst.Normal, Src.Position, PatchRad, SceneBvh, Settings);
             if (Vis <= 1.0e-4f) continue;
 
             const float Denom      = Constants::PiFloat * DistSq + std::max(Src.Area * 2.2f, 0.38f);
@@ -483,10 +503,10 @@ void StokesContourIrradianceSequence::BuildFromScene(
 }
 
 Mathematics::LinearRGB StokesContourIrradianceSequence::EvaluateDirectEmissiveIrradiance(
-    Mathematics::Axis3D                              ShadingPos,
-    Mathematics::Axis3D                              ShadingNormal,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const StokesContourTierSettings&                 Settings) const noexcept
+    Mathematics::Axis3D                            ShadingPos,
+    Mathematics::Axis3D                            ShadingNormal,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const StokesContourTierSettings&               Settings) const noexcept
 {
     if (EmissiveTriangles.empty())
     {
@@ -507,11 +527,10 @@ Mathematics::LinearRGB StokesContourIrradianceSequence::EvaluateDirectEmissiveIr
         }
 
         float Vis = 1.0f;
-        if (Settings.HighEndZeroSdfTier && Occluders.SceneBvh != nullptr && EmissiveTriangles.size() <= 160u)
+        if (SceneBvh != nullptr && EmissiveTriangles.size() <= 160u)
         {
             const Mathematics::Axis3D TargetPt = Emit.Centroid + Emit.OutwardNormal * 0.015f;
-            Vis = DirectLighting::EvaluateHighEndBvhLuminaireVisibility(
-                *Occluders.SceneBvh, ShadingPos, ShadingNormal, TargetPt);
+            Vis = EvaluateBvhSegmentVisibilityLocal(*SceneBvh, ShadingPos, ShadingNormal, TargetPt);
         }
         else if (Emit.ClusterId < 32u && Emit.ClusterId < Clusters.size())
         {
@@ -519,7 +538,7 @@ Mathematics::LinearRGB StokesContourIrradianceSequence::EvaluateDirectEmissiveIr
             {
                 const auto& Cl = Clusters[Emit.ClusterId];
                 ClusterVis[Emit.ClusterId] = EvaluateClusterVisibility(
-                    Cl, ShadingPos, ShadingNormal, Occluders, Settings);
+                    Cl, ShadingPos, ShadingNormal, SceneBvh, Settings);
                 ClusterEvaluated[Emit.ClusterId] = true;
             }
             Vis = ClusterVis[Emit.ClusterId];
@@ -537,10 +556,10 @@ Mathematics::LinearRGB StokesContourIrradianceSequence::EvaluateDirectEmissiveIr
 }
 
 Mathematics::LinearRGB StokesContourIrradianceSequence::EvaluateIndirectBounceIrradiance(
-    Mathematics::Axis3D                              ShadingPos,
-    Mathematics::Axis3D                              ShadingNormal,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const StokesContourTierSettings&                 Settings) const noexcept
+    Mathematics::Axis3D                            ShadingPos,
+    Mathematics::Axis3D                            ShadingNormal,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const StokesContourTierSettings&               Settings) const noexcept
 {
     Mathematics::LinearRGB BounceIrrad { 0.0f, 0.0f, 0.0f };
     for (const auto& Patch : BouncePatches)
@@ -566,7 +585,7 @@ Mathematics::LinearRGB StokesContourIrradianceSequence::EvaluateIndirectBounceIr
 
         const float PatchRadius = std::sqrt(Patch.Area * (1.0f / Constants::PiFloat));
         const float Vis         = EvaluateSegmentVisibility(
-            ShadingPos, ShadingNormal, Patch.Position, PatchRadius, Occluders, Settings);
+            ShadingPos, ShadingNormal, Patch.Position, PatchRadius, SceneBvh, Settings);
         if (Vis <= 1.0e-4f)
         {
             continue;
@@ -580,14 +599,13 @@ Mathematics::LinearRGB StokesContourIrradianceSequence::EvaluateIndirectBounceIr
 }
 
 Mathematics::LinearRGB StokesContourIrradianceSequence::EvaluateTotalIrradiance(
-    Mathematics::Axis3D                              ShadingPos,
-    Mathematics::Axis3D                              ShadingNormal,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const StokesContourTierSettings&                 Settings) const noexcept
+    Mathematics::Axis3D                            ShadingPos,
+    Mathematics::Axis3D                            ShadingNormal,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const StokesContourTierSettings&               Settings) const noexcept
 {
-    // DirectLighting skips PorosityLight meshes when Order2Active == true so Order 2 evaluates exact Stokes luminaire contour + multi-bounce!
-    return EvaluateDirectEmissiveIrradiance(ShadingPos, ShadingNormal, Occluders, Settings)
-         + EvaluateIndirectBounceIrradiance(ShadingPos, ShadingNormal, Occluders, Settings);
+    return EvaluateDirectEmissiveIrradiance(ShadingPos, ShadingNormal, SceneBvh, Settings)
+         + EvaluateIndirectBounceIrradiance(ShadingPos, ShadingNormal, SceneBvh, Settings);
 }
 
 } // namespace Frontier::GeometricRaster::GlobalIllumination
