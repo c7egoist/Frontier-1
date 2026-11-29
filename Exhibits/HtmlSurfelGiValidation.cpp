@@ -339,16 +339,17 @@ int main()
     stbi_write_png((OutDir / "HtmlSurfelGi_DynamicYaw25.png").string().c_str(),
                    static_cast<int>(TileW), static_cast<int>(TileH), 4, MovedFrame.data(), static_cast<int>(TileW * 4u));
 
-    // Restore pose & test Phase 7A vs Legacy Flat VisBuffer parity
+    // Restore pose, settle 1 frame so rigid-body motion history matches, then test Phase 7A vs Legacy Flat VisBuffer parity
     if (!Scene.ClusterInstances.empty())
     {
         Scene.ClusterInstances[0u].RotationZDegrees -= 25.0f;
     }
-    std::vector<uint8_t> Phase7AFrame {}, LegacyFlatFrame {};
+    std::vector<uint8_t> SettleFrame {}, Phase7AFrame {}, LegacyFlatFrame {};
     WorldRenderConfiguration ParityCfg = MakeSurfelCfg(0u);
     ParityCfg.SurfelFreezeRadiosity = true;
-    const uint32_t ParityTick = FrameIdx++;
     Renderer.SetForceLegacyFlatVisBuffer(false);
+    (void)Renderer.RenderWorldViewportWithEngine(ParityCfg, FrameIdx++, Cam, Scene, SettleFrame);
+    const uint32_t ParityTick = FrameIdx++;
     const bool P7Ok = Renderer.RenderWorldViewportWithEngine(ParityCfg, ParityTick, Cam, Scene, Phase7AFrame);
     Renderer.SetForceLegacyFlatVisBuffer(true);
     const bool LegOk = Renderer.RenderWorldViewportWithEngine(ParityCfg, ParityTick, Cam, Scene, LegacyFlatFrame);

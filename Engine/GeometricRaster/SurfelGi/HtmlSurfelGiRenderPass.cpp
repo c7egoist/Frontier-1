@@ -863,8 +863,10 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const uint32_t Gx8        = (W + 7u) / 8u;
     const uint32_t Gy8        = (H + 7u) / 8u;
 
-    const bool UseHistPrev    = HasPrevFrameHistory && !SameFrameParityRepeat && (Config.SurfelGiRenderMode == LastRenderMode);
-    const uint32_t LiveFrameIdx = SameFrameParityRepeat ? CallerFrameIndex : InternalFrameCounter;
+    const bool UseHistPrev = SameFrameParityRepeat
+        ? LastUsedHistPrev
+        : (HasPrevFrameHistory && (Config.SurfelGiRenderMode == LastRenderMode));
+    const uint32_t LiveFrameIdx = SameFrameParityRepeat ? LastLiveFrameIdx : InternalFrameCounter;
     const uint64_t MainUboOff = WriteUboSlice(LiveFrameIdx, DynamicActive ? -1.0f : 0.0f, UseHistPrev);
 
     // Select ping-pong screen history views
@@ -1098,6 +1100,8 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         ScreenHistPing      ^= 1u;
         HasPrevFrameHistory  = true;
         LastCallerFrameIndex = CallerFrameIndex;
+        LastLiveFrameIdx     = LiveFrameIdx;
+        LastUsedHistPrev     = UseHistPrev;
         LastRenderMode       = Config.SurfelGiRenderMode;
         ++InternalFrameCounter;
     }

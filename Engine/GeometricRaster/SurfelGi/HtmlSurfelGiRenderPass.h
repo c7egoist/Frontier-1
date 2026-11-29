@@ -235,6 +235,8 @@ private:
     float    PrevCamUpNearZ[4]        {};
     float    PrevCamForwardFarZ[4]    {};
     uint32_t LastCallerFrameIndex     = UINT32_MAX;
+    uint32_t LastLiveFrameIdx         = 0u;
+    bool     LastUsedHistPrev         = false;
     uint32_t LastRenderMode           = 0u;
     std::vector<SurfelInstancePose> PrevInstancePoses {};
 };
