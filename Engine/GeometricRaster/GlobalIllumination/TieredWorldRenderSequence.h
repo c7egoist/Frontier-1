@@ -73,7 +73,7 @@ struct WorldRenderConfiguration
     SpecularReflectionSource              ReflectionSource    = SpecularReflectionSource::WideTreeRaytrace;
     RealTimeGiCandidate                   GiCandidate         = RealTimeGiCandidate::SurfelRadiosity;
     SurfelGiQualityTier                   SurfelGiTier        = SurfelGiQualityTier::MidDynamicHiZ;
-    uint32_t                              DebugChannel           = 0u;   // [0..25] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23=SurfelAtlas, 24=BentNormals, 25=HorizonSpecAo
+    uint32_t                              DebugChannel           = 0u;   // [0..27] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23=LightErrorX8, 24=ToroidalClipmap, 25=StaticVsDynamic, 26=CubeGridPodsLod, 27=SplitCompare
     UnifiedLightingMode                   LightingMode           = UnifiedLightingMode::UnifiedAll3;
     LightClipmapScalePreset               LightClipmapScale      = LightClipmapScalePreset::Auto;
     bool                                  AutoBakeStaticClipmap  = true;  // [-]    - Automatically re-bake dirty static clipmap slabs on static edit or toroidal scroll
@@ -84,17 +84,16 @@ struct WorldRenderConfiguration
     bool                                  RaytracingEnabled      = true;  // [-]    - Hardware/BVH raytracing toggle
     bool                                  HiZGtaoEnabled         = true;  // [-]    - Hi-Z GTAO screen-space horizon AO + bent normals
     float                                 HiZGtaoStrength        = 1.0f;  // [x]    - Hi-Z GTAO occlusion strength multiplier [0..2]
-    uint32_t                              HiZGtaoSliceCount      = 2u;    // [cnt]  - Hi-Z GTAO directional slices [2..8] (2x3=12 taps default for 60+ FPS GTX)
-    uint32_t                              HiZGtaoStepsPerSide    = 3u;    // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
+    uint32_t                              HiZGtaoSliceCount      = 4u;    // [cnt]  - Hi-Z GTAO directional slices [2..8]
+    uint32_t                              HiZGtaoStepsPerSide    = 4u;    // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
     float                                 HiZGtaoSearchRadiusM   = 0.85f; // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
     float                                 SurfelGiIntensity      = 1.0f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
     float                                 SurfelMaxTraceDistanceM = 18.0f; // [m]   - Surfel hemisphere BVH gather reach [4..64]
-    uint32_t                              EmissiveShadowRayBudget = 1u;   // [cnt]  - Emissive shadow/visibility ray budget [1..8]
-    bool                                  EnableRestirDi         = false; // [-]    - Option 1: false => fast Light-BVH direct on E1/E2; E3 always uses lean 1-ray ReSTIR-DI
+    uint32_t                              EmissiveShadowRayBudget = 2u;   // [cnt]  - Emissive shadow/visibility ray budget [1..8]
     uint32_t                              MatcapChannelIndex     = 0u;    // [idx]  - MatCap channel: 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
     float                                 MatcapRimGain          = 0.35f; // [0-1]  - MatCap grazing rim boost [0..1]
     uint32_t                              QualityTier            = 1u;    // [0..4] - Quality tier
-    uint32_t                              PathTraceSamples       = 1u;    // [spp]  - Progressive/realtime sample batch when Order 3 is active (1 spp interactive default)
+    uint32_t                              PathTraceSamples       = 4u;    // [spp]  - Progressive/realtime sample batch when Order 3 is active
     uint32_t                              PathTraceTargetSpp     = 0u;    // [spp]  - Convergence target for progressive PT (0 = continuous, no cap)
     uint32_t                              PathTraceMaxBounces    = 3u;    // [cnt]  - Path tracer maximum bounce depth [1..8]
     uint32_t                              SmrtShadowRays         = 4u;    // [cnt]  - SMRT quadratic shadow ray count [1..8]

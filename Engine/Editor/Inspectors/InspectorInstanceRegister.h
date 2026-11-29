@@ -129,11 +129,11 @@ struct CameraSettingsData
     uint32_t ReflectionSourceIndex   = 0u;     // [0..1] - 0=BVH4 Raytrace, 1=Sky Environment
     float    PbrFillGain             = 1.00f;  // [x]    - Sky dome fill gain [0..3] (.slang EvaluateSkyDome)
 
-    // Real Hi-Z GTAO screen-space ambient occlusion (.slang EvaluateHiZGtaoWithBentNormal)
+    // Real Hi-Z GTAO screen-space ambient occlusion (.slang EvaluateGroundTruthAmbientOcclusion)
     bool     HiZGtaoEnabled          = true;   // [-]    - Enable Hi-Z GTAO screen-space AO + bent normals
     float    HiZGtaoStrength         = 1.00f;  // [x]    - Hi-Z GTAO power exponent [0..2]
-    float    HiZGtaoSliceCount       = 2.0f;   // [cnt]  - Hi-Z GTAO directional slices [2..8]
-    float    HiZGtaoStepsPerSide     = 3.0f;   // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
+    float    HiZGtaoSliceCount       = 4.0f;   // [cnt]  - Hi-Z GTAO directional slices [2..8]
+    float    HiZGtaoStepsPerSide     = 4.0f;   // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
     float    HiZGtaoSearchRadiusM    = 0.85f;  // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
 
     // Surfel GI settings (WorldRenderEngine::SurfelGi)
@@ -141,7 +141,7 @@ struct CameraSettingsData
     uint32_t GiCandidateIndex        = 1u;     // [0..1] - 0=StokesContour, 1=SurfelRadiosity
     float    SurfelGiIntensity       = 1.00f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
     float    SurfelMaxTraceDistanceM = 18.0f;  // [m]    - Surfel hemisphere BVH gather reach [4..64]
-    float    EmissiveShadowRayBudget = 1.0f;   // [cnt]  - Emissive shadow/visibility ray budget [1..8]
+    float    EmissiveShadowRayBudget = 2.0f;   // [cnt]  - Emissive ReSTIR shadow/visibility ray budget [1..8]
     float    SurfelFillGain          = 1.00f;  // [x]    - Sky dome ambient fill [0..3]
 
     // Ray traced & Path Tracer settings (RealTimeGiHighEnd=3, PathTracerGameRealtime=4, PathTracerSceneFinalRender=5)
@@ -168,7 +168,7 @@ struct CameraSettingsData
     float    ClusterLodPixelError    = 1.25f;  // [px]   - Screen-space LOD error budget [0.25..8.0]
     int32_t  ClusterForcedLodLevel   = -1;     // [idx]  - -1=Auto, 0..3=Forced LOD tier
     bool     ClusterWireframeOverlay = false;  // [-]    - Analytical triangle edge wireframe overlay
-    uint32_t DebugChannelIndex       = 0u;     // [0..25]- Shader debug inspection channel (23=SurfelAtlas, 24=BentNormals, 25=HorizonSpecAo)
+    uint32_t DebugChannelIndex       = 0u;     // [0..22]- Shader debug inspection channel
 };
 
 struct LensFlareInstanceData

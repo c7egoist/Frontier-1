@@ -10,7 +10,6 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/Components/Diagnostics/ViewportTimingTelemetry.h"
-#include "Engine/Codecs/IrradianceCodec.h"
 #include "Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h"
 #include "Engine/GeometricRaster/DirectLighting/UnifiedLightHierarchy.h"
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
@@ -100,12 +99,6 @@ public:
         {
             ForceLegacyFlatVisBuffer = ForceLegacy;
             TemporalHistoryValid     = false;
-            FrameSequenceIndex       = 0u;
-            if (!BakedIrradianceArmed)
-            {
-                PendingSurfelPoolReset  = true;
-                SurfelFramesAccumulated = 0u;
-            }
         }
     }
     void SetInstancedClusterLodMaxErrorPx(float MaxErrorPx) noexcept { InstancedClusterLodMaxErrorPx = MaxErrorPx; }
@@ -145,28 +138,6 @@ public:
         const WorldSceneSpecification& Scene,
         uint32_t                       DebugChannel,
         std::vector<uint8_t>&          OutDisplayRgba8);
-
-    [[nodiscard]] uint32_t QueryUploadedEmissiveTriangleCount() const noexcept { return UploadedEmissiveTriCount; }
-    [[nodiscard]] uint32_t QueryUploadedEmissiveLightBvhNodeCount() const noexcept { return UploadedEmissiveLightBvhNodes; }
-
-    struct DynamicSurfelStats
-    {
-        uint32_t ActiveSurfelCount   = 0u;
-        uint32_t SpawnedLastFrame    = 0u;
-        uint32_t RecycledLastFrame   = 0u;
-        uint32_t BakedSurfelCount    = 0u;
-        uint32_t HashInsertedCount   = 0u;
-        uint32_t DynamicRaysTraced   = 0u;
-        uint32_t MaxPoolCapacity     = 16384u;
-        uint32_t HashBucketCapacity  = 65536u;
-    };
-
-    [[nodiscard]] DynamicSurfelStats QueryDynamicSurfelStats();
-    [[nodiscard]] bool BakeActiveSurfelsToIrradianceModel(
-        Codecs::IrradianceDocumentModel& OutModel,
-        const std::string&               DocumentTitle = "BakedSurfelIrradiance");
-    [[nodiscard]] bool LoadBakedIrradianceSurfels(const Codecs::IrradianceDocumentModel& Model);
-    void ClearDynamicSurfelCache();
 
 private:
     enum PrecomputeUpdateBits : uint32_t
@@ -270,25 +241,12 @@ private:
         uint64_t              ByteCount,
         VkBufferUsageFlags    UsageMask);
 
-    bool ReadBackDeviceBuffer(
-        const DeviceBufferResource& SourceBuffer,
-        void*                       OutData,
-        uint64_t                    ByteCount);
-
-    bool ZeroDeviceBuffer(
-        DeviceBufferResource& TargetBuffer,
-        uint64_t              ByteCount);
-
     bool EnsureCloudLayerProgram();
     bool EnsureMotionBlurProgram();
     bool EnsureSkyLutPrograms();
     bool EnsureStellarPrograms();
     bool EnsureBackgroundSkyProgram();
     bool EnsureVolumetricMediaProgram();
-    bool EnsureSpecularGiProgram();
-    bool EnsureRestirDiInitialProgram();
-    bool EnsureRestirDiReuseProgram();
-    bool EnsureSurfelGiPrograms();
 
     bool UploadDualDeviceBuffers(
         DeviceBufferResource& TargetBufferA,
@@ -372,12 +330,6 @@ private:
     uint32_t               DenoiseProgramHandle          = UINT32_MAX;
     uint32_t               BackgroundSkyProgramHandle    = UINT32_MAX;
     uint32_t               VolumetricMediaProgramHandle  = UINT32_MAX;
-    uint32_t               SpecularGiProgramHandle       = UINT32_MAX;
-    uint32_t               RestirDiInitialProgramHandle  = UINT32_MAX;
-    uint32_t               RestirDiReuseProgramHandle    = UINT32_MAX;
-    uint32_t               SurfelMaintainProgramHandle   = UINT32_MAX;
-    uint32_t               SurfelSpawnProgramHandle      = UINT32_MAX;
-    uint32_t               SurfelIntegrateProgramHandle  = UINT32_MAX;
     uint32_t               MotionBlurProgramHandle       = UINT32_MAX;
     uint32_t               TransmittanceLutProgramHandle = UINT32_MAX;
     uint32_t               MultiScatterLutProgramHandle  = UINT32_MAX;
@@ -431,7 +383,7 @@ private:
     DeviceBufferResource   ActiveClusterMaskBuffer         {};
     DeviceBufferResource   CockpitDisplayAtlasBuffer       {};
     DeviceBufferResource   EmissiveTriangleBuffer          {};
-    DeviceBufferResource   EmissiveLightBvhBuffer          {};
+    DeviceBufferResource   EmissiveClusterBuffer           {};
     DeviceBufferResource   SurfelRadiosityBuffer           {};
     DeviceBufferResource   PortalPairBuffer                {};
     DeviceBufferResource   ClipInstanceRangeBuffer         {};
@@ -447,18 +399,6 @@ private:
     DeviceBufferResource   TemporalIndirectBufferB         {};
     DeviceBufferResource   TemporalMomentsBufferA          {};
     DeviceBufferResource   TemporalMomentsBufferB          {};
-    // Phase 1: ReSTIR-DI Spatiotemporal Reservoir Ping-Pong Buffers (slots 53..55, 32 B/pixel)
-    DeviceBufferResource   RestirDiInitialBuffer           {};
-    DeviceBufferResource   RestirDiHistoryBufferA          {};
-    DeviceBufferResource   RestirDiHistoryBufferB          {};
-    // Phase 2: Adaptive 3D Surfel GI Pool + Spatial Hash + Atomic Counters (slots 56..58)
-    DeviceBufferResource   SurfelPoolBuffer                {};
-    DeviceBufferResource   SurfelHashGridBuffer            {};
-    DeviceBufferResource   SurfelCountersBuffer            {};
-    bool                   PendingSurfelPoolReset          = true;
-    bool                   PendingSurfelLightingChanged    = false;
-    bool                   BakedIrradianceArmed            = false;
-    uint32_t               SurfelFramesAccumulated         = 0u;
     uint32_t               UploadedCwbvhNodeCount          = 0u;
     uint32_t               UploadedCwbvhTriCount           = 0u;
     uint32_t               UploadedCwbvhTlasNodeCount      = 0u;
@@ -480,7 +420,7 @@ private:
     void SynchronizeCompressedBvh8Accelerator(const WorldSceneSpecification& Scene);
     uint64_t               CachedCockpitDisplayAtlasGen    = 0ull;
     uint32_t               UploadedEmissiveTriCount        = 0u;
-    uint32_t               UploadedEmissiveLightBvhNodes   = 0u;
+    uint32_t               UploadedEmissiveClusterCount    = 0u;
     uint32_t               UploadedSurfelCount             = 0u;
     uint32_t               UploadedPortalPairCount         = 0u;
     uint32_t               UploadedClipRangeCount          = 0u;

@@ -34,12 +34,12 @@ void StrokeOval(PixelSpace& Surface, Point2D Center, float Rx, float Ry, ColorRg
 void ApplyMasterQualityTier(CameraSettingsData& Data, uint32_t TierIdx) noexcept
 {
     Data.QualityTierIndex = std::min(TierIdx, 4u);
-    static constexpr std::array<float, 5u> GtaoSlices  = {{ 2.0f, 2.0f, 2.0f, 3.0f, 4.0f }};
-    static constexpr std::array<float, 5u> GtaoSteps   = {{ 2.0f, 2.0f, 3.0f, 3.0f, 4.0f }};
-    static constexpr std::array<float, 5u> EmissRays   = {{ 1.0f, 1.0f, 1.0f, 1.0f, 2.0f }};
-    static constexpr std::array<float, 5u> SmrtRays    = {{ 2.0f, 3.0f, 4.0f, 4.0f, 6.0f }};
-    static constexpr std::array<float, 5u> SmrtMarch   = {{ 6.0f, 8.0f, 8.0f, 10.0f, 12.0f }};
-    static constexpr std::array<float, 5u> PtBatch     = {{ 1.0f, 1.0f, 1.0f, 1.0f, 2.0f }};
+    static constexpr std::array<float, 5u> GtaoSlices  = {{ 2.0f, 3.0f, 4.0f, 6.0f, 8.0f }};
+    static constexpr std::array<float, 5u> GtaoSteps   = {{ 2.0f, 3.0f, 4.0f, 6.0f, 8.0f }};
+    static constexpr std::array<float, 5u> EmissRays   = {{ 1.0f, 2.0f, 2.0f, 4.0f, 6.0f }};
+    static constexpr std::array<float, 5u> SmrtRays    = {{ 2.0f, 3.0f, 4.0f, 6.0f, 8.0f }};
+    static constexpr std::array<float, 5u> SmrtMarch   = {{ 6.0f, 8.0f, 10.0f, 12.0f, 16.0f }};
+    static constexpr std::array<float, 5u> PtBatch     = {{ 1.0f, 1.0f, 2.0f, 4.0f, 8.0f }};
     static constexpr std::array<float, 5u> PtTarget    = {{ 64.0f, 128.0f, 256.0f, 512.0f, 1024.0f }};
     static constexpr std::array<float, 5u> PtBounces   = {{ 2.0f, 3.0f, 4.0f, 6.0f, 8.0f }};
     static constexpr std::array<float, 5u> LodErr      = {{ 2.0f, 1.4f, 1.0f, 0.7f, 0.4f }};

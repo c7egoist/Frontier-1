@@ -1170,7 +1170,7 @@ void InspectorInstanceRegister::SyncCameraSettingsToDisplay(
     DisplaySettings->ClusterLodPixelError    = std::clamp(Data.ClusterLodPixelError, 0.25f, 8.0f);
     DisplaySettings->ClusterForcedLodLevel   = std::clamp(Data.ClusterForcedLodLevel, -1, 3);
     DisplaySettings->ClusterWireframeOverlay = Data.ClusterWireframeOverlay;
-    DisplaySettings->DebugChannelIndex       = std::min<uint32_t>(Data.DebugChannelIndex, 25u);
+    DisplaySettings->DebugChannelIndex       = std::min<uint32_t>(Data.DebugChannelIndex, 22u);
 }
 
 std::string InspectorInstanceRegister::ResolveEnclosingBreadcrumb(
