@@ -442,6 +442,7 @@ function(frontier_compile_slang_shader SLANG_FILE ENTRY_NAME SHADER_UNIT OUT_SPV
         DEPENDS
             "${FRONTIER_SHADER_SRC_DIR}/${SLANG_FILE}"
             "${FRONTIER_SHADER_SRC_DIR}/EmissiveLightBvhRestir.slang"
+            "${FRONTIER_SHADER_SRC_DIR}/SurfelGiCompute.slang"
             "${FRONTIER_SHADER_SRC_DIR}/TinyBvh8Traversal.slang"
             "${FRONTIER_SHADER_SRC_DIR}/MatCapEvaluation.slang"
             "${CMAKE_SOURCE_DIR}/Engine/Shaders/Atmosphere/SkyViewTransmittanceCompute.slang"
@@ -482,6 +483,9 @@ frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   CloudCompu
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HalfResIndirectEntry      compute  WorldViewportHalfResIndirectCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   HalfResHighEndGiEntry     compute  WorldViewportHalfResHighEndGiCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   RestirDiReuseEntry        compute  WorldViewportRestirDiReuse.comp.spv)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SurfelMaintainEntry       compute  WorldViewportSurfelMaintain.comp.spv)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SurfelSpawnEntry          compute  WorldViewportSurfelSpawn.comp.spv)
+frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   SurfelIntegrateEntry      compute  WorldViewportSurfelIntegrate.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   DenoiseCompositeEntry     compute  WorldViewportDenoiseCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   BackgroundSkyCompositeEntry   compute  WorldViewportBackgroundSkyCompute.comp.spv)
 frontier_compile_slang_shader(WorldViewportRadiometricCompute.slang   VolumetricMediaCompositeEntry compute  WorldViewportVolumetricMediaCompute.comp.spv)
@@ -1262,6 +1266,7 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/Codecs/ComponentSpaceCodec.cpp
     Engine/Codecs/PhotometricProfile.cpp
     Engine/Codecs/PhotometrySpaceCodec.cpp
+    Engine/Codecs/IrradianceCodec.cpp
     Engine/Codecs/VolumetricSpaceCodec.cpp
     Engine/Codecs/Simulation/ForceFieldCodec.cpp
     Engine/Codecs/Simulation/FluidGridCodec.cpp
@@ -1821,6 +1826,15 @@ if(BUILD_TESTING)
     target_compile_definitions(EmissiveLightBvhRestirValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
     target_link_libraries(EmissiveLightBvhRestirValidation PRIVATE AutoSpaceProject)
     add_test(NAME EmissiveLightBvhRestirValidation COMMAND EmissiveLightBvhRestirValidation)
+
+    add_executable(SurfelGiAndIrradianceValidation Exhibits/SurfelGiAndIrradianceValidation.cpp)
+    target_include_directories(SurfelGiAndIrradianceValidation PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
+        "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
+    target_compile_definitions(SurfelGiAndIrradianceValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(SurfelGiAndIrradianceValidation PRIVATE AutoSpaceProject)
+    add_test(NAME SurfelGiAndIrradianceValidation COMMAND SurfelGiAndIrradianceValidation)
 
     add_executable(PortalVehicleVerification Exhibits/PortalVehicleVerification.cpp)
     target_include_directories(PortalVehicleVerification PRIVATE

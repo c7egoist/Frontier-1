@@ -330,15 +330,34 @@ static_assert(sizeof(GpuDrawIndirectCmd16) == 16u, "GpuDrawIndirectCmd16 must eq
     return Out;
 }
 
-[[nodiscard]] std::array<VkDescriptorType, 56u> MakeWorldComputeSlotTypes() noexcept
+[[nodiscard]] std::array<VkDescriptorType, 59u> MakeWorldComputeSlotTypes() noexcept
 {
-    std::array<VkDescriptorType, 56u> SlotTypes {};
+    std::array<VkDescriptorType, 59u> SlotTypes {};
     SlotTypes.fill(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     SlotTypes[0]  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     SlotTypes[27] = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;          // PrimaryVisImg2D
     SlotTypes[36] = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; // PrimaryVisDepthTex2D (Reversed-Z D32 for Hi-Z GTAO & SSR)
     return SlotTypes;
 }
+
+constexpr uint32_t kSurfelMaxPoolCapacity    = 16384u;
+constexpr uint32_t kSurfelHashBucketCount    = 32768u;
+constexpr uint32_t kSurfelHashSlotsPerCell   = 8u;
+constexpr uint32_t kSurfelFlagBakedStatic    = 1u;
+constexpr uint32_t kSurfelLightingChangedBit = 1u << 0u;
+constexpr uint32_t kSurfelResetPoolBit       = 1u << 1u;
+constexpr uint32_t kSurfelHasBakedDataBit    = 1u << 2u;
+
+struct GpuDynamicSurfel96
+{
+    float    PositionRadius[4]  {}; // xyz = world pos, w = radius (> 0 alive)
+    float    NormalAge[4]       {}; // xyz = unit normal, w = MSME frame age
+    float    MeanIrradianceW[4] {}; // xyz = MSME filtered incoming E/pi, w = luma variance
+    float    ShortMeanIrrad[4]  {}; // xyz = MSME short-window mean, w = inconsistency [0..1]
+    float    AlbedoFlags[4]     {}; // xyz = diffuse albedo, w = asfloat(Flags | (MatSlot << 16))
+    uint32_t MetaFrame[4]       {}; // x = cell hash, y = last-seen frame, z = cascade level, w = mat slot
+};
+static_assert(sizeof(GpuDynamicSurfel96) == 96u, "GpuDynamicSurfel96 must equal 96 bytes.");
 
 struct GpuSurfel96
 {
@@ -612,6 +631,9 @@ bool VulkanWorldRenderSequence::InitializeSequence(
     BackgroundSkyProgramHandle        = UINT32_MAX;
     VolumetricMediaProgramHandle      = UINT32_MAX;
     RestirDiReuseProgramHandle        = UINT32_MAX;
+    SurfelMaintainProgramHandle       = UINT32_MAX;
+    SurfelSpawnProgramHandle          = UINT32_MAX;
+    SurfelIntegrateProgramHandle      = UINT32_MAX;
     MotionBlurProgramHandle           = UINT32_MAX;
     TransmittanceLutProgramHandle     = UINT32_MAX;
     MultiScatterLutProgramHandle      = UINT32_MAX;
@@ -790,6 +812,31 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         UploadHostVisibleBuffer(EmissiveLightBvhBuffer, &ZeroEmNode, sizeof(ZeroEmNode), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         const GpuSurfel96 ZeroSurfel {};
         UploadHostVisibleBuffer(SurfelRadiosityBuffer, &ZeroSurfel, sizeof(ZeroSurfel), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        // Phase 2: Adaptive 3D Surfel GI Pool (16384 x 96 B = 1.5 MB), Spatial Hash (65536 x 4 uints = 1.0 MB), Atomic Counters (64 B)
+        EnsureBufferCapacity(
+            SurfelPoolBuffer,
+            static_cast<uint64_t>(kSurfelMaxPoolCapacity) * sizeof(GpuDynamicSurfel96),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        if (SurfelPoolBuffer.HostAddress != nullptr)
+        {
+            std::memset(SurfelPoolBuffer.HostAddress, 0, static_cast<std::size_t>(kSurfelMaxPoolCapacity) * sizeof(GpuDynamicSurfel96));
+        }
+        EnsureDeviceBufferCapacity(
+            SurfelHashGridBuffer,
+            static_cast<uint64_t>(kSurfelHashBucketCount) * kSurfelHashSlotsPerCell * sizeof(uint32_t),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        EnsureBufferCapacity(
+            SurfelCountersBuffer,
+            16ull * sizeof(uint32_t),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        if (SurfelCountersBuffer.HostAddress != nullptr)
+        {
+            std::memset(SurfelCountersBuffer.HostAddress, 0, 16u * sizeof(uint32_t));
+        }
+        PendingSurfelPoolReset       = true;
+        PendingSurfelLightingChanged = false;
+        BakedIrradianceArmed         = false;
+        SurfelFramesAccumulated      = 0u;
         const GpuPortalPair544 ZeroPortal {};
         UploadHostVisibleBuffer(PortalPairBuffer, &ZeroPortal, sizeof(ZeroPortal), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         const GpuClipPlaneRange32 ZeroClip {};
@@ -979,6 +1026,9 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         BoundDevice->ReleaseBuffer(RestirDiInitialBuffer);
         BoundDevice->ReleaseBuffer(RestirDiHistoryBufferA);
         BoundDevice->ReleaseBuffer(RestirDiHistoryBufferB);
+        BoundDevice->ReleaseBuffer(SurfelPoolBuffer);
+        BoundDevice->ReleaseBuffer(SurfelHashGridBuffer);
+        BoundDevice->ReleaseBuffer(SurfelCountersBuffer);
         ReleaseInstancedClusterResources();
         BoundDevice->ReleaseImage2D(DisplayOutputImage2D);
     }
@@ -1009,7 +1059,14 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     BackgroundSkyProgramHandle        = UINT32_MAX;
     VolumetricMediaProgramHandle      = UINT32_MAX;
     RestirDiReuseProgramHandle        = UINT32_MAX;
+    SurfelMaintainProgramHandle       = UINT32_MAX;
+    SurfelSpawnProgramHandle          = UINT32_MAX;
+    SurfelIntegrateProgramHandle      = UINT32_MAX;
     MotionBlurProgramHandle           = UINT32_MAX;
+    PendingSurfelPoolReset            = true;
+    PendingSurfelLightingChanged      = false;
+    BakedIrradianceArmed              = false;
+    SurfelFramesAccumulated           = 0u;
     TransmittanceLutProgramHandle     = UINT32_MAX;
     MultiScatterLutProgramHandle      = UINT32_MAX;
     SkyViewLutProgramHandle           = UINT32_MAX;
@@ -3400,6 +3457,227 @@ bool VulkanWorldRenderSequence::EnsureRestirDiReuseProgram()
     return false;
 }
 
+bool VulkanWorldRenderSequence::EnsureSurfelGiPrograms()
+{
+    if (SurfelMaintainProgramHandle  != UINT32_MAX &&
+        SurfelSpawnProgramHandle     != UINT32_MAX &&
+        SurfelIntegrateProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    const auto SlotTypes = MakeWorldComputeSlotTypes();
+    if (ActiveEventPump) { ActiveEventPump(); }
+    if (SurfelMaintainProgramHandle == UINT32_MAX)
+    {
+        SurfelMaintainProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportSurfelMaintain.comp.spv",
+            SlotTypes,
+            "SurfelMaintainEntry");
+    }
+    if (ActiveEventPump) { ActiveEventPump(); }
+    if (SurfelSpawnProgramHandle == UINT32_MAX)
+    {
+        SurfelSpawnProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportSurfelSpawn.comp.spv",
+            SlotTypes,
+            "SurfelSpawnEntry");
+    }
+    if (ActiveEventPump) { ActiveEventPump(); }
+    if (SurfelIntegrateProgramHandle == UINT32_MAX)
+    {
+        SurfelIntegrateProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportSurfelIntegrate.comp.spv",
+            SlotTypes,
+            "SurfelIntegrateEntry");
+    }
+    if (ActiveEventPump) { ActiveEventPump(); }
+    if (SurfelMaintainProgramHandle  != UINT32_MAX &&
+        SurfelSpawnProgramHandle     != UINT32_MAX &&
+        SurfelIntegrateProgramHandle != UINT32_MAX)
+    {
+        DispatchEncoder.PersistProgramCache();
+        return true;
+    }
+    return false;
+}
+
+VulkanWorldRenderSequence::DynamicSurfelStats VulkanWorldRenderSequence::QueryDynamicSurfelStats()
+{
+    DynamicSurfelStats Stats {};
+    Stats.MaxPoolCapacity    = kSurfelMaxPoolCapacity;
+    Stats.HashBucketCapacity = kSurfelHashBucketCount;
+    if (!QueryReady() || SurfelCountersBuffer.HostAddress == nullptr)
+    {
+        return Stats;
+    }
+    FlushAllAsyncDispatches();
+    uint32_t RawCounters[16] {};
+    std::memcpy(RawCounters, SurfelCountersBuffer.HostAddress, sizeof(RawCounters));
+    Stats.ActiveSurfelCount = std::min(RawCounters[0], kSurfelMaxPoolCapacity);
+    Stats.SpawnedLastFrame  = RawCounters[1];
+    Stats.RecycledLastFrame = RawCounters[2];
+    Stats.BakedSurfelCount  = RawCounters[3];
+    Stats.HashInsertedCount = RawCounters[4];
+    Stats.DynamicRaysTraced = RawCounters[5];
+    return Stats;
+}
+
+void VulkanWorldRenderSequence::ClearDynamicSurfelCache()
+{
+    if (!QueryReady())
+    {
+        return;
+    }
+    FlushAllAsyncDispatches();
+    if (SurfelCountersBuffer.HostAddress != nullptr)
+    {
+        std::memset(SurfelCountersBuffer.HostAddress, 0, 16u * sizeof(uint32_t));
+    }
+    if (SurfelPoolBuffer.HostAddress != nullptr)
+    {
+        std::memset(SurfelPoolBuffer.HostAddress, 0, static_cast<std::size_t>(kSurfelMaxPoolCapacity) * sizeof(GpuDynamicSurfel96));
+    }
+    PendingSurfelPoolReset       = true;
+    PendingSurfelLightingChanged = false;
+    BakedIrradianceArmed         = false;
+    SurfelFramesAccumulated      = 0u;
+    TemporalHistoryValid         = false;
+}
+
+bool VulkanWorldRenderSequence::BakeActiveSurfelsToIrradianceModel(
+    Codecs::IrradianceDocumentModel& OutModel,
+    const std::string&               DocumentTitle)
+{
+    if (!QueryReady() || SurfelPoolBuffer.HostAddress == nullptr || SurfelCountersBuffer.HostAddress == nullptr)
+    {
+        return false;
+    }
+    FlushAllAsyncDispatches();
+
+    uint32_t RawCounters[16] {};
+    std::memcpy(RawCounters, SurfelCountersBuffer.HostAddress, sizeof(RawCounters));
+    const uint32_t ActiveCount = std::min(RawCounters[0], kSurfelMaxPoolCapacity);
+
+    OutModel = Codecs::IrradianceDocumentModel{};
+    OutModel.DocumentTitle          = DocumentTitle.empty() ? "BakedSurfelIrradiance" : DocumentTitle;
+    OutModel.SceneGeometrySignature = CachedSurfelGeometrySignature;
+    OutModel.SceneLightingSignature = CachedSurfelLightSignature;
+    OutModel.BounceDepth            = 4u;
+    OutModel.BakeFramesAccumulated  = std::max(1u, SurfelFramesAccumulated);
+    OutModel.Surfels.clear();
+    OutModel.Surfels.reserve(ActiveCount);
+
+    float MinB[3] {  1.0e30f,  1.0e30f,  1.0e30f };
+    float MaxB[3] { -1.0e30f, -1.0e30f, -1.0e30f };
+
+    const auto* GpuSurfels = reinterpret_cast<const GpuDynamicSurfel96*>(SurfelPoolBuffer.HostAddress);
+    for (uint32_t Idx = 0u; Idx < ActiveCount; ++Idx)
+    {
+        const GpuDynamicSurfel96& Src = GpuSurfels[Idx];
+        if (Src.PositionRadius[3] <= 0.0f)
+        {
+            continue;
+        }
+        Codecs::BakedIrradianceSurfel64 Dst {};
+        Dst.Position[0]      = Src.PositionRadius[0];
+        Dst.Position[1]      = Src.PositionRadius[1];
+        Dst.Position[2]      = Src.PositionRadius[2];
+        Dst.Radius           = Src.PositionRadius[3];
+        Dst.Normal[0]        = Src.NormalAge[0];
+        Dst.Normal[1]        = Src.NormalAge[1];
+        Dst.Normal[2]        = Src.NormalAge[2];
+        Dst.SampleConfidence = Src.NormalAge[3];
+        Dst.IrradianceRgb[0] = Src.MeanIrradianceW[0];
+        Dst.IrradianceRgb[1] = Src.MeanIrradianceW[1];
+        Dst.IrradianceRgb[2] = Src.MeanIrradianceW[2];
+        Dst.VarianceLuma     = Src.MeanIrradianceW[3];
+        Dst.AlbedoRgb[0]     = Src.AlbedoFlags[0];
+        Dst.AlbedoRgb[1]     = Src.AlbedoFlags[1];
+        Dst.AlbedoRgb[2]     = Src.AlbedoFlags[2];
+        const uint32_t Cascade = std::min(Src.MetaFrame[2], 5u);
+        const uint32_t MatSlot = Src.MetaFrame[3] & 0xFFFFu;
+        Dst.CascadeAndFlags    = (Cascade & 0xFFu) | (1u << 8u) | (MatSlot << 16u);
+
+        for (int Axis = 0; Axis < 3; ++Axis)
+        {
+            MinB[Axis] = std::min(MinB[Axis], Dst.Position[Axis] - Dst.Radius);
+            MaxB[Axis] = std::max(MaxB[Axis], Dst.Position[Axis] + Dst.Radius);
+        }
+        OutModel.Surfels.push_back(Dst);
+    }
+
+    if (!OutModel.Surfels.empty())
+    {
+        for (int Axis = 0; Axis < 3; ++Axis)
+        {
+            OutModel.WorldBoundsMin[Axis] = MinB[Axis];
+            OutModel.WorldBoundsMax[Axis] = MaxB[Axis];
+        }
+    }
+    return !OutModel.Surfels.empty();
+}
+
+bool VulkanWorldRenderSequence::LoadBakedIrradianceSurfels(const Codecs::IrradianceDocumentModel& Model)
+{
+    if (!QueryReady() || SurfelPoolBuffer.HostAddress == nullptr || SurfelCountersBuffer.HostAddress == nullptr)
+    {
+        return false;
+    }
+    FlushAllAsyncDispatches();
+
+    const uint32_t UploadCount = static_cast<uint32_t>(std::min<std::size_t>(Model.Surfels.size(), kSurfelMaxPoolCapacity));
+    auto* DstSurfels = reinterpret_cast<GpuDynamicSurfel96*>(SurfelPoolBuffer.HostAddress);
+    std::memset(static_cast<void*>(DstSurfels), 0, static_cast<std::size_t>(kSurfelMaxPoolCapacity) * sizeof(GpuDynamicSurfel96));
+
+    for (uint32_t Idx = 0u; Idx < UploadCount; ++Idx)
+    {
+        const Codecs::BakedIrradianceSurfel64& Src = Model.Surfels[Idx];
+        GpuDynamicSurfel96& Dst = DstSurfels[Idx];
+        Dst.PositionRadius[0]  = Src.Position[0];
+        Dst.PositionRadius[1]  = Src.Position[1];
+        Dst.PositionRadius[2]  = Src.Position[2];
+        Dst.PositionRadius[3]  = Src.Radius;
+        Dst.NormalAge[0]       = Src.Normal[0];
+        Dst.NormalAge[1]       = Src.Normal[1];
+        Dst.NormalAge[2]       = Src.Normal[2];
+        Dst.NormalAge[3]       = std::max(16.0f, Src.SampleConfidence);
+        Dst.MeanIrradianceW[0] = Src.IrradianceRgb[0];
+        Dst.MeanIrradianceW[1] = Src.IrradianceRgb[1];
+        Dst.MeanIrradianceW[2] = Src.IrradianceRgb[2];
+        Dst.MeanIrradianceW[3] = Src.VarianceLuma;
+        Dst.ShortMeanIrrad[0]  = Src.IrradianceRgb[0];
+        Dst.ShortMeanIrrad[1]  = Src.IrradianceRgb[1];
+        Dst.ShortMeanIrrad[2]  = Src.IrradianceRgb[2];
+        Dst.ShortMeanIrrad[3]  = 0.0f;
+        Dst.AlbedoFlags[0]     = Src.AlbedoRgb[0];
+        Dst.AlbedoFlags[1]     = Src.AlbedoRgb[1];
+        Dst.AlbedoFlags[2]     = Src.AlbedoRgb[2];
+        const uint32_t MatSlot = (Src.CascadeAndFlags >> 16u) & 0xFFFFu;
+        const uint32_t PackedF = kSurfelFlagBakedStatic | (MatSlot << 16u);
+        Dst.AlbedoFlags[3]     = BitCastU32ToF32(PackedF);
+        Dst.MetaFrame[0]       = 0u;
+        Dst.MetaFrame[1]       = 0u;
+        Dst.MetaFrame[2]       = std::min(Src.CascadeAndFlags & 0xFFu, 5u);
+        Dst.MetaFrame[3]       = MatSlot;
+    }
+
+    uint32_t RawCounters[16] {};
+    RawCounters[0] = UploadCount; // ActiveSurfelCount
+    RawCounters[3] = UploadCount; // BakedSurfelCount
+    std::memcpy(SurfelCountersBuffer.HostAddress, RawCounters, sizeof(RawCounters));
+
+    PendingSurfelPoolReset       = false;
+    PendingSurfelLightingChanged = false;
+    BakedIrradianceArmed         = (UploadCount > 0u);
+    SurfelFramesAccumulated      = Model.BakeFramesAccumulated;
+    TemporalHistoryValid         = false;
+    return UploadCount > 0u;
+}
+
 bool VulkanWorldRenderSequence::UploadDualDeviceBuffers(
     DeviceBufferResource& TargetBufferA,
     const void*           SourceDataA,
@@ -5550,7 +5828,7 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     uint8_t* UniformHostBytes = reinterpret_cast<uint8_t*>(PrecomputeUniformBuffer.HostAddress);
     EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
-    auto ConstructPrecomputeSlots = [&](uint64_t UniOffs) -> std::array<ComputeSlotDescriptor, 56u>
+    auto ConstructPrecomputeSlots = [&](uint64_t UniOffs) -> std::array<ComputeSlotDescriptor, 59u>
     {
         return {{
             {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PrecomputeUniformBuffer.BufferHandle,         sizeof(WorldViewportUniformBlockStd140), UniOffs },
@@ -5609,6 +5887,9 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
             { 53u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RestirDiInitialBuffer.BufferHandle,           VK_WHOLE_SIZE },
             { 54u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RestirDiHistoryBufferA.BufferHandle,          VK_WHOLE_SIZE },
             { 55u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RestirDiHistoryBufferB.BufferHandle,          VK_WHOLE_SIZE },
+            { 56u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelPoolBuffer.BufferHandle,                VK_WHOLE_SIZE },
+            { 57u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelHashGridBuffer.BufferHandle,            VK_WHOLE_SIZE },
+            { 58u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelCountersBuffer.BufferHandle,            VK_WHOLE_SIZE },
         }};
     };
 
@@ -6202,6 +6483,17 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
         MixLightF32(Quad.HalfWidthMeters);
         MixLightF32(Quad.HalfHeightMeters);
     }
+    SurfelLightSig ^= static_cast<uint64_t>(Scene.PhotometricRadiators.size()) * 0x517CC1B727220A95ull;
+    for (const auto& Rad : Scene.PhotometricRadiators)
+    {
+        MixLightF32(Rad.PositionWorld.X);
+        MixLightF32(Rad.PositionWorld.Y);
+        MixLightF32(Rad.PositionWorld.Z);
+        MixLightF32(Rad.PeakIntensityRgb.R);
+        MixLightF32(Rad.PeakIntensityRgb.G);
+        MixLightF32(Rad.PeakIntensityRgb.B);
+    }
+    SurfelLightSig ^= static_cast<uint64_t>(UploadedEmissiveTriCount) * 0xBF58476D1CE4E5B9ull;
     for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
     {
         if (Inst.VisibilityEnabled && Inst.UniformScale > 1.0e-4f && Inst.CastShadows)
@@ -6212,11 +6504,20 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
     }
     if (SurfelLightSig != CachedSurfelLightSignature)
     {
+        if (CachedSurfelLightSignature != 0ull && !BakedIrradianceArmed)
+        {
+            PendingSurfelLightingChanged = true;
+        }
         CachedSurfelLightSignature = SurfelLightSig;
     }
     if (SurfelGeoSig == CachedSurfelGeometrySignature && UploadedSurfelCount > 0u)
     {
         return;
+    }
+    if (CachedSurfelGeometrySignature != 0ull && SurfelGeoSig != CachedSurfelGeometrySignature && !BakedIrradianceArmed)
+    {
+        PendingSurfelPoolReset  = true;
+        SurfelFramesAccumulated = 0u;
     }
     CachedSurfelGeometrySignature = SurfelGeoSig;
 
@@ -8548,22 +8849,28 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         }
     }
 
+    const uint32_t EngIdxPre             = static_cast<uint32_t>(Config.Engine);
+    const uint32_t DirectPbrOrdinalPre   = static_cast<uint32_t>(WorldRenderEngine::OpenPbrDirect);
+    const uint32_t SurfelGiOrdinalPre    = static_cast<uint32_t>(WorldRenderEngine::SurfelGi);
+    const uint32_t HighEndBvhOrdinalPre  = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiHighEnd);
+    const bool     PathTracePre          = (EngIdxPre == 4u || EngIdxPre == 5u) && (Config.DebugChannel == 0u);
+    const bool     RunSurfelGiPipeline   = (EngIdxPre == SurfelGiOrdinalPre) && EnsureSurfelGiPrograms();
+
+    uint32_t SurfelCtrlFlags = 0u;
+    if (PendingSurfelLightingChanged) { SurfelCtrlFlags |= kSurfelLightingChangedBit; }
+    if (PendingSurfelPoolReset)       { SurfelCtrlFlags |= kSurfelResetPoolBit;       }
+    if (BakedIrradianceArmed)         { SurfelCtrlFlags |= kSurfelHasBakedDataBit;    }
+
     Uniforms.GiPortalCounts[0]    = UploadedEmissiveLightBvhNodes;
     Uniforms.GiPortalCounts[1]    = UploadedEmissiveTriCount;
     Uniforms.GiPortalCounts[2]    = UploadedSurfelCount;
     Uniforms.GiPortalCounts[3]    = (UploadedPortalPairCount & 0xFFu) | ((UploadedClipRangeCount & 0xFFu) << 8u);
     Uniforms.SurfelStepControl[0] = 0u;
     Uniforms.SurfelStepControl[1] = UploadedEmissiveTriCount;
-    Uniforms.SurfelStepControl[2] = 1u;
+    Uniforms.SurfelStepControl[2] = SurfelCtrlFlags;
     Uniforms.SurfelStepControl[3] = UploadedCwbvhTlasNodeCount;
 
-    const uint32_t EngIdxPre             = static_cast<uint32_t>(Config.Engine);
-    const uint32_t DirectPbrOrdinalPre   = static_cast<uint32_t>(WorldRenderEngine::OpenPbrDirect);
-    const uint32_t SurfelGiOrdinalPre    = static_cast<uint32_t>(WorldRenderEngine::SurfelGi);
-    const uint32_t HighEndBvhOrdinalPre  = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiHighEnd);
-    const bool     PathTracePre          = (EngIdxPre == 4u || EngIdxPre == 5u) && (Config.DebugChannel == 0u);
-
-    auto BuildLazyViewportSlots = []() -> std::array<VkDescriptorType, 56u>
+    auto BuildLazyViewportSlots = []() -> std::array<VkDescriptorType, 59u>
     {
         return MakeWorldComputeSlotTypes();
     };
@@ -8712,7 +9019,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     WriteStamp(1u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
     EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    auto ConstructStepSlots = [&](uint64_t UniOffset, bool SwapPingPong) -> std::array<ComputeSlotDescriptor, 56u>
+    auto ConstructStepSlots = [&](uint64_t UniOffset, bool SwapPingPong) -> std::array<ComputeSlotDescriptor, 59u>
     {
         const auto& InShadow      = SwapPingPong ? PongShadowAoBuffer : PingShadowAoBuffer;
         const auto& OutShadow     = SwapPingPong ? PingShadowAoBuffer : PongShadowAoBuffer;
@@ -8783,6 +9090,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             { 53u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RestirDiInitialBuffer.BufferHandle,           RestirBytes   },
             { 54u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PrevRestirDi.BufferHandle,                    RestirBytes   },
             { 55u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CurrRestirDi.BufferHandle,                    RestirBytes   },
+            { 56u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelPoolBuffer.BufferHandle,                VK_WHOLE_SIZE },
+            { 57u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelHashGridBuffer.BufferHandle,            VK_WHOLE_SIZE },
+            { 58u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelCountersBuffer.BufferHandle,            VK_WHOLE_SIZE },
         }};
     };
 
@@ -8923,6 +9233,36 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             }
         }
 
+        // Phase 2 Pass S0: Clear 3D Surfel spatial hash + re-bin alive/baked surfels + LRU eviction before Primary pass
+        if (RunSurfelGiPipeline)
+        {
+            const uint64_t MaintainOff0 = 12ull * UniformStrideBytes;
+            const uint64_t MaintainOff1 = 13ull * UniformStrideBytes;
+            WorldViewportUniformBlockStd140 MaintainUni0 = Uniforms;
+            MaintainUni0.SurfelStepControl[0] = 0u;
+            std::memcpy(UniformBytes + MaintainOff0, &MaintainUni0, sizeof(MaintainUni0));
+            WorldViewportUniformBlockStd140 MaintainUni1 = Uniforms;
+            MaintainUni1.SurfelStepControl[0] = 1u;
+            std::memcpy(UniformBytes + MaintainOff1, &MaintainUni1, sizeof(MaintainUni1));
+
+            const uint32_t ClearGroups = (kSurfelHashBucketCount * kSurfelHashSlotsPerCell + 63u) / 64u;
+            const uint32_t BinGroups   = (kSurfelMaxPoolCapacity + 63u) / 64u;
+            const auto MaintainSlots0  = ConstructStepSlots(MaintainOff0, false);
+            const auto MaintainSlots1  = ConstructStepSlots(MaintainOff1, false);
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, SurfelMaintainProgramHandle, MaintainSlots0, ClearGroups, 1u, 1u))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
+            InsertComputeSyncBarrier();
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, SurfelMaintainProgramHandle, MaintainSlots1, BinGroups, 1u, 1u))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
+            InsertComputeSyncBarrier();
+        }
+
         const uint32_t PrimaryProgramHandle =
             (EngIdx == 3u && HighEndBvhProgramHandle != UINT32_MAX)
                 ? HighEndBvhProgramHandle
@@ -8933,6 +9273,38 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             return false;
         }
         InsertComputeSyncBarrier();
+
+        // Phase 2 Passes S1 & S2: 16x16 Adaptive Screen-Space Surfel Spawn + Multi-Bounce CWBVH8 MSME Integration
+        if (RunSurfelGiPipeline && Config.DebugChannel == 0u)
+        {
+            const uint32_t TileCols      = (WidthPx  + 15u) / 16u;
+            const uint32_t TileRows      = (HeightPx + 15u) / 16u;
+            const uint32_t SpawnGroupsX  = (TileCols + 7u) / 8u;
+            const uint32_t SpawnGroupsY  = (TileRows + 7u) / 8u;
+            const uint32_t IntegrGroupsX = (kSurfelMaxPoolCapacity + 63u) / 64u;
+
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, SurfelSpawnProgramHandle, InitialSlots, SpawnGroupsX, SpawnGroupsY, 1u))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
+            InsertComputeSyncBarrier();
+
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, SurfelIntegrateProgramHandle, InitialSlots, IntegrGroupsX, 1u, 1u))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
+            InsertComputeSyncBarrier();
+
+            PendingSurfelPoolReset       = false;
+            PendingSurfelLightingChanged = false;
+            ++SurfelFramesAccumulated;
+        }
+        else if (RunSurfelGiPipeline)
+        {
+            PendingSurfelPoolReset = false;
+        }
 
         // Phase 1: Emissive Mesh Light-BVH + Rao-Blackwellized Pairwise-MIS ReSTIR-DI Spatiotemporal Reuse (Engines 1-3)
         const bool RunRestirDiReuse =

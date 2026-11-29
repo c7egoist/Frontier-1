@@ -10,6 +10,7 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/Components/Diagnostics/ViewportTimingTelemetry.h"
+#include "Engine/Codecs/IrradianceCodec.h"
 #include "Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h"
 #include "Engine/GeometricRaster/DirectLighting/UnifiedLightHierarchy.h"
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
@@ -142,6 +143,25 @@ public:
     [[nodiscard]] uint32_t QueryUploadedEmissiveTriangleCount() const noexcept { return UploadedEmissiveTriCount; }
     [[nodiscard]] uint32_t QueryUploadedEmissiveLightBvhNodeCount() const noexcept { return UploadedEmissiveLightBvhNodes; }
 
+    struct DynamicSurfelStats
+    {
+        uint32_t ActiveSurfelCount   = 0u;
+        uint32_t SpawnedLastFrame    = 0u;
+        uint32_t RecycledLastFrame   = 0u;
+        uint32_t BakedSurfelCount    = 0u;
+        uint32_t HashInsertedCount   = 0u;
+        uint32_t DynamicRaysTraced   = 0u;
+        uint32_t MaxPoolCapacity     = 16384u;
+        uint32_t HashBucketCapacity  = 65536u;
+    };
+
+    [[nodiscard]] DynamicSurfelStats QueryDynamicSurfelStats();
+    [[nodiscard]] bool BakeActiveSurfelsToIrradianceModel(
+        Codecs::IrradianceDocumentModel& OutModel,
+        const std::string&               DocumentTitle = "BakedSurfelIrradiance");
+    [[nodiscard]] bool LoadBakedIrradianceSurfels(const Codecs::IrradianceDocumentModel& Model);
+    void ClearDynamicSurfelCache();
+
 private:
     enum PrecomputeUpdateBits : uint32_t
     {
@@ -251,6 +271,7 @@ private:
     bool EnsureBackgroundSkyProgram();
     bool EnsureVolumetricMediaProgram();
     bool EnsureRestirDiReuseProgram();
+    bool EnsureSurfelGiPrograms();
 
     bool UploadDualDeviceBuffers(
         DeviceBufferResource& TargetBufferA,
@@ -335,6 +356,9 @@ private:
     uint32_t               BackgroundSkyProgramHandle    = UINT32_MAX;
     uint32_t               VolumetricMediaProgramHandle  = UINT32_MAX;
     uint32_t               RestirDiReuseProgramHandle    = UINT32_MAX;
+    uint32_t               SurfelMaintainProgramHandle   = UINT32_MAX;
+    uint32_t               SurfelSpawnProgramHandle      = UINT32_MAX;
+    uint32_t               SurfelIntegrateProgramHandle  = UINT32_MAX;
     uint32_t               MotionBlurProgramHandle       = UINT32_MAX;
     uint32_t               TransmittanceLutProgramHandle = UINT32_MAX;
     uint32_t               MultiScatterLutProgramHandle  = UINT32_MAX;
@@ -408,6 +432,14 @@ private:
     DeviceBufferResource   RestirDiInitialBuffer           {};
     DeviceBufferResource   RestirDiHistoryBufferA          {};
     DeviceBufferResource   RestirDiHistoryBufferB          {};
+    // Phase 2: Adaptive 3D Surfel GI Pool + Spatial Hash + Atomic Counters (slots 56..58)
+    DeviceBufferResource   SurfelPoolBuffer                {};
+    DeviceBufferResource   SurfelHashGridBuffer            {};
+    DeviceBufferResource   SurfelCountersBuffer            {};
+    bool                   PendingSurfelPoolReset          = true;
+    bool                   PendingSurfelLightingChanged    = false;
+    bool                   BakedIrradianceArmed            = false;
+    uint32_t               SurfelFramesAccumulated         = 0u;
     uint32_t               UploadedCwbvhNodeCount          = 0u;
     uint32_t               UploadedCwbvhTriCount           = 0u;
     uint32_t               UploadedCwbvhTlasNodeCount      = 0u;

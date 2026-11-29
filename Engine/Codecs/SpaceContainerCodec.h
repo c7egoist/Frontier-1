@@ -56,7 +56,8 @@ enum class SpaceSuffixCategory : uint8_t
     RenderSpace           = 24, // [-] - .RenderSpace viewport render engine, shadow cascades, distance field & tone transforms
     SurfaceParameterSpace = 25, // [-] - .SurfaceParameterSpace 2D surface parameterization tiles, seams & pin coordinates
     InstanceSpace         = 26, // [-] - .InstanceSpace full unabbreviated domain-tagged instance container
-    Instance              = 27  // [-] - .Instance multi-pillar world instance package (canonical Tier B suffix)
+    Instance              = 27, // [-] - .Instance multi-pillar world instance package (canonical Tier B suffix)
+    Irradiance            = 28  // [-] - .Irradiance baked adaptive 3D Surfel GI atlas & radiosity metadata
 };
 
 //------------------------------------------------------------------------------------------------------------------------

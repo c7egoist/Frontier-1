@@ -3060,9 +3060,21 @@ float3 EvaluateMatCapSurface(RayHitReading Hit)
          + Mat.EmissiveRadiancePad.xyz;
 }
 
+//------------------------------------------------------------------------------------------------------------------------
+//      PHASE 2: ADAPTIVE 3D SURFEL GI + MULTI-CASCADE SPATIAL HASH + INFINITE MULTI-BOUNCE + MSME
+//------------------------------------------------------------------------------------------------------------------------
+#include "SurfelGiCompute.slang"
+
 [noinline]
 float3 EvaluateSurfelGiGatherGpu(float3 WorldPos, float3 ShadingN, float3 GeomN)
 {
+    // Prefer Phase 2 O(1) multi-cascade GPU spatial hash surfel field whenever active surfels exist
+    float4 DynSample = EvaluateSurfelHashIrradiance(WorldPos, ShadingN, WorldUniforms.CameraOriginTanX.xyz);
+    if (DynSample.w > 1.0e-4)
+    {
+        return DynSample.xyz;
+    }
+
     uint SurfelCount = min(128u, WorldUniforms.GiPortalCounts.z);
     if (SurfelCount == 0u)
     {
@@ -4260,6 +4272,10 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             {
                 DbgHdr = EvaluateNaniteDebugChannelHdr(DebugMode, PrimaryHit, RayDir);
             }
+            else if (DebugMode == 23u)
+            {
+                DbgHdr = ApplyAcesFilmicGpu(EvaluateSurfelDebugAtlas(PrimaryHit.Position, PrimaryHit.ShadingNormal, CamOrigin) * 1.45);
+            }
         }
         GBufPosMask[PixelIdx]            = float4(0.0, 0.0, 0.0, 0.0);
         GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, 0.0);
@@ -4653,6 +4669,10 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                     else if (DebugMode >= 17u && DebugMode <= 22u)
                     {
                         DbgHdr = EvaluateNaniteDebugChannelHdr(DebugMode, PrimaryHit, RayDir);
+                    }
+                    else if (DebugMode == 23u)
+                    {
+                        DbgHdr = ApplyAcesFilmicGpu(EvaluateSurfelDebugAtlas(PrimaryHit.Position, PrimaryHit.ShadingNormal, CamOrigin) * 1.45);
                     }
                 }
                 GBufPosMask[PixelIdx]            = float4(0.0, 0.0, 0.0, 0.0);
@@ -5116,42 +5136,71 @@ void HalfResIndirectEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
     if (EngineMode >= 2u && dot(AlbedoMatte, float3(1.0)) > 1.0e-4 && IsRaytracingEnabled())
     {
-        uint   TempSeq         = QueryTemporalFrameSeq();
-        float2 BaseR2          = PixelR2(uint2(FullX, FullY));
+        uint   Tier            = WorldUniforms.GiControlParams.z;
+        float  GiScale         = max(0.0, WorldUniforms.SurfelGiParams.x);
+        float3 CamOrigin       = WorldUniforms.CameraOriginTanX.xyz;
+        float4 SurfelField     = EvaluateSurfelHashIrradiance(PosMask.xyz, SurfN, CamOrigin);
         bool   IncludeEmissive = (WorldUniforms.GiPortalCounts.x == 0u);
-        float3 GiOrig          = PosMask.xyz + SurfN * 0.020;
-        float  MaxDist         = max(4.0, WorldUniforms.SurfelGiParams.y);
-        float3 SumBounce       = float3(0.0);
-        float  SumFallbackAo   = 0.0;
+        uint   MatCount        = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
 
-        [loop]
-        for (uint GiS = 0u; GiS < 2u; ++GiS)
+        if (Tier == 0u && SurfelField.w > 0.05)
         {
-            float2 R2P = float2(
-                frac(BaseR2.x + float(TempSeq) * 0.7548776662 + float(GiS) * 0.5),
-                frac(BaseR2.y + float(TempSeq) * 0.5698402910 + float(GiS) * 0.5));
-            float  SinT  = sqrt(saturate(R2P.x));
-            float  CosT  = sqrt(max(0.0, 1.0 - R2P.x));
-            float  Phi   = FrontierTau * R2P.y;
-            float3 GiDir = normalize(BasisT * (SinT * cos(Phi)) + BasisB * (SinT * sin(Phi)) + SurfN * CosT);
-
-            RayHitReading BounceHit = TraceSceneClosest(GiOrig, GiDir, 8.0e-3, MaxDist);
-            if (BounceHit.Hit)
-            {
-                SumFallbackAo += (BounceHit.Distance < 0.85) ? saturate(0.28 + 0.72 * (BounceHit.Distance / 0.85)) : 1.0;
-                SumBounce     += min(ShadeSecondaryHitNoTrace(BounceHit, GiDir, IncludeEmissive), float3(4.5));
-            }
-            else
-            {
-                SumFallbackAo += 1.0;
-                float3 SmoothSkyDir = normalize(lerp(SurfN, GiDir, 0.35));
-                SumBounce     += min(EvaluateSkyDome(SmoothSkyDir), float3(4.5));
-            }
+            // Tier 0 (LowStaticBaked): Pure O(1) Spatial-Hash Surfel GI (ZERO per-pixel GI bounce rays!)
+            DiffAo     = 1.0;
+            IndirIrrad = SurfelField.xyz * GiScale;
         }
-        DiffAo = SumFallbackAo * 0.5;
-        float  GiScale  = max(0.0, WorldUniforms.SurfelGiParams.x);
-        float3 SurfelGi = EvaluateSurfelGiGatherGpu(PosMask.xyz, SurfN, SurfN);
-        IndirIrrad      = ((SumBounce * 0.5) * 0.75 + SurfelGi * 0.45) * GiScale;
+        else
+        {
+            uint   TempSeq         = QueryTemporalFrameSeq();
+            float2 BaseR2          = PixelR2(uint2(FullX, FullY));
+            float3 GiOrig          = PosMask.xyz + SurfN * 0.020;
+            float  MaxDist         = max(4.0, WorldUniforms.SurfelGiParams.y);
+            uint   BounceRayCount  = (Tier == 1u && SurfelField.w > 0.55) ? 1u : 2u;
+            float3 SumBounce       = float3(0.0);
+            float  SumFallbackAo   = 0.0;
+
+            [loop]
+            for (uint GiS = 0u; GiS < BounceRayCount; ++GiS)
+            {
+                float2 R2P = float2(
+                    frac(BaseR2.x + float(TempSeq) * 0.7548776662 + float(GiS) * 0.5),
+                    frac(BaseR2.y + float(TempSeq) * 0.5698402910 + float(GiS) * 0.5));
+                float  SinT  = sqrt(saturate(R2P.x));
+                float  CosT  = sqrt(max(0.0, 1.0 - R2P.x));
+                float  Phi   = FrontierTau * R2P.y;
+                float3 GiDir = normalize(BasisT * (SinT * cos(Phi)) + BasisB * (SinT * sin(Phi)) + SurfN * CosT);
+
+                RayHitReading BounceHit = TraceSceneClosest(GiOrig, GiDir, 8.0e-3, MaxDist);
+                if (BounceHit.Hit)
+                {
+                    SumFallbackAo += (BounceHit.Distance < 0.85) ? saturate(0.28 + 0.72 * (BounceHit.Distance / 0.85)) : 1.0;
+                    float3 HitRad  = ShadeSecondaryHitNoTrace(BounceHit, GiDir, IncludeEmissive);
+
+                    // Infinite multi-bounce feedback from GPU Surfel Hash at bounce-1 hit point!
+                    GpuWorldMaterial80 HMat = MaterialEntries[min(BounceHit.MaterialSlot, MatCount - 1u)];
+                    float3 HAlb = min(
+                        HMat.DiffuseAlbedoRoughness.xyz * (1.0 - saturate(HMat.SpecParams.y)) * (1.0 - saturate(HMat.CoatRoughnessOptics.y)),
+                        float3(0.88));
+                    if (dot(HAlb, float3(1.0)) > 1.0e-4)
+                    {
+                        float4 HitSurfel = EvaluateSurfelHashIrradiance(BounceHit.Position, BounceHit.ShadingNormal, CamOrigin);
+                        HitRad += HAlb * HitSurfel.xyz * HitSurfel.w;
+                    }
+                    SumBounce += min(HitRad, float3(8.0));
+                }
+                else
+                {
+                    SumFallbackAo += 1.0;
+                    float3 SmoothSkyDir = normalize(lerp(SurfN, GiDir, 0.35));
+                    SumBounce     += min(EvaluateSkyDome(SmoothSkyDir), float3(8.0));
+                }
+            }
+            DiffAo = SumFallbackAo / float(BounceRayCount);
+            float3 BounceAvg = SumBounce / float(BounceRayCount);
+            // Smoothly blend pixel-exact 1st-bounce contact GI + converged O(1) Surfel radiosity field
+            float  SurfelBlend = (Tier == 1u) ? (0.68 * SurfelField.w) : (0.50 * SurfelField.w);
+            IndirIrrad = lerp(BounceAvg, SurfelField.xyz, SurfelBlend) * GiScale;
+        }
     }
 
     PongIndirectIrradiance[HalfIdx] = float4(IndirIrrad, DiffAo);
@@ -5227,8 +5276,16 @@ void HalfResHighEndGiEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             }
         }
         DiffAo = SumFallbackAo * 0.5;
-        float3 SurfelGi = EvaluateSurfelGiGatherGpu(PosMask.xyz, SurfN, SurfN);
-        IndirIrrad      = (SumBounce * 0.5) * 0.75 + SurfelGi * 0.45;
+        float3 BounceAvg = SumBounce * 0.5;
+        float4 DynSurfel = EvaluateSurfelHashIrradiance(PosMask.xyz, SurfN, WorldUniforms.CameraOriginTanX.xyz);
+        if (DynSurfel.w > 0.05)
+        {
+            IndirIrrad = lerp(BounceAvg, DynSurfel.xyz, 0.35 * DynSurfel.w);
+        }
+        else
+        {
+            IndirIrrad = BounceAvg;
+        }
     }
 
     PongIndirectIrradiance[HalfIdx] = float4(IndirIrrad, DiffAo);

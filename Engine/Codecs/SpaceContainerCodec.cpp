@@ -32,7 +32,7 @@ struct SpaceSuffixMappingEntry
     std::string_view       LowercaseExtension;
 };
 
-constexpr std::array<SpaceSuffixMappingEntry, 28u> SpaceSuffixRegistry = {{
+constexpr std::array<SpaceSuffixMappingEntry, 29u> SpaceSuffixRegistry = {{
     { SpaceSuffixCategory::ProjectSpace,          ".ProjectSpace",          ".projectspace"          },
     { SpaceSuffixCategory::ColourSpace,           ".ColourSpace",           ".colourspace"           },
     { SpaceSuffixCategory::GeometrySpace,         ".GeometrySpace",         ".geometryspace"         },
@@ -61,6 +61,7 @@ constexpr std::array<SpaceSuffixMappingEntry, 28u> SpaceSuffixRegistry = {{
     { SpaceSuffixCategory::SurfaceParameterSpace, ".SurfaceParameterSpace", ".surfaceparameterspace" },
     { SpaceSuffixCategory::InstanceSpace,         ".InstanceSpace",         ".instancespace"         },
     { SpaceSuffixCategory::Instance,              ".Instance",              ".instance"              },
+    { SpaceSuffixCategory::Irradiance,            ".Irradiance",            ".irradiance"            },
 }};
 
 struct SubFormatMappingEntry
@@ -69,7 +70,7 @@ struct SubFormatMappingEntry
     std::string_view LowercaseTag;
 };
 
-constexpr std::array<SubFormatMappingEntry, 53u> SubFormatRegistry = {{
+constexpr std::array<SubFormatMappingEntry, 55u> SubFormatRegistry = {{
     { ".DocumentHeader",            ".documentheader"            },
     { ".SectionDirectory",          ".sectiondirectory"          },
     { ".Revision",                  ".revision"                  },
@@ -123,6 +124,8 @@ constexpr std::array<SubFormatMappingEntry, 53u> SubFormatRegistry = {{
     { ".SmoothNormals",             ".smoothnormals"             },
     { ".InstanceDefaults",          ".instancedefaults"          },
     { ".SpaceSlotLinks",            ".spaceslotlinks"            },
+    { ".SurfelAtlas",               ".surfelatlas"               },
+    { ".SurfelMetadata",            ".surfelmetadata"            },
 }};
 
 [[nodiscard]] std::string ToAsciiLower(std::string_view Text)
