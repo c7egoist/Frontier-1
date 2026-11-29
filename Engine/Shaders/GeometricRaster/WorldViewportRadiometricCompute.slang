@@ -2933,7 +2933,7 @@ float3 EvaluatePhotometricLampSecondaryFast(
 #include "EmissiveLightBvhRestir.slang"
 
 [noinline]
-float3 ShadeSecondaryHitNoTrace(RayHitReading Hit, float3 RayDir, bool IncludeDirectEmissive = true)
+float3 ShadeSecondaryHitNoTrace(RayHitReading Hit, float3 RayDir, bool IncludeDirectEmissive = true, bool TemporalEmissiveSeed = true)
 {
     if (!Hit.Hit)
     {
@@ -2980,7 +2980,7 @@ float3 ShadeSecondaryHitNoTrace(RayHitReading Hit, float3 RayDir, bool IncludeDi
     {
         uint3  QPos   = uint3(int3(floor((Hit.Position + float3(512.0)) * 32.0)));
         uint   EngM   = WorldUniforms.EngineShadowReflPad.x;
-        uint   TSeed  = (EngM >= 2u) ? (QueryTemporalFrameSeq() * 1664525u) : 0u;
+        uint   TSeed  = (TemporalEmissiveSeed && EngM >= 2u) ? (QueryTemporalFrameSeq() * 1664525u) : 0u;
         uint   SSeed  = QPos.x * 73856093u ^ QPos.y * 19349663u ^ QPos.z * 83492791u ^ TSeed;
         ColorHdr += EvaluateFastSecondaryEmissiveDiffuse(SafeSecondaryPos, N, Albedo, SSeed);
     }
@@ -3064,6 +3064,11 @@ float3 EvaluateMatCapSurface(RayHitReading Hit)
 //      PHASE 2: ADAPTIVE 3D SURFEL GI + MULTI-CASCADE SPATIAL HASH + INFINITE MULTI-BOUNCE + MSME
 //------------------------------------------------------------------------------------------------------------------------
 #include "SurfelGiCompute.slang"
+
+//------------------------------------------------------------------------------------------------------------------------
+//      PHASE 3: HI-Z GTAO + WORLD-SPACE BENT NORMALS + CONE SPECULAR OCCLUSION + UNIFIED SPECULAR GI
+//------------------------------------------------------------------------------------------------------------------------
+#include "HiZGtaoAndSpecularGi.slang"
 
 [noinline]
 float3 EvaluateSurfelGiGatherGpu(float3 WorldPos, float3 ShadingN, float3 GeomN)
@@ -3487,50 +3492,8 @@ void ShadePrimarySurfaceDemod(
     float TransW          = saturate(Mat.CoatRoughnessOptics.y);
     OutDiffuseAlbedoMatte = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metalness) * (1.0 - TransW);
 
-    // 5. Secondary Specular Reflection (CWBVH8 mirror ray for sharp mirrors/metals/clearcoats; sky fallback for rough dielectrics)
-    float CoatW = saturate(Mat.EdgeTintCoatWeight.w);
-    if (IsReflectionsEnabled() && (Metalness > 0.18 || CoatW > 0.18 || OutSpecRough < 0.28 || EngineMode == 2u))
-    {
-        float  Ior      = max(1.02, Mat.SpecParams.z);
-        float  F0Diel   = pow((Ior - 1.0) / (Ior + 1.0), 2.0);
-        float3 F0       = lerp(float3(F0Diel), Mat.DiffuseAlbedoRoughness.xyz, Metalness);
-        float  Schlick  = pow(1.0 - NdotV, 5.0);
-        float3 RoughMax = max(float3(1.0 - OutSpecRough), F0);
-        float3 Fresnel  = F0 + (RoughMax - F0) * Schlick;
-        float  Gloss    = saturate(1.0 - OutSpecRough * 0.85);
-        if (CoatW > 0.15 && Metalness < 0.2)
-        {
-            Fresnel = max(Fresnel, float3((0.04 + 0.96 * Schlick) * CoatW));
-            Gloss   = max(Gloss, 1.0 - Mat.CoatRoughnessOptics.x);
-        }
-
-        float3 ReflDir       = reflect(-ViewDir, N);
-        float  Alpha         = max(1.0e-3, OutSpecRough * OutSpecRough);
-        float3 DomDir        = normalize(lerp(N, ReflDir, (1.0 - Alpha) * (sqrt(max(0.0, 1.0 - Alpha)) + Alpha)));
-        float3 TraceDir      = (OutSpecRough > 0.06 && dot(DomDir, Hit.GeomNormal) > 0.02) ? DomDir : ReflDir;
-        float3 EnvRad        = float3(0.0);
-        float  MaxFresnel    = max(Fresnel.x, max(Fresnel.y, Fresnel.z)) * Gloss;
-        bool   SharpSpecular = (OutSpecRough < 0.095)
-                            || (Metalness > 0.18 && OutSpecRough < 0.18)
-                            || (CoatW > 0.20 && Mat.CoatRoughnessOptics.x < 0.16)
-                            || (OutSpecRough < 0.14 && MaxFresnel >= 0.03);
-
-        if (SharpSpecular)
-        {
-            EnvRad = ShadeSecondaryBounce(Hit.Position + Hit.GeomNormal * 3.0e-3, ReflDir);
-        }
-        else
-        {
-            EnvRad = EvaluateSkyDome(TraceDir);
-        }
-
-        if (OutSpecRough > 0.12)
-        {
-            float MaxSecondary = lerp(32.0, 3.5, saturate((OutSpecRough - 0.12) / 0.68));
-            EnvRad = min(EnvRad, float3(MaxSecondary));
-        }
-        OutSpecReflHdr = EnvRad * Fresnel * Gloss;
-    }
+    // 5. Phase 3 Unified Glossy CWBVH8 + O(1) Surfel Rough-Lobe Specular GI (Fdez-Aguera multi-scattering energy conservation)
+    OutSpecReflHdr = EvaluateUnifiedSpecularGi(Hit, ViewDir, Mat, PixelXY, EngineMode);
 
     // 6. Demodulated Indirect Diffuse GI (deferred to HalfResIndirectEntry when active; OpenPbrDirect stays strictly Direct PBR)
     bool EnableIndirectGi = !DeferIndirectToHalfRes && (EngineMode >= 2u) && (dot(OutDiffuseAlbedoMatte, float3(1.0)) > 1.0e-4);
@@ -4277,6 +4240,30 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                 DbgHdr = ApplyAcesFilmicGpu(EvaluateSurfelDebugAtlas(PrimaryHit.Position, PrimaryHit.ShadingNormal, CamOrigin) * 1.45);
             }
         }
+        if (DebugMode == DebugChannelBentNormals || DebugMode == DebugChannelHorizonSpecAo)
+        {
+            float DbgRough = 0.35;
+            if (PrimaryHit.Hit)
+            {
+                uint MatCountD = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
+                DbgRough = clamp(MaterialEntries[min(PrimaryHit.MaterialSlot, MatCountD - 1u)].SpecParams.x, 0.025, 1.0);
+                GBufPosMask[PixelIdx] = float4(PrimaryHit.Position, 1.0 + DbgRough);
+                GBufNormAo[PixelIdx]  = float4(PrimaryHit.ShadingNormal, 0.0);
+            }
+            else
+            {
+                GBufPosMask[PixelIdx] = float4(RayDir, -1.0);
+                GBufNormAo[PixelIdx]  = float4(0.0, 0.0, 1.0, 0.0);
+            }
+            AccumulationHdrBuffer[PixelIdx]  = float4(0.0, 0.0, 0.0, DbgRough);
+            GBufDirectBase[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForClouds);
+            GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
+            GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
+            PingShadowAo[PixelIdx]           = float4(1.0, 1.0, 0.0, 1.0);
+            PingIndirectIrradiance[PixelIdx] = float4(0.0, 0.0, 0.0, 0.0);
+            PingDirectDiffuse[PixelIdx]      = float4(0.0, 0.0, 0.0, 0.0);
+            return;
+        }
         GBufPosMask[PixelIdx]            = float4(0.0, 0.0, 0.0, 0.0);
         GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, 0.0);
         GBufDirectBase[PixelIdx]         = float4(DbgHdr, HitDistForClouds);
@@ -4509,12 +4496,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     float  HitDistForClouds   = 60000.0;
     float  HitDistForFog      = 3500.0;
 
-    bool   NeedSpecRay = false;
     bool   NeedGiRay   = false;
-    float3 SpecRayOrig = float3(0.0);
-    float3 SpecRayDir  = float3(0.0, 0.0, 1.0);
-    float3 SpecScale   = float3(0.0);
-    float  SpecMaxClamp= 32.0;
     float3 GiRayOrig   = float3(0.0);
     float3 GiRayDir    = float3(0.0, 0.0, 1.0);
 
@@ -4675,6 +4657,30 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                         DbgHdr = ApplyAcesFilmicGpu(EvaluateSurfelDebugAtlas(PrimaryHit.Position, PrimaryHit.ShadingNormal, CamOrigin) * 1.45);
                     }
                 }
+                if (DebugMode == DebugChannelBentNormals || DebugMode == DebugChannelHorizonSpecAo)
+                {
+                    float DbgRough = 0.35;
+                    if (PrimaryHit.Hit)
+                    {
+                        uint MatCountD = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
+                        DbgRough = clamp(MaterialEntries[min(PrimaryHit.MaterialSlot, MatCountD - 1u)].SpecParams.x, 0.025, 1.0);
+                        GBufPosMask[PixelIdx] = float4(PrimaryHit.Position, 1.0 + DbgRough);
+                        GBufNormAo[PixelIdx]  = float4(PrimaryHit.ShadingNormal, 0.0);
+                    }
+                    else
+                    {
+                        GBufPosMask[PixelIdx] = float4(RayDir, -1.0);
+                        GBufNormAo[PixelIdx]  = float4(0.0, 0.0, 1.0, 0.0);
+                    }
+                    AccumulationHdrBuffer[PixelIdx]  = float4(0.0, 0.0, 0.0, DbgRough);
+                    GBufDirectBase[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForClouds);
+                    GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
+                    GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
+                    PingShadowAo[PixelIdx]           = float4(1.0, 1.0, 0.0, 1.0);
+                    PingIndirectIrradiance[PixelIdx] = float4(0.0, 0.0, 0.0, 0.0);
+                    PingDirectDiffuse[PixelIdx]      = float4(0.0, 0.0, 0.0, 0.0);
+                    return;
+                }
                 GBufPosMask[PixelIdx]            = float4(0.0, 0.0, 0.0, 0.0);
                 GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, 0.0);
                 GBufDirectBase[PixelIdx]         = float4(DbgHdr, HitDistForClouds);
@@ -4811,44 +4817,13 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             SpecRough        = clamp(Mat.SpecParams.x, 0.025, 1.0);
             float Metalness  = saturate(Mat.SpecParams.y);
             float TransW     = saturate(Mat.CoatRoughnessOptics.y);
-            float CoatW      = saturate(Mat.EdgeTintCoatWeight.w);
             DiffuseAlbedoMatte = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metalness) * (1.0 - TransW);
 
             float3 BasisT, BasisB;
             ConstructOrthonormalBasis(N, BasisT, BasisB);
 
-            if (IsReflectionsEnabled())
-            {
-                float  Ior      = max(1.02, Mat.SpecParams.z);
-                float  F0Diel   = pow((Ior - 1.0) / (Ior + 1.0), 2.0);
-                float3 F0       = lerp(float3(F0Diel), Mat.DiffuseAlbedoRoughness.xyz, Metalness);
-                float  Schlick  = pow(1.0 - NdotV, 5.0);
-                float3 RoughMax = max(float3(1.0 - SpecRough), F0);
-                float3 Fresnel  = F0 + (RoughMax - F0) * Schlick;
-                float  Gloss    = saturate(1.0 - SpecRough * 0.85);
-                if (CoatW > 0.15 && Metalness < 0.2)
-                {
-                    Fresnel = max(Fresnel, float3((0.04 + 0.96 * Schlick) * CoatW));
-                    Gloss   = max(Gloss, 1.0 - Mat.CoatRoughnessOptics.x);
-                }
-                SpecScale    = Fresnel * Gloss;
-                SpecMaxClamp = (SpecRough > 0.12) ? lerp(32.0, 3.5, saturate((SpecRough - 0.12) / 0.68)) : 32.0;
-
-                float3 ReflDir = reflect(-ViewDir, N);
-                float  Alpha   = max(1.0e-3, SpecRough * SpecRough);
-                float3 DomDir  = normalize(lerp(N, ReflDir, (1.0 - Alpha) * (sqrt(max(0.0, 1.0 - Alpha)) + Alpha)));
-                bool   ReflectiveLobe = (Metalness > 0.18) || (CoatW > 0.18) || (SpecRough < 0.28);
-                if (ReflectiveLobe && WorldUniforms.EngineShadowReflPad.z != 1u && IsRaytracingEnabled())
-                {
-                    NeedSpecRay = true;
-                    SpecRayOrig = PrimaryHit.Position + PrimaryHit.GeomNormal * 3.0e-3;
-                    SpecRayDir  = (SpecRough > 0.06 && dot(DomDir, PrimaryHit.GeomNormal) > 0.02) ? DomDir : ReflDir;
-                }
-                else
-                {
-                    SpecReflHdr = min(EvaluateSkyDome(DomDir), float3(SpecMaxClamp)) * SpecScale;
-                }
-            }
+            // Phase 3 Unified Glossy CWBVH8 + O(1) Surfel Rough-Lobe Specular GI (identical to Engine 2!)
+            SpecReflHdr = EvaluateUnifiedSpecularGi(PrimaryHit, ViewDir, Mat, DispatchThreadID.xy, 3u);
 
             bool DeferHighEndGi = IsHalfResIndirectActive();
             NeedGiRay = !DeferHighEndGi && (PenumbraMode != 2u) && (dot(DiffuseAlbedoMatte, float3(1.0)) > 1.0e-4) && IsRaytracingEnabled();
@@ -4866,42 +4841,21 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             }
         }
 
-    // Compact Secondary Bounce Loop (1 shared TraceSceneClosest call site: Bounce=0 reflection, Bounce=1 cosine GI+AO when not deferred to HalfResHighEndGiEntry)
-    [loop]
-    for (uint Bounce = 0u; Bounce < 2u; ++Bounce)
+    if (NeedGiRay)
     {
-        if (Bounce == 0u && !NeedSpecRay)
+        RayHitReading BounceHit = TraceSceneClosest(GiRayOrig, GiRayDir, 8.0e-3, 80.0);
+        if (BounceHit.Hit)
         {
-            continue;
-        }
-        if (Bounce == 1u && !NeedGiRay)
-        {
-            break;
-        }
-        float3 BRayO = (Bounce == 0u) ? SpecRayOrig : GiRayOrig;
-        float3 BRayD = (Bounce == 0u) ? SpecRayDir  : GiRayDir;
-        float  BMinT = (Bounce == 0u) ? 2.0e-3      : 8.0e-3;
-        RayHitReading BounceHit = TraceSceneClosest(BRayO, BRayD, BMinT, 80.0);
-        if (Bounce == 0u)
-        {
-            float3 EnvRad = ShadeSecondaryHitNoTrace(BounceHit, BRayD);
-            SpecReflHdr   = min(EnvRad, float3(SpecMaxClamp)) * SpecScale;
+            DiffAo             = (BounceHit.Distance < 0.85) ? saturate(0.28 + 0.72 * (BounceHit.Distance / 0.85)) : 1.0;
+            IndirectIrradiance = min(ShadeSecondaryHitNoTrace(BounceHit, GiRayDir), float3(6.5));
         }
         else
         {
-            if (BounceHit.Hit)
-            {
-                DiffAo             = (BounceHit.Distance < 0.85) ? saturate(0.28 + 0.72 * (BounceHit.Distance / 0.85)) : 1.0;
-                IndirectIrradiance = min(ShadeSecondaryHitNoTrace(BounceHit, BRayD), float3(6.5));
-            }
-            else
-            {
-                DiffAo             = 1.0;
-                float3 SmoothSkyDir = normalize(lerp(PrimaryHit.ShadingNormal, BRayD, 0.35));
-                IndirectIrradiance = min(EvaluateSkyDome(SmoothSkyDir), float3(6.5));
-            }
-            FilterIndirect = true;
+            DiffAo             = 1.0;
+            float3 SmoothSkyDir = normalize(lerp(PrimaryHit.ShadingNormal, GiRayDir, 0.35));
+            IndirectIrradiance = min(EvaluateSkyDome(SmoothSkyDir), float3(6.5));
         }
+        FilterIndirect = true;
     }
 
     float NdotVFinal = max(1.0e-3, dot(PrimaryHit.ShadingNormal, -RayDir));
@@ -5008,94 +4962,7 @@ void ViewportPathTraceEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     OutDisplayRgba8[PixelIdx] = PackLinearToSrgb8Rgba(DisplayLinear, DispatchThreadID.xy);
 }
 
-// Hi-Z GTAO ground-truth ambient occlusion: multi-slice horizon search over the G-buffer.
-// Toggle + strength ride in GiControlParams.w (bit0, bits 8..15 = strength x255/2).
-bool IsHiZGtaoEnabled()
-{
-    return (WorldUniforms.GiControlParams.w & 1u) != 0u;
-}
-
-float QueryHiZGtaoStrength()
-{
-    return float((WorldUniforms.GiControlParams.w >> 8u) & 0xFFu) * (2.0 / 255.0);
-}
-
-float EvaluateGroundTruthAmbientOcclusion(uint2 PixelCoord, float3 WorldPos, float3 WorldNormal)
-{
-    uint Width  = uint(WorldUniforms.CameraUpWidth.w + 0.5);
-    uint Height = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
-    float3 CamOrigin = WorldUniforms.CameraOriginTanX.xyz;
-    float3 CamRight  = WorldUniforms.CameraRightTanY.xyz;
-    float3 CamUp     = WorldUniforms.CameraUpWidth.xyz;
-    float  TanHalfY  = max(0.05, WorldUniforms.CameraRightTanY.w);
-
-    float3 ToSurface  = WorldPos - CamOrigin;
-    float  ViewDist   = max(0.05, length(ToSurface));
-    float3 ViewToward = ToSurface / ViewDist;      // camera -> surface
-    float3 ViewFrom   = -ViewToward;               // surface -> camera (V)
-
-    const float SearchRadiusMeters = 0.85;
-    float RadiusPx = clamp(SearchRadiusMeters * (float(Height) * 0.5) / (ViewDist * TanHalfY), 3.0, 48.0);
-
-    const uint SliceCount = 4u;
-    const uint StepsPerSide = 4u;
-    float VisibilitySum = 0.0;
-
-    for (uint SliceIdx = 0u; SliceIdx < SliceCount; ++SliceIdx)
-    {
-        float  SliceAngle = float(SliceIdx) * 0.7853981; // pi / 4
-        float2 SliceScreenDir = float2(cos(SliceAngle), sin(SliceAngle));
-        float3 SliceWorldDir  = normalize(CamRight * SliceScreenDir.x + CamUp * SliceScreenDir.y);
-        float3 SliceAxis      = SliceWorldDir - ViewFrom * dot(SliceWorldDir, ViewFrom);
-        float  SliceAxisLen   = length(SliceAxis);
-        if (SliceAxisLen < 1.0e-4)
-        {
-            VisibilitySum += 1.0;
-            continue;
-        }
-        SliceAxis /= SliceAxisLen;
-
-        // Angle of the surface normal inside this slice, measured from V
-        float NormalSlice = dot(WorldNormal, SliceAxis);
-        float NormalView  = dot(WorldNormal, ViewFrom);
-        float NormalAngle = atan2(NormalSlice, NormalView);
-
-        float HorizonPlus  = NormalAngle;
-        float HorizonMinus = NormalAngle;
-        for (uint SideIdx = 0u; SideIdx < 2u; ++SideIdx)
-        {
-            float SideSign = (SideIdx == 0u) ? 1.0 : -1.0;
-            for (uint StepIdx = 1u; StepIdx <= StepsPerSide; ++StepIdx)
-            {
-                float StepFrac = float(StepIdx) / float(StepsPerSide);
-                int2 SampleCoord = int2(PixelCoord) + int2(
-                    int(round(SliceScreenDir.x * SideSign * RadiusPx * StepFrac)),
-                    int(round(-SliceScreenDir.y * SideSign * RadiusPx * StepFrac)));
-                SampleCoord = clamp(SampleCoord, int2(0, 0), int2(int(Width) - 1, int(Height) - 1));
-                uint   SampleIdx  = uint(SampleCoord.y) * Width + uint(SampleCoord.x);
-                float4 SamplePos  = GBufPosMask[SampleIdx];
-                if (SamplePos.w <= 0.0) continue;
-                float3 SampleVec  = SamplePos.xyz - WorldPos;
-                float  SampleDist = length(SampleVec);
-                if (SampleDist < 1.0e-4 || SampleDist > SearchRadiusMeters * 1.6) continue;
-                float3 SampleDir  = SampleVec / SampleDist;
-                float  SampleAngle = atan2(dot(SampleDir, SliceAxis), dot(SampleDir, ViewFrom));
-                if (SideSign > 0.0) HorizonPlus  = max(HorizonPlus, SampleAngle);
-                else                HorizonMinus = min(HorizonMinus, SampleAngle);
-            }
-        }
-
-        float UpperAngle = min(HorizonPlus, NormalAngle + 1.5707963);
-        float LowerAngle = max(HorizonMinus, NormalAngle - 1.5707963);
-        float SliceVisibility = clamp(
-            (sin(UpperAngle - NormalAngle) - sin(LowerAngle - NormalAngle)) * 0.5,
-            0.0, 1.0);
-        VisibilitySum += SliceVisibility;
-    }
-
-    float Gtao = clamp(VisibilitySum / float(SliceCount), 0.0, 1.0);
-    return pow(Gtao, clamp(QueryHiZGtaoStrength(), 0.0, 2.0));
-}
+// Legacy GTAO functions superseded by Phase 3 HiZGtaoAndSpecularGi.slang (included above).
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -5869,35 +5736,47 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     bool   UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u;
 
     float3 FinalHdr = DirectBase.xyz;
-    float  ComputedGtaoAo = 1.0;
-    if (CenterPos.w > 0.0 &&
+    uint   CompEngineMode = WorldUniforms.EngineShadowReflPad.x;
+    GtaoBentNormalReading GtaoRead;
+    GtaoRead.Visibility = 1.0;
+    GtaoRead.BentNormal = (CenterPos.w > 0.0) ? normalize(CenterNorm.xyz) : float3(0.0, 0.0, 1.0);
+
+    bool NeedHiZGtaoEval =
+        (CenterPos.w > 0.0) &&
         ((DebugMode == 0u && IsHiZGtaoEnabled()) ||
-         (DebugMode == DebugChannelFilteredAo && ((WorldUniforms.GiControlParams.w & HiZGtaoActiveBit) != 0u))))
+         (DebugMode == DebugChannelFilteredAo && IsHiZGtaoEnabled()) ||
+         DebugMode == DebugChannelBentNormals ||
+         DebugMode == DebugChannelHorizonSpecAo);
+    if (NeedHiZGtaoEval)
     {
-        ComputedGtaoAo = EvaluateGroundTruthAmbientOcclusion(DispatchThreadID.xy, CenterPos.xyz, normalize(CenterNorm.xyz));
+        GtaoRead = EvaluateHiZGtaoWithBentNormal(DispatchThreadID.xy, CenterPos.xyz, normalize(CenterNorm.xyz));
     }
+
     if (CenterPos.w < -0.5)
     {
         bool PrecomputedSkyBg = (WorldUniforms.AtmosphereMaskPad.w & (1u << 26u)) != 0u;
-        FinalHdr = UsesShadingDebug
+        bool DbgUsesDarkBg    = UsesShadingDebug || DebugMode == DebugChannelBentNormals || DebugMode == DebugChannelHorizonSpecAo;
+        FinalHdr = DbgUsesDarkBg
             ? float3(0.03, 0.04, 0.07)
             : (PrecomputedSkyBg ? DirectBase.xyz : (EvaluateSkyDome(normalize(CenterPos.xyz)) + DirectBase.xyz));
     }
-    else if (CenterPos.w > 0.0 && DebugMode == 0u)
+    else if (CenterPos.w > 0.0 && (DebugMode == 0u || DebugMode == 11u))
     {
         float3 CamOrigin  = WorldUniforms.CameraOriginTanX.xyz;
         float3 VDir       = normalize(CamOrigin - CenterPos.xyz);
         float3 SurfN      = normalize(CenterNorm.xyz);
         float  NdotV      = max(1.0e-3, dot(SurfN, VDir));
+        float3 ReflDir    = reflect(-VDir, SurfN);
         float4 SpecPack   = AccumulationHdrBuffer[PixelIdx];
         float  SpecRough  = clamp(SpecPack.w, 0.025, 1.0);
         float3 FilteredSpec = SpecPack.xyz;
-        if (WorldUniforms.GiPortalCounts.x > 0u && SpecRough >= 0.08)
+        bool   FilterGlossySpec = ((WorldUniforms.GiPortalCounts.x > 0u) || (CompEngineMode >= 2u)) && (SpecRough >= 0.075);
+        if (FilterGlossySpec)
         {
-            // Contiguous roughness-adaptive bilateral edge-preserving filter for ReSTIR-DI rough emissive specular
-            // (Stride=1 eliminates dilated-grid checkerboard; untouched for sharp mirrors < 0.08 & non-emissive scenes).
-            int    SpecRadius = (SpecRough >= 0.22) ? 3 : 2;
-            float  Inv2Sig    = 1.0 / (2.0 * float(SpecRadius) * float(SpecRadius) * 0.42);
+            // Contiguous roughness-adaptive bilateral edge-preserving filter for ReSTIR-DI rough emissive
+            // & Phase 3 GGX VNDF glossy specular GI (Stride=1 eliminates checkerboard; sharp mirrors < 0.075 untouched).
+            int    SpecRadius = (SpecRough >= 0.40) ? 4 : ((SpecRough >= 0.20) ? 3 : 2);
+            float  Inv2Sig    = 1.0 / (2.0 * float(SpecRadius) * float(SpecRadius) * 0.45);
             float3 SumSpec    = SpecPack.xyz;
             float  SumWSpec   = 1.0;
             [loop]
@@ -5915,12 +5794,12 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                     if (NPos.w <= 0.0) continue;
                     float3 NNrm = normalize(GBufNormAo[NIdx].xyz);
                     float  Ndot = saturate(dot(SurfN, NNrm));
-                    if (Ndot < 0.90) continue;
+                    if (Ndot < 0.88) continue;
                     float4 NSpec   = AccumulationHdrBuffer[NIdx];
                     float  NRough  = clamp(NSpec.w, 0.025, 1.0);
-                    float  WPlane  = exp(-abs(dot(SurfN, NPos.xyz - CenterPos.xyz)) * 65.0);
-                    float  WNrm    = pow(Ndot, 24.0);
-                    float  WRough  = exp(-abs(NRough - SpecRough) * 18.0);
+                    float  WPlane  = exp(-abs(dot(SurfN, NPos.xyz - CenterPos.xyz)) * 60.0);
+                    float  WNrm    = pow(Ndot, 20.0);
+                    float  WRough  = exp(-abs(NRough - SpecRough) * 16.0);
                     float  WGauss  = exp(-float(DX * DX + DY * DY) * Inv2Sig);
                     float  WTotal  = WPlane * WNrm * WRough * WGauss;
                     SumSpec  += NSpec.xyz * WTotal;
@@ -5929,18 +5808,34 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             }
             FilteredSpec = SumSpec / max(1.0e-6, SumWSpec);
         }
-        float3 SkyFill    = EvaluateSkyDome(SurfN);
-        float  SkyFillGain = 0.22;
-        float  EffectiveAo = IsHiZGtaoEnabled() ? min(OutDiffAo, ComputedGtaoAo) : OutDiffAo;
-        float RawSpecAo  = saturate(pow(NdotV + EffectiveAo, exp2(-16.0 * SpecRough - 1.0)) - 1.0 + EffectiveAo);
-        bool  TracedSpec = (SpecRough < 0.18);
-        float SpecAo     = TracedSpec ? lerp(1.0, RawSpecAo, 0.55) : RawSpecAo;
-        FinalHdr = DirectBase.xyz
-                 + AlbedoPack.xyz * OutDirectDiff
-                 + AlbedoPack.xyz * OutIndirIrrad * (0.18 + 0.82 * EffectiveAo)
-                 + FilteredSpec * SpecAo
-                 + SunContrib.xyz * OutSunVis
-                 + AlbedoPack.xyz * SkyFill * SkyFillGain * (0.15 + 0.85 * EffectiveAo);
+
+        if (DebugMode == 11u)
+        {
+            FinalHdr = ApplyAcesFilmicGpu(FilteredSpec);
+        }
+        else
+        {
+            float3 BentN         = IsHiZGtaoEnabled() ? GtaoRead.BentNormal : SurfN;
+            float3 SkyFill       = EvaluateSkyDome(BentN);
+            float  SkyFillGain   = 0.22;
+            // When Phase 3 Hi-Z GTAO is active, use its noise-free full-res horizon visibility directly
+            // (OutDiffAo / SumFallbackAo is strictly the fallback AO when Hi-Z GTAO is disabled).
+            float  EffectiveAo   = IsHiZGtaoEnabled() ? GtaoRead.Visibility : OutDiffAo;
+            float3 MultiBounceAo = EvaluateGtaoMultiBounce(EffectiveAo, AlbedoPack.xyz);
+
+            // Cone-intersected horizon specular occlusion (Oat & Sander 2007 / Jimenez 2016):
+            // Pair GtaoRead.BentNormal with its exact matching horizon aperture (EffectiveAo).
+            float HorizonSpecAo  = EvaluateHorizonSpecularOcclusion(ReflDir, BentN, EffectiveAo, SpecRough, NdotV);
+            bool  TracedSpec     = (SpecRough < 0.18);
+            float SpecAo         = TracedSpec ? lerp(1.0, HorizonSpecAo, 0.50) : HorizonSpecAo;
+
+            FinalHdr = DirectBase.xyz
+                     + AlbedoPack.xyz * OutDirectDiff
+                     + AlbedoPack.xyz * OutIndirIrrad * (float3(0.12) + 0.88 * MultiBounceAo)
+                     + FilteredSpec * SpecAo
+                     + SunContrib.xyz * OutSunVis
+                     + AlbedoPack.xyz * SkyFill * SkyFillGain * (float3(0.10) + 0.90 * MultiBounceAo);
+        }
     }
     else if (CenterPos.w > 0.0 && DebugMode == 8u)
     {
@@ -5948,7 +5843,7 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     }
     else if (CenterPos.w > 0.0 && DebugMode == DebugChannelFilteredAo)
     {
-        float EffectiveAo = IsHiZGtaoEnabled() ? min(OutDiffAo, ComputedGtaoAo) : OutDiffAo;
+        float EffectiveAo = IsHiZGtaoEnabled() ? GtaoRead.Visibility : OutDiffAo;
         FinalHdr = float3(EffectiveAo);
     }
     else if (CenterPos.w > 0.0 && DebugMode == DebugChannelRawAo)
@@ -5959,11 +5854,19 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     {
         FinalHdr = ApplyAcesFilmicGpu(DirectBase.xyz + AlbedoPack.xyz * (OutDirectDiff + OutIndirIrrad) + SunContrib.xyz * OutSunVis);
     }
-    else if (CenterPos.w > 0.0 && DebugMode == 11u)
+    else if (CenterPos.w > 0.0 && DebugMode == DebugChannelBentNormals)
     {
-        // Pure specular/reflection buffer without diffuse-AO double-darkening
-        float4 SpecPack = AccumulationHdrBuffer[PixelIdx];
-        FinalHdr = ApplyAcesFilmicGpu(SpecPack.xyz);
+        FinalHdr = saturate(GtaoRead.BentNormal * 0.5 + 0.5);
+    }
+    else if (CenterPos.w > 0.0 && DebugMode == DebugChannelHorizonSpecAo)
+    {
+        float3 CamOrigin = WorldUniforms.CameraOriginTanX.xyz;
+        float3 VDir      = normalize(CamOrigin - CenterPos.xyz);
+        float3 SurfN     = normalize(CenterNorm.xyz);
+        float  NdotV     = max(1.0e-3, dot(SurfN, VDir));
+        float3 ReflDir   = reflect(-VDir, SurfN);
+        float  SpecRough = clamp(CenterPos.w - 1.0, 0.025, 1.0);
+        FinalHdr = float3(EvaluateHorizonSpecularOcclusion(ReflDir, GtaoRead.BentNormal, GtaoRead.Visibility, SpecRough, NdotV));
     }
 
     // When volumetric fog, local tire smoke, god rays, or lens flare are active, store linear HDR

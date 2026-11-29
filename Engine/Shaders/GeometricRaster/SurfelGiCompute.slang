@@ -109,7 +109,8 @@ void AccumulateSurfelCascade(
     bool        TouchFrame,
     uint        FrameSeq,
     inout float3 SumIrrad,
-    inout float  SumWeight)
+    inout float  SumWeight,
+    float        MinMaturityAge = 0.0)
 {
     float CellSize   = SurfelCascadeCellSize(CascadeLevel);
     int3  CenterCell = int3(floor(WorldPos / CellSize));
@@ -146,6 +147,20 @@ void AccumulateSurfelCascade(
                         continue;
                     }
 
+                    float Maturity = 1.0;
+                    if (!TouchFrame && MinMaturityAge > 0.0)
+                    {
+                        uint SFlags = asuint(S.AlbedoFlags.w) & 0xFFFFu;
+                        if ((SFlags & SurfelFlagBakedStatic) == 0u)
+                        {
+                            Maturity = saturate((S.NormalAge.w - MinMaturityAge) * 0.25);
+                            if (Maturity <= 1.0e-4)
+                            {
+                                continue;
+                            }
+                        }
+                    }
+
                     float Ndot = dot(ShadingN, S.NormalAge.xyz);
                     if (Ndot <= 0.25)
                     {
@@ -167,7 +182,7 @@ void AccumulateSurfelCascade(
                     float RadialW   = max(0.0, 1.0 - DistNorm);
                     float PlanePen  = exp(-PlaneErr / max(0.025, Radius * 0.26));
                     float NormalW   = pow(saturate(Ndot), 2.5);
-                    float Weight    = RadialW * RadialW * NormalW * PlanePen;
+                    float Weight    = RadialW * RadialW * NormalW * PlanePen * Maturity;
 
                     if (Weight > 1.0e-4)
                     {
@@ -185,7 +200,7 @@ void AccumulateSurfelCascade(
 }
 
 // Returns float4(FilteredIrradianceRGB, CoverageConfidence[0..1]) in O(1) time.
-float4 EvaluateSurfelHashIrradiance(float3 WorldPos, float3 ShadingN, float3 CamOrigin)
+float4 EvaluateSurfelHashIrradiance(float3 WorldPos, float3 ShadingN, float3 CamOrigin, float MinMaturityAge = 0.0)
 {
     uint ActiveCount = SurfelCountersBuffer[0];
     if (ActiveCount == 0u)
@@ -197,22 +212,22 @@ float4 EvaluateSurfelHashIrradiance(float3 WorldPos, float3 ShadingN, float3 Cam
     float3 SumIrrad       = float3(0.0);
     float  SumWeight      = 0.0;
 
-    AccumulateSurfelCascade(WorldPos, ShadingN, PrimaryCascade, false, 0u, SumIrrad, SumWeight);
+    AccumulateSurfelCascade(WorldPos, ShadingN, PrimaryCascade, false, 0u, SumIrrad, SumWeight, MinMaturityAge);
 
     // Seamless cross-cascade fallback (handles camera distance transitions & camera-independent .Irradiance bakes)
     if (SumWeight < 0.45)
     {
         if (PrimaryCascade < 5u)
         {
-            AccumulateSurfelCascade(WorldPos, ShadingN, PrimaryCascade + 1u, false, 0u, SumIrrad, SumWeight);
+            AccumulateSurfelCascade(WorldPos, ShadingN, PrimaryCascade + 1u, false, 0u, SumIrrad, SumWeight, MinMaturityAge);
         }
         if (SumWeight < 0.45 && PrimaryCascade > 0u)
         {
-            AccumulateSurfelCascade(WorldPos, ShadingN, PrimaryCascade - 1u, false, 0u, SumIrrad, SumWeight);
+            AccumulateSurfelCascade(WorldPos, ShadingN, PrimaryCascade - 1u, false, 0u, SumIrrad, SumWeight, MinMaturityAge);
         }
         if (SumWeight < 0.10 && PrimaryCascade >= 2u)
         {
-            AccumulateSurfelCascade(WorldPos, ShadingN, 0u, false, 0u, SumIrrad, SumWeight);
+            AccumulateSurfelCascade(WorldPos, ShadingN, 0u, false, 0u, SumIrrad, SumWeight, MinMaturityAge);
         }
     }
 
@@ -221,6 +236,13 @@ float4 EvaluateSurfelHashIrradiance(float3 WorldPos, float3 ShadingN, float3 Cam
         return float4(0.0, 0.0, 0.0, 0.0);
     }
     return float4(min(SumIrrad / SumWeight, float3(12.0)), saturate(SumWeight * 1.45));
+}
+
+// Specular-safe lookup: baked .Irradiance surfels respond immediately on Frame 0, while newly spawned dynamic surfels
+// ramp smoothly across Age [2.5..6.5] so cold startup frames never pop before MSME stabilizes.
+float4 EvaluateConvergedSurfelIrradiance(float3 WorldPos, float3 ShadingN, float3 CamOrigin)
+{
+    return EvaluateSurfelHashIrradiance(WorldPos, ShadingN, CamOrigin, 2.5);
 }
 
 float EvaluateSurfelCoverageAndTouch(float3 WorldPos, float3 ShadingN, float3 CamOrigin, uint FrameSeq)
@@ -437,9 +459,11 @@ void SurfelSpawnEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         }
         float3 SurfN  = normalize(GBufNormAo[PixelIdx].xyz);
         float3 Albedo = GBufAlbedo[PixelIdx].xyz;
-        if (dot(Albedo, float3(1.0)) <= 1.0e-4)
+        float  SurfRough = max(0.0, PosMask.w - 1.0);
+        if (dot(Albedo, float3(1.0)) <= 1.0e-4 && SurfRough < 0.30)
         {
-            // Skip pure mirrors/black conductors that carry zero diffuse GI
+            // Skip sharp mirror conductors (which use direct CWBVH8 mirror tracing);
+            // keep rough/satin conductors so O(1) Surfel rough-lobe specular illuminates them cleanly!
             continue;
         }
 

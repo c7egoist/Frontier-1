@@ -443,6 +443,7 @@ function(frontier_compile_slang_shader SLANG_FILE ENTRY_NAME SHADER_UNIT OUT_SPV
             "${FRONTIER_SHADER_SRC_DIR}/${SLANG_FILE}"
             "${FRONTIER_SHADER_SRC_DIR}/EmissiveLightBvhRestir.slang"
             "${FRONTIER_SHADER_SRC_DIR}/SurfelGiCompute.slang"
+            "${FRONTIER_SHADER_SRC_DIR}/HiZGtaoAndSpecularGi.slang"
             "${FRONTIER_SHADER_SRC_DIR}/TinyBvh8Traversal.slang"
             "${FRONTIER_SHADER_SRC_DIR}/MatCapEvaluation.slang"
             "${CMAKE_SOURCE_DIR}/Engine/Shaders/Atmosphere/SkyViewTransmittanceCompute.slang"
@@ -1835,6 +1836,15 @@ if(BUILD_TESTING)
     target_compile_definitions(SurfelGiAndIrradianceValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
     target_link_libraries(SurfelGiAndIrradianceValidation PRIVATE AutoSpaceProject)
     add_test(NAME SurfelGiAndIrradianceValidation COMMAND SurfelGiAndIrradianceValidation)
+
+    add_executable(HiZGtaoAndSpecularGiValidation Exhibits/HiZGtaoAndSpecularGiValidation.cpp)
+    target_include_directories(HiZGtaoAndSpecularGiValidation PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
+        "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
+    target_compile_definitions(HiZGtaoAndSpecularGiValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(HiZGtaoAndSpecularGiValidation PRIVATE AutoSpaceProject)
+    add_test(NAME HiZGtaoAndSpecularGiValidation COMMAND HiZGtaoAndSpecularGiValidation)
 
     add_executable(PortalVehicleVerification Exhibits/PortalVehicleVerification.cpp)
     target_include_directories(PortalVehicleVerification PRIVATE

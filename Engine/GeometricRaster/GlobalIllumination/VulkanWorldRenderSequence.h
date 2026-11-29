@@ -100,6 +100,12 @@ public:
         {
             ForceLegacyFlatVisBuffer = ForceLegacy;
             TemporalHistoryValid     = false;
+            FrameSequenceIndex       = 0u;
+            if (!BakedIrradianceArmed)
+            {
+                PendingSurfelPoolReset  = true;
+                SurfelFramesAccumulated = 0u;
+            }
         }
     }
     void SetInstancedClusterLodMaxErrorPx(float MaxErrorPx) noexcept { InstancedClusterLodMaxErrorPx = MaxErrorPx; }

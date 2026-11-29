@@ -168,7 +168,7 @@ struct CameraSettingsData
     float    ClusterLodPixelError    = 1.25f;  // [px]   - Screen-space LOD error budget [0.25..8.0]
     int32_t  ClusterForcedLodLevel   = -1;     // [idx]  - -1=Auto, 0..3=Forced LOD tier
     bool     ClusterWireframeOverlay = false;  // [-]    - Analytical triangle edge wireframe overlay
-    uint32_t DebugChannelIndex       = 0u;     // [0..22]- Shader debug inspection channel
+    uint32_t DebugChannelIndex       = 0u;     // [0..25]- Shader debug inspection channel (23=SurfelAtlas, 24=BentNormals, 25=HorizonSpecAo)
 };
 
 struct LensFlareInstanceData
