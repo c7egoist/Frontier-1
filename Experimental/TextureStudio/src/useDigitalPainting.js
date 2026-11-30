@@ -125,13 +125,21 @@ export default function useDigitalPainting(
   }
   function changeBrush(value, { discrete = false } = {}) {
     cancel();
-    const current = history.docRef.current,
-      next = normalizeDigitalBrush(value);
+    const current = history.docRef.current;
+    const requested = normalizeDigitalBrush(value);
+    const old = current.digitalPainting;
+    let next = requested.tool !== old.tool
+      ? normalizeDigitalBrush(current.digitalToolProfiles?.[requested.tool] || { tool: requested.tool })
+      : requested;
+    if (requested.tool === old.tool && requested.preset !== old.preset && current.digitalPresetProfiles?.[`${requested.tool}:${requested.preset}`])
+      next = normalizeDigitalBrush(current.digitalPresetProfiles[`${requested.tool}:${requested.preset}`]);
+    const profiles = { ...current.digitalToolProfiles, [old.tool]: old, [next.tool]: next };
+    const presets = { ...current.digitalPresetProfiles, [`${old.tool}:${old.preset}`]: old, [`${next.tool}:${next.preset}`]: next };
     const keys = Object.keys(next).filter(
       (k) => next[k] !== current.digitalPainting[k],
     );
     history.commit(
-      { ...current, digitalPainting: next },
+      { ...current, digitalPainting: next, digitalToolProfiles: profiles, digitalPresetProfiles: presets },
       {
         key: discrete ? undefined : `digital-brush-${keys.join("-")}`,
       },

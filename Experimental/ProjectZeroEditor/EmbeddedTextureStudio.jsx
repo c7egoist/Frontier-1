@@ -5,7 +5,7 @@ import React, { useState } from 'react';
 import TexturePaintStudio from '../TextureStudio/src/TexturePaintStudio.jsx';
 import { materials } from '../TextureStudio/src/materials.js';
 
-export default function EmbeddedTextureStudio({ Subject, Project, Targets, OpenWorkspace }) {
+export default function EmbeddedTextureStudio({ Subject, Project, Targets, OpenWorkspace, OnDocumentName }) {
   const [params, setParams] = useState(materials[0]);
   const [thumbs, setThumbs] = useState({});
   const [tab, setTab] = useState('material');
@@ -20,6 +20,6 @@ export default function EmbeddedTextureStudio({ Subject, Project, Targets, OpenW
     onClose={() => {}}
     onEditStamp={() => {}}
     embedded={{ left: Targets.Left, right: Targets.Right, header: Targets.Header,
-      subjectName: Subject.Name, storageKey: 'Frontier.ProjectZero.TextureStudioDraft.v1:' + encodeURIComponent(Project) + ':' + encodeURIComponent(Subject.Id) }}
+      subjectName: Subject.Name, onDocumentName: OnDocumentName, storageKey: 'Frontier.ProjectZero.TextureStudioDraft.v1:' + encodeURIComponent(Project) + ':' + encodeURIComponent(Subject.Id) }}
   />;
 }

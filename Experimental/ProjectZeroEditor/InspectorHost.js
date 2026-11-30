@@ -47,7 +47,8 @@ let Sheet,
   Slice = "all",
   LastHeight = 0,
   Applying = false,
-  StructureKey = "";
+  StructureKey = "",
+  WorldOrder = false;
 const Send = (Type, Data = {}) =>
   parent.postMessage({ ReferenceInspector: true, Type, ...Data }, "*");
 const Escape = (Value) =>
@@ -66,6 +67,17 @@ function Measure() {
     LastHeight = Height;
     Send("height", { Height });
   }
+}
+// Reorder only the existing World reference cards; keep their original DOM,
+// interactions, drawings and model-specific explanations intact.
+function OrderWorldCards(Custom) {
+  if (!WorldOrder || !Custom) return;
+  const Rank = (Node) => Node.matches('.mp-duo') ? 0
+    : Node.matches('.mp-hero, .wf-trace, .fg-vis, .mp-atlas, .mp-track2') ? 1
+    : Node.matches('.mp-rail') ? 2 : 3;
+  const Children = [...Custom.children];
+  Children.sort((A, B) => Rank(A) - Rank(B));
+  Children.forEach(Child => Custom.append(Child));
 }
 function Trim() {
   const Custom = Sheet.querySelector(".mpanel");
@@ -86,7 +98,7 @@ function Trim() {
     ledstrip: LightCards,
     sun: [".mp-hero", ".mp-rail", ".mp-duo"],
     wind: [".wf-trace", ".mp-rail", ".mp-duo"],
-    moon: [".mp-hero", ".mp-rail", ".mp-duo", ".mp-metric", ".mp-atlas", ".mp-track2"],
+    moon: [".mp-rail", ".mp-duo", ".mp-metric", ".mp-atlas", ".mp-track2"],
     sky: [".sk-hero", ".mp-rail", ".mp-duo"],
     stars: [".st-hero", ".mp-rail", ".mp-duo"],
     clouds:
@@ -129,6 +141,7 @@ function Trim() {
   }
   if (Kind === "fog" && Slice === "requested") Custom.classList.add("reference-original");
   Mount.dataset.referenceKind = Kind;
+  Mount.dataset.worldOrder = WorldOrder ? "true" : "false";
   if (Kind === "moon") {
     const Track = Custom.querySelector(".mp-track2");
     if (Track) { Track.querySelectorAll("canvas, .tape").forEach((Element) => { Element.style.pointerEvents = "none"; }); Track.querySelectorAll("button:not(.mp-x), input").forEach((Element) => { Element.disabled = true; }); }
@@ -161,6 +174,7 @@ function Trim() {
       Chamber = Transport?.querySelector(".fg-chamber");
     if (Transport && Chamber) Transport.replaceChildren(Chamber);
   }
+  OrderWorldCards(Custom);
 }
 function Record(Node) {
   return {
@@ -305,6 +319,12 @@ function Synchronize(Data) {
     const Parent = Nodes.get(Row.Parent);
     if (Parent && !Cyclic) Parent.kids.push(Nodes.get(Row.Id));
   }
+  const Seen = new Set(); let Ancestor = Data.Selected;
+  WorldOrder = false;
+  while (Ancestor && !Seen.has(Ancestor)) {
+    if (Ancestor === "world") { WorldOrder = true; break; }
+    Seen.add(Ancestor); Ancestor = Parents.get(Ancestor);
+  }
   const Next = Nodes.get(Data.Selected);
   if (!Next) {
     Applying = false;
@@ -341,6 +361,7 @@ function Synchronize(Data) {
         const Original = WindCopy.querySelector('.mpanel');
         [...Original.children].forEach(Child => { if (!Child.matches('.wf-hero, .mp-rail, .mp-duo')) Child.remove(); });
         [...WindCopy.children].forEach(Child => { if (Child !== Original) Child.remove(); });
+        OrderWorldCards(Original);
       }
       Sheet = buildSheet(Active, { onDirty: Publish });
     } finally {
@@ -359,7 +380,7 @@ function Synchronize(Data) {
   if (Kind === "moon") {
     Mount.dataset.referenceSlot = String(Data.Slot ?? 0);
     const Follow = !!Data.Values[Data.Selected]?.[`moon${Data.Slot ?? 0}:Follow Sky`];
-    Sheet.querySelectorAll('.mp-hero canvas, .mp-atlas .mp-map canvas').forEach((Element) => {
+    Sheet.querySelectorAll('.mp-atlas .mp-map canvas').forEach((Element) => {
       Element.style.pointerEvents = Follow ? 'none' : '';
       Element.title = Follow ? 'Phase editing disabled while Follow Sky is enabled' : 'Drag to adjust phase';
     });

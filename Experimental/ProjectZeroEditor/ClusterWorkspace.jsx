@@ -8,7 +8,7 @@
 // From the Component Viewer's Nanite port: the Shared hierarchy builder can keep surface parts in their own clusters (material families,
 // seams held by the simplifier), and the cut can drop clusters whose whole normal cone faces away from the eye.
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { buildClusterHierarchy } from "../Shared/GeometryCompile/Engine/ClusterHierarchy.js";
 import { createSelectionState, selectClusters } from "../GeometryCompiler/Engine/ClusterSelection.js";
 import { shortHash as ShortHash, formatLength as FormatLength } from "../FractureEditor/FractureModel.js";
@@ -341,4 +341,28 @@ export function ClusterPanel({ Subject, Values, Change, Workspace, SetWorkspace,
       </Card>
     </>
   );
+}
+
+// A live hierarchy for the selected object in the editor's Outliner. Selecting a
+// level uses the same cut as the inspector and the cluster visualization.
+export function ClusterOutliner({ Subject, Values, Workspace, SetWorkspace, ShowCut }) {
+  const Build = useClusters(Subject, Values);
+  const Current = Build.Dag ? Cut(Build, Workspace) : null;
+  const Level = Workspace.LodLevel ?? -1;
+  const [Expanded, SetExpanded] = useState(null), [Limit, SetLimit] = useState(40), [SelectedCluster, SetSelectedCluster] = useState(null);
+  useEffect(() => { SetExpanded(null); SetLimit(40); SetSelectedCluster(null); }, [Subject.Id, Build.Key]);
+  const ids = Build.Dag && Expanded !== null ? Array.from({ length: Build.Dag.clusterCount }, (_, id) => id).filter(id => Build.Dag.clusterLevel[id] === Expanded) : [];
+  return <section className="lod-outliner" aria-label="LOD cluster hierarchy">
+    <header><div><small>LOD CLUSTERS</small><strong>{Subject.Name}</strong></div><button type="button" onClick={ShowCut} title="Show cluster visualization">View cut</button></header>
+    {Build.Dag ? <>
+      <div className="lod-outliner-summary">{Build.Dag.clusterCount} clusters · {Current.Triangles.toLocaleString()} triangles in cut <span>{Build.Standing === 'ready' ? 'Baked' : Build.Standing === 'stale' ? 'Stale' : 'Preview'}</span></div>
+      <div className="lod-outliner-levels" role="tree" aria-label="Cluster hierarchy levels">
+        <button type="button" role="treeitem" aria-selected={Level < 0} onClick={() => { SetWorkspace(p=>({...p, LodLevel:-1})); ShowCut(); }}><b>Automatic cut</b><small>{Current.Clusters.size} visible clusters</small></button>
+        {[...Build.Dag.levels].reverse().map((entry, reverse) => { const index=Build.Dag.levels.length-reverse-1; return <React.Fragment key={index}><div className="lod-level-row"><button type="button" role="treeitem" aria-selected={Level === index} onClick={() => { SetWorkspace(p=>({...p, LodLevel:index})); ShowCut(); }}><i style={{background:LevelTones[index % LevelTones.length]}}/><b>Level {index}</b><small>{entry.clusters} clusters · {entry.triangles.toLocaleString()} tris</small><span>{Current.LevelClusters[index] ? '●' : '○'}</span></button><button type="button" className="lod-expand" aria-expanded={Expanded === index} aria-label={`${Expanded === index ? 'Collapse' : 'Expand'} level ${index} clusters`} onClick={() => { SetExpanded(Expanded === index ? null : index); SetLimit(40); SetSelectedCluster(null); }}>{Expanded === index ? '−' : '+'}</button></div>
+          {Expanded === index && <div role="group" aria-label={`Level ${index} clusters`} className="lod-cluster-list">{ids.slice(0,Limit).map(id => <button type="button" role="treeitem" key={id} aria-selected={SelectedCluster === id} onClick={() => SetSelectedCluster(id)}><i className={Current.Clusters.has(id) ? 'lod-active' : ''}/><b>Cluster {id}</b><small>{Math.floor(Build.Dag.clusterSize[id]/3)} tris · group {Build.Dag.clusterGroupParent[id] >= 0 ? Build.Dag.clusterGroupParent[id] : 'root'}</small></button>)}{ids.length > Limit && <button type="button" onClick={() => SetLimit(Limit+40)}>Show next {Math.min(40, ids.length-Limit)} clusters</button>}</div>}
+        </React.Fragment>; })}
+      </div>
+      {SelectedCluster !== null && <p className="lod-cluster-detail">Cluster {SelectedCluster} · {Math.floor(Build.Dag.clusterSize[SelectedCluster]/3)} triangles · {Current.Clusters.has(SelectedCluster) ? 'in the current cut' : 'not in the current cut'}</p>}
+    </> : <p>{Build.Problem || 'Building cluster hierarchy…'}</p>}
+  </section>;
 }

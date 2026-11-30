@@ -231,6 +231,14 @@ ${fs.readFileSync(path.join(Folder, "LightPanel.css"), "utf8")}
 @media(max-width:320px){#ReferenceMount[data-reference-kind="wind"] .wf-readings{grid-template-columns:repeat(2,minmax(0,1fr));}}
 html,body{height:auto;overflow:hidden;background:var(--panel)}
 #ReferenceMount{display:block;overflow:hidden;flex:none}
+/* Wind has an original and an adapted reference sheet. Keep both intact while
+   grouping their status cards, visuals and metric rails in the World overview. */
+#ReferenceMount[data-reference-kind="wind"][data-world-order="true"]{display:flex;flex-direction:column;gap:10px}
+#ReferenceMount[data-reference-kind="wind"][data-world-order="true"] > .sheet,
+#ReferenceMount[data-reference-kind="wind"][data-world-order="true"] > .sheet > .mpanel{display:contents}
+#ReferenceMount[data-reference-kind="wind"][data-world-order="true"] .mp-duo{order:0}
+#ReferenceMount[data-reference-kind="wind"][data-world-order="true"] :is(.wf-hero,.wf-trace){order:1}
+#ReferenceMount[data-reference-kind="wind"][data-world-order="true"] .mp-rail{order:2}
 </style></head><body><div id="ReferenceMount" class="props"></div><script>${ReferenceScript}</script></body></html>`;
 const FractureBridgePlugin = {
   name: "fracture-bridge-fallback",
@@ -419,8 +427,21 @@ const TextureStudioBridge = {
   },
 };
 
+// Embed Jolt's binary as base64 instead of its compatibility JS binary string.
+// This keeps the standalone file portable and avoids raw binary escapes/newlines
+// in the generated HTML while still requiring no separate WASM request.
+const JoltStandalonePlugin = { name: "jolt-standalone", setup(Build) {
+  Build.onResolve({ filter: /^jolt-physics$/ }, () => ({path: "jolt-embedded", namespace: "jolt-embedded"}));
+  Build.onLoad({ filter: /.*/, namespace: "jolt-embedded" }, () => ({
+    loader: "js", resolveDir: Folder, contents: `import Jolt from "jolt-physics/wasm";
+      import bytes from "jolt-physics/jolt-physics.wasm.wasm";
+      export default async function init(){const raw=atob(bytes), data=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)data[i]=raw.charCodeAt(i);const module=await WebAssembly.compile(data);return Jolt({instantiateWasm(imports,ready){const instance=new WebAssembly.Instance(module,imports);ready(instance,module);return instance.exports;}});}`
+  }));
+}};
 const Output = await build({
-  plugins: [FractureBridgePlugin, TextureStudioBridge],
+  plugins: [FractureBridgePlugin, TextureStudioBridge, JoltStandalonePlugin],
+  // Jolt’s embedded WASM bundle references this only in its Node.js branch.
+  external: ["node:module"],
   alias: {
     react: Shared("react"),
     "react-dom": Shared("react-dom"),
@@ -430,7 +451,7 @@ const Output = await build({
     fflate: Shared("fflate"),
     "three-mesh-bvh": Shared("three-mesh-bvh"),
   },
-  loader: { ".woff": "dataurl", ".woff2": "dataurl" },
+  loader: { ".woff": "dataurl", ".woff2": "dataurl", ".gz": "base64", ".wasm": "base64" },
   entryPoints: [path.join(Folder, "Editor.jsx")],
   bundle: true,
   write: false,
@@ -447,7 +468,7 @@ const Script = Output.outputFiles.find((File) =>
   Style = Output.outputFiles.find((File) => File.path.endsWith(".css")).text;
 fs.writeFileSync(
   path.join(Folder, "index.html"),
-  `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Project Zero native editor UI translated to HTML. Native icons and fonts; browser-local controls, no engine connection."><title>Project-Zero — Editor</title><style>${Fonts}\n${Style}</style></head><body><div id="Editor"></div><script>window.NativeAssets=${JSON.stringify(Assets).replaceAll("<", "\\u003c")};</script><script>${Script.replaceAll("</script", "<\\/script")}</script></body></html>\n`,
+  `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Project Zero native editor UI translated to HTML. Native icons and fonts; browser-local controls, no engine connection."><title>Frontier Editor 1.0</title><style>${Fonts}\n${Style}</style></head><body><div id="Editor"></div><script>window.NativeAssets=${JSON.stringify(Assets).replaceAll("<", "\\u003c")};</script><script>${Script.replaceAll("</script", "<\\/script")}</script></body></html>\n`,
 );
 console.log(
   `Built standalone index.html (${(fs.statSync(path.join(Folder, "index.html")).size / 1024 / 1024).toFixed(2)} MiB), ${Object.keys(Assets.Icons).length} shipped icons, ${Object.keys(Assets.Glyphs).length} native vector glyphs, six moon textures, and the repository shader-ball mesh.`,

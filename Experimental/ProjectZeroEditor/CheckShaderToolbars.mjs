@@ -10,6 +10,7 @@ try {
  for(const id of ['pattern','stamp','paint']) {
   const tab=win.locator(`.shader-studio-tabs [role="tab"]`).filter({hasText: id==='paint'?'Texture paint':id==='pattern'?'Pattern':'Stamp'});await tab.click();
   const studio=win.locator(`.surface-workspace[data-surface-workspace="${id}"]`);await studio.waitFor();
+  if(id==='paint') assert.equal(await studio.getByRole('button',{name:'More tools'}).count(),0);
   const tool=studio.locator('.sfw-view-actions .sfw-view-family button.sfw-tool:not(:disabled)').first(); await tool.waitFor();
   assert.equal(await tool.evaluate(n=>getComputedStyle(n).borderRadius),'50%');
   assert(await tool.getAttribute('title')); await tool.click({button:'right'});

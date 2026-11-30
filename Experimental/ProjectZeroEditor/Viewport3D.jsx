@@ -1,3 +1,7 @@
+import { DriveCamera } from "./TrainingArena/DriveCamera.js";
+import { animateVehicleWheels } from "./TrainingArena/VehicleWheels.js";
+import { createTrainingPhysics } from "./TrainingArena/DrivePhysics.js";
+import { LobbyOf, LobbyMeshes, LobbyLights, LobbyPrepareLod } from "./LobbyData.js";
 import { ScenePaintHit } from "./ScenePaintHit.js";
 //============================================================================================================================================
 //                                                              VIEWPORT3D.JSX
@@ -7,7 +11,7 @@ import { ScenePaintHit } from "./ScenePaintHit.js";
 //   • Shapes: every geometry object (cube, sphere, cylinder, torus, cone) with its size settings, Transform, base colour, roughness and
 //     metallic. The Showcase collection stands on a line 1.8 m apart so its five shapes don't overlap at the origin; Position moves an
 //     object from its place on that line. Objects rest on the ground.
-//   • Sun: direction from the Sun's date, time and place (or its manual direction); colour is its temperature times the sunlight left
+//   • Sun: direction from the Sun's date, time and place (or its manual direction); colour is its selected RGB or temperature tint times the sunlight left
 //     after the air (SkyShader.js `Transmittance`), so it reddens and fades at sunset; it casts shadows.
 //   • Stars: the Stars object's catalogue (BakedMaps.js) as a point field that comes out after sunset and turns about the celestial
 //     pole (StarField).
@@ -28,7 +32,6 @@ import { ScenePaintHit } from "./ScenePaintHit.js";
 import React, { useEffect, useRef, useState } from "react";
 import { THREE, Stage } from "../Shared/Studio/Render.js";
 import { ShapeOf } from "./PrimitiveInspector.jsx";
-import { AnalyticSdfMaterial, BindSdfCamera } from "./AnalyticSdfScene.js";
 import { UvLayoutOf } from "./Workspaces.jsx";
 import { CollectSceneUvs, ProjectedUv } from "./SceneUv.js";
 import { UnwrapGeometry } from "./BoundSurface.js";
@@ -37,9 +40,9 @@ import { Hue } from "./WorkspaceSurface.jsx";
 import { ArrayTransforms } from "./ArrayModifier.js";
 import { ForcefieldSettings } from "./ForcefieldPanel.jsx";
 import { FernGeometry } from "./FernGeometry.js";
-import { ResolveSlots, SectionSlots } from "./MaterialSpecification.js";
+import { MaterialChannels, ResolveSlots, SectionSlots } from "./MaterialSpecification.js";
 import { Solar } from "./Solar.mjs";
-import { SkyMedium, Direction, KelvinTint, SunAngularRadius } from "./SkyShader.js";
+import { SkyMedium, Direction, SunColour, SunAngularRadius } from "./SkyShader.js";
 import { MountOf, MountPoses, DefaultHeight } from "./CameraMounts.js";
 import { SkyViewMap, SunBeam, SkyFill, StarCatalogue, StarCount, StarSettings, FlareAtlasMap } from "./BakedMaps.js";
 import { FlareSettings, PaintFlare } from "./LensFlare.js";
@@ -143,7 +146,7 @@ export function SunLight(Sun, Medium) {
   const Solved = Solar({ Year: Sun("Year"), UtcOffset: Sun("UTC offset"), Month: Sun("Month"), Day: Sun("Day of Month"), Latitude: Sun("Latitude"), Longitude: Sun("Longitude"), LocalHours: Sun("Local Hours") ?? 12 });
   const Elevation = Manual ? Sun("Manual elevation") ?? Solved.Elevation : Solved.Elevation;
   const Azimuth = Manual ? Sun("Manual azimuth") ?? Solved.Azimuth : Solved.Azimuth;
-  const Tint = KelvinTint(Sun("Temperature") ?? 6500);
+  const Tint = SunColour(Sun);
   const Beam = SunBeam(Medium, Tint, Elevation);
   return { Elevation, Azimuth, Direction: Direction(Elevation, Azimuth), Tint, Colour: Beam.Colour, Strength: Beam.Strength, Beam: Beam.Intensity, Latitude: +Sun("Latitude") || 0, Hours: +(Sun("Local Hours") ?? 12) };
 }
@@ -194,21 +197,26 @@ function StarField() {
   return Stars;
 }
 
-export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = [], Select, Air, Sun, Stars = () => undefined, Flare = () => undefined, StarsOff = false, FlareOff = false, FrameToken = 0, Grid = true, ShowCentres = true, ShowCentroids = true, Anemometer = true, AnemometerAt = [3.2, 4.2], MoveAnemometer = () => undefined, ObjectWorkspace = null, SceneBridge = null, ScenePreview = null, OnSceneUv = null }) {
+export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = [], Select, Air, Sun, Stars = () => undefined, Flare = () => undefined, StarsOff = false, FlareOff = false, FrameToken = 0, Grid = true, ShowCentres = true, ShowCentroids = true, Anemometer = true, AnemometerAt = [3.2, 4.2], MoveAnemometer = () => undefined, ObjectWorkspace = null, WorkspaceDebug = "lit", SceneBridge = null, ScenePreview = null, OnSceneUv = null, ActiveLobby = "", RunMode = "EDIT" }) {
   const Host = useRef(null), Scene = useRef(null), Latest = useRef({}), Readout = useRef(null);
   const [Failed, Fail] = useState("");
+  const [LobbyLodRevision, SetLobbyLodRevision] = useState(0);
+  const Drive = useRef(null), DriveInput = useRef({}), DriveStart = useRef(0), DriveCam = useRef(null);
+  const [DriveCameraMode, SetDriveCameraMode] = useState("chase");
+  const ChooseDriveCamera = mode => {DriveInput.current={}; DriveCam.current?.setMode(mode);SetDriveCameraMode(mode);Scene.current?.Touch();};
+  const [DriveStatus, SetDriveStatus] = useState({state:"idle", speed:0});
   const Medium = SkyMedium(Air);
   const Light = SunLight(Sun, Medium);
   const Field = StarSettings(Stars);
   const Lens = FlareSettings(Flare);
-  const Chosen = new Set([Selected, ...Picked]);
+  const Chosen = new Set(LobbyOf(ActiveLobby)?.Training && RunMode !== "EDIT" ? [] : [Selected, ...Picked]);
   const Placed = Placements(Rows, Values, Hidden);
   const FernRows = Rows.filter((Row) => Row.Panel === "fern");
   const Ferns = FernRows.filter((Row) => !HiddenUp(Rows, Hidden, Row));
   const MeshRevision = useMeshRevision(); // Follow-up 85: imported meshes arrive from IndexedDB after the first draw
-  const Posed = CameraPlacements(Rows, Values, Hidden);
-  const Parked = VehiclePlacements(Rows, Values, Hidden);
-  const Lamps = LightPlacements(Rows, Values, (Row) => HiddenUp(Rows, Hidden, Row));
+  const Posed = CameraPlacements(Rows, Values, Hidden).filter(({Row}) => !Row.Lobby);
+  const Parked = VehiclePlacements(Rows, Values, Hidden).filter(({Row}) => !Row.Lobby);
+  const Lamps = LightPlacements(Rows, Values, (Row) => HiddenUp(Rows, Hidden, Row)).filter(({Row}) => !Row.Lobby);
   const Fields = Rows.filter((Row) => Row.Panel === "forcefield" && !HiddenUp(Rows, Hidden, Row));
 
   // One renderer for the viewport's life.
@@ -226,6 +234,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Layer.setAttribute("aria-hidden", "true");
       Host.current.appendChild(Layer);
       const View = new Stage(Canvas, { background: "#0b0b0d", grid: true, shadows: true });
+      DriveCam.current = new DriveCamera(View,Canvas,()=>Latest.current.DriveMode === "PLAY" || Latest.current.DriveMode === "PAUSE");
       // Sky: the sky-view map (BakedMaps.js, with the sun's disc in it) copied in and used as the scene background, which three.js
       // draws at infinity. It doesn't depend on the camera's position or its near and far planes, so zooming never cuts it.
       const SkyImage = document.createElement("canvas");
@@ -242,6 +251,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       const Fill = Lights.find((Each) => Each.isDirectionalLight && Each !== View.sun);
       if (Fill) Fill.intensity = 0;
       View.sun.shadow.mapSize.set(1024, 1024);
+      View.sun.shadow.normalBias = .045;
       // Ground: the Atmosphere's ground colour. It follows the camera across and reaches just short of the far plane (which the camera
       // rig moves with the zoom), fading into haze the colour of the sky's own ground at the horizon, so it has no visible edge.
       View.ground.visible = false;
@@ -572,14 +582,43 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         const Now = performance.now();
         const Step = Math.min(0.05, (Now - View.lastTime) / 1000);
         View.lastTime = Now;
-        // Zoom stays between 0.6 m (closer, the wheel's glide pushes the camera into a surface) and 150 m (farther, the scene is a dot).
-        View.rig.goal.distance = Math.min(150, Math.max(0.6, View.rig.goal.distance));
+        // Driving levels can be hundreds of metres long; don't clamp their
+        // authored overview camera to the small-object editor's 150 m limit.
+        const maxViewDistance = LobbyOf(Latest.current.ActiveLobby)?.Training ? 600 : 150;
+        View.rig.goal.distance = Math.min(maxViewDistance, Math.max(0.6, View.rig.goal.distance));
         // The camera stays above the ground (8 cm up at least): from below, the ground vanishes and the shapes turn to silhouettes.
         const Goal = View.rig.goal;
-        Goal.target.y = Math.max(0, Goal.target.y);
-        Goal.pitch = Math.max(Goal.pitch, Math.asin(Math.max(-1, Math.min(1, (0.08 - Goal.target.y) / Goal.distance))));
+        if(!Drive.current) {Goal.target.y = Math.max(0, Goal.target.y);
+        Goal.pitch = Math.max(Goal.pitch, Math.asin(Math.max(-1, Math.min(1, (0.08 - Goal.target.y) / Goal.distance))));}
         View.rig.update(Step);
-        if (View.camera.position.y < 0.08) {
+        Canvas.dataset.cameraDistance=View.rig.distance.toFixed(1);
+        const driving = Drive.current;
+        if (driving && Latest.current.DriveMode === "PLAY") {
+          try {
+            driving.accumulator = Math.min(.25, driving.accumulator + Math.max(0, (Now-driving.lastStep)/1000)); driving.lastStep=Now;
+            while(driving.accumulator >= 1/120) { driving.physics.step(1/120,DriveInput.current); driving.accumulator -= 1/120; }
+            const pose = driving.physics.pose();
+            if (pose.position[1] < -8 || !pose.position.every(Number.isFinite)) driving.physics.reset();
+            const car=Built.Group?.children.find(o=>o.userData.componentId==="vehicle-hero" && o.userData.lobbySurface);
+            if(car){
+              const q=new THREE.Quaternion(...pose.rotation);
+              if(driving.wheelVisual?.car!==car){driving.wheelVisual?.dispose();driving.wheelVisual=animateVehicleWheels(car,Latest.current.ActiveLobby);}
+              driving.wheelVisual?.update(pose.wheels);
+              car.quaternion.copy(q).multiply(driving.modelYaw);
+              car.position.set(...pose.position).sub(new THREE.Vector3(0,1.08,0).applyQuaternion(q));
+              car.updateMatrixWorld(true);
+              driving.lastPose=pose;
+            }
+            Canvas.dataset.driveVisualWheels=String(driving.wheelVisual?.count||0);Canvas.dataset.driveWheelAngles=pose.wheels.map(w=>w.rotation.toFixed(3)).join(",");Canvas.dataset.driveEngineRpm=pose.rpm.toFixed(0);Canvas.dataset.driveGear=String(pose.gear);Canvas.dataset.driveCameraRight=new THREE.Vector3(1,0,0).applyQuaternion(View.camera.quaternion).toArray().map(v=>v.toFixed(4)).join(",");Canvas.dataset.driveSpeed=pose.speed.toFixed(2);Canvas.dataset.drivePosition=pose.position.map(v=>v.toFixed(2)).join(",");Canvas.dataset.driveContacts=String(pose.contacts);
+            if(Now-driving.lastHud>250){driving.lastHud=Now;SetDriveStatus({state:"ready",speed:pose.speed});}
+            Dirty=true;
+          } catch(error) { console.error("Training physics failed",error); Latest.current.DriveMode="PAUSE";SetDriveStatus({state:"error",message:String(error?.message||error),speed:0}); }
+        }
+        if (driving && ["PLAY","PAUSE"].includes(Latest.current.DriveMode)) {
+          DriveCam.current?.update(driving.lastPose || driving.physics.pose(),Step);
+          Canvas.dataset.driveCameraRight=new THREE.Vector3(1,0,0).applyQuaternion(View.camera.quaternion).toArray().map(v=>v.toFixed(4)).join(",");Dirty=true;
+        }
+        if (!driving && View.camera.position.y < 0.08) {
           View.rig.pitch = Math.max(View.rig.pitch, Math.asin(Math.max(-1, Math.min(1, (0.08 - View.rig.target.y) / View.rig.distance))));
           View.rig.apply();
         }
@@ -683,11 +722,13 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     }
     return () => {
       if (!Built) return;
+      DriveCam.current?.dispose();DriveCam.current=null;
       Built.View.resize = () => {}; // its ResizeObserver outlives the canvas
       Built.Refit.disconnect();
       Built.Unhook();
       Built.View.renderer.setAnimationLoop(null);
-      Built.Group?.traverse((Part) => { if (Part.userData.uvGeneratedGeometry) Part.geometry?.dispose(); Part.userData.uvTexture?.dispose(); });
+    Built.Group?.userData.uvTexture?.dispose();
+    Built.Group?.traverse((Part) => { if (Part.userData.uvGeneratedGeometry) Part.geometry?.dispose(); Part.userData.uvTexture?.dispose(); });
       Built.View.setContent(null);
       Built.View.renderer.dispose();
       Built.View.renderer.forceContextLoss();
@@ -698,20 +739,22 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   }, []);
 
   // The renderer's listeners read the latest props from here (the renderer itself is built once).
+  Latest.current.ActiveLobby = ActiveLobby;
+  Latest.current.DriveMode = LobbyOf(ActiveLobby)?.Training ? RunMode : "EDIT";
   Latest.current.ScenePreview = ScenePreview;
   Latest.current.Select = Select;
   Latest.current.SceneBridge = ObjectWorkspace?.Tool === "paint" ? SceneBridge : null;
   Latest.current.WorkspaceId = ObjectWorkspace?.Id;
-  Latest.current.SunDirection = Light.Direction;
+  Latest.current.SunDirection = LobbyOf(ActiveLobby)?.Data.sun || Light.Direction;
   Latest.current.SunElevation = Light.Elevation;
   Latest.current.SunStrength = Light.Strength;
   Latest.current.Lens = Lens;
   Latest.current.FlareOff = FlareOff;
   Latest.current.Chosen = Chosen;
-  Latest.current.Grid = Grid;
+  Latest.current.Grid = ActiveLobby ? false : Grid;
   // Follow-up 69: the wind the anemometer reads, every Wind object that is out, and where it stands.
   Latest.current.Wind = Rows.filter((Row) => Row.Panel === "wind" && !HiddenUp(Rows, Hidden, Row)).map((Row) => Values[Row.Id] || {});
-  Latest.current.Anemometer = Anemometer;
+  Latest.current.Anemometer = ActiveLobby ? false : Anemometer;
   Latest.current.MoveAnemometer = MoveAnemometer;
   const StationKey = (AnemometerAt || []).join(",");
   useEffect(() => {
@@ -730,6 +773,24 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   useEffect(() => {
     const Built = Scene.current;
     if (!Built) return;
+    const lobby = LobbyOf(ActiveLobby);
+    // Vector Yard spans 130 m. Give its sun map enough texels for cars and
+    // cones, while keeping the smaller editor/lobby maps at their prior size.
+    const shadowSize = lobby?.Training ? 2048 : 1024;
+    const shadow = Built.View.sun.shadow;
+    if (shadow.mapSize.x !== shadowSize) {
+      shadow.mapSize.set(shadowSize, shadowSize);
+      shadow.map?.dispose(); shadow.map = null;
+    }
+    shadow.normalBias = lobby?.Training ? .02 : .045;
+    Built.Ground.visible = !lobby;
+    Built.View.scene.background = lobby ? new THREE.Color().setRGB(...lobby.Data.sky) : Built.SkyTexture;
+    if (lobby) {
+      Built.View.scene.fog = null;
+      Built.Hemisphere.color.setRGB(...lobby.Data.sky); Built.Hemisphere.groundColor.setRGB(...lobby.Data.sky); Built.Hemisphere.intensity = 3;
+      Built.View.sun.color.setRGB(...lobby.Data.solar.map(v=>Math.min(1,v))); Built.View.sun.intensity = Math.max(...lobby.Data.solar);
+      Built.Stars.visible = false; Built.AimSun(); Built.Touch(); return;
+    }
     // The sky-view map (shared with the Atmosphere's BAKING section): the disc is drawn larger than life (×4) so it reads at viewport
     // sizes; below the horizon it carries on with the colour just above it (also the haze colour), so the thin sliver between the
     // ground's far edge and the true horizon doesn't show a seam; after dusk a faint airglow keeps the sky from going black.
@@ -760,10 +821,11 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (Field.Rotation + Light.Hours * 15) * Rad));
     Built.Stars.visible = Star.uShown.value > 0;
     Built.Canvas.dataset.stars = Star.uShown.value.toFixed(2);
+    Built.Canvas.dataset.starSettings = JSON.stringify({ shown: Field.Shown, brightness: Field.Brightness, size: Field.Size, limit: Field.Limit, rotation: Field.Rotation, visible: Star.uShown.value });
     Built.Ground.material.color.setRGB(...Medium.Ground);
     Built.Touch();
     Built.Canvas.dataset.sky = SkyKey;
-  }, [SkyKey]);
+  }, [SkyKey, ActiveLobby]);
 
   // Lens flare: its atlas (shared with the Lens Flare's BAKING section) is baked again when its shapes or the sun's colour change.
   const FlareKey = JSON.stringify([Lens, FlareOff, Light.Colour.map((C) => +C.toFixed(2))]);
@@ -775,12 +837,15 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   }, [FlareKey]);
 
   // Shapes.
+  // Restore generated preview LODs when a saved draft is opened.
+  const LobbyLodRequests=JSON.stringify(Rows.filter(r=>r.Lobby===ActiveLobby && r.LobbyKind==='surface' && Number(Values[r.Id]?.LobbyLod ?? 1)<1).map(r=>[r.Id,Number(Values[r.Id].LobbyLod)]));
+  useEffect(()=>{let live=true; const requests=JSON.parse(LobbyLodRequests); if(requests.length) Promise.all(requests.map(([id,ratio])=>LobbyPrepareLod(ActiveLobby,id,ratio))).then(()=>{if(live)SetLobbyLodRevision(n=>n+1);}).catch(e=>console.error('LOD generation failed',e)); return ()=>{live=false;};},[ActiveLobby,LobbyLodRequests]);
   const ShapeKey = JSON.stringify(
     Placed.map(({ Row, Along, Position, Rotation, Scale }) => {
       const Own = Values[Row.Id] || {};
       const Slots = ResolveSlots(Own).map(({ Channels }) => [Channels.colour?.Fill, Channels.colour?.Source, Channels.colour?.Texture?.Data?.length, Channels.roughness?.Fill, Channels.metallic?.Fill]);
       return [Row.Id, Row.Components, Own.Array, Row.Mesh ? MeshRevision + ":" + !!RetrieveMesh(Row.Mesh, Row.MeshName) : 0, Along, Position, Rotation, Scale, Object.entries(Own).filter(([Key]) => Key.startsWith("Geometry ")), Slots, SectionSlots(Own, ShapeOf(Row))];
-    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Tool === "uv" ? MeshRevision : 0, ObjectWorkspace?.Tool === "sdf" ? Selected : null, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]])),
+    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Tool === "uv" ? MeshRevision : 0, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.DebugView, WorkspaceDebug, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", Object.entries(SceneBridge?.current?.Maps || {}).map(([Id, Map]) => Id + ":" + Map.At).join(","), !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]]), [ActiveLobby, LobbyLodRevision, ...Rows.filter(Row => Row.Lobby === ActiveLobby && ActiveLobby).map(Row => [Row.Id, HiddenUp(Rows, Hidden, Row), Values[Row.Id]])]),
   );
   useEffect(() => {
     const Built = Scene.current;
@@ -792,10 +857,10 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       const Imported = Row.Mesh ? RetrieveMesh(Row.Mesh, Row.MeshName) : null;
       let { Geometry, Lift } = Imported ? ConstructMeshGeometry(Imported, (Key, Initial) => (Own[Key] === undefined ? Initial : Own[Key]), ObjectWorkspace?.Tool === "uv" && ObjectWorkspace.Id === Row.Id) : ShapeGeometry(Shape, (Key) => Own[Key]);
       const Active = ObjectWorkspace?.Id === Row.Id && !Imported;
-      const UvPreview = Active && ObjectWorkspace.Tool === "uv";
+      const UvPreview = ObjectWorkspace?.Tool === "uv" && !Imported;
       const SurfacePreview = Active && ["paint", "bake"].includes(ObjectWorkspace.Tool);
       let Unwrap = null;
-      if (UvPreview || (SurfacePreview && Own["Unwrapped UVs"])) {
+      if ((UvPreview && Active) || (SurfacePreview && Own["Unwrapped UVs"])) {
         Unwrap = UvLayoutOf(Row, Own);
         Geometry.dispose(); Geometry = UnwrapGeometry(Unwrap);
         // The unwrap is generated with absolute object scale baked in; the scene transform applies scale itself.
@@ -815,7 +880,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         });
       });
       if (UvPreview || SurfacePreview) {
-        let Canvas = UvPreview && ObjectWorkspace.Checker !== false ? CheckerTexture(ObjectWorkspace.Cells || 8) : SurfacePreview ? (ObjectWorkspace.Tool === "paint" ? SceneBridge?.current?.Live?.colour : SceneBridge?.current?.Showing) : null;
+        let Canvas = UvPreview && ObjectWorkspace.Checker !== false ? CheckerTexture(ObjectWorkspace.Cells || 8) : SurfacePreview ? (ObjectWorkspace.Tool === "paint" ? SceneBridge?.current?.Live?.colour : (ObjectWorkspace.DebugView && ObjectWorkspace.DebugView !== "lit" ? SceneBridge?.current?.Maps?.[ObjectWorkspace.DebugView]?.Canvas : null)) : null;
         if (UvPreview && ObjectWorkspace.Checker === false && Unwrap) {
           Canvas = document.createElement("canvas"); Canvas.width = Canvas.height = 512;
           const C = Canvas.getContext("2d"); C.fillStyle = "#222"; C.fillRect(0, 0, 512, 512);
@@ -826,20 +891,30 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
           Drawn.forEach((Mat) => { Mat.map?.dispose(); Mat.map = Texture; Mat.color.set("#ffffff"); });
         }
       }
-      const SdfScene = ObjectWorkspace?.Tool === "sdf" && !Imported && ["cube", "sphere", "cylinder", "cone", "torus"].includes(Shape);
-      const Sdf = SdfScene ? AnalyticSdfMaterial(Shape, Geometry, /^#[\da-f]{6}$/i.test(ResolveSlots(Own)[0].Channels.colour?.Fill || "") ? ResolveSlots(Own)[0].Channels.colour.Fill : "#c7ada0", Row.Id === Selected) : null;
-      if (Sdf) { Geometry.dispose(); Geometry = Sdf.Proxy; Drawn.forEach((Material) => { Material.map?.dispose(); Material.dispose(); }); }
+      // Isolate the selected scene material channel (fill or embedded image).
+      if (SurfacePreview && ObjectWorkspace.Tool === "paint" && ObjectWorkspace.DebugView && ObjectWorkspace.DebugView !== "lit") {
+        const Field = MaterialChannels.find(F => F.Id === ObjectWorkspace.DebugView);
+        if (Field) ResolveSlots(Own).forEach(({Channels}, Index) => {
+          const Channel = Channels[Field.Id], Mat = Drawn[Index]; if (!Mat || !Channel) return;
+          Mat.map?.dispose(); Mat.map = null;
+          if (Channel.Source === "Texture" && Channel.Texture?.Data) { Mat.map = new THREE.TextureLoader().load(Channel.Texture.Data, () => Built.Touch()); Mat.map.colorSpace = THREE.SRGBColorSpace; Mat.color.set("#fff"); }
+          else if (Field.Kind === "Colour") Mat.color.set(/^#[\da-f]{6}$/i.test(Channel.Fill) ? Channel.Fill : Field.Default);
+          else { const Value = Math.max(0, Math.min(1, (+Channel.Fill - Field.Minimum) / (Field.Maximum - Field.Minimum))); Mat.color.setRGB(Value, Value, Value); }
+          Mat.roughness = 1; Mat.metalness = 0;
+        });
+      }
       const Sections = SectionSlots(Own, Shape);
       Geometry.groups.forEach((Part, Index) => (Part.materialIndex = Index)); // cones skip the top cap's index
       const Mesh = new THREE.Mesh(
         Geometry,
-        Sdf ? Sdf.Material : Geometry.groups.length && Drawn.length > 1 ? Geometry.groups.map((_, Index) => Drawn[Sections[Index] ?? 0]) : Drawn[Sections[0] ?? 0],
+        Geometry.groups.length && Drawn.length > 1 ? Geometry.groups.map((_, Index) => Drawn[Sections[Index] ?? 0]) : Drawn[Sections[0] ?? 0],
       );
-      Mesh.castShadow = Mesh.receiveShadow = !Sdf;
+      Mesh.castShadow = Mesh.receiveShadow = true;
       Mesh.position.set(Along + Position[0], Lift * Scale[1] + Position[1], Position[2]);
       Mesh.rotation.set(Rotation[0] * Rad, Rotation[1] * Rad, Rotation[2] * Rad);
       Mesh.scale.set(...Scale);
       Mesh.userData.componentId = Row.Id;
+      if (UvPreview) Mesh.userData.workspaceUvMaterial = true;
       if (UvPreview && ObjectWorkspace.Seams !== false && Unwrap) {
         const Points = [], P = Unwrap.Mesh.Positions, I = Unwrap.Mesh.Indices;
         for (const Slot of Unwrap.Layout.seams) { const T = (Slot / 3) | 0, K = Slot % 3; for (const V of [I[T*3+K], I[T*3+(K+1)%3]]) Points.push(P[V*3] / (Math.abs(Scale[0]) || 1), P[V*3+1] / (Math.abs(Scale[1]) || 1), P[V*3+2] / (Math.abs(Scale[2]) || 1)); }
@@ -853,12 +928,14 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         Copy.position.set(Along + Position[0] + Offset[0], Lift * Scale[1] + Position[1] + Offset[1], Position[2] + Offset[2]);
         Copy.rotation.y += Turn;
         Copy.userData.componentId = Row.Id;
-        if (Sdf) BindSdfCamera(Copy, Sdf.Material);
         Group.add(Copy);
         Copy.updateMatrixWorld(true);
         Bounds.expandByObject(Copy);
       });
     }
+    // The lobbies' surfaces come from the native builders, not substitute boxes.
+    for (const mesh of LobbyMeshes(ActiveLobby, Rows, Values, Row => HiddenUp(Rows, Hidden, Row))) { Group.add(mesh); mesh.updateMatrixWorld(true); Bounds.expandByObject(mesh); }
+    for (const lamp of LobbyLights(ActiveLobby, Rows, Values, Row => HiddenUp(Rows, Hidden, Row))) Group.add(lamp);
     // The browser demo's fern mesher supplies real triangles, not a billboard.
     for (const Row of Ferns) {
       const Own = Values[Row.Id] || {};
@@ -976,20 +1053,40 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         OnSceneUv({ Id: ObjectWorkspace.Id, Data: Subject?.Mesh && !RetrieveMesh(Subject.Mesh, Subject.MeshName) ? null : CollectSceneUvs(Source) });
         if (Temporary) Source?.traverse((Part) => { Part.geometry?.dispose(); for (const Mat of Array.isArray(Part.material) ? Part.material : [Part.material]) Mat?.dispose(); });
       }
-      if (Target && !Editable && ObjectWorkspace.Checker !== false) {
+      // Every visible scene mesh gets the checker in UV mode, not only the selection.
+      // Keep authored UVs; project only where a mesh has no UV attribute.
+      if (ObjectWorkspace.Checker !== false) {
         const Texture = new THREE.CanvasTexture(CheckerTexture(ObjectWorkspace.Cells || 8)); Texture.colorSpace = THREE.SRGBColorSpace;
         const OriginalMaterials = new Set();
-        Target.userData.uvTexture = Texture;
-        Target.traverse((Part) => {
-          if (!Part.isMesh || !Part.geometry?.getAttribute("position")) return;
+        Group.userData.uvTexture = Texture;
+        Group.traverse((Part) => {
+          if (!Part.isMesh || Part.userData.workspaceUvMaterial || !Part.geometry?.getAttribute("position")) return;
           if (!Part.geometry.getAttribute("uv")) { const Projection = ProjectedUv(Part.geometry); if (Projection) { Part.geometry = Part.geometry.clone(); Part.geometry.setAttribute("uv", new THREE.BufferAttribute(Projection, 2)); Part.userData.uvGeneratedGeometry = true; } }
-          if (Part.geometry.getAttribute("uv")) { for (const Mat of Array.isArray(Part.material) ? Part.material : [Part.material]) if (Mat) OriginalMaterials.add(Mat); Part.material = new THREE.MeshStandardMaterial({ map: Texture, color: "#ffffff", roughness: 0.65, side: THREE.DoubleSide }); }
+          if (Part.geometry.getAttribute("uv")) { for (const Mat of Array.isArray(Part.material) ? Part.material : [Part.material]) if (Mat) OriginalMaterials.add(Mat); Part.material = new THREE.MeshStandardMaterial({ map: Texture, color: "#ffffff", roughness: 0.65, side: THREE.DoubleSide }); Part.userData.workspaceUvMaterial = true; }
         });
         OriginalMaterials.forEach((Mat) => { Mat.map?.dispose(); Mat.dispose(); });
       }
+      Built.Canvas.dataset.uvCheckerMeshes = String((() => { let N = 0; Group.traverse(Part => { if (Part.isMesh && Part.userData.workspaceUvMaterial) N++; }); return N; })());
     }
+      if (["wireframe", "normals"].includes(WorkspaceDebug) && !["uv", "paint", "bake", "lod"].includes(ObjectWorkspace?.Tool)) {
+      Group.traverse(Part => {
+        if (!Part.isMesh) return;
+        const Mats = Array.isArray(Part.material) ? Part.material : [Part.material];
+        if (WorkspaceDebug === "wireframe") Mats.forEach(Mat => { if (Mat) Mat.wireframe = true; });
+        else { Mats.forEach(Mat => { Mat?.map?.dispose(); Mat?.dispose(); }); Part.material = new THREE.MeshNormalMaterial({side:THREE.DoubleSide}); }
+      });
+    }
+    Built.Canvas.dataset.workspaceDebug = ObjectWorkspace?.DebugView || WorkspaceDebug;
+    Built.Group?.userData.uvTexture?.dispose();
     Built.Group?.traverse((Part) => { if (Part.parent?.userData.fern || Part.parent?.userData.forcefield || Part.userData.uvGeneratedGeometry) Part.geometry?.dispose(); Part.userData.uvTexture?.dispose(); });
     Built.View.setContent(Group);
+    const lobby = LobbyOf(ActiveLobby);
+    if (Built.ActiveLobby !== ActiveLobby) {
+      Built.ActiveLobby = ActiveLobby;
+      const preset = lobby?.Data.presets[0];
+      if (preset) { Built.Bounds = null; const target=new THREE.Vector3(...preset.target), eye=new THREE.Vector3(...preset.eye), delta=eye.clone().sub(target), distance=delta.length(); Built.View.rig.setNow({target, yaw:Math.atan2(delta.x,delta.z), pitch:Math.asin(delta.y/distance), distance, focal:12/Math.tan(preset.fov/2)}); Built.Framed=true; }
+      else Built.Framed=false;
+    }
     if (!Built.Framed && !Bounds.isEmpty()) {
       Built.Bounds = Bounds.clone().expandByScalar(0.45); // room for the workspace rail on the left
       Built.View.frame(Built.Bounds, { yaw: 24, pitch: 9, animate: false });
@@ -1009,7 +1106,13 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Built.AimSun(Sphere);
     };
     Built.Touch();
-    Built.Canvas.dataset.sdfObjects = ObjectWorkspace?.Tool === "sdf" ? Placed.filter(({ Row, Shape }) => !Row.Mesh && ["cube", "sphere", "cylinder", "cone", "torus"].includes(Shape)).map(({ Row }) => Row.Id).join(" ") : "";
+    Built.Canvas.dataset.lobby = ActiveLobby;
+    Built.Canvas.dataset.lobbySurfaces = String(Group.children.filter(each => each.userData.lobbySurface).length);
+    Built.Canvas.dataset.lobbyShadowCasters = String(Group.children.filter(each => each.userData.lobbySurface && each.castShadow).length);
+    Built.Canvas.dataset.lobbyShadowReceivers = String(Group.children.filter(each => each.userData.lobbySurface && each.receiveShadow).length);
+    Built.Canvas.dataset.lobbyDeckReceivesShadow = String(!!Group.children.find(each => each.userData.componentId === "yard-deck")?.receiveShadow);
+    Built.Canvas.dataset.sunShadowSize = String(Built.View.sun.shadow.mapSize.x);
+    Built.Canvas.dataset.lobbyMeshDetails = JSON.stringify(Object.fromEntries(Group.children.filter(o=>o.userData.lobbySurface).map(o=>[o.userData.componentId,{triangles:(o.geometry.index?.count ?? o.geometry.getAttribute('position').count)/3,colours:(Array.isArray(o.material)?o.material:[o.material]).map(m=>m.color?.getHexString())}])));
     Built.Canvas.dataset.objects = String(Placed.length + Ferns.length);
     Built.Canvas.dataset.arrayCopies = String(Group.children.filter((Each) => Each.isMesh && Each.userData.componentId && Placed.some(({ Row }) => Row.Id === Each.userData.componentId)).length);
     Built.Canvas.dataset.ferns = Ferns.map((Row) => Row.Id).join(" ");
@@ -1021,7 +1124,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   }, [ShapeKey, SkyKey]);
 
   // Selection outlines: only these change when the selection does, so picking doesn't rebuild the shapes.
-  const ChosenKey = [Selected, ...Chosen].join(" ") + "|" + ShapeKey.length;
+  const ChosenKey = [RunMode, Selected, ...Chosen].join(" ") + "|" + ShapeKey.length;
   useEffect(() => {
     const Built = Scene.current;
     if (!Built?.Group) return;
@@ -1033,7 +1136,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         Part.layers.disable(5);
         Part.layers.disable(6);
       });
-      if (!Chosen.has(Id) || ObjectWorkspace?.Tool === "sdf") continue;
+      if (!Chosen.has(Id)) continue;
       for (const Part of SolidParts(Root)) Part.layers.enable(Id === Selected ? 5 : 6);
       Outlined = true;
     }
@@ -1096,6 +1199,55 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     Built.Touch();
   }, [ChosenKey, ShapeKey, ShowCentres, ShowCentroids]);
 
+  // The Jolt world lives only in driving levels' Play/Pause modes. Edit
+  // state stays untouched; returning to Edit restores the authored transforms.
+  useEffect(() => {
+    const active=LobbyOf(ActiveLobby)?.Training && (RunMode === "PLAY" || RunMode === "PAUSE");
+    if(!active) {
+      DriveStart.current++;
+      const wasDriving=!!Drive.current;
+      if(Drive.current){Drive.current.wheelVisual?.dispose();Drive.current.physics.dispose();Drive.current=null;}
+      DriveInput.current={};DriveCam.current?.setMode("chase");DriveCam.current?.clear();SetDriveCameraMode("chase"); SetDriveStatus({state:"idle",speed:0});
+      if(Scene.current?.Canvas) {delete Scene.current.Canvas.dataset.driveVisualWheels;delete Scene.current.Canvas.dataset.driveWheelAngles;}
+      const built=Scene.current;
+      if(built && LobbyOf(ActiveLobby)?.Training && wasDriving) {
+        const car=built.Group?.children.find(o=>o.userData.componentId==="vehicle-hero" && o.userData.lobbySurface);
+        const source=LobbyOf(ActiveLobby)?.Data.rows.find(r=>r.id==="vehicle-hero"), own=Values["vehicle-hero"]||{};
+        if(car&&source){car.position.fromArray(own.Position||source.position);car.rotation.set(...(own.Rotation||[0,0,0]).map(n=>n*Math.PI/180));car.updateMatrixWorld(true);}
+        const preset=LobbyOf(ActiveLobby)?.Data.presets[0];
+        if(preset){const target=new THREE.Vector3(...preset.target),delta=new THREE.Vector3(...preset.eye).sub(target),distance=delta.length();built.View.rig.setNow({target,yaw:Math.atan2(delta.x,delta.z),pitch:Math.asin(delta.y/distance),distance,focal:12/Math.tan(preset.fov/2)});}
+        built.Touch();
+      }
+      return;
+    }
+    if(RunMode !== "PLAY")return;
+    if(Drive.current){Drive.current.lastStep=performance.now();return;}
+    const built=Scene.current, car=built?.Group?.children.find(o=>o.userData.componentId==="vehicle-hero" && o.userData.lobbySurface);
+    if(!car){SetDriveStatus({state:"error",message:"Show the practice vehicle before starting Play.",speed:0});return;}
+    const token=++DriveStart.current, spawn=car.position.toArray();
+    SetDriveStatus({state:"loading",speed:0});
+    createTrainingPhysics(built.Group.children,spawn).then(physics=>{
+      if(token!==DriveStart.current || Latest.current.DriveMode!=="PLAY"){physics.dispose();return;}
+      Drive.current={physics,accumulator:0,lastHud:0,lastStep:performance.now(),modelYaw:new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),.98)};
+      SetDriveStatus({state:"ready",speed:0}); built.Touch();
+    }).catch(error=>{if(token===DriveStart.current){console.error("Jolt initialization failed",error);SetDriveStatus({state:"error",message:String(error?.message||error),speed:0});}});
+    return ()=>{DriveStart.current++;};
+  },[ActiveLobby,RunMode]);
+  useEffect(()=>()=>{DriveStart.current++;Drive.current?.wheelVisual?.dispose();Drive.current?.physics.dispose();Drive.current=null;},[]);
+  useEffect(()=>{
+    if(!LobbyOf(ActiveLobby)?.Training || (RunMode!=="PLAY" && RunMode!=="PAUSE"))return;
+    const keymap={KeyW:"forward",ArrowUp:"forward",KeyS:"reverse",ArrowDown:"reverse",KeyA:"left",ArrowLeft:"left",KeyD:"right",ArrowRight:"right",Space:"handbrake"};
+    const cameraKeys=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyQ','KeyE','ShiftLeft','ShiftRight']);
+    const down=e=>{if(e.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+      if(e.code==='F8'){e.preventDefault();if(!e.repeat)ChooseDriveCamera(DriveCam.current?.mode==='free'?'chase':'free');return;}
+      if(DriveCam.current?.mode==='free' && cameraKeys.has(e.code)){e.preventDefault();DriveCam.current.key(e.code,true);return;}
+      if(e.code==="KeyR"){e.preventDefault();if(!e.repeat)Drive.current?.physics.reset();return;}const key=keymap[e.code];if(key){e.preventDefault();DriveInput.current[key]=true;}};
+    const up=e=>{DriveCam.current?.key(e.code,false);const key=keymap[e.code];if(key){e.preventDefault();DriveInput.current[key]=false;}};
+    const clear=()=>{DriveInput.current={};DriveCam.current?.clear();};
+    window.addEventListener("keydown",down);window.addEventListener("keyup",up);window.addEventListener("blur",clear);
+    return()=>{clear();window.removeEventListener("keydown",down);window.removeEventListener("keyup",up);window.removeEventListener("blur",clear);};
+  },[ActiveLobby,RunMode]);
+
   useEffect(() => {
     if (FrameToken) Scene.current?.FrameChosen?.();
   }, [FrameToken]);
@@ -1103,7 +1255,17 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   return (
     <div className="viewport-3d" ref={Host} role="region" aria-label="3D viewport region">
       {Failed && <p className="viewport-3d-failed">The 3D viewport could not start: {Failed}</p>}
-      <span className="viewport-3d-caption">{ObjectWorkspace?.Tool === "sdf" ? "SDF PREVIEW · RAYMARCHED ANALYTIC PRIMITIVES · OTHER OBJECTS RASTERIZED" : <>3D PREVIEW · THREE.JS · SHOWCASE LINE {ShowcaseSpacing} M APART</>}</span>
+      {LobbyOf(ActiveLobby)?.Training && (RunMode === "PLAY" || RunMode === "PAUSE") && <div className="drive-hud" role="status" aria-label="Driving telemetry" data-drive-state={DriveStatus.state}>
+        <div><small>{(LobbyOf(ActiveLobby)?.ShortName || "Driving").toUpperCase()} · {RunMode === "PAUSE" ? "PAUSED" : "JOLT DRIVE"}</small><strong>{Math.round(DriveStatus.speed || 0)} <em>km/h</em></strong></div>
+        <p>{DriveStatus.state === "loading" ? "Starting Jolt physics…" : DriveStatus.state === "error" ? `Physics unavailable: ${DriveStatus.message}` : "W / ↑ accelerate · S / ↓ brake / reverse · A D / ← → steer · Space handbrake · Pacejka tyres · Jolt dynamics"}</p>
+        <div className="drive-camera-controls" role="group" aria-label="Driving camera"><button type="button" aria-pressed={DriveCameraMode === "chase"} onClick={()=>ChooseDriveCamera("chase")}>Chase</button><button type="button" aria-pressed={DriveCameraMode === "free"} onClick={()=>ChooseDriveCamera("free")}>Free camera <kbd>F8</kbd></button></div>
+        <p>{DriveCameraMode === "free" ? "Drag to look · WASD fly · Q / E down / up · Shift faster · wheel speed" : "Drag to orbit the car · wheel zoom · F8 free camera"}</p>
+        <button type="button" onClick={()=>Drive.current?.physics.reset()}>Reset vehicle <kbd>R</kbd></button>
+      </div>}
+      {LobbyOf(ActiveLobby)?.Training && RunMode === "PLAY" && DriveCameraMode === "chase" && <div className="drive-touch" role="group" aria-label="On-screen driving controls">
+        {[['left','Steer left','◀'],['right','Steer right','▶'],['reverse','Brake or reverse','▼'],['forward','Accelerate','▲'],['handbrake','Handbrake','BRAKE']].map(([key,label,glyph])=><button key={key} type="button" aria-label={label} onPointerDown={e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);DriveInput.current[key]=true;}} onPointerUp={()=>{DriveInput.current[key]=false;}} onPointerCancel={()=>{DriveInput.current[key]=false;}}>{glyph}</button>)}
+      </div>}
+      <span className="viewport-3d-caption">{ActiveLobby ? (LobbyOf(ActiveLobby)?.Training ? `${LobbyOf(ActiveLobby).ShortName.toUpperCase()} · DRIVING LEVEL PREVIEW` : "AUTOSPACE SOURCE MESHES · THREE.JS PREVIEW") : <>3D PREVIEW · THREE.JS · SHOWCASE LINE {ShowcaseSpacing} M APART</>}</span>
       {/* Follow-up 69: the anemometer's readout, riding above the instrument (filled in by the render loop, four times a second). */}
       <div className="anemo-card" ref={Readout} hidden data-anemometer-card aria-label="Anemometer reading">
         <div className="anemo-top">

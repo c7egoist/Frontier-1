@@ -53,10 +53,20 @@
 .uv-view-tools button[aria-disabled="true"] { cursor:not-allowed; }
 .ew-tool-wrap button:disabled { pointer-events:none; }
 
-/* Tool rows wrap; additional UV operations live in the More tools menu. */
+/* UV tools wrap instead of using an overflow menu or horizontal scrolling. */
 .edit-workspace-toolbar, .uv-view-header { flex-wrap:wrap; overflow:visible; }
 .ew-tool-window { overflow:visible; flex:1 1 260px; }
 .uv-view-tools { flex:1 1 170px; }
-.uv-view-tools[aria-label="UV tools"] > span:nth-child(n+15),
-.uv-view-tools[aria-label="3D viewport tools"] > span:nth-child(n+7) { display:none; }
 .uv-view-tools .workspace-more-tools { flex:none; }
+/* Related tool variants share one compact slot. The small chevron and a
+   right-click on the current tool open the very same menu. */
+.workspace-group-tool { position:relative; display:inline-flex; flex:none; align-items:flex-end; }
+.uv-view-tools .workspace-group-tool, .ew-tool-rail .workspace-group-tool { display:inline-flex; }
+.uv-view-tools .workspace-group-tool .workspace-group-current, .ew-tool-rail .workspace-group-tool .workspace-group-current { width:31px; height:31px; min-height:31px; padding:0; display:grid; place-items:center; border-radius:50%; background:#292d30; border:1px solid color-mix(in srgb,var(--tool-color) 25%,transparent); color:var(--tool-color); opacity:1; }
+.uv-view-tools .workspace-group-tool .workspace-group-expand, .ew-tool-rail .workspace-group-tool .workspace-group-expand { width:15px; min-width:15px; height:20px; min-height:20px; padding:0; display:grid; place-items:center; border-radius:5px; background:#323538; color:#c1c4c5; opacity:1; cursor:pointer; }
+.workspace-group-menu .workspace-context-list { margin-top:9px; }
+.workspace-group-menu .workspace-group-option { display:flex; align-items:center; gap:8px; }
+.workspace-group-menu .workspace-context-list button:hover, .workspace-context-list button:not(:disabled):hover { background:#3a3e39; }
+.workspace-group-menu .workspace-group-note { margin:8px 3px 2px; font-size:10px; }
+.workspace-context-list button:disabled { opacity:.6; cursor:not-allowed; }
+.workspace-tool-menu .workspace-context-action { margin:8px 0; }

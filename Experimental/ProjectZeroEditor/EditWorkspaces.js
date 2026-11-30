@@ -10,7 +10,6 @@ export const WorkspaceModes = [
 // Object tools have separate workspace memberships while editing a selected scene object.
 export const ObjectWorkspaceModes = [
   { Id: "object-uv", Tool: "uv", Label: "UV", Tone: "#80c4f3" },
-  { Id: "object-sdf", Tool: "sdf", Label: "SDF", Tone: "#96d8ba" },
   { Id: "object-paint", Tool: "paint", Label: "Texture paint", Tone: "#e9a9cf" },
   { Id: "object-bake", Tool: "bake", Label: "Baking", Tone: "#f0bf7b" },
   { Id: "object-lod", Tool: "lod", Label: "LOD", Tone: "#d2adf0" },

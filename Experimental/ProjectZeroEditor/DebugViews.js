@@ -17,11 +17,6 @@ export const DebugViews = [
   { Code: "09", Name: "AO (filtered)", Shows: "Cone AO; GDF, engines 1–2" },
   { Code: "10", Name: "Direct lighting", Shows: "ACES direct HDR" },
   { Code: "11", Name: "Specular", Shows: "BVH4 / Sky" },
-  { Code: "12", Name: "SDF distance", Shows: "Red < 0 · green 0 · blue ≥ 10 voxels" },
-  { Code: "13", Name: "SDF with materials", Shows: "Albedo × (0.18 + 0.82 wrap N·L)" },
-  { Code: "14", Name: "SDF normal", Shows: "ε 0.75 voxel" },
-  { Code: "15", Name: "SDF AO raw", Shows: "Unfiltered; compare with 09" },
-  { Code: "16", Name: "SDF cascade", Shows: "Two 64³ cascades: green fine · orange coarse · red outside; cluster density and clusters" },
   // 📝 Earlier editor views, not in the specification. Kept for the user to decide.
   ...[
     "Visibility ID",

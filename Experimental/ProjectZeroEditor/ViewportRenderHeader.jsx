@@ -9,7 +9,6 @@ import React from "react";
 import {
   RENDER_ENGINES,
   PBR_SHADOWS,
-  SDF_SHADOWS,
   QUALITY_PRESETS,
   RENDER_SCALES,
   REFLECTION_SOURCES,
@@ -79,12 +78,6 @@ export default function ViewportRenderHeader({ Render, AssignRender, Settings, A
         Choose={(Id) => +Id >= 0 && AssignRender(MasterQualityPatch(+Id))}
       />
       <Pick Label="Shadow algorithm" Options={ShadowAlgorithms.map((Option) => [Option.id, Option.label])} Active={Shadow} Choose={ChooseShadow} />
-      <Pick
-        Label="SDF penumbra mode"
-        Options={SDF_SHADOWS.map((Option) => [Option.id, Option.pick])}
-        Active={Render.SdfShadow}
-        Choose={(Id) => AssignRender({ SdfShadow: Id })}
-      />
       <Pick
         Label="Reflection source"
         Options={REFLECTION_SOURCES.map((Option) => [Option.id, Option.pick])}

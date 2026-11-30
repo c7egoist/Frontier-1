@@ -1,0 +1,42 @@
+import { pickLevel } from './CheckLevelPickerHelpers.mjs';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+const url=process.env.FRONTIER_EDITOR_URL||'http://127.0.0.1:8092/';
+const browser=await chromium.launch({executablePath:process.env.FRONTIER_BROWSER_EXECUTABLE||'/tmp/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page=await browser.newPage({viewport:{width:1500,height:950},reducedMotion:'reduce'});page.setDefaultTimeout(60000);const errors=[];page.on('pageerror',e=>errors.push(e.stack));
+try {
+ await page.goto(url);await page.evaluate(()=>localStorage.clear());await page.goto(url+'?inspect=cube');
+ const choice=page.getByLabel('Switch level'),canvas=page.locator('.viewport-3d-canvas');
+ await choice.click(); assert.equal(await page.locator('.level-group').first().locator('[data-level-id]').count(),4); await choice.click();
+ await choice.click(); assert.equal(await page.locator('.level-group').last().locator('[data-level-id]').count(),2); await choice.click();
+ await pickLevel(page, 'training-arena');
+ await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='training-arena',null,{timeout:90000});
+ assert.equal(Number(await canvas.getAttribute('data-lobby-surfaces')),12);
+ assert.equal(await canvas.getAttribute('data-lobby-deck-receives-shadow'),'true','driving pad receives shadows');
+ assert.equal(await canvas.getAttribute('data-lobby-shadow-receivers'),'12','arena surfaces receive shadows');
+ assert.equal(await canvas.getAttribute('data-lobby-shadow-casters'),'12','arena objects cast shadows');
+ assert.equal(await canvas.getAttribute('data-sun-shadow-size'),'2048','large arena uses a higher-resolution sun shadow map');
+ assert.equal(await page.locator('.workspace-document-heading strong').innerText(),'Launch Pad');
+ await page.locator('[data-outliner-row="vehicle-hero"] .row-name').click(); await page.locator('[data-vehicle-shown="controlled"]').waitFor();
+ await page.locator('[data-outliner-row="yard-hub"] .row-name').click();
+ const panel=page.getByLabel('Launch Pad inspector');await panel.waitFor();
+ assert.match(await panel.innerText(),/Scene geometry/);assert(await page.locator('[data-outliner-row="yard-hub"] img.lobby-thumbnail').count());
+ if(process.env.FRONTIER_PROOF_FOLDER) { await page.waitForTimeout(3000);  await page.screenshot({path:process.env.FRONTIER_PROOF_FOLDER+'/training-arena.png',timeout:90000}); }
+ await page.locator('[data-outliner-row="yard-slalom"] .row-name').click();
+ const slalom=page.getByLabel('01 · Slalom Array inspector');await slalom.waitFor();
+ await slalom.getByRole('tab',{name:'Geometry'}).click(); await slalom.getByLabel('Position X').fill('1.5');
+ await slalom.getByRole('tab',{name:'Overview'}).click();
+ await slalom.getByRole('button',{name:'Hide'}).click();
+ await page.waitForFunction(()=>Number(document.querySelector('.viewport-3d-canvas')?.dataset.lobbySurfaces)===11);
+ await slalom.getByRole('button',{name:'Show'}).click();
+ await page.waitForFunction(()=>Number(document.querySelector('.viewport-3d-canvas')?.dataset.lobbySurfaces)===12);
+ await pickLevel(page, 'lobby-1');await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='lobby-1',null,{timeout:90000});
+ assert.equal(await canvas.getAttribute('data-sun-shadow-size'),'1024','other levels retain their shadow-map resolution');
+ await pickLevel(page, 'training-arena');await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='training-arena',null,{timeout:90000});
+ assert.equal(await canvas.getAttribute('data-sun-shadow-size'),'2048','arena shadow map restored when switching back');
+ await page.locator('[data-outliner-row="yard-slalom"] .row-name').click();await page.getByLabel('01 · Slalom Array inspector').getByRole('tab',{name:'Geometry'}).click();assert.equal(await page.getByLabel('Position X').inputValue(),'1.5');
+ await page.reload();await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='training-arena',null,{timeout:90000});
+ await page.locator('[data-outliner-row="yard-slalom"] .row-name').click();await page.getByLabel('01 · Slalom Array inspector').getByRole('tab',{name:'Geometry'}).click();assert.equal(await page.getByLabel('Position X').inputValue(),'1.5');
+ await pickLevel(page, '');await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='');assert(await page.locator('[data-outliner-row="cube"]').count());
+ assert.deepEqual(errors,[]);console.log('PASS: Vector Yard selection, stations, inspector, visibility, transform persistence and previous scene.');
+} finally {await browser.close();}

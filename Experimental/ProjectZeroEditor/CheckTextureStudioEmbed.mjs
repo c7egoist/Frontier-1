@@ -12,7 +12,8 @@ try {
  await page.goto(URL); await page.evaluate(()=>localStorage.clear()); await page.goto(URL+'?inspect=cube');
  await canvas.waitFor(); await canvas.evaluate(n=>n.dataset.sameCanvas='yes');
  await mode.selectOption('object-paint');
- await page.getByText('TEXTURE PAINT STUDIO',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Create texture document'}).click();
+ await page.locator('[data-workspace-heading=object-paint]').waitFor();
  assert.equal(await canvas.getAttribute('data-same-canvas'),'yes');
  await page.getByRole('button',{name:'Show LayerStack'}).click();
  await stack.waitFor(); await page.getByText('Studio layer draft only',{exact:false}).waitFor();
@@ -21,9 +22,9 @@ try {
  for (const label of ['Paint layer channels','Erase layer channels','Fill layer channels']) {
    const button=toolbar.getByRole('button',{name:label}); assert(await button.getAttribute('title')); assert.equal(await button.evaluate(n=>getComputedStyle(n).borderRadius),'50%');
  }
- await page.getByRole('button',{name:'Open paint tool menu'}).click();
- await page.getByRole('dialog',{name:'Digital brush studio'}).waitFor();
- await page.getByRole('button',{name:'Close digital brush studio'}).click();
+ await toolbar.getByRole('button',{name:'Paint layer channels'}).click({button:'right'});
+ await page.getByRole('dialog',{name:'Paint settings'}).waitFor();
+ await page.getByRole('button',{name:'Close tool settings'}).click();
  await stack.getByRole('button',{name:'Add layer folder'}).click();
  await page.getByLabel('Layer name',{exact:true}).fill('Custom studio folder');
  await page.getByLabel('Layer name',{exact:true}).blur();
@@ -42,16 +43,15 @@ try {
  const saved=JSON.parse(await page.evaluate(k=>localStorage.getItem(k),key)); assert(saved.layers.some(l=>l.name==='Custom studio folder'));
  await page.getByRole('button',{name:'Show Outliner'}).click();
  await page.locator('[data-outliner-row="sphere"] .row-name').click();
+ await page.getByRole('button',{name:'Create texture document'}).click();
  await page.getByRole('button',{name:'Show LayerStack'}).click();
  assert.equal(await stack.getByRole('button',{name:'Select Custom studio folder'}).count(),0,'drafts are independent per object');
  await page.getByRole('button',{name:'Show Outliner'}).click(); await page.locator('[data-outliner-row="cube"] .row-name').click();
  await page.getByRole('button',{name:'Show LayerStack'}).click(); await stack.getByRole('button',{name:'Select Custom studio folder'}).waitFor();
  await page.reload(); await mode.selectOption('object-paint'); await page.getByRole('button',{name:'Show LayerStack'}).click();
  await stack.getByRole('button',{name:'Select Custom studio folder'}).waitFor();
- await page.getByRole('button',{name:'Scene painter',exact:true}).click();
- await page.getByRole('button',{name:'Apply to material'}).waitFor();
- await page.getByRole('button',{name:'Texture Studio UI',exact:true}).click();
- await page.getByRole('button',{name:'Open paint tool menu'}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Scene painter',exact:true}).count(),0);
+ await page.getByRole('button',{name:'Paint layer channels'}).waitFor();
  assert.deepEqual(errors,[]);
- console.log('PASS: actual Texture Studio layer and inspector UI in editor docks, brush menu, per-object draft persistence, original scene painter and shared viewport.');
+ console.log('PASS: actual Texture Studio layer and inspector UI in editor docks, brush menu, per-object draft persistence, shared scene viewport.');
 } finally {await browser.close()}

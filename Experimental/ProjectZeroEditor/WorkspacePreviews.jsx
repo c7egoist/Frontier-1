@@ -2,16 +2,15 @@
 //                                                          WORKSPACEPREVIEWS.JSX
 //============================================================================================================================================
 // 🧰 Inspector preview cards for the edit-mode workspaces, one per carousel page: the UV card shows the unwrap in its UDIM tiles, the
-// fracture card the current shatter, the SDF card the centre slice of the distance field and the LOD card the cluster levels. Each
+// fracture card the current shatter and the LOD card the cluster levels. Each
 // opens its full workspace and reads the same data the workspace edits. Follow-up 46: each card has a preview slider (fracture explode,
-// SDF slice depth, LOD level) that moves only the card's own picture; it is not stored and the viewport is unchanged.
+// LOD level) that moves only the card's own picture; it is not stored and the viewport is unchanged.
 
 import React, { useMemo, useState } from "react";
 import { pieceStats as PieceStats, bakeState as BakeState, storageEstimate as StorageEstimate, STATE_TEXT, MATERIAL, formatEnergy as FormatEnergy, formatLength as FormatLength, formatBytes as FormatBytes } from "../FractureEditor/FractureModel.js";
 import { useUvLayout, useShatter, PaintFracture, WorkspaceGlyph } from "./Workspaces.jsx";
 import { Surface, Hue } from "./WorkspaceSurface.jsx";
 import { CheckerTexture } from "./WorkspaceGeometry.js";
-import { useSdfVolume, useSliceImage } from "./SdfWorkspace.jsx";
 import { useClusters, LevelTones, ErrorText, Cut, PaintCut } from "./ClusterWorkspace.jsx";
 import { CaptureKey, CaptureAngle, CaptureFill, PaintIcon, useCaptureBody } from "./CaptureWorkspace.jsx";
 
@@ -31,8 +30,8 @@ function IslandTiles(Layout, Uvs) {
   });
 }
 
-// Older studios can still be offered for fracture/capture; UV, SDF and LOD now launch directly in the viewport.
-const StudioNames = { uv: "UV editor", fracture: "Fracture editor", sdf: "Baking · distance field", lod: "Nanite workspace", capture: "Icon capture workspace" };
+// Older studios can still be offered for fracture/capture; UV and LOD now launch directly in the viewport.
+const StudioNames = { uv: "UV editor", fracture: "Fracture editor", lod: "Nanite workspace", capture: "Icon capture workspace" };
 function OpenButton({ Tool, Label, Open, Studio = null }) {
   return (
     <div className="ws-actions">
@@ -144,9 +143,9 @@ export function FracturePreviewCard({ Subject, Values, Open, Studio = null, Kit 
   const { Owner, Settings, Result } = useShatter(Subject, Values);
   const [Explode, SetExplode] = useState(0.3);
   const Stats = PieceStats(Result.cells);
-  const Standing = BakeState(Owner, Settings);
+  const Standing = BakeState(Owner, { ...Settings, PieceSdf: false });
   const Material = MATERIAL[Settings.Material];
-  const Storage = StorageEstimate(Stats.count, Settings);
+  const Storage = StorageEstimate(Stats.count, { ...Settings, PieceSdf: false });
   const Readout = (Label, Text) => <Control key={Label} Field={{ Label, Control: "Readout" }} Value={Text} />;
   const Paint = (Brush, Width, Height) => PaintFracture(Brush, Width, Height, { Owner, Settings, Result, Yaw: 0.7, Pitch: 0.42, Zoom: 1.05, Explode: Settings.Enabled ? Explode : 0 });
   return (
@@ -176,61 +175,13 @@ export function FracturePreviewCard({ Subject, Values, Open, Studio = null, Kit 
   );
 }
 
-// Bake status line shared by the SDF and LOD cards.
+// Bake status line for the LOD card.
 function BakeLine({ Standing, Baked }) {
   return (
     <div className="ws-bake-status" data-status={Standing}>
       <i />
       {Standing === "ready" ? `Baked ${new Date(Baked.At).toLocaleTimeString()} · up to date` : Standing === "stale" ? "Changed since the last bake." : "Not baked yet."}
     </div>
-  );
-}
-
-export function SdfPreviewCard({ Subject, Values, Open, Studio = null, Kit }) {
-  const { Card, Control, Metric } = Kit;
-  const Sdf = useSdfVolume(Subject, Values);
-  const { Volume, Settings } = Sdf;
-  const [Depth, SetDepth] = useState(0.5);
-  const Image = useSliceImage(Sdf, 0, Depth, 0, 0);
-  const Readout = (Label, Text) => <Control key={Label} Field={{ Label, Control: "Readout" }} Value={Text} />;
-  const Paint = (Brush, Width, Height) => {
-    Brush.fillStyle = "#121212";
-    Brush.fillRect(0, 0, Width, Height);
-    if (!Image) {
-      Brush.fillStyle = "#6a6a6a";
-      Brush.font = "11px 'DM Sans', sans-serif";
-      Brush.textAlign = "center";
-      Brush.fillText("Baking the distance field…", Width / 2, Height / 2);
-      return;
-    }
-    const Side = Math.min(Width, Height) - 16;
-    Brush.imageSmoothingEnabled = false;
-    Brush.drawImage(Image, (Width - Side) / 2, 8, Side, Side);
-    Brush.fillStyle = "#8a8a8a";
-    Brush.font = "9px 'DM Sans', sans-serif";
-    Brush.textAlign = "left";
-    Brush.fillText(Math.abs(Depth - 0.5) < 0.005 ? "centre slice · XY" : `slice at ${Math.round(Depth * 100)}% · XY`, 10, Height - 10);
-  };
-  return (
-    <Card Title="SDF preview" Class="ws-preview-card">
-      <Metric
-        Value={Volume ? String(Volume.allocatedBrickCount) : "…"}
-        Unit={Volume ? `of ${Volume.totalBricks} bricks` : "baking"}
-        Caption={Volume ? `${Volume.dim}³ voxels · ${Volume.prunedPercent}% of bricks pruned` : Sdf.Problem || "Building the sparse volume from the surface."}
-      />
-      <button type="button" className="ws-preview-canvas ws-preview-sdf" onClick={Studio || Open} disabled={!(Studio || Open)} aria-label="Open the SDF workspace">
-        <Surface Paint={Paint} Label={`${Subject.Name} distance field slice`} Deps={[Image, Depth]} />
-      </button>
-      <div className="ws-preview-control" data-preview-control="slice">
-        <Control Field={{ Label: "Slice depth", Minimum: 0, Maximum: 1, Decimals: 2, Unit: "", DisplayScale: 100 }} Value={Depth} Disabled={!Volume} Change={SetDepth} />
-      </div>
-      {Readout("Resolution", `${Settings.Resolution}³ · ${Volume ? FormatLength(Volume.voxelStep) + " voxel" : "–"}`)}
-      {Readout("Narrow band", Volume ? `${Settings.Band.toFixed(1)} voxels · ${FormatLength(Volume.narrowBandMeters)}` : "–")}
-      {Readout("Memory", Volume ? `${FormatBytes(Volume.mip0Bytes + Volume.mip1Bytes)} · dense ${FormatBytes(Volume.denseBytes)}` : "–")}
-      {Readout("Source", `${(Sdf.Body.Indices.length / 3).toLocaleString("en-US")} triangles · ${Sdf.Closed ? "closed" : "open shell"}`)}
-      <BakeLine Standing={Sdf.Standing} Baked={Settings.Baked} />
-      <OpenButton Tool="sdf" Label="Edit in SDF workspace" Open={Open} Studio={Studio} />
-    </Card>
   );
 }
 

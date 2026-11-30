@@ -14,7 +14,7 @@ const Sections = [
   ["generator", "Generator", "geometry", "#76c886"],
   ["material", "Material", "material", "#ff7eb6"],
   ["uv", "UV", "uv", "#7ab8ff"], ["fracture", "Fracture", "fracture", "#ff6b6b"],
-  ["sdf", "SDF", "sdf", "#95c3ad"], ["lod", "LOD", "lod", "#edc181"],
+  ["lod", "LOD", "lod", "#edc181"],
   ["capture", "Icon capture", "capture", "#8fd3e8"],
 ];
 // The same page strip and transition mechanics used by the geometry inspector.
@@ -96,7 +96,7 @@ export default function FernPanel({ Subject, Values, Change, Hidden, ToggleHidde
     geometry: <><TransformPanel Values={Values} Change={Change} Note="Browser transform; no native plant is created." /><section className="pi-card"><h3>Mesh source</h3><p className="pi-footnote">Procedural botanical geometry. Edit its architecture and anatomy on the Generator page.</p></section></>,
     generator: <Generator Params={Params} Set={Set} Values={Values} Change={Change} />,
     material: <Surface Params={Params} Set={Set} />,
-    components: Unsupported("Components"), uv: Unsupported("UV"), fracture: Unsupported("Fracture"), sdf: Unsupported("SDF"), lod: Unsupported("LOD"),
+    components: Unsupported("Components"), uv: Unsupported("UV"), fracture: Unsupported("Fracture"), lod: Unsupported("LOD"),
     capture: <section className="pi-card fern-capture"><h3>Object icon</h3><FernImage Size={128} /><p className="pi-footnote">Captured from the default generated fern mesh for the Construct menu and Outliner. A live capture tool is not yet connected.</p></section>,
   };
   return <div className="generic-inspector fern-inspector" data-panel="fern"><header className="inspector-heading"><div className="breadcrumbs">Inspector / Geometry</div><h1>{Subject.Name}</h1><p className="eyebrow">Procedural fern · HTML scene preview</p></header><div className="primitive-inspector"><FernCarousel key={Subject.Id} Pages={Pages} /></div></div>;

@@ -174,7 +174,7 @@ function BrushCard({ title, icon: Icon = SlidersHorizontal, children, note }) {
     </section>
   );
 }
-export function DigitalBrushProperties({ brush, onChange, mask = false }) {
+export function DigitalBrushProperties({ brush, onChange, mask = false, section = null }) {
   const set = (key, value) => onChange({ ...brush, [key]: value });
   const slider = (key, label, max = 1, min = 0, unit = "") => (
     <Slider
@@ -194,7 +194,7 @@ export function DigitalBrushProperties({ brush, onChange, mask = false }) {
     />
   );
   return (
-    <div className="digital-brush-cards">
+    <div className="digital-brush-cards" data-studio-section={section || undefined}>
       <BrushCard
         title="Stroke path"
         note="Size is the diameter in screen (CSS) pixels. The tip stays circular at every zoom and projects across UV seams. Zero size or opacity paints nothing."
@@ -293,7 +293,7 @@ export function DigitalBrushProperties({ brush, onChange, mask = false }) {
     </div>
   );
 }
-function DigitalChannelProperties({
+export function DigitalChannelProperties({
   layer,
   brush,
   mask,
@@ -459,6 +459,7 @@ function DigitalChannelProperties({
 export default function DigitalPaintMenu({
   open,
   initialCatalogue = false,
+  initialFamily,
   onClose,
   painting,
   layer,
@@ -507,6 +508,7 @@ export default function DigitalPaintMenu({
   if (catalogue)
     return (
       <PaintToolMenu
+        initialFamily={initialFamily}
         open
         settings={legacySettings}
         onChange={onLegacyChange}
@@ -711,7 +713,7 @@ export default function DigitalPaintMenu({
     </div>
   );
 }
-export function DigitalPaintToolbar({ painting, onOpen, mask = false }) {
+export function DigitalPaintToolbar({ painting, onOpen, mask = false, embedded = false, onToolSettings }) {
   return (
     <div
       className="digital-viewport-tools"
@@ -721,17 +723,21 @@ export function DigitalPaintToolbar({ painting, onOpen, mask = false }) {
       {tools.map(([id, label, Icon]) => (
         <button
           key={id}
+          data-custom-tool-settings={embedded ? id : undefined}
+          onContextMenu={embedded ? (e) => { e.preventDefault(); e.stopPropagation(); onToolSettings(id, e); } : undefined}
+          onKeyDown={embedded ? (e) => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); e.stopPropagation(); onToolSettings(id); } } : undefined}
           aria-label={`${label} ${mask ? "mask digitally" : "layer channels"}`}
           title={`${label} ${mask ? "mask digitally" : "layer channels"}`}
           aria-pressed={painting.active && painting.brush.tool === id}
-          disabled={!painting.available}
-          onClick={() => painting.arm(id)}
+          disabled={!embedded && !painting.available}
+          aria-disabled={embedded && !painting.available ? true : undefined}
+          onClick={() => painting.available && painting.arm(id)}
         >
           <Icon size={12} />
           {label}
         </button>
       ))}
-      <button
+      {!embedded && <button
         className="digital-brush-settings"
         aria-label="Digital brush settings"
         title="Digital brush settings"
@@ -739,7 +745,7 @@ export function DigitalPaintToolbar({ painting, onOpen, mask = false }) {
       >
         <SlidersHorizontal size={12} />
         {Math.round(painting.brush.size)} px
-      </button>
+      </button>}
     </div>
   );
 }

@@ -18,10 +18,9 @@
 
 import { createPortal } from "react-dom";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Brush, Eraser, Droplet, PaintBucket, Pipette, FlipHorizontal2, Undo2, Redo2, Paintbrush, Download, RotateCcw, Grid3x3, MoreHorizontal, SlidersHorizontal } from "lucide-react";
+import { Brush, Eraser, Droplet, PaintBucket, Pipette, FlipHorizontal2, Undo2, Redo2, Paintbrush, Download, RotateCcw, Grid3x3, SlidersHorizontal } from "lucide-react";
 import ArtworkOutliner from "./ArtworkOutliner.jsx";
 import { DockTabs, ViewportHeader } from "./SurfaceDocks.jsx";
-import { Popover } from "./PatternWorkspace.jsx";
 import { QuickMenu, useQuickMenu, MenuTabs, MenuSections, MenuLabel, MenuChips } from "./QuickMenu.jsx";
 import { PageStrip, PageTurn, PageLook } from "./PageCarousel.jsx";
 import { Control, Card } from "./Inspectors.jsx";
@@ -909,7 +908,7 @@ export default function PaintWorkspace({ Material, Owner, Apply, Sessions, Sessi
     <>
       <span className="sfw-view-family" role="group" aria-label="Paint tools">
         {Tools.map(([Id, Caption, Shortcut, Glyph]) => (
-          <button key={Id} type="button" className={"sfw-tool labelled" + (Tool === Id ? " on" : "")} aria-label={Caption} aria-pressed={Tool === Id} aria-keyshortcuts={Shortcut} title={`${Caption} (${Shortcut})`} onClick={() => ChooseTool(Id)} onContextMenu={DockTargets ? undefined : (Event) => { Event.preventDefault(); Event.stopPropagation(); ChooseTool(Id); Menu.Show(Event.clientX, Event.clientY); }}>
+          <button key={Id} type="button" className={"sfw-tool labelled" + (Tool === Id ? " on" : "")} aria-label={Caption} aria-pressed={Tool === Id} aria-keyshortcuts={Shortcut} title={`${Caption} (${Shortcut})`} onClick={() => ChooseTool(Id)} data-custom-tool-settings={Id} onContextMenu={(Event) => { Event.preventDefault(); Event.stopPropagation(); ChooseTool(Id); Menu.Show(Event.clientX, Event.clientY); }} onKeyDown={(Event) => { if (Event.key === "ContextMenu" || (Event.shiftKey && Event.key === "F10")) { Event.preventDefault(); Event.stopPropagation(); ChooseTool(Id); const Rect = Event.currentTarget.getBoundingClientRect(); Menu.Show(Rect.left, Rect.bottom); } }}>
             <Glyph size={15} />
             <kbd>{Shortcut}</kbd>
           </button>
@@ -927,32 +926,11 @@ export default function PaintWorkspace({ Material, Owner, Apply, Sessions, Sessi
         )}
       </span>
       <span className="sfw-view-divider" />
-      <Popover Label="More tools" Caption="More tools" Glyph={<MoreHorizontal size={15} />} className="sfw-more-pill">
-        <span className="sfw-menu-title">Texture paint</span>
-        <button data-closes onClick={() => Reflect(!Mirror)}>
-          <FlipHorizontal2 size={13} /> {Mirror ? "Stop mirroring across U" : "Mirror across U"}
-        </button>
-        {!DockTargets && <button data-closes onClick={() => ChooseMode(Mode === "3d" ? "uv" : "3d")}>
-          <Grid3x3 size={13} /> {Mode === "3d" ? "Paint on the UV sheet" : "Paint on the model"}
-        </button>}
-        <span className="sfw-menu-title">Tip</span>
-        {Nibs.map(([Id, Caption]) => (
-          <button key={Id} data-closes aria-pressed={Nib === Id} onClick={() => ChooseNib(Id)}>
-            <Brush size={13} /> {Caption}
-            {Nib === Id ? " ✓" : ""}
-          </button>
-        ))}
-        <span className="sfw-menu-title">{FieldOf(Focus).Label}</span>
-        <button data-closes disabled={!Ready} onClick={() => ResetChannel(Focus)}>
-          <RotateCcw size={13} /> Clear the paint
-        </button>
-        <button data-closes disabled={!Ready} onClick={() => SavePicture(Focus)}>
-          <Download size={13} /> Save as PNG
-        </button>
-      </Popover>
-      <button type="button" data-quick-menu-toggle className={"sfw-tool labelled sfw-menu-pill" + (Menu.At ? " on" : "")} aria-label="Brush inspector" aria-expanded={!!Menu.At} title="Brush inspector · right-click the viewport or press Q" onClick={Menu.Toggle}>
-        <SlidersHorizontal size={14} /> Brush inspector <kbd>Q</kbd>
-      </button>
+      <span className="sfw-view-family" role="group" aria-label="Paint actions">
+        {!DockTargets && <button type="button" className="sfw-tool" aria-label={Mode === "3d" ? "Paint on UV sheet" : "Paint on model"} title={Mode === "3d" ? "Paint on UV sheet" : "Paint on model"} onClick={() => ChooseMode(Mode === "3d" ? "uv" : "3d")}><Grid3x3 size={15} /></button>}
+        <button type="button" className="sfw-tool" aria-label="Clear channel paint" title={`Clear paint on ${FieldOf(Focus).Label}`} disabled={!Ready} onClick={() => ResetChannel(Focus)}><RotateCcw size={15} /></button>
+        <button type="button" className="sfw-tool" aria-label="Save channel as PNG" title={`Save ${FieldOf(Focus).Label} as PNG`} disabled={!Ready} onClick={() => SavePicture(Focus)}><Download size={15} /></button>
+      </span>
     </>
   );
   const Trailing = (

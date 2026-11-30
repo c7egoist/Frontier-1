@@ -27,7 +27,8 @@ try {
   await Toggle.click();
   assert.notEqual(await Toggle.getAttribute("aria-pressed"), Initial);
   const TileSize = await Toggle.boundingBox();
-  assert(Math.abs(TileSize.width - TileSize.height) < 1, "quick controls are square");
+  assert(TileSize.width > 0 && TileSize.height > 0, "Sun quick controls are visible");
+  assert.equal(await Quick.locator('.quick-tile').count(), 4, "Sun quick controls use four presence cells");
   if (Proof) await Quick.screenshot({ path: path.join(Proof, "sun-quick-controls.png"), timeout: 60000 });
 
   const Notes = Card();

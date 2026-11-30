@@ -101,9 +101,6 @@ const Categories = [
   ["geometry", "Geometry", "geometry", "#5fe0a0"],
   ["material", "Material", "material", "#ff7eb6"],
   ["uv", "UV", "uv", "#7ab8ff"],
-  ["fracture", "Fracture", "fracture", "#ff6b6b"],
-  ["sdf", "SDF", "sdf", "#95c3ad"],
-  ["lod", "LOD", "lod", "#edc181"],
   // Follow-up 84: the icon the object is shown with (Content Browser, outliner), after LOD.
   ["capture", "Icon capture", "capture", "#8fd3e8"],
 ];
@@ -842,15 +839,14 @@ export const CollisionShapes = [
   ["capsule", "Capsule"],
   ["convex", "Convex hull"],
   ["triangles", "Triangles (exact surface)"],
-  ["sdf", "Distance field (SDF)"],
   ["custom", "Custom (imported)"],
 ];
 // Concave shapes the physics can only use on bodies that don't move; a dynamic body falls back to the convex hull.
-export const StaticOnlyProxies = ["triangles", "sdf"];
-const AutomaticProxy = { cube: "box", sphere: "sphere", cylinder: "convex", cone: "convex", torus: "sdf" };
+export const StaticOnlyProxies = ["triangles"];
+const AutomaticProxy = { cube: "box", sphere: "sphere", cylinder: "convex", cone: "convex", torus: "triangles" };
 export function CollisionProxy(Shape, Read) {
   const Chosen = Read("Collision Shape", "auto");
-  return Chosen === "auto" ? AutomaticProxy[Shape] || "convex" : Chosen;
+  return Chosen === "auto" ? AutomaticProxy[Shape] || "convex" : Chosen === "sdf" ? "triangles" : Chosen;
 }
 // Exact holds measured volumes where they exist: Convex (hull of the surface, grown by the margin) and Custom (the import).
 function ProxyVolume(Proxy, Shape, Size, Read, Exact = {}) {
@@ -902,7 +898,6 @@ function ProxyStudy({ Shape, Proxy, Size, Custom = null }) {
       {Proxy === "custom" && Custom?.Positions?.length > 8 && (
         <polygon points={FrontOutline(Custom.Positions).map(([Px, Py]) => `${(Cx + Px * Scale).toFixed(1)},${(Base - H / 2 - Py * Scale).toFixed(1)}`).join(" ")} {...Outline} strokeDasharray="2 3" data-custom-outline="" />
       )}
-      {Proxy === "sdf" && [6, 12, 18].map((Grow, Index) => <ShapeMark key={Grow} Shape={Shape} X={Cx} Y={Base + Grow / 2} Size={Math.max(W, H) + Grow} fill="none" stroke="#7cb7ff" strokeOpacity={0.7 - Index * 0.22} strokeDasharray="3 3" />)}
       <text x="30" y="20">{CollisionShapes.find(([Id]) => Id === Proxy)?.[1]}</text>
     </svg>
   );
@@ -933,7 +928,6 @@ function CollisionCards({ Shape, Read, Change, Values, Size, Kit }) {
     }
   };
   const Fit = Size.Volume / Math.max(1e-9, Volume);
-  const Sdf = Values["SDF Bake"]?.Baked;
   const Simulated = !!Values.PHYSICS;
   const Layers = ["Default", "Static world", "Dynamic props", "Characters", "Triggers only"];
   return (
@@ -945,12 +939,11 @@ function CollisionCards({ Shape, Read, Change, Values, Size, Kit }) {
         </div>
         <Control
           Field={{ Label: "Shape", Control: "Select", Options: CollisionShapes.map(([, Label]) => Label) }}
-          Value={Math.max(0, CollisionShapes.findIndex(([Id]) => Id === Read("Collision Shape", "auto")))}
+          Value={Math.max(0, CollisionShapes.findIndex(([Id]) => Id === (Read("Collision Shape", "auto") === "sdf" ? "triangles" : Read("Collision Shape", "auto"))))}
           Change={(Index) => Change("Collision Shape", CollisionShapes[Index][0])}
         />
         <Control Field={{ Label: "Margin", Minimum: 0, Maximum: 0.1, Decimals: 3, Unit: "m", Default: 0.01 }} Value={+Read("Collision Margin", 0.01)} Change={(Next) => Change("Collision Margin", Next)} />
-        {Proxy === "sdf" && <p className="pi-footnote">{Sdf ? `Uses the SDF bake (${Sdf.Resolution}³, ${Sdf.Bricks} bricks).` : "Needs an SDF bake: open the object's SDF page and bake it."}</p>}
-        {Shape === "torus" && Proxy === "convex" && <p className="pi-footnote">A convex hull fills the torus hole; use triangles or the distance field to keep it open.</p>}
+        {Shape === "torus" && Proxy === "convex" && <p className="pi-footnote">A convex hull fills the torus hole; use triangles to keep it open.</p>}
         {Proxy === "convex" && Hull && <p className="pi-footnote" data-hull="">Hull of the surface: {Hull.Points} points, {Hull.Faces} faces.</p>}
         {StaticOnlyProxies.includes(Proxy) && Simulated && Values.DYNAMIC && Read("Physics Body", "dynamic") === "dynamic" && (
           <p className="pi-footnote pi-warning" data-static-only="">⚠️ Concave colliders only work on bodies that don't move. While the body is dynamic, physics uses its convex hull.</p>
@@ -1378,7 +1371,7 @@ export function Carousel({ Pages, Focus = null, Summary, Sections = Categories }
 //                                                    INSPECTOR
 //------------------------------------------------------------------------------------------------------------------------
 
-export default function PrimitiveInspector({ Subject, Values, Change, Hidden, ToggleHidden, MaterialCards, FractureCards, UvCards = null, SdfCards = null, LodCards = null, CaptureCards = null, Components = null, ComponentPage = null, ComponentTools = null, Focus = null, Kit }) {
+export default function PrimitiveInspector({ Subject, Values, Change, Hidden, ToggleHidden, MaterialCards, FractureCards, UvCards = null, LodCards = null, CaptureCards = null, Components = null, ComponentPage = null, ComponentTools = null, Focus = null, Kit }) {
   const Shape = ShapeOf(Subject);
   const Read = (Key, Initial) => (Values[Key] === undefined ? Initial : Values[Key]);
   // Follow-up 85: an imported mesh measures its own triangles and has its own Geometry page.
@@ -1414,7 +1407,6 @@ export default function PrimitiveInspector({ Subject, Values, Change, Hidden, To
           material: MaterialCards,
           uv: UvCards,
           fracture: FractureCards,
-          sdf: SdfCards,
           lod: LodCards,
           capture: CaptureCards,
         }}

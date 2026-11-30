@@ -132,6 +132,7 @@ export default function PaintToolMenu({
   onSave,
   onUndo,
   onRedo,
+  initialFamily,
 }) {
   const [family, setFamily] = useState(paintTool(settings.toolId).key),
     [page, setPage] = useState("tools"),
@@ -141,10 +142,10 @@ export default function PaintToolMenu({
   useEffect(() => {
     if (open) {
       setPage("tools");
-      setFamily(paintTool(settings.toolId).key);
+      setFamily(initialFamily || paintTool(settings.toolId).key);
       setSearch("");
     }
-  }, [open]);
+  }, [open, initialFamily]);
   useEffect(() => {
     if (!open) return;
     const key = (e) => {

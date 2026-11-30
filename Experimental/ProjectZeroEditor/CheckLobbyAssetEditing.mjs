@@ -1,0 +1,30 @@
+import { pickLevel } from './CheckLevelPickerHelpers.mjs';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright-core';
+const url=process.env.FRONTIER_EDITOR_URL||'http://127.0.0.1:8092/';
+const browser=await chromium.launch({executablePath:process.env.FRONTIER_BROWSER_EXECUTABLE||'/tmp/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page=await browser.newPage({viewport:{width:1500,height:950},reducedMotion:'reduce'});page.setDefaultTimeout(90000);const errors=[];page.on('pageerror',e=>errors.push(e.stack));
+try {
+ await page.goto(url);await page.evaluate(()=>localStorage.clear());await page.reload();
+ await pickLevel(page, 'training-arena');await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='training-arena');
+ const row=page.locator('[data-outliner-row="yard-slalom"]');await row.locator('.row-name').click();
+ const thumbnail=row.locator('img.lobby-thumbnail');
+ await page.waitForFunction(()=>document.querySelector('[data-outliner-row="yard-slalom"] img.lobby-thumbnail')?.complete && document.querySelector('[data-outliner-row="yard-slalom"] img.lobby-thumbnail')?.naturalWidth>0);
+ assert((await thumbnail.getAttribute('src')).startsWith('data:image/png'));
+ const alpha=await thumbnail.evaluate(img=>{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;const ctx=c.getContext('2d');ctx.drawImage(img,0,0);const data=ctx.getImageData(0,0,c.width,c.height).data;let opaque=0;for(let i=3;i<data.length;i+=4)if(data[i])opaque++;return {corners:[[0,0],[c.width-1,0],[0,c.height-1],[c.width-1,c.height-1]].map(([x,y])=>data[(y*c.width+x)*4+3]),opaque,background:getComputedStyle(img).backgroundColor};});
+ assert.deepEqual(alpha.corners,[0,0,0,0],'thumbnail PNG corners are transparent');assert(alpha.opaque>10,'thumbnail contains visible geometry');assert.equal(alpha.background,'rgba(0, 0, 0, 0)','thumbnail CSS does not add an opaque background');
+ const panel=page.getByLabel('01 · Slalom Array inspector'),canvas=page.locator('.viewport-3d-canvas');
+ const detail=async()=>JSON.parse(await canvas.getAttribute('data-lobby-mesh-details'))['yard-slalom'];
+ const original=await detail();
+ await panel.getByRole('tab',{name:'Material'}).click();const colour=panel.locator('input[type=color]').first();
+ await colour.fill('#ff00ff');await page.waitForFunction(()=>JSON.parse(document.querySelector('.viewport-3d-canvas').dataset.lobbyMeshDetails)['yard-slalom'].colours[0]==='ff00ff');
+ await panel.getByRole('tab',{name:'LOD'}).click();await panel.getByRole('button',{name:'25%'}).click();
+ await page.waitForFunction(old=>JSON.parse(document.querySelector('.viewport-3d-canvas').dataset.lobbyMeshDetails)['yard-slalom'].triangles<old,original.triangles,{timeout:10000});
+ const reduced=await detail(); console.log('source and LOD triangles',original.triangles,reduced.triangles);assert(reduced.triangles>0);
+ await page.reload();await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='training-arena');
+ await page.waitForFunction(tri=>JSON.parse(document.querySelector('.viewport-3d-canvas').dataset.lobbyMeshDetails)['yard-slalom']?.triangles===tri,reduced.triangles);
+ assert.equal((await detail()).colours[0],'ff00ff');
+ await page.locator('[data-outliner-row="yard-slalom"] .row-name').click();await panel.getByRole('tab',{name:'LOD'}).click();await panel.getByRole('button',{name:'Source'}).click();
+ await page.waitForFunction(tri=>JSON.parse(document.querySelector('.viewport-3d-canvas').dataset.lobbyMeshDetails)['yard-slalom']?.triangles===tri,original.triangles);
+ assert.deepEqual(errors,[]);console.log('PASS: mesh thumbnails, material preview, generated LOD, restoration and source reset.');
+} finally {await browser.close();}

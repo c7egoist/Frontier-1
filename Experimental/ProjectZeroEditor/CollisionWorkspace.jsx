@@ -25,7 +25,7 @@ export const FitShapes = [
   { Type: "triangles", Label: "Triangles", Tone: "#e59a8a", Exact: true },
   { Type: "custom", Label: "Custom", Tone: "#8fd3d8" },
 ];
-const ProxyNames = { auto: "Automatic", box: "Box", sphere: "Sphere", capsule: "Capsule", convex: "Convex hull", triangles: "Triangles", sdf: "Distance field", custom: "Custom" };
+const ProxyNames = { auto: "Automatic", box: "Box", sphere: "Sphere", capsule: "Capsule", convex: "Convex hull", triangles: "Triangles", custom: "Custom" };
 
 // Enclosed volume by the divergence theorem (signed tetrahedra against the origin); exact for a closed surface.
 function EnclosedVolume(P, I) {

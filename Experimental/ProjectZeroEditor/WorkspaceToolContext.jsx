@@ -1,10 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { SlidersHorizontal, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 // The shared menu is intentionally separate from the tools' implementation:
 // planned tools can be inspected without pretending they operate on the scene.
-const Groups = '.ew-tool-rail:not(.ew-leaving), .uv-view-tools, .bake-scene-tools, [aria-label="Paint tools"], .digital-viewport-tools';
+const Groups = '.ew-tool-rail:not(.ew-leaving), .uv-view-tools, .bake-scene-tools, .alloy-family-tools, [aria-label="Paint tools"], .digital-viewport-tools';
 function groupFor(node) {
   if (!node?.closest) return null;
   const group = node.closest(Groups);
@@ -13,7 +13,7 @@ function groupFor(node) {
   return null;
 }
 function buttons(group) {
-  return group ? [...group.querySelectorAll('button[aria-label]:not([data-tool-more])')].filter(b => b.getAttribute('aria-label') !== 'Digital brush settings') : [];
+  return group ? [...group.querySelectorAll('button[aria-label]:not([data-tool-more]):not(.workspace-group-expand)')].filter(b => b.getAttribute('aria-label') !== 'Digital brush settings') : [];
 }
 function nameOf(button) { return button?.getAttribute('aria-label') || button?.textContent.trim() || 'Select'; }
 function planned(button) { return !button || button.disabled || button.getAttribute('aria-disabled') === 'true'; }
@@ -51,12 +51,13 @@ export default function WorkspaceToolContext({ Mode, StudioPaint, ScenePainter }
       if (hit === chosen && !planned(chosen) && chosen.getAttribute('aria-pressed') === 'false') chosen.click();
       mark(group, chosen);
       setSelected(old => ({...old, [id]: nameOf(chosen)}));
-      setMenu({ x, y, id, name: nameOf(chosen), isPlanned: planned(chosen), group, more });
+      setMenu({ x, y, id, name: nameOf(chosen), isPlanned: planned(chosen), group, chosen, more });
     };
     const down = e => { if (e.button === 2) press.current = { x:e.clientX, y:e.clientY, held:true, moved:false, pending:null }; else if (!box.current?.contains(e.target)) setMenu(null); };
     const move = e => { if (press.current?.held && Math.hypot(e.clientX-press.current.x, e.clientY-press.current.y) > 5) press.current.moved = true; };
     const up = () => { const p=press.current; if (!p) return; p.held=false; if (p.pending && !p.moved) open(p.pending.target,p.pending.x,p.pending.y); p.pending=null; };
     const context = e => {
+      if (e.target.closest?.("[data-custom-tool-settings], [data-tool-group], [data-tool-group-menu]")) return;
       if (!groupFor(e.target) && !fromViewport(e.target)) return;
       if (fromViewport(e.target) && latest.current.ScenePainter) return;
       e.preventDefault(); e.stopPropagation();
@@ -68,6 +69,7 @@ export default function WorkspaceToolContext({ Mode, StudioPaint, ScenePainter }
     const click = e => {
       const more=e.target.closest?.('[data-tool-more]');
       if (more) { const rect=more.getBoundingClientRect(); open(more,rect.left,rect.bottom+6,true); return; }
+      if (e.target.closest?.('[data-tool-group], [data-tool-group-menu]')) return;
       const group=groupFor(e.target), button=e.target.closest?.('button');
       if (group && button && buttons(group).includes(button)) {
         const id=`${latest.current.Mode}:${group.getAttribute('aria-label') || 'tools'}`;
@@ -76,6 +78,7 @@ export default function WorkspaceToolContext({ Mode, StudioPaint, ScenePainter }
       }
     };
     const key = e => {
+      if (e.target.closest?.("[data-custom-tool-settings], [data-tool-group], [data-tool-group-menu]")) return;
       if (e.key === 'Escape' && latest.current.menu) { e.preventDefault(); e.stopPropagation(); setMenu(null); return; }
       if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && groupFor(e.target)) {
         e.preventDefault(); e.stopPropagation(); const rect=e.target.getBoundingClientRect(); open(e.target,rect.left,rect.bottom+6);
@@ -93,16 +96,19 @@ export default function WorkspaceToolContext({ Mode, StudioPaint, ScenePainter }
   }, [menu]);
   if (!menu) return null;
   const toolButtons = buttons(menu.group);
-  const settings = Mode === 'object-paint' && (StudioPaint ? document.querySelector('.workspace-surface-header [aria-label="Open paint tool menu"]') : document.querySelector('.workspace-surface-header [aria-label="Brush inspector"]'));
+  const settings = Mode === "object-paint" && StudioPaint ? menu.chosen?.closest?.("[data-custom-tool-settings]") : null;
   return createPortal(<div ref={box} className="workspace-tool-menu" role="menu" aria-label={`${menu.name} tool context`} style={{left:Math.max(8,Math.min(menu.x,window.innerWidth-260)),top:Math.max(8,Math.min(menu.y,window.innerHeight-300))}}>
-    <header><span><SlidersHorizontal size={15}/></span><div><small>TOOL OPTIONS</small><strong>{menu.name}</strong></div><button type="button" aria-label="Close tool menu" onClick={()=>setMenu(null)}><X size={14}/></button></header>
-    <p>{menu.isPlanned ? 'Planned tool · scene operation is not connected yet.' : 'Options for the selected workspace tool.'}</p>
-    {settings && <button type="button" role="menuitem" className="workspace-context-action" onClick={()=>{ setMenu(null); settings.click(); }}>Open brush settings <span>↗</span></button>}
-    {!settings && <div className="workspace-context-note">{menu.isPlanned ? 'Tool settings will be available when this tool is implemented.' : 'No additional settings for this tool.'}</div>}
-    {menu.more && <><div className="workspace-context-label">TOOLS</div><div className="workspace-context-list">{toolButtons.map((button,i)=><button key={i} role="menuitem" type="button" onClick={()=>{
-      const name=nameOf(button); mark(menu.group,button); setSelected(old=>({...old,[menu.id]:name}));
-      if (!planned(button) && button.hasAttribute('aria-pressed')) button.click();
-      setMenu(old=>({...old,name,isPlanned:planned(button)}));
-    }}><span>{nameOf(button)}</span><small>{planned(button) ? 'Planned' : button.getAttribute('aria-pressed') === 'true' ? 'Selected' : ''}</small></button>)}</div></>}
+    <header><div><small>WORKSPACE TOOLS</small><strong>{menu.group.getAttribute('aria-label') || 'Tools'}</strong></div><button type="button" aria-label="Close tool menu" onClick={()=>setMenu(null)}><X size={14}/></button></header>
+    {settings && <button type="button" role="menuitem" className="workspace-context-action" onClick={()=>{ setMenu(null); settings.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true})); }}>{menu.name} settings <span>↗</span></button>}
+    <div className="workspace-context-list">{toolButtons.map((button,i)=>{
+      const group=button.closest('[data-tool-group]'); const unavailable=planned(button);
+      return <button key={i} role="menuitem" type="button" disabled={unavailable && !group} onClick={()=>{
+        if (group) { setMenu(null); group.querySelector('.workspace-group-expand')?.click(); return; }
+        if (unavailable) return;
+        mark(menu.group,button); setSelected(old=>({...old,[menu.id]:nameOf(button)}));
+        button.click(); setMenu(null);
+      }}><span>{group ? `${nameOf(button)} variants` : nameOf(button)}</span><small>{group ? '›' : unavailable ? 'Planned' : button.getAttribute('aria-pressed') === 'true' ? 'Selected' : ''}</small></button>;
+    })}</div>
+
   </div>,document.body);
 }

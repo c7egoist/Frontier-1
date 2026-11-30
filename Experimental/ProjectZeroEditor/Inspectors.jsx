@@ -5,10 +5,10 @@ import { CloudEdit, CloudValue } from "./CloudSpecification.js";
 import CloudDeckPanel from "./CloudDeckPanel.jsx";
 import { FogBeamChamber } from "./FogPanel.jsx";
 import HeightFogVisual from "./HeightFogVisual.jsx";
-import { HeightFogLayer, FogLightStudy, AerialRidges } from "./FogCards.jsx";
+import { FogLightStudy, AerialRidges } from "./FogCards.jsx";
 import FracturePanel from "./FracturePanel.jsx";
 import { RenderComponentCards } from "./RenderComponents.jsx";
-import { UvPreviewCard, WorkspaceLaunchCard, FracturePreviewCard, SdfPreviewCard, LodPreviewCard, CapturePreviewCard } from "./WorkspacePreviews.jsx";
+import { UvPreviewCard, WorkspaceLaunchCard, FracturePreviewCard, LodPreviewCard, CapturePreviewCard } from "./WorkspacePreviews.jsx";
 import { ComponentPanel, ComponentSheet, ComponentsCard, ComponentStack, OwnerKind } from "./ObjectComponents.jsx";
 import { CameraComponentPage, ComponentValueOwner } from "./CameraComponents.jsx";
 import AtmosphereLab, { AtmosphereProfile } from "./AtmosphereLab.jsx";
@@ -41,7 +41,6 @@ import { LightGlyphSource } from "./LightGlyphs.js";
 import { ColourSlotDropProps } from "./ColourCodex.js";
 import ActionIcon, { QuickSymbol } from "./ActionIcon.jsx";
 import React, { useState, useEffect, useRef } from "react";
-import { SunGizmo } from "../FrontierEditor/environment-graphics.jsx";
 import { DepthOfField } from "../FrontierEditor/camera-graphics.jsx";
 import { Iris, CloudCoverage } from "../FrontierEditor/property-graphics.jsx";
 import {
@@ -52,7 +51,6 @@ import { LunarSphere } from "../FrontierEditor/moon-controls.jsx";
 import Native from "./NativePanels.json";
 import { SpecifyPanels, SpecificationNoteMark, MoonSlotCount, MoonPresets, MoonPresetSizes, SensorGates, GodRaysPanel } from "./ProjectZeroSpecification.js";
 import { Solar } from "./Solar.mjs";
-import SunCard from "./SunCards.jsx";
 import SunReferenceCards from "./SunReferenceCards.jsx";
 import { AtmosphereReferenceCards, MoonReferenceCards } from "./CelestialReferenceCards.jsx";
 import { SkyMedium, SunAngularRadius } from "./SkyShader.js";
@@ -408,6 +406,32 @@ export function Control({
     </label>
   );
 }
+// The Kelvin draft remains editable in RGB mode. Editing it switches the source
+// so the new colour is immediately used, without discarding the stored RGB tint.
+function SunTemperatureControl({ Value, Change }) {
+  const [Draft, SetDraft] = useState(String(Value));
+  useEffect(() => SetDraft(String(Value)), [Value]);
+  const SetKelvin = (Input) => {
+    if (Input === "" || !Number.isFinite(Number(Input))) { SetDraft(String(Value)); return; }
+    const Kelvin = Math.min(40000, Math.max(1000, Math.round(Number(Input))));
+    SetDraft(String(Kelvin));
+    if (Kelvin === Number(Value)) return;
+    Change("Temperature", Kelvin);
+    Change("Colour source", 1);
+  };
+  return <div className="sun-temperature-control" data-native-property="Temperature">
+    <div className="sun-temperature-label"><label htmlFor="sun-temperature-range">Colour Temperature</label><label className="sun-temperature-value"><input aria-label="Temperature value" type="number" min="1000" max="40000" step="50" value={Draft} onChange={Event => SetDraft(Event.target.value)} onBlur={() => SetKelvin(Draft)} onKeyDown={Event => { if (Event.key === "Enter") Event.currentTarget.blur(); }} /> <span>K</span></label></div>
+    <input id="sun-temperature-range" aria-label="Colour Temperature" type="range" min="1000" max="40000" step="50" value={Value} onChange={Event => SetKelvin(Event.target.value)} />
+    <div className="sun-temperature-scale"><span>1000 warm</span><span>5800 sun</span><span>40000 cool</span></div>
+  </div>;
+}
+function FogOverviewStats({ Kind, V }) {
+  const Sigma = Math.max(0, Number(FogDensity(Kind, V, 2, true)) || 0);
+  const Start = Kind === "aerial-fog" ? Math.max(0, Number(V("Start")) || 0) : 0;
+  const Range = Sigma > 1e-9 ? Start + 3.912 / Sigma : Infinity;
+  const Text = !Number.isFinite(Range) ? "Clear" : Range >= 1000 ? `${(Range / 1000).toFixed(1)} km` : `${Math.round(Range)} m`;
+  return <section className="fog-overview-stats" aria-label="Fog summary"><div><span aria-hidden="true">△</span><small>Visibility</small><strong>{Text}</strong></div><div><span aria-hidden="true">◉</span><small>{Kind === "local-fog" ? "Coverage" : "Start"}</small><strong>{Kind === "local-fog" ? `${Math.round((Number(V("Coverage")) || 0) * 100)}%` : `${Math.round(Start)} m`}</strong></div><p>Authored preview estimate · not native renderer telemetry.</p></section>;
+}
 export function Card({
   Title,
   Children,
@@ -640,7 +664,7 @@ export function Inspector({
   ReferenceMoonCards = null,
   Workspace = null,
   OpenWorkspace = null,
-  OpenStudio = null, // Follow-up 75: opens a ShaderEditor workspace ("uv", "fracture", "nanite", "sdf") on this object
+  OpenStudio = null, // Opens an object studio on this object
   SetWorkspace = null,
   Scene = null,
 }) {
@@ -738,7 +762,17 @@ export function Inspector({
     Drawn.add(Label);
     return { Label, Icon, On: !!V(Label), Action: () => AssignProperty(Label, !V(Label)) };
   };
-  const Quick = (Tiles, Note = null) => <QuickControls Tiles={Tiles} Context={Subject.Panel} Note={Note} />;
+  // Only World descendants use the compact presence strip; other inspectors keep their own design.
+  const InWorld = (() => {
+    const ById = new Map((Scene?.Rows || []).map(Row => [Row.Id, Row]));
+    const Seen = new Set(); let Row = Subject;
+    while (Row && !Seen.has(Row.Id)) {
+      if (Row.Id === "world") return true;
+      Seen.add(Row.Id); Row = ById.get(Row.Parent);
+    }
+    return false;
+  })();
+  const Quick = (Tiles, Note = null) => <QuickControls Tiles={Tiles} Context={Subject.Panel} Note={Note} Variant={InWorld ? "world-presence" : ""} Label={Subject.Name} />;
   const Group = (Title, ...Labels) => (
     <Card Title={Title} key={Title}>
       {Fields(...Labels)}
@@ -802,7 +836,7 @@ export function Inspector({
       <h1 title={Title}>{Title}</h1>
       <p className="eyebrow">{Subject.Description}</p>
       {/* Inspectors with a Notes card on their first page (Follow-up 65) leave the header's Add notes out. */}
-      {!NotesInPage(Subject.Panel) && !(Subject.Panel === "geometry" && (Subject.Parent === "showcase" || Subject.ShowcaseOrigin)) && (
+      {!NotesInPage(Subject.Panel) && Subject.Panel !== "geometry" && (
         <EntityNotes
           Value={Values.Notes || ""}
           Change={(Next) => Change("Notes", Next)}
@@ -870,7 +904,7 @@ export function Inspector({
   );
   const Showcase = () => (
     <>
-      {Header(Workspace ? "Object workspace / " + Subject.Name : "Geometry", Workspace ? ({ uv: "UV inspector", sdf: "SDF inspector", lod: "LOD inspector", paint: "Texture paint", bake: "Baking inspector" }[Workspace.Tool] || Subject.Name) : Subject.Name)}
+      {Header(Workspace ? "Object workspace / " + Subject.Name : "Geometry", Workspace ? ({ uv: "UV inspector", lod: "LOD inspector", paint: "Texture paint", bake: "Baking inspector" }[Workspace.Tool] || Subject.Name) : Subject.Name)}
       {Workspace && SetWorkspace ? (
         <WorkspacePanel
           Subject={Subject}
@@ -906,24 +940,6 @@ export function Inspector({
             Kit={{ Card, Control, Metric }}
           />
         }
-        SdfCards={
-          <SdfPreviewCard
-            Subject={Subject}
-            Values={Values}
-            Open={OpenWorkspace && (() => OpenWorkspace("sdf"))}
-            Studio={null}
-            Kit={{ Card, Control, Metric }}
-          />
-        }
-        LodCards={
-          <LodPreviewCard
-            Subject={Subject}
-            Values={Values}
-            Open={OpenWorkspace && (() => OpenWorkspace("lod"))}
-            Studio={null}
-            Kit={{ Card, Control, Metric }}
-          />
-        }
         CaptureCards={
           <CapturePreviewCard
             Subject={Subject}
@@ -950,24 +966,7 @@ export function Inspector({
             Scene={Scene}
             Focus={Scene?.Focus}
             Kit={{ Card, Control, Metric, Icon }}
-            Notes={(Component) => (
-              // Stored on the owner under the component's name, so it doesn't overwrite the object's own notes.
-              <EntityNotes Value={Values[`${Component} Notes`] || ""} Change={(Next) => Change(`${Component} Notes`, Next)} />
-            )}
-          />
-        }
-        ComponentTools={
-          <WorkspaceLaunchCard
-            Tool="collision"
-            Title="Collision fit"
-            Caption="Fit box, sphere and capsule proxies, compare how tightly each wraps the object and check the surface is closed."
-            Label="Open Collision Fit"
-            Open={OpenWorkspace && (() => OpenWorkspace("collision"))}
-            Kit={{ Card }}
-          />
-        }
-        FractureCards={
-          <>
+            ExtraCards={(Component) => Component === "Fracture" ? (          <>
             <FracturePanel
               Subject={Subject}
               Values={Values}
@@ -981,8 +980,27 @@ export function Inspector({
               Studio={OpenStudio && (() => OpenStudio("fracture"))}
               Kit={{ Card, Control, Metric }}
             />
-          </>
+          </>) : Component === "LOD" ? (          <LodPreviewCard
+            Subject={Subject}
+            Values={Values}
+            Open={OpenWorkspace && (() => OpenWorkspace("lod"))}
+            Studio={null}
+            Kit={{ Card, Control, Metric }}
+          />) : Component === "Collision" ? (          <WorkspaceLaunchCard
+            Tool="collision"
+            Title="Collision fit"
+            Caption="Fit box, sphere and capsule proxies, compare how tightly each wraps the object and check the surface is closed."
+            Label="Open Collision Fit"
+            Open={OpenWorkspace && (() => OpenWorkspace("collision"))}
+            Kit={{ Card }}
+          />) : null}
+            Notes={(Component) => (
+              // Stored on the owner under the component's name, so it doesn't overwrite the object's own notes.
+              <EntityNotes Value={Values[`${Component} Notes`] || ""} Change={(Next) => Change(`${Component} Notes`, Next)} />
+            )}
+          />
         }
+
       />
       )}
     </>
@@ -1011,7 +1029,7 @@ export function Inspector({
     </>
   );
   const Generic = () =>
-    Subject.Panel === "geometry" && (Subject.Parent === "showcase" || Subject.ShowcaseOrigin) ? (
+    Subject.Panel === "geometry" ? (
       Showcase()
     ) : Subject.Panel === "light" ? (
       LightPages()
@@ -1282,8 +1300,8 @@ export function Inspector({
     const Elevation = Manual ? V("Manual elevation") : Solved.Elevation,
       Azimuth = Manual ? V("Manual azimuth") : Solved.Azimuth;
     // Follow-up 65: Overview (the old Now and Light pages in one), then Temperature, Sun disc and Dynamic each on their own page, then
-    // Baking. Each value shows once: the time in Sun now (and the Daylight cycle), the solved angles in Sun direction.
-    for (const Name of ["Manual direction", "Manual azimuth", "Manual elevation", "Cast shadows", "Animate", "Real time"]) Drawn.add(Name);
+    // Baking. Time remains in the Daylight cycle; direction controls stay on Overview.
+    for (const Name of ["Manual direction", "Manual azimuth", "Manual elevation", "Cast shadows", "Animate", "Real time", "Temperature"]) Drawn.add(Name);
     // Steering by hand: Manual direction takes the sun over from its present angles, then the changed angles land.
     const Steer = (Angles) => {
       if (!Manual) {
@@ -1300,9 +1318,19 @@ export function Inspector({
         {Header("Environment")}
         <InspectorTabs Owner="sun" Look="arc" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
-        <SunReferenceCards V={V} Change={AssignProperty} Hidden={Hidden} ToggleHidden={ToggleHidden} Steer={Steer} />
-        <Card Title="Sun now" Class="sun-now" GraphHandled>
-          <SunCard V={V} Change={AssignProperty} Air={Scene?.Air} />
+        <SunReferenceCards V={V} Change={AssignProperty} Steer={Steer} />
+        <div className="direction-sliders" aria-label="Sun direction controls">
+          <Control Field={{ ...Sheet.find((Each) => Each.Label === "Manual azimuth"), Label: "Azimuth" }} Value={Math.round(Azimuth * 10) / 10} Change={(Next) => Steer({ "Manual azimuth": Next })} />
+          <Control Field={{ ...Sheet.find((Each) => Each.Label === "Manual elevation"), Label: "Elevation" }} Value={Math.round(Elevation * 10) / 10} Change={(Next) => Steer({ "Manual elevation": Next })} />
+        </div>
+        <Card Title="Sunlight intensity" GraphHandled>
+          <Metric Value={Number(V("Intensity")).toFixed(1)} Unit="×" Caption="Sunlight intensity multiplier" />
+          <SunGraph V={V} Change={AssignProperty} Mode="gain" />
+          {F("Intensity")}
+          <div className="ends">
+            <span>0 ×</span>
+            <span>60 ×</span>
+          </div>
         </Card>
         {Quick([
           { Label: "Enabled", Icon: "sunlight", On: !Hidden, Action: ToggleHidden },
@@ -1345,52 +1373,15 @@ export function Inspector({
             },
           },
         ])}
-        {/* Follow-up 76: the original Sun direction card (follow-up 65) is back: the two angles over the orbit gizmo. With Manual direction on,
-            dragging the gizmo's sun steers it like the Manual azimuth / elevation sliders below. */}
-        <Card Title="Sun direction" Class="direction-card">
-          {/* Follow-up 81: Azimuth and Elevation are sliders. They show the solved angles; moving one (or dragging the gizmo's sun) turns
-              Manual direction on from where the sun is now, so it never jumps, and turns Real time and the Day cycle off. */}
-          <div className="direction-sliders">
-            <Control Field={{ ...Sheet.find((Each) => Each.Label === "Manual azimuth"), Label: "Azimuth" }} Value={Math.round(Azimuth * 10) / 10} Change={(Next) => Steer({ "Manual azimuth": Next })} />
-            <Control Field={{ ...Sheet.find((Each) => Each.Label === "Manual elevation"), Label: "Elevation" }} Value={Math.round(Elevation * 10) / 10} Change={(Next) => Steer({ "Manual elevation": Next })} />
-          </div>
-          <div className="graphic tall solved-gizmo" title={Manual ? "Manual direction · drag the sun" : "Solved direction · drag the sun or a slider to steer it by hand"}>
-            <SunGizmo
-              azimuth={Azimuth}
-              elevation={Elevation}
-              onChange={(NextAzimuth, NextElevation) => Steer({ "Manual azimuth": Math.round(NextAzimuth * 10) / 10, "Manual elevation": Math.round(NextElevation * 10) / 10 })}
-            />
-          </div>
-          <p>
-            {Elevation < 0 ? "Below the horizon" : "Above the horizon"} ·{" "}
-            {Manual ? "manual direction, the solved angles are overridden" : "solved from the date, time and place"}
-          </p>
-        </Card>
-        <Card Title="Sunlight intensity" GraphHandled>
-          <Metric Value={Number(V("Intensity")).toFixed(1)} Unit="×" Caption="Sunlight intensity multiplier" />
-          <SunGraph V={V} Change={AssignProperty} Mode="gain" />
-          {F("Intensity")}
-          <div className="ends">
-            <span>0 ×</span>
-            <span>60 ×</span>
-          </div>
-        </Card>
         {TagsAndNotes()}
         </>) },
           { Id: "temperature", Label: "Temperature", Content: (<>
           <Card Title="Temperature" GraphHandled>
-            <Metric
-              Value={V("Colour source") ? V("Temperature") : "RGB"}
-              Unit={V("Colour source") ? "K" : ""}
-            />
+            <Metric Value={V("Temperature")} Unit="K" />
             {F("Colour source")}
-            <div className="temperature-spectrum" />
             <SunGraph V={V} Change={AssignProperty} Mode="temperature" />
-            <div className="ends">
-              <span>Warm</span>
-              <span>Cool</span>
-            </div>
-            {F("Temperature", !V("Colour source"))}
+            <SunTemperatureControl Value={V("Temperature")} Change={AssignProperty} />
+            {!V("Colour source") && <p>Adjust temperature to use the Kelvin colour source.</p>}
             <p>Blackbody tint approximation · linear RGB</p>
             {F("Sun Tint", !!V("Colour source"))}
           </Card>
@@ -1677,40 +1668,7 @@ export function Inspector({
         <InspectorTabs Owner="stars" Look="constellation" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
         {ReferenceCards}
-        <Card Title="Star field">
-          <Metric
-            Value={V("Limiting magnitude").toFixed(1)}
-            Unit="mag"
-            Caption="Higher values reveal fainter stars"
-          />
-          <svg
-            className="star-field"
-            viewBox="0 0 420 194"
-            role="img"
-            aria-label="Equatorial star chart"
-          >
-            {Array.from({ length: 300 }, (_, Index) => {
-              let X = (Math.sin(Index * 78.233) * 43758.54) % 1,
-                Y = (Math.sin(Index * 32.213) * 22578.3) % 1;
-              return (
-                <circle
-                  key={Index}
-                  cx={Math.abs(X) * 420}
-                  cy={Math.abs(Y) * 194}
-                  r={0.4 + Math.abs(X) * 1.2}
-                  fill="#cfc6eb"
-                  opacity={
-                    V("Star field") && Index % 8 <= V("Limiting magnitude")
-                      ? 0.7
-                      : 0
-                  }
-                />
-              );
-            })}
-          </svg>
-          {F("Limiting magnitude")}
-          <p>Equatorial chart study · no live star catalogue connection</p>
-        </Card>
+        <div className="inspector-inline-controls" aria-label="Live sky star controls">{Fields("Limiting magnitude", "Brightness", "Point Size", "Celestial rotation")}<p>Updates the scene star field after sunset. Lobby skies use their own fixed background. Twinkle, bright catalogue, Milky Way and zodiacal light switches are saved drafts, not drawn by this preview.</p></div>
         {Quick([
           Switch("Star field", "stars"),
           Switch("Twinkle", "twinkle"),
@@ -1927,7 +1885,6 @@ export function Inspector({
           { Id: "overview", Label: "Overview", Content: (<>
         {ReferenceCards}
         <AtmosphereReferenceCards V={V} Change={AssignProperty} Sun={Scene?.Sun} />
-        <AtmosphereLab V={V} Change={AssignProperty} Part="overview" />
         {Quick([
           { Label: "Visible", Icon: "visible", On: !Hidden, Action: ToggleHidden },
           Switch("Line at civil only", "horizon"),
@@ -2392,13 +2349,7 @@ export function Inspector({
         <InspectorTabs Owner="height-fog" Look="fog" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
         {ReferenceCards}
-        <Card Title="Fog layer" Class="fog-own-card" GraphHandled>
-          <Metric Value={Metres(Far(Ground))} Caption="How far you can see at ground level" />
-          <div className="graphic fog-scene-wrap">
-            <HeightFogLayer V={V} Change={AssignProperty} />
-          </div>
-          {Fields("Density", "Falloff Height")}
-        </Card>
+        <div className="inspector-inline-controls">{Fields("Density", "Falloff Height")}</div>
         {Quick([Switch("Enabled", "fog")])}
         {TagsAndNotes()}
         </>) },
@@ -2434,6 +2385,7 @@ export function Inspector({
         {Header("Environment")}
         <InspectorTabs Owner="aerial-fog" Look="fog" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
+        <FogOverviewStats Kind={Subject.Panel} V={V} />
         <Card Title="Aerial perspective" Class="fog-own-card" GraphHandled>
           <Metric Value={Metres(Sigma > 1e-9 ? 3.912 / Sigma + V("Start") : Infinity)} Caption="Visibility, counting the clear air before Start" />
           <div className="graphic fog-scene-wrap">
@@ -2465,6 +2417,7 @@ export function Inspector({
         {Header("Environment")}
         <InspectorTabs Owner={Subject.Panel} Look="fog" Pages={[
           { Id: "overview", Label: "Overview", Content: (<>
+        <FogOverviewStats Kind={Subject.Panel} V={V} />
         <Card Title="Visibility through fog" GraphHandled>
           <FogGraph Kind={Subject.Panel} V={V} Change={AssignProperty} />
         </Card>

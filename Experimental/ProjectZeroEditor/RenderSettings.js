@@ -10,10 +10,9 @@
 export const RenderSettingsKey = "Render Settings";
 
 export const RENDER_ENGINES = [
-  { id: "matcap", ordinal: 0, label: "0. MatCap (Studio Normal)", short: "MatCap", pick: "MatCap studio", desc: "Studio MatCap normal/roughness shading. No GI, no SDF." },
-  { id: "openpbr_direct", ordinal: 1, label: "1. OpenPBR Direct", short: "OpenPBR", pick: "OpenPBR direct", desc: "Direct OpenPBR with LTC area lights and the shadow lab. No GI, no SDF." },
-  { id: "gtx_sdf_gi", ordinal: 2, label: "2. RealTime GI · GTX Low-End", short: "GTX GI", pick: "GTX real-time GI", desc: "Hybrid cone penumbra with multi-bounce cone GI." },
-  { id: "highend_bvh4_gi", ordinal: 3, label: "3. RealTime GI · High-End BVH4", short: "BVH4 GI", pick: "BVH4 real-time GI", desc: "BVH4 two-bounce GI with Heitz projected-disk VNDF reflections. No SDF." },
+  { id: "matcap", ordinal: 0, label: "0. MatCap (Studio Normal)", short: "MatCap", pick: "MatCap studio", desc: "Studio MatCap normal/roughness shading. No GI." },
+  { id: "openpbr_direct", ordinal: 1, label: "1. OpenPBR Direct", short: "OpenPBR", pick: "OpenPBR direct", desc: "Direct OpenPBR with LTC area lights and the shadow lab. No GI." },
+  { id: "highend_bvh4_gi", ordinal: 3, label: "3. RealTime GI · High-End BVH4", short: "BVH4 GI", pick: "BVH4 real-time GI", desc: "BVH4 two-bounce GI with Heitz projected-disk VNDF reflections." },
   { id: "pt_realtime", ordinal: 4, label: "4. Path Tracer · GameRealtime", short: "PT game", pick: "Path tracer · game", desc: "Deterministic path tracer with blue-noise R2 sampling and reconstruction." },
   { id: "pt_final", ordinal: 5, label: "5. Path Tracer · SceneFinalRender", short: "PT final", pick: "Path tracer · final", desc: "Deterministic path tracer with shared Sobol sampling to exact convergence." },
 ];
@@ -21,7 +20,6 @@ export const RENDER_ENGINES = [
 // The four renderers. Ray traced covers the BVH4 engine and both path tracers (RayTracer picks which).
 export const RENDERERS = [
   { id: "pbr", label: "PBR", title: "PBR raster", engines: ["openpbr_direct"] },
-  { id: "sdf", label: "SDF", title: "SDF tracing", engines: ["gtx_sdf_gi"] },
   { id: "ray", label: "Ray traced", title: "Ray tracing", engines: ["highend_bvh4_gi", "pt_realtime", "pt_final"] },
   { id: "matcap", label: "MatCap", title: "MatCap", engines: ["matcap"] },
 ];
@@ -29,7 +27,7 @@ export const RendererOf = (Engine) => RENDERERS.find((Each) => Each.engines.incl
 
 // PBR raster shadows: the source's shadow-map algorithms (ShadowAlgorithmLab, without the BVH entry, which belongs to ray tracing).
 export const PBR_SHADOWS = [
-  { id: "contact_pcss", label: "Contact + PCSS (No SDF)", pick: "Contact PCSS", desc: "Screen/tight contact rays plus Vogel-disk PCSS. No SDF." },
+  { id: "contact_pcss", label: "Contact + PCSS", pick: "Contact PCSS", desc: "Screen/tight contact rays plus Vogel-disk PCSS." },
   { id: "pcss", label: "Shadow Map · PCSS + Filter", pick: "PCSS Plane-Aware", desc: "Vogel blocker search, geometric penumbra and the plane filter." },
   { id: "smrt", label: "SMRT · Depth Ray Trace", pick: "Shadow Ray March", desc: "EEVEE-Next style quadratic ray marching through the depth map." },
   { id: "pcf", label: "Shadow Map · 3×3 PCF", pick: "PCF Bilinear", desc: "Bilinear-weighted 3 × 3 percentage-closer filtering." },
@@ -103,7 +101,7 @@ export const RAY_AO = [
 
 // CanonicalEditorCamera.ExposureGain in the source scene is 1.35; the counts are the source's Medium (GTX) tier.
 export const CanonicalRenderSettings = {
-  RenderEngine: "gtx_sdf_gi",
+  RenderEngine: "openpbr_direct",
   RayTracer: "highend_bvh4_gi",
   ExposureGain: 1.35,
   RenderScale: 100,
@@ -200,7 +198,7 @@ function Upgrade(Stored) {
     RayReflections: Old.ReflectionAlgorithm === undefined ? undefined : Old.ReflectionAlgorithm === "bvh",
     RayReflectionQuality: Old.ReflectionQuality, RayReflectionRays: Old.ReflectionRays, RayReflectionBounces: Old.ReflectionBounces,
   });
-  if (RENDERERS[2].engines.includes(Old.RenderEngine)) Next.RayTracer = Old.RenderEngine;
+  if (RENDERERS.find((renderer) => renderer.id === "ray").engines.includes(Old.RenderEngine)) Next.RayTracer = Old.RenderEngine;
   return Next;
 }
 
@@ -213,7 +211,7 @@ export function ResolveRenderSettings(Stored) {
   const Tier = (Key) => Bounded(M[Key], 0, 4, C[Key], true);
   return {
     RenderEngine: Known(RENDER_ENGINES, M.RenderEngine, C.RenderEngine),
-    RayTracer: RENDERERS[2].engines.includes(M.RayTracer) ? M.RayTracer : C.RayTracer,
+    RayTracer: RENDERERS.find((renderer) => renderer.id === "ray").engines.includes(M.RayTracer) ? M.RayTracer : C.RayTracer,
     ExposureGain: Bounded(M.ExposureGain, 0.2, 3.5, C.ExposureGain),
     RenderScale: RENDER_SCALES.includes(Number(M.RenderScale)) ? Number(M.RenderScale) : 100,
     AntiAliasing: Flag("AntiAliasing"),
@@ -295,15 +293,15 @@ export const SdfGiPatch = (Tier) => ({ SdfGiQuality: Preset(Tier).id, SdfCones: 
 export const RayShadowPatch = (Tier) => ({ RayShadowQuality: Preset(Tier).id, RayShadowRays: Preset(Tier).bvhRays });
 export const RayGiPatch = (Tier) => ({ RayGiQuality: Preset(Tier).id, RayGiSamples: Preset(Tier).giSamples });
 export const RayReflectionPatch = (Tier) => ({ RayReflectionQuality: Preset(Tier).id, RayReflectionRays: Preset(Tier).reflRays, RayReflectionBounces: Preset(Tier).id >= 2 ? 3 : Preset(Tier).id >= 1 ? 2 : 1 });
-export const MasterQualityPatch = (Tier) => ({ ...PbrShadowPatch(Tier), ...SdfShadowPatch(Tier), ...SdfGiPatch(Tier), ...RayShadowPatch(Tier), ...RayGiPatch(Tier), ...RayReflectionPatch(Tier) });
+export const MasterQualityPatch = (Tier) => ({ ...PbrShadowPatch(Tier), ...RayShadowPatch(Tier), ...RayGiPatch(Tier), ...RayReflectionPatch(Tier) });
 
 // Each renderer's tier keys; the global tier is the one they all share, or -1 ("custom").
-const TierKeys = ["PbrShadowQuality", "SdfShadowQuality", "SdfGiQuality", "RayShadowQuality", "RayGiQuality", "RayReflectionQuality"];
+const TierKeys = ["PbrShadowQuality", "RayShadowQuality", "RayGiQuality", "RayReflectionQuality"];
 export const MasterTier = (Settings) => (TierKeys.every((Key) => Settings[Key] === Settings[TierKeys[0]]) ? Settings[TierKeys[0]] : -1);
 
 // Picking a renderer picks its engine; ray tracing remembers which tracer it last used.
 export function EnginePatch(Id) {
-  return RENDERERS[2].engines.includes(Id) ? { RenderEngine: Id, RayTracer: Id } : { RenderEngine: Id };
+  return RENDERERS.find((renderer) => renderer.id === "ray").engines.includes(Id) ? { RenderEngine: Id, RayTracer: Id } : { RenderEngine: Id };
 }
 export const RendererPatch = (Renderer, Settings) => EnginePatch(Renderer === "ray" ? Settings.RayTracer : RENDERERS.find((Each) => Each.id === Renderer).engines[0]);
 

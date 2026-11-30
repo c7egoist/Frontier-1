@@ -25,7 +25,7 @@ export function OutlinerStatus(Row, Values = {}, Held = () => null, Mesh = null)
     if (Row.Panel === "atmosphere") return { Severity: "ok", Message: "Browser bake presence checks passed; bake freshness and native game readiness are not verified" };
     if (Row.Panel === "geometry" && (!Row.Mesh || Mesh?.SourceUvs === true))
       return { Severity: "ok", Message: `Browser texture assignment${Row.Mesh ? " and imported source UV" : ""} checks passed; native game readiness is not verified` };
-    return null;
+    return { Severity: "info", Message: Row.Panel === "geometry" && Row.Mesh ? "Mesh checks are pending or unavailable; UV and native readiness are not verified" : "No browser validation is available for this item; native readiness is not verified" };
   }
   const Rank = { caution: 1, warning: 2, error: 3 };
   const Severity = Issues.reduce((Best, Issue) => Rank[Issue.Severity] > Rank[Best] ? Issue.Severity : Best, "caution");

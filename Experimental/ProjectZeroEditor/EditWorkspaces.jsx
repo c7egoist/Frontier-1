@@ -1,13 +1,14 @@
+import WorkspaceToolGroup from "./WorkspaceToolGroup.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Leaf, Scissors, Mountain, Spline, Orbit, MousePointer2, Brush, Eraser, Grid2X2, Move, Wind, ChevronLeft, ChevronRight, Layers, LockKeyhole, Box, Paintbrush, Flame, ScanLine, Combine, RotateCw, Maximize, Pin, Link, Lasso, FlipHorizontal2, AlignHorizontalDistributeCenter, Waves, SquareDashedMousePointer, CircleDashed, Scissors as CutIcon } from "lucide-react";
 import { WorkspaceModes, WorkspaceMode, ObjectWorkspaceModes, DirectLayers, WorkspaceReason } from "./EditWorkspaces.js";
 import "./EditWorkspaces.css";
 
-const Icons = { scene: MousePointer2, foliage: Leaf, hair: Scissors, landscape: Mountain, spline: Spline, forcefield: Orbit, "object-uv": Grid2X2, "object-sdf": ScanLine, "object-paint": Paintbrush, "object-bake": Flame, "object-lod": Box };
+const Icons = { scene: MousePointer2, foliage: Leaf, hair: Scissors, landscape: Mountain, spline: Spline, forcefield: Orbit, "object-uv": Grid2X2, "object-paint": Paintbrush, "object-bake": Flame, "object-lod": Box };
 const ToolIcons = { Paint: Brush, Erase: Eraser, Scatter: Grid2X2, Select: MousePointer2, Comb: Wind, Length: Move, Density: Grid2X2, Smooth: Brush, Sculpt: Mountain, Flatten: Move, Draw: Spline, Points: Grid2X2, Tangent: Move, Split: Scissors, Create: Orbit, Shape: Orbit, Strength: Wind, Falloff: Grid2X2, Move, Rotate: RotateCw, Scale: Maximize, Orbit: Orbit, Frame: Maximize, Inspect: ScanLine, Preview: Box, Analyze: Grid2X2, Level: Layers };
 
-export function WorkspaceToolbar({ Mode, SetMode, CreateForcefield }) {
+export function WorkspaceToolbar({ Mode, SetMode, CreateForcefield, SwitchTarget }) {
   const AllModes = [...WorkspaceModes, ...ObjectWorkspaceModes];
   const Selected = AllModes.find((Each) => Each.Id === Mode) || WorkspaceModes[0];
   const Index = AllModes.indexOf(Selected);
@@ -27,21 +28,24 @@ export function WorkspaceToolbar({ Mode, SetMode, CreateForcefield }) {
   const ModeIcon = Icons[Selected.Id];
   const Rail = (Workspace) => {
     if (["uv", "paint", "bake"].includes(Workspace.Tool)) return <span className="ew-hint">{Workspace.Label} <small>· tools below</small></span>;
-    const Tools = Workspace.Id === "scene" ? ["Select", "Move", "Rotate", "Scale", "Orbit", "Frame"] : Workspace.Tool === "sdf" ? ["Select", "Inspect", "Preview", "Analyze"] : Workspace.Tool === "lod" ? ["Select", "Level", "Preview", "Analyze"] : Workspace.Tools;
-    return <>{Tools.map((Tool, Index) => { const ToolIcon = ToolIcons[Tool]; const Real = Workspace.Id === "forcefield" && Tool === "Create"; const Tip = Real ? "Add a radial force-field preview actor" : `${Tool} · planned tool`; return <span className="ew-tool-wrap" key={Tool} title={Tip}><button type="button" aria-label={Tool} style={{ "--tool-color": ["#75cafa", "#bfa0ff", "#ef9f9e", "#f1bf78", "#9de1ae"][Index % 5] }} disabled={!Real} onClick={Real ? CreateForcefield : undefined} title={Tip}><ToolIcon size={16} /></button></span>; })}<button type="button" className="workspace-more-tools" data-tool-more title={`More ${Workspace.Label} tools`} aria-label={`More ${Workspace.Label} tools`}>More tools</button><span className="ew-planned">{Workspace.Id === "forcefield" ? "PREVIEW ONLY" : "TOOLS PLANNED"}</span></>;
+    const Tools = Workspace.Id === "scene" ? ["Select", "Move", "Rotate", "Scale", "Orbit", "Frame"] : Workspace.Tool === "lod" ? ["Select", "Level", "Preview", "Analyze"] : Workspace.Tools;
+    return <>{Tools.map((Tool, Index) => { if (Workspace.Id === "scene" && Tool === "Move") return <WorkspaceToolGroup key="Transform" label="Transform" items={["Move", "Rotate", "Scale"].map(name => ({name, icon:ToolIcons[name], planned:true}))} />; if (Workspace.Id === "scene" && ["Rotate", "Scale"].includes(Tool)) return null; const ToolIcon = ToolIcons[Tool]; const Real = Workspace.Id === "forcefield" && Tool === "Create"; const Tip = Real ? "Add a radial force-field preview actor" : `${Tool} · planned tool`; return <span className="ew-tool-wrap" key={Tool} title={Tip}><button type="button" aria-label={Tool} style={{ "--tool-color": ["#75cafa", "#bfa0ff", "#ef9f9e", "#f1bf78", "#9de1ae"][Index % 5] }} disabled={!Real} onClick={Real ? CreateForcefield : undefined} title={Tip}><ToolIcon size={16} /></button></span>; })}<span className="ew-planned">{Workspace.Id === "forcefield" ? "PREVIEW ONLY" : "TOOLS PLANNED"}</span></>;
   };
-  return <div className="edit-workspace-toolbar" data-workspace-toolbar={Selected.Id} style={{ "--workspace-tone": Selected.Tone }}>
+  const Switch = <div className="ew-workspace-switcher" style={{ "--workspace-tone": Selected.Tone }}>
     <div className="ew-switch"><button type="button" aria-label="Previous workspace" onClick={() => Pick(Index - 1)}><ChevronLeft size={14} /></button>
       <div className="ew-animated" key={Selected.Id} data-direction={Direction}><span className="ew-mode-icon"><ModeIcon size={16} /></span><span className="ew-mode-copy"><small>EDIT WORKSPACE</small><b>{Selected.Label}</b></span></div>
       <button type="button" aria-label="Next workspace" onClick={() => Pick(Index + 1)}><ChevronRight size={14} /></button>
     </div>
     <label className="ew-select"><span>Workspace</span><select aria-label="Edit workspace" value={Selected.Id} onChange={(Event) => { const Next = AllModes.findIndex((Item) => Item.Id === Event.target.value); Pick(Next); }}><optgroup label="Scene workspaces">{WorkspaceModes.map((Item) => <option value={Item.Id} key={Item.Id}>{Item.Label}</option>)}</optgroup><optgroup label="Object workspaces">{ObjectWorkspaceModes.map((Item) => <option value={Item.Id} key={Item.Id}>{Item.Label}</option>)}</optgroup></select></label>
-    <div className="ew-divider" />
-    <div className="ew-tool-window">
-      {Leaving && <div className="ew-tool-rail ew-leaving" aria-hidden="true" inert="" data-direction={Direction}>{Rail(Leaving)}</div>}
-      <div className="ew-tool-rail" role={Selected.Tool === "uv" ? undefined : "toolbar"} aria-label={Selected.Tool === "uv" ? undefined : `${Selected.Label} tools`} key={`tools-${Selected.Id}`} data-direction={Direction}>{Rail(Selected)}</div>
-    </div>
   </div>;
+  return <>{SwitchTarget && createPortal(Switch, SwitchTarget)}
+    {!["uv", "paint", "bake"].includes(Selected.Tool) && <div className="edit-workspace-toolbar" data-workspace-toolbar={Selected.Id} style={{ "--workspace-tone": Selected.Tone }}>
+      <div className="ew-tool-window">
+        {Leaving && !["uv", "paint", "bake"].includes(Leaving.Tool) && <div className="ew-tool-rail ew-leaving" aria-hidden="true" inert="" data-direction={Direction}>{Rail(Leaving)}</div>}
+        <div className="ew-tool-rail" role="toolbar" aria-label={`${Selected.Label} tools`} key={`tools-${Selected.Id}`} data-direction={Direction}>{Rail(Selected)}</div>
+      </div>
+    </div>}
+  </>;
 }
 
 export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate, ShowAll = false, SetShowAll = null }) {
@@ -74,10 +78,20 @@ export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate, S
 
 const UvTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Lasso", Lasso], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Unwrap", Grid2X2], ["Pack", Combine], ["Mark seam", CutIcon], ["Pin", Pin], ["Stitch", Link], ["Mirror", FlipHorizontal2], ["Relax", Waves], ["Align", AlignHorizontalDistributeCenter], ["Circle select", CircleDashed], ["Split islands", CutIcon], ["Seam brush", Brush], ["Clear seam", Eraser], ["Unpin", Pin], ["Select linked", Link], ["Select all", SquareDashedMousePointer], ["Invert selection", SquareDashedMousePointer], ["Vertex selection", MousePointer2], ["Edge selection", Spline], ["Face selection", Box], ["Island selection", Grid2X2], ["UV selection", MousePointer2], ["Smart UV project", Grid2X2], ["Box projection", Box], ["Cylindrical projection", Orbit], ["Spherical projection", Orbit], ["Camera projection", ScanLine], ["Follow quads", Grid2X2], ["Stack islands", Layers], ["Unstack islands", Layers], ["Fill empty pockets", Combine], ["Equalize texel density", Grid2X2], ["Average island scale", Maximize], ["Rectify quads", Grid2X2], ["Undo", RotateCw], ["Redo", RotateCw]];
 const SceneTools = [["Select", MousePointer2], ["Box select", SquareDashedMousePointer], ["Move", Move], ["Rotate", RotateCw], ["Scale", Maximize], ["Orbit", Orbit], ...UvTools.filter(([Name]) => !["Select", "Box select", "Move", "Rotate", "Scale"].includes(Name))];
-export function UvViewHeaders({ Split, Mode, SetMode, Editable }) {
+export function UvViewHeaders({ Split, Mode, SetMode, Editable, Debug }) {
   const Colours = ['#75cafa','#bfa0ff','#ef9f9e','#f1bf78','#9de1ae','#84d6d0','#ed9bc0'];
   const Planned = <optgroup label="Planned debug views"><option disabled value="stretch">Stretch</option><option disabled value="angle">Angular distortion</option><option disabled value="area">Area distortion</option><option disabled value="density">Texel density</option><option disabled value="overlap">Overlapping UVs</option><option disabled value="flipped">Flipped faces</option><option disabled value="seams">Seams</option></optgroup>;
-  const Header = (Title, Tools, Label, IsScene) => <div className="uv-view-header"><div className="uv-view-title"><b>{Title}</b><small>TOOL STUBS</small></div><div className="uv-view-tools" role="toolbar" aria-label={Label}>{Tools.map(([Name, Icon], Index) => <span key={Name} title={`${Name} · planned tool`}><button type="button" aria-disabled="true" aria-label={Name} title={`${Name} · planned tool`} style={{'--tool-color':Colours[Index % Colours.length]}}><Icon size={16} /></button></span>)}<button type="button" className="workspace-more-tools" data-tool-more title={`More ${Label}`} aria-label={`More ${Label}`}>More tools</button></div><label className="uv-debug"><span className="sr-only">{IsScene ? 'Viewport UV debug' : '2D UV debug'}</span><select aria-label={IsScene ? 'Viewport UV debug' : '2D UV debug'} value={IsScene ? Mode : 'layout'} onChange={IsScene ? (Event) => SetMode(Event.target.value) : undefined} title="UV debug views; planned views are disabled">{IsScene ? <><option value="checker">Checker</option><option value="islands">{Editable ? "Island colours" : "Original material"}</option><option value="seams">{Editable ? "Checker + seams" : "Checker · seams planned"}</option></> : <option value="layout">Layout</option>}{IsScene ? <optgroup label="Planned debug views"><option disabled value="stretch">Stretch</option><option disabled value="angle">Angular distortion</option><option disabled value="area">Area distortion</option><option disabled value="density">Texel density</option><option disabled value="overlap">Overlapping UVs</option><option disabled value="flipped">Flipped faces</option></optgroup> : Planned}</select></label></div>;
+  const selection = ['Select','Box select','Lasso','Circle select','Vertex selection','Edge selection','Face selection','Island selection','UV selection','Select linked','Select all','Invert selection'];
+  const projection = ['Smart UV project','Box projection','Cylindrical projection','Spherical projection','Camera projection','Follow quads'];
+  const makeItems = (names) => names.map(name => { const entry=UvTools.find(([candidate])=>candidate===name); return {name,icon:entry?.[1] || MousePointer2,planned:true}; });
+  const selectItems = [...makeItems(selection), {name:'Select loop',icon:Link,children:makeItems(['Edge loop','Ring loop'])}, ...makeItems(['Random selection'])];
+  const Header = (Title, Tools, Label, IsScene) => <div className="uv-view-header"><div className="uv-view-tools" role="toolbar" aria-label={Label}>{Tools.map(([Name, Icon], Index) => {
+    if (Name === 'Select') return <WorkspaceToolGroup key="selection" label="Select" items={selectItems}/>;
+    if (selection.includes(Name)) return null;
+    if (Name === 'Smart UV project') return <WorkspaceToolGroup key="projection" label="Projection" tone="#edc181" items={makeItems(projection)}/>;
+    if (projection.includes(Name)) return null;
+    return <span key={Name} title={`${Name} · planned tool`}><button type="button" aria-disabled="true" aria-label={Name} title={`${Name} · planned tool`} style={{'--tool-color':Colours[Index % Colours.length]}}><Icon size={16} /></button></span>;
+  })}</div><label className="uv-debug"><span className="sr-only">{IsScene ? 'Viewport UV debug' : '2D UV debug'}</span><select aria-label={IsScene ? 'Viewport UV debug' : '2D UV debug'} value={IsScene ? Mode : 'layout'} onChange={IsScene ? (Event) => SetMode(Event.target.value) : undefined} title="UV debug views; planned views are disabled">{IsScene ? <><option value="checker">Checker</option><option value="islands">{Editable ? "Island colours" : "Original material"}</option><option value="seams">{Editable ? "Checker + seams" : "Checker · seams planned"}</option></> : <option value="layout">Layout</option>}{IsScene ? <optgroup label="Planned debug views"><option disabled value="stretch">Stretch</option><option disabled value="angle">Angular distortion</option><option disabled value="area">Area distortion</option><option disabled value="density">Texel density</option><option disabled value="overlap">Overlapping UVs</option><option disabled value="flipped">Flipped faces</option></optgroup> : Planned}</select></label>{IsScene && Debug}</div>;
   return <div className={'uv-view-headers' + (Split ? ' split' : '')}>{Header('3D VIEWPORT', SceneTools, '3D viewport tools', true)}{Split && Header('UV / UDIM EDITOR', UvTools, 'UV tools', false)}</div>;
 }
 
@@ -104,10 +118,10 @@ export function UvLayerBar({ LayerList, Active, SetActive, Rows, Members, PatchR
 
 // Keep the workspace toolbar legible when a selected scene item is not yet
 // supported by the in-scene paint/bake engines. These controls never pretend to work.
-export function SurfaceUnavailableTools({ Tool }) {
+export function SurfaceUnavailableTools({ Tool, Reason = "select a supported primitive" }) {
   const PaintTools = [["Brush", Brush], ["Eraser", Eraser], ["Soften", Waves], ["Fill", Paintbrush], ["Pick", MousePointer2]];
   const BakeTools = [["Select", MousePointer2], ["Orbit", Orbit], ["Frame", Maximize]];
   const Label = Tool === "paint" ? "Texture paint tools" : "Baking tools";
   const Tones = ["#75cafa", "#bfa0ff", "#ef9f9e", "#f1bf78", "#9de1ae"];
-  return <div className="uv-view-headers"><div className="uv-view-header"><div className="uv-view-title"><b>{Tool === "paint" ? "TEXTURE PAINT" : "BAKING"}</b><small>SELECT A SUPPORTED OBJECT</small></div><div className="uv-view-tools" role="toolbar" aria-label={Label}>{(Tool === "paint" ? PaintTools : BakeTools).map(([Name, Icon], Index) => <button key={Name} type="button" aria-disabled="true" aria-label={Name} title={`${Name} · select a supported primitive`} style={{ "--tool-color": Tones[Index % Tones.length] }}><Icon size={16}/></button>)}<button type="button" className="workspace-more-tools" data-tool-more title={`More ${Label}`} aria-label={`More ${Label}`}>More tools</button></div></div></div>;
+  return <div className="uv-view-headers"><div className="uv-view-header"><div className="uv-view-tools" role="toolbar" aria-label={Label}>{(Tool === "paint" ? PaintTools : BakeTools).map(([Name, Icon], Index) => <button key={Name} type="button" aria-disabled="true" aria-label={Name} title={`${Name} · ${Reason}`} style={{ "--tool-color": Tones[Index % Tones.length] }}><Icon size={16}/></button>)}</div></div></div>;
 }

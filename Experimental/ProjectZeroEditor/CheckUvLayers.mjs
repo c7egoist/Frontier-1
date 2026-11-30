@@ -49,11 +49,11 @@ try {
   assert.equal(await Row('vehicle').count(),0);
   assert.equal(await Page.getByRole('button',{name:'Show Channels'}).count(),0);
   assert.equal(await Page.getByText('Material channels',{exact:true}).count(),0);
-  for (const [Title, Names] of [['UV tools',['Select','Unwrap','Mark seam','Pack','Pin','Stitch','Mirror','Relax','Align']], ['3D viewport tools',['Select','Box select','Move','Rotate','Scale','Orbit']]]) {
+  for (const [Title, Names] of [['UV tools',['Select','Unwrap','Mark seam','Pack','Pin','Stitch','Mirror','Relax','Align']], ['3D viewport tools',['Select','Move','Rotate','Scale','Orbit']]]) {
     const Bar=Page.getByRole('toolbar',{name:Title});
     for (const Name of Names) {
       const Button=Bar.getByRole('button',{name:Name,exact:true}); assert(await Button.isDisabled());
-      assert.match(await Button.locator('..').getAttribute('title'),/planned tool/);
+      assert.match((await Button.getAttribute('title')) || (await Button.locator('..').getAttribute('title')),/planned tool/);
       assert.equal(await Button.evaluate((N)=>getComputedStyle(N).borderRadius),'50%');
     }
   }

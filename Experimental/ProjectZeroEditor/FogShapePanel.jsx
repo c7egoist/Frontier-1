@@ -214,7 +214,7 @@ export default function FogShapePanel({ Values, Change }) {
           {Error && <p role="alert">{Error}</p>}
           <p>
             Ordered polygon, extruded along Z. Supports concave footprints
-            without crossing edges; this is not an arbitrary mesh/SDF importer.
+            without crossing edges; this is not an arbitrary mesh importer.
           </p>
         </div>
       )}

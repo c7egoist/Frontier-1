@@ -21,6 +21,8 @@ export const ComponentTypes = {
     ["Mass", "editor-mass", "Mass from a material or set directly, in any unit"],
     ["Rigid Body", "editor-physics", "Body type, contact and damping"],
     ["Collision", "editor-box-collider", "Collision shape and filtering"],
+    ["Fracture", "fracture", "Fracture settings and workspace"],
+    ["LOD", "lod", "Level-of-detail clusters and workspace"],
     ["Array", "editor-cube", "Repeat this object in a line or circle"],
   ],
   camera: RenderComponentTypes.map(([Name, Icon, Description]) => [Name, Icon, Description]),
@@ -32,10 +34,10 @@ const Arrival = { object: 1, camera: 2 };
 const Retired = { 3: RetiredRenderComponents };
 // Follow-up 46: object components leave the outliner for the object's component stack (Row.Components).
 const StackArrival = 4;
-export const ComponentRevision = 4;
+export const ComponentRevision = 5;
 
 const Slug = (Component) => Component.toLowerCase().replace(/\s+/g, "-");
-export const OwnerKind = (Row) => (Row?.Panel === "geometry" && (Row.Parent === "showcase" || Row.ShowcaseOrigin) ? "object" : Row?.Panel === "camera" ? "camera" : null);
+export const OwnerKind = (Row) => (Row?.Panel === "geometry" ? "object" : Row?.Panel === "camera" ? "camera" : null);
 const TypesOf = (Row) => ComponentTypes[OwnerKind(Row)] || [];
 export const TypeOf = (Component) => ComponentTypes.object.find(([Name]) => Name === Component) || ComponentTypes.object[0];
 
@@ -79,7 +81,13 @@ export function WithObjectComponents(Rows, Revision = 0) {
     if (Kind === "object") {
       const Stacked = Revision >= Arrival.object && Revision < StackArrival && !Array.isArray(Row.Components);
       const Attached = Rows.filter((Each) => Each.Parent === Row.Id && Each.Panel === ComponentPanel && ComponentTypes.object.some(([Name]) => Name === Each.Component));
-      Result.push(Stacked ? { ...Row, Components: Attached.map((Each) => ({ Component: Each.Component, Enabled: true })) } : Row);
+      const Migrated = Stacked ? { ...Row, Components: Attached.map((Each) => ({ Component: Each.Component, Enabled: true })) } : Row;
+      // Add the newly componentized pages once to older explicit stacks; do not
+      // re-add components that the user removes after this revision.
+      if (Revision < 5 && Array.isArray(Migrated.Components)) {
+        const Existing = new Set(Migrated.Components.map(Entry => Entry.Component));
+        Result.push({ ...Migrated, Components: [...Migrated.Components, ...["Fracture", "LOD"].filter(Name => !Existing.has(Name)).map(Component => ({ Component, Enabled: true }))] });
+      } else Result.push(Migrated);
       continue;
     }
     Result.push(Row);
@@ -122,7 +130,7 @@ export function EnsureObjectComponents(Rows = [], Revision) {
 
 const Read = (Values) => (Key, Initial) => (Values?.[Key] === undefined ? Initial : Values[Key]);
 const SizeOf = (Owner, Values) => Measure(ShapeOf(Owner), Read(Values), Array.isArray(Values?.Scale) ? Values.Scale : [1, 1, 1]);
-const Proxies = { box: "Box", sphere: "Sphere", capsule: "Capsule", convex: "Convex hull", sdf: "SDF", triangles: "Triangles", custom: "Custom" };
+const Proxies = { box: "Box", sphere: "Sphere", capsule: "Capsule", convex: "Convex hull", triangles: "Triangles", custom: "Custom" };
 
 // Outliner value line, read from the owner's values.
 export function ComponentSummary(Row, Owner, Values = {}) {
@@ -142,6 +150,8 @@ export function StackSummary(Component, Owner, Values = {}) {
     const Body = !Values.DYNAMIC ? "Static" : R("Physics Body", "dynamic").replace(/^./, (Letter) => Letter.toUpperCase());
     return `${Body} · ${Values.PHYSICS ? "simulated" : "not simulated"}`;
   }
+  if (Component === "Fracture") return Values.Fracture?.Enabled ? "Fracture enabled · preview" : "Fracture settings · preview";
+  if (Component === "LOD") return "Cluster levels · preview";
   if (Component === "Array") return `${Values.Array?.Mode === "circular" ? "Circular" : "Linear"} · ${Math.max(1, Math.min(64, Math.round(+Values.Array?.Count || 4)))} instances`;
   const Proxy = Proxies[CollisionProxy(ShapeOf(Owner), R)] || "Convex hull";
   return `${Proxy} · ${R("Physics Collides", true) ? "collides" : "ignored"}`;
@@ -220,7 +230,7 @@ const Cross = (
 // The object's Components page: the stack, top to bottom, like a modifier stack. Each entry can be switched off, moved, removed or
 // opened; an open entry shows that component's cards (the same cards the component inspectors had) with a way back to the stack.
 // Focus ({ Owner, Component, Stamp }) opens an entry from elsewhere (the Overview card, an older `cube-mass` link).
-export function ComponentStack({ Owner, Values, Change, Scene, Kit, Focus = null, Notes = null }) {
+export function ComponentStack({ Owner, Values, Change, Scene, Kit, Focus = null, Notes = null, ExtraCards = null }) {
   const { Icon } = Kit;
   const Stack = StackOf(Owner);
   const Focused = Focus?.Owner === Owner.Id ? Focus.Component : null;
@@ -269,11 +279,12 @@ export function ComponentStack({ Owner, Values, Change, Scene, Kit, Focus = null
               {Stack.indexOf(Current) + 1} of {Stack.length}
             </span>
           </header>
-          <Switch Label="Enabled" Detail={Enabled ? StackSummary(Component, Owner, Values) : `Switched off · the object acts as if it had no ${Component.toLowerCase()}`} On={Enabled} Assign={() => Toggle(Component)} />
+          <Switch Label="Enabled" Detail={Enabled ? StackSummary(Component, Owner, Values) : `Switched off · ${Component.toLowerCase()} settings are retained`} On={Enabled} Assign={() => Toggle(Component)} />
           {Notes && Notes(Component)}
         </section>
         <div className={Enabled ? "" : "oc-dimmed"}>
-          <ObjectComponentCards Component={Component} Owner={Owner} Values={Values} Change={Change} Kit={Kit} />
+          {!["Fracture", "LOD"].includes(Component) && <ObjectComponentCards Component={Component} Owner={Owner} Values={Values} Change={Change} Kit={Kit} />}
+          {ExtraCards?.(Component)}
         </div>
       </div>
     );

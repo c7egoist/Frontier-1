@@ -4,7 +4,7 @@ import { NotesEditor } from "./NotesCards.jsx";
 //                                                          RENDERCOMPONENTS.JSX
 //============================================================================================================================================
 // 🎛️ The camera's Camera Settings component (named Render Engine before Follow-up 77). Every camera (Editor, Cine and any placed from
-// Construct) has one component row. Its inspector is a page carousel: Overview picks the render type (PBR, SDF, Ray traced, MatCap) and
+// Construct) has one component row. Its inspector is a page carousel: Overview picks the render type (PBR, Ray traced, MatCap) and
 // lists that renderer's settings; the next pages are that renderer's own (Shadows, GI, AO, Reflections, Lighting, MatCap type), then
 // Output. Each renderer keeps its own keys, so switching renderer never loses another renderer's setup. All tabs
 // edit the camera's Values["Render Settings"] (RenderSettings.js). Browser authoring only: no renderer is driven.
@@ -20,7 +20,6 @@ import {
   RendererPatch,
   EnginePatch,
   PBR_SHADOWS,
-  SDF_SHADOWS,
   RAY_SHADOWS,
   MATCAP_SHADOWS,
   MATCAP_CHANNELS,
@@ -29,8 +28,6 @@ import {
   REFLECTION_SOURCES,
   TRACE_RESOLUTIONS,
   PbrShadowPatch,
-  SdfShadowPatch,
-  SdfGiPatch,
   RayShadowPatch,
   RayGiPatch,
   RayReflectionPatch,
@@ -39,12 +36,11 @@ import {
   SampleBudget,
   RendererLines,
   Find,
-  SDF_AO,
   RAY_AO,
   OcclusionOf,
 } from "./RenderSettings.js";
 import { InspectorTabs } from "./InspectorTabs.jsx";
-import { PenumbraStudy, HemisphereStudy, BounceStudy, ScaleStudy, KernelStudy, SdfTraceStudy, MatcapBall, BudgetBar, StudioShadowStudy, OcclusionStudy } from "./RenderStudies.jsx";
+import { PenumbraStudy, HemisphereStudy, BounceStudy, ScaleStudy, KernelStudy, MatcapBall, BudgetBar, StudioShadowStudy, OcclusionStudy } from "./RenderStudies.jsx";
 import "./RenderSettings.css";
 
 const Tones = { Shadow: "#7ab8ff", Gi: "#7be0ad", Reflection: "#c5a3ff", Occlusion: "#e0b07b" };
@@ -74,7 +70,6 @@ export function RenderSummary(Component, Values = {}) {
 
 // The common shape the studies read, per renderer.
 const PbrStudy = (S) => ({ ShadowAlgorithm: S.PbrShadow, ShadowSoftness: S.PbrSoftness, ShadowMapRes: S.PbrMapRes, HalfResShadows: S.PbrHalfRes, ShadowRays: S.PbrContactRays, SmrtRays: S.PbrSmrtRays, PcssTaps: S.PbrPcssTaps });
-const SdfGiStudy = (S) => ({ GiAlgorithm: S.SdfGi ? "sdf" : "off", GiCones: S.SdfCones, GiSamples: 0, FillBoost: S.SdfFill });
 const RayShadowStudy = (S) => ({ ShadowAlgorithm: "bvh", ShadowSoftness: S.RaySoftness, ShadowRays: S.RayShadowRays, ShadowMapRes: 2048, HalfResShadows: false });
 const RayGiStudy = (S) => ({ GiAlgorithm: S.RayGi ? "bvh" : "off", GiSamples: S.RayGiSamples, GiCones: 0, FillBoost: S.RayFill });
 const RayBounceStudy = (S) => ({ ReflectionAlgorithm: S.RayReflections ? "bvh" : "env", ReflectionRays: S.RayReflectionRays, ReflectionBounces: S.RayReflectionBounces });
@@ -116,7 +111,6 @@ function Segments({ Label, Options, Active, Choose }) {
 // settings are kept (each renderer has its own keys) and come back when it is picked again.
 export const RenderPages = {
   pbr: [["shadows", "Shadows"], ["lighting", "Lighting"], ["ao", "AO"]],
-  sdf: [["shadows", "Shadows"], ["gi", "GI"], ["ao", "AO"]],
   ray: [["tracer", "Tracer"], ["gi", "GI"], ["shadows", "Shadows"], ["ao", "AO"], ["reflections", "Reflections"]],
   matcap: [["shadows", "Shadows"], ["lighting", "Lighting"], ["matcap", "MatCap type"]],
 };
@@ -126,7 +120,6 @@ export function PageLine(Settings, Renderer, Page) {
   if (Page === "ao") return OcclusionOf(S)?.Line || "None";
   if (Renderer === "pbr")
     return { shadows: `${Find(PBR_SHADOWS, S.PbrShadow).pick} · ${S.PbrMapRes}²`, lighting: `${S.PbrAreaLights ? "LTC area lights" : "Point lights"} · fill × ${S.PbrFill.toFixed(2)}` }[Page];
-  if (Renderer === "sdf") return { shadows: `${Find(SDF_SHADOWS, S.SdfShadow).pick} · ${S.SdfSteps} steps`, gi: S.SdfGi ? `Cone GI · ${S.SdfCones} cones` : "Off · ambient fill" }[Page];
   if (Renderer === "ray")
     return {
       tracer: Find(RENDER_ENGINES, S.RayTracer).pick,
@@ -139,11 +132,10 @@ export function PageLine(Settings, Renderer, Page) {
 // What each render type is, in a line, on its card.
 const TypeLines = {
   pbr: "Raster with shadow maps; sky fill instead of GI",
-  sdf: "Distance-field shadows with real-time cone GI",
   ray: "BVH or path-traced light, shadows and reflections",
   matcap: "Clay studio shading to read shape; no scene lights",
 };
-// A small sphere per render type: lit raster, distance-field contours, traced bounce, clay MatCap.
+// A small sphere per render type: lit raster, traced bounce, clay MatCap.
 function TypeThumb({ Renderer, Large = false }) {
   const Id = "rt-" + Renderer + (Large ? "-large" : "");
   return (
@@ -162,12 +154,6 @@ function TypeThumb({ Renderer, Large = false }) {
               <stop offset="0.25" stopColor="#c9b8ff" />
               <stop offset="1" stopColor="#2b2340" />
             </>
-          ) : Renderer === "sdf" ? (
-            <>
-              <stop offset="0" stopColor="#e9fff4" />
-              <stop offset="0.5" stopColor="#7fcfa6" />
-              <stop offset="1" stopColor="#1d3a2c" />
-            </>
           ) : (
             <>
               <stop offset="0" stopColor="#ffffff" />
@@ -179,12 +165,6 @@ function TypeThumb({ Renderer, Large = false }) {
       </defs>
       <path d="M4 44 H68" stroke="#ffffff1a" />
       {Renderer === "pbr" && <ellipse cx="44" cy="44" rx="17" ry="3.2" fill="#000" opacity="0.65" />}
-      {Renderer === "sdf" && (
-        <g fill="none" stroke="#7be0ad" opacity="0.35">
-          <ellipse cx="42" cy="44" rx="20" ry="4" />
-          <ellipse cx="42" cy="44" rx="13" ry="2.6" />
-        </g>
-      )}
       {Renderer === "ray" && <path d="M8 8 L30 22 L52 6 M30 22 L60 40" fill="none" stroke="#c5a3ff" strokeWidth="1" strokeDasharray="2 2.5" opacity="0.8" />}
       {Renderer === "matcap" && <ellipse cx="36" cy="44" rx="15" ry="2.6" fill="#000" opacity="0.4" />}
       <circle cx="36" cy="26" r="15" fill={`url(#${Id})`} />
@@ -294,7 +274,6 @@ export function RenderComponentCards({ Component, Owner, Values, Change, Kit }) 
         <QuickControls Context="camera" Tiles={[
           { Label: "Anti-aliasing", On: Settings.AntiAliasing, Action: () => Assign({ AntiAliasing: !Settings.AntiAliasing }) },
           ...(Active.id === "pbr" ? [{ Label: "Area lights", On: Settings.PbrAreaLights, Action: () => Assign({ PbrAreaLights: !Settings.PbrAreaLights }) }] : []),
-          ...(Active.id === "sdf" ? [{ Label: "GI", On: Settings.SdfGi, Action: () => Assign({ SdfGi: !Settings.SdfGi }) }] : []),
           ...(Active.id === "ray" ? [
             { Label: "GI", On: Settings.RayGi, Action: () => Assign({ RayGi: !Settings.RayGi }) },
             { Label: "Reflections", On: Settings.RayReflections, Action: () => Assign({ RayReflections: !Settings.RayReflections }) },
@@ -361,7 +340,7 @@ export function RenderComponentCards({ Component, Owner, Values, Change, Kit }) 
       <Card Title="Direct lighting" Class="rs-card">
         {Switch("LTC area lights", "PbrAreaLights")}
         {Slide("Sky & ambient fill", "PbrFill", 0.2, 2.5, 2, "×")}
-        <p className="rs-note">OpenPBR Direct has no GI and no SDF: indirect light is the sky and ambient fill only.</p>
+        <p className="rs-note">OpenPBR Direct has no GI: indirect light is the sky and ambient fill only.</p>
       </Card>
     ),
     ao: () => (
@@ -382,78 +361,6 @@ export function RenderComponentCards({ Component, Owner, Values, Change, Kit }) 
     ),
   };
 
-  //── SDF tracing ───────────────────────────────────────────────────────────────────────────────────────────────────────
-  const Sdf = {
-    shadows: () => {
-      const Mode = Find(SDF_SHADOWS, Settings.SdfShadow);
-      return (
-        <>
-          <Card Title="Distance-field shadows" Class="rs-card" Accent={Tones.Gi}>
-            <Metric Value={String(Mode.ordinal)} Unit={Mode.pick} Caption={`${Mode.desc} · ${Settings.SdfSteps} march steps`} />
-            <div className="graphic rs-graphic">
-              <SdfTraceStudy Settings={{ ShadowSoftness: Settings.SdfSoftness }} Ordinal={Mode.ordinal} />
-            </div>
-            <ol className="rc-rail" aria-label="SDF shadow algorithm">
-              {SDF_SHADOWS.map((Each) => (
-                <li key={Each.id}>
-                  <button type="button" aria-pressed={Each.id === Settings.SdfShadow} onClick={() => Assign({ SdfShadow: Each.id })}>
-                    <i>{Each.ordinal}</i>
-                    <span>
-                      <b>{Each.pick}</b>
-                      <small>{Each.desc}</small>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-            {Slide("March steps", "SdfSteps", 8, 96)}
-            {Slide("Penumbra softness", "SdfSoftness", 0.25, 2.5, 2, "×")}
-            {TierPick("Shadow quality", "SdfShadowQuality", SdfShadowPatch)}
-          </Card>
-        </>
-      );
-    },
-    gi: () => (
-      <>
-          <Card Title="Cone GI" Class="rs-card" Accent={Tones.Gi}>
-            <Metric Value={Settings.SdfGi ? String(Settings.SdfCones) : "Off"} Unit={Settings.SdfGi ? "cones" : ""} Caption={Settings.SdfGi ? `Bounce × ${Settings.SdfGiIntensity.toFixed(2)} · ${Tiers[Settings.SdfGiQuality]}` : "Direct light and ambient fill only."} />
-            <div className="graphic rs-graphic">
-              <HemisphereStudy Settings={SdfGiStudy(Settings)} />
-            </div>
-            {Switch("SDF cone GI", "SdfGi")}
-            {Settings.SdfGi && (
-              <>
-                {Slide("Cone directions", "SdfCones", 4, 14)}
-                {Slide("Bounce intensity", "SdfGiIntensity", 0, 2.5, 2, "×")}
-                {TierPick("GI quality", "SdfGiQuality", SdfGiPatch)}
-              </>
-            )}
-            {Slide("Sky & ambient fill", "SdfFill", 0.2, 2.5, 2, "×")}
-          </Card>
-      </>
-    ),
-    ao: () => (
-      <>
-          <Card Title="SDF ambient occlusion" Class="rs-card rc-ao-card" Accent={Tones.Occlusion}>
-            <Metric Value={Settings.SdfAo ? (Settings.SdfAoMethod === "sdf_multitap" ? String(Settings.SdfAoTaps) : Settings.SdfAoMethod === "sdf_cone" ? String(Settings.SdfAoCones) : "3D") : "Off"} Unit={Settings.SdfAo ? (Settings.SdfAoMethod === "sdf_multitap" ? "taps" : Settings.SdfAoMethod === "sdf_cone" ? "cones" : "clipmap") : ""} Caption={Settings.SdfAo ? `${Find(SDF_AO, Settings.SdfAoMethod).desc} Radius ${Settings.SdfAoRadius.toFixed(2)} m.` : "No ambient occlusion on the SDF tracer."} />
-            <div className="graphic rs-graphic">
-              <OcclusionStudy Method={Settings.SdfAo ? Settings.SdfAoMethod : "off"} Count={Settings.SdfAoMethod === "sdf_multitap" ? Settings.SdfAoTaps : Settings.SdfAoCones} Radius={Settings.SdfAoRadius / 4} />
-            </div>
-            {Switch("SDF ambient occlusion", "SdfAo")}
-            {Settings.SdfAo && (
-              <>
-                <Tiles Label="SDF AO method" Options={SDF_AO.map((Option) => ({ ...Option, line: Option.desc.split(";")[0] }))} Active={Settings.SdfAoMethod} Choose={(Id) => Assign({ SdfAoMethod: Id })} />
-                {Settings.SdfAoMethod === "sdf_multitap" && Slide("Taps", "SdfAoTaps", 3, 12)}
-                {Settings.SdfAoMethod === "sdf_cone" && Slide("Cones", "SdfAoCones", 1, 9)}
-                {Slide("AO radius", "SdfAoRadius", 0.1, 4, 2, "m")}
-                {Slide("AO strength", "SdfAoStrength", 0, 2, 2, "×")}
-              </>
-            )}
-          </Card>
-      </>
-    ),
-  };
-
   //── Ray traced ────────────────────────────────────────────────────────────────────────────────────────────────────────
   const Ray = {
     tracer: () => {
@@ -464,7 +371,7 @@ export function RenderComponentCards({ Component, Owner, Values, Change, Kit }) 
           <div className="graphic rs-graphic">
             <BudgetBar Budget={Parts} Tones={Tones} />
           </div>
-          <Tiles Label="Tracer" Columns={1} Options={RENDERERS[2].engines.map((Id) => ({ ...Find(RENDER_ENGINES, Id), pick: Find(RENDER_ENGINES, Id).short, line: Find(RENDER_ENGINES, Id).desc }))} Active={Settings.RayTracer} Choose={(Id) => Assign(EnginePatch(Id))} />
+          <Tiles Label="Tracer" Columns={1} Options={RENDERERS.find((renderer) => renderer.id === "ray").engines.map((Id) => ({ ...Find(RENDER_ENGINES, Id), pick: Find(RENDER_ENGINES, Id).short, line: Find(RENDER_ENGINES, Id).desc }))} Active={Settings.RayTracer} Choose={(Id) => Assign(EnginePatch(Id))} />
         </Card>
       );
     },
@@ -576,7 +483,7 @@ export function RenderComponentCards({ Component, Owner, Values, Change, Kit }) 
           {Slide("Rim", "MatcapRim", 0, 1, 2)}
           <Control Field={{ Label: "Clay tint", Control: "Colour" }} Value={Settings.MatcapTint} Change={(Next) => Assign({ MatcapTint: Next })} />
           {Switch("Wire overlay", "MatcapWire")}
-          <p className="rs-note">No GI and no SDF: MatCap reads shape only.</p>
+          <p className="rs-note">No GI: MatCap reads shape only.</p>
         </Card>
       </>
     ),
@@ -598,7 +505,7 @@ export function RenderComponentCards({ Component, Owner, Values, Change, Kit }) 
     },
   };
 
-  const Sections = { pbr: Pbr, sdf: Sdf, ray: Ray, matcap: Matcap }[Active.id];
+  const Sections = { pbr: Pbr, ray: Ray, matcap: Matcap }[Active.id];
   const Pages = [
     { Id: "overview", Label: "Overview", Content: Wrap("overview", Overview()) },
     ...RenderPages[Active.id].map(([Id, Label]) => ({ Id, Label, Content: Wrap(Id, Sections[Id]()) })),

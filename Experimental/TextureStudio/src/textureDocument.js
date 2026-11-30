@@ -1,4 +1,4 @@
-import { normalizeDigitalBrush } from "./digitalBrush.js";
+import { normalizeDigitalBrush, DIGITAL_BRUSH_PRESETS } from "./digitalBrush.js";
 import {
   normalizeDigitalPaint,
   validateDigitalPaintGeometry,
@@ -27,7 +27,8 @@ import {
   PAINT_CHANNELS,
   normalizeChannelSettings,
 } from "./paintChannelModel.js";
-import { normalizePaintSettings } from "./paintToolCatalogue.js";
+import { normalizePaintSettings, PAINT_TOOLS } from "./paintToolCatalogue.js";
+import { normalizeExtraPaintTools } from "./extraPaintTools.js";
 // Portable Texture document: ordered live material/decal passes and bounded
 // mask operations and replayable digital UV/channel strokes.
 export const TEXTURE_SCHEMA = "alloy.texture.v1";
@@ -191,6 +192,10 @@ export function createTextureDocument() {
     stamps: [],
     painting: normalizePaintSettings(),
     digitalPainting: normalizeDigitalBrush(),
+    digitalToolProfiles: {},
+    digitalPresetProfiles: {},
+    instrumentProfiles: {},
+    extraPaintTools: normalizeExtraPaintTools(),
     lastDigitalStroke: null,
     lastStroke: null,
     scene: "teapot",
@@ -305,6 +310,10 @@ export function validateTextureDocument(input) {
       : {}),
     painting: normalizePaintSettings(input.painting),
     digitalPainting: normalizeDigitalBrush(input.digitalPainting),
+    digitalToolProfiles: Object.fromEntries(["paint", "erase", "fill"].filter(id => input.digitalToolProfiles?.[id]).map(id => [id, normalizeDigitalBrush({ ...input.digitalToolProfiles[id], tool: id })])),
+    digitalPresetProfiles: Object.fromEntries(["paint", "erase", "fill"].flatMap(tool => DIGITAL_BRUSH_PRESETS.map(p => [tool, p.id])).filter(([tool, preset]) => input.digitalPresetProfiles?.[`${tool}:${preset}`]).map(([tool, preset]) => [`${tool}:${preset}`, normalizeDigitalBrush({ ...input.digitalPresetProfiles[`${tool}:${preset}`], tool, preset })])),
+    instrumentProfiles: Object.fromEntries(PAINT_TOOLS.filter(tool => input.instrumentProfiles?.[tool.id]).map(tool => [tool.id, normalizePaintSettings({ ...input.instrumentProfiles[tool.id], toolId: tool.id })])),
+    extraPaintTools: normalizeExtraPaintTools(input.extraPaintTools),
     lastDigitalStroke:
       input.lastDigitalStroke &&
       layers.some((l) => l.id === input.lastDigitalStroke.layerId)

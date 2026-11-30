@@ -21,18 +21,18 @@ try {
   await Page.goto(URL); await Page.evaluate(()=>localStorage.clear()); await Page.goto(URL+'?inspect=cube');
   await Canvas.waitFor(); await Canvas.evaluate(N=>N.dataset.identity='retained');
   await Mode.selectOption('object-paint');
-  await Page.getByRole('button',{name:'Scene painter',exact:true}).click();
+  await Page.getByRole('button',{name:'Create texture document'}).click();
   assert.deepEqual(await Layer('Texture paint').locator('option').allTextContents(),['Texture Paint Objects']);
   for(const Id of ['camera','cube','sphere','cylinder','torus','cone']) assert.equal(await Row(Id).count(),1);
   assert.equal(await Row('sun').count(),0);
-  for (const Name of ['Brush','Eraser','Soften','Fill']) {
-    const Button=Page.getByRole('group',{name:'Paint tools'}).getByRole('button',{name:Name,exact:true});
-    assert(await Button.isEnabled()); assert(await Button.getAttribute('title'));
+  for (const Name of ['Paint layer channels','Erase layer channels','Fill layer channels']) {
+    const Button=Page.getByRole('toolbar',{name:'Digital surface painting'}).getByRole('button',{name:Name});
+    assert(await Button.getAttribute('title'));
     assert.equal(await Button.evaluate(N=>getComputedStyle(N).borderRadius),'50%');
   }
   if(Proof) await Page.screenshot({path:path.join(Proof,'paint-workspace.png'),timeout:90000});
-  await Page.getByRole('button',{name:'Show Channels'}).click();
-  await Page.getByLabel('Paint channels').waitFor();
+  await Page.getByRole('button',{name:'Show LayerStack'}).click();
+  await Page.getByRole('complementary',{name:'Layer stack'}).waitFor();
   await Page.getByRole('button',{name:'Show Outliner'}).click();
   await Page.getByRole('button',{name:'Edit active Texture paint layer'}).click();
   await Page.getByLabel('Include Sphere in Texture Paint Objects').uncheck();
@@ -88,10 +88,9 @@ try {
   assert.match(await Page.locator('.object-workspace-help').innerText(),/not supported/);
   assert(await Page.getByRole('toolbar',{name:'Texture paint tools'}).getByRole('button',{name:'Brush'}).isDisabled());
   await Row('cube').locator('.row-name').click();
-  await Page.getByRole('button',{name:'Scene painter',exact:true}).click();
-  await Page.getByRole('group',{name:'Paint tools'}).getByRole('button',{name:'Brush'}).waitFor();
-  await Page.getByRole('button',{name:'Show Channels'}).click();
-  await Page.getByLabel('Paint channels').waitFor();
+  await Page.getByRole('button',{name:'Paint layer channels'}).waitFor();
+  await Page.getByRole('button',{name:'Show LayerStack'}).click();
+  await Page.getByRole('complementary',{name:'Layer stack'}).waitFor();
   assert.equal(await Canvas.getAttribute('data-identity'),null, 'after reload, a new scene canvas is expected');
   assert.deepEqual(Errors,[]);
   console.log('PASS: separate texture paint/baking layers, outliner transitions, toolbar controls, isolation, persistence and unsupported selections.');

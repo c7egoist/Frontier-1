@@ -30,7 +30,6 @@ import {
 import { PrimitiveSurface, OrbitView, PaintPolygons, TexturedTriangle, CheckerTexture, Normal } from "./WorkspaceGeometry.js";
 import { ShapeOf } from "./PrimitiveInspector.jsx";
 import { Surface, useOrbit, Download, Hue, Clamp, GeometryKeys } from "./WorkspaceSurface.jsx";
-import { SdfView, SdfPanel } from "./SdfWorkspace.jsx";
 import { ClusterView, ClusterPanel } from "./ClusterWorkspace.jsx";
 import { CollisionView, CollisionPanel, Outline as ColliderOutline } from "./CollisionWorkspace.jsx";
 import { pieceColliders } from "./PieceCollision.js";
@@ -42,14 +41,13 @@ export const WorkspaceTools = [
   { Tool: "paint", Name: "Texture paint", Caption: "Paint the selected primitive’s material in the viewport." },
   { Tool: "bake", Name: "Baking", Caption: "Bake maps from the selected primitive in the viewport." },
   { Tool: "fracture", Name: "Fracture", Caption: "Shatter with a recipe; click the object to place the impact." },
-  { Tool: "sdf", Name: "SDF Bake", Caption: "Bake a sparse signed distance field from the surface and read it slice by slice." },
   { Tool: "lod", Name: "LOD Clusters", Caption: "Split the surface into clusters, simplify them into a level DAG and pick a cut by screen error." },
   { Tool: "collision", Name: "Collision Fit", Caption: "Fit box, sphere and capsule proxies, compare how tightly each wraps the object and check the surface is closed." },
   { Tool: "capture", Name: "Icon Capture", Caption: "Frame the object in a square box and capture a transparent PNG thumbnail." },
 ];
 // One view and one panel per tool; Fracture is the fallback.
-const ToolViews = { uv: UvView, sdf: SdfView, lod: ClusterView, collision: CollisionView, capture: CaptureView };
-const ToolPanels = { uv: UvPanel, sdf: SdfPanel, lod: ClusterPanel, collision: CollisionPanel, capture: CapturePanel };
+const ToolViews = { uv: UvView, lod: ClusterView, collision: CollisionView, capture: CaptureView };
+const ToolPanels = { uv: UvPanel, lod: ClusterPanel, collision: CollisionPanel, capture: CapturePanel };
 //------------------------------------------------------------------------------------------------------------------------
 //                                                   UV
 //------------------------------------------------------------------------------------------------------------------------
@@ -571,7 +569,7 @@ export function FracturePanelBody({ Subject, Values, Change, Workspace, SetWorks
   const { Owner, Settings, Result } = useShatter(Subject, Values);
   const Assign = (Patch) => Change("Fracture", { ...Settings, ...Patch, EditedAt: Date.now() });
   const Stats = PieceStats(Result.cells), Bars = Histogram(Result.cells, 14), Peak = Math.max(1, ...Bars.bins);
-  const State = BakeState(Owner, Settings);
+  const State = BakeState(Owner, { ...Settings, PieceSdf: false });
   const Material = MATERIAL[Settings.Material];
   const List = PointsOf(Settings);
   const Selected = Math.min(Workspace.FracturePoint ?? 0, List.length - 1);
@@ -783,13 +781,7 @@ export function WorkspaceRail({ Active = null, Open, Leave }) {
 export function WorkspaceGlyph({ Tool, Size = 16 }) {
   return (
     <svg viewBox="0 0 24 24" width={Size} height={Size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      {Tool === "sdf" ? (
-        <>
-          <circle cx="12" cy="12" r="3.2" />
-          <circle cx="12" cy="12" r="6.4" opacity="0.6" />
-          <circle cx="12" cy="12" r="9.4" opacity="0.32" />
-        </>
-      ) : Tool === "lod" ? (
+      {Tool === "lod" ? (
         <>
           <rect x="9" y="3.5" width="6" height="4.5" rx="1.2" />
           <rect x="4" y="11" width="6" height="4" rx="1.1" opacity="0.8" />

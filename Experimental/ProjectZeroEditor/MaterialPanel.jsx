@@ -1435,14 +1435,9 @@ const StudioTabs = [
 ];
 function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape, StudioCache, DockTargets, SceneBridge, children }) {
   const [OwnStudio, ChooseOwnStudio] = useState("material");
-  // "sdf" is the Baking tab opened on its distance field (the inspector's SDF page opens it so).
   const Asked = (ChooseStudio ? Studio : OwnStudio) || "material",
-    Shown = Asked === "sdf" ? "bake" : StudioTabs.some((Tab) => Tab.Id === Asked) ? Asked : "material",
+    Shown = StudioTabs.some((Tab) => Tab.Id === Asked) ? Asked : "material",
     Choose = ChooseStudio || ChooseOwnStudio;
-  const [FieldAt, OpenFieldAt] = useState(() => (Asked === "sdf" ? Date.now() : 0));
-  useEffect(() => {
-    if (Asked === "sdf") OpenFieldAt(Date.now());
-  }, [Asked]);
   const OpenStudio = (Id) => Choose(Id);
   const Unbound = !Scene && (ShowSlots ? "an imported vehicle mesh, not a primitive" : "a library material, not a scene object");
   const Where = Subject.Name + (ShowSlots ? " · slot " + String(Slot).padStart(2, "0") : "");
@@ -1521,8 +1516,6 @@ function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply,
             Bound={Bound}
             OpenStudio={OpenStudio}
             Scene={Scene}
-            Open={Asked === "sdf" ? "sdf" : ""}
-            OpenAt={FieldAt}
           />
         ) : Shown === "stamp" ? (
           <StampWorkspace

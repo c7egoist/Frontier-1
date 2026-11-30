@@ -56,8 +56,8 @@ export function ViewportHeader({ Picture, Name, Detail, Badge, ModesLabel, Modes
         <div className="sfw-view-title">
           {Picture}
           <div>
+            <span className="sfw-view-detail">{Detail}</span>
             {Name}
-            <span>{Detail}</span>
           </div>
           {Badge && <span className="sfw-view-badge">{Badge}</span>}
         </div>

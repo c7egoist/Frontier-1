@@ -1,4 +1,6 @@
 import { createPortal } from "react-dom";
+import EmbeddedToolStudio from "./EmbeddedToolStudio.jsx";
+import { normalizeExtraPaintTools } from "./extraPaintTools.js";
 import LayerStackPanel from "./LayerStackPanel.jsx";
 import useDigitalPainting from "./useDigitalPainting.js";
 import DigitalPaintMenu, { DigitalPaintToolbar } from "./DigitalPaintMenu.jsx";
@@ -28,6 +30,7 @@ import {
   normalizePaintSettings,
   selectPaintInstrument,
   PAINT_TOOLS,
+  PAINT_FAMILIES,
 } from "./paintToolCatalogue.js";
 import {
   normalizeChannelSettings,
@@ -37,6 +40,7 @@ import React, { useEffect, useId, useRef, useState, useMemo } from "react";
 import {
   Box,
   Brush,
+  Eraser,
   Check,
   FileJson,
   FolderOpen,
@@ -53,6 +57,7 @@ import {
   Stamp,
   Move3D,
   MousePointer2,
+  PenTool, Pencil, Highlighter, SprayCan, Sparkles, PenLine, Feather, Wand2, Type, Blend,
   Undo2,
   X,
 } from "lucide-react";
@@ -165,9 +170,10 @@ export default function TexturePaintStudio({
   embedded = null,
 }) {
   const authoringKey = embedded ? embedded.storageKey + ":authoring" : undefined;
-  const history = useTextureDocument(embedded ? { draftKey: embedded.storageKey, authoringKey } : undefined);
+  const history = useTextureDocument(embedded ? { draftKey: embedded.storageKey, authoringKey, initialName: embedded.subjectName + " texture" } : undefined);
   const digitalPaintingRef = useRef(null);
   const { doc, selection, select } = history;
+  useEffect(() => { embedded?.onDocumentName?.(doc.name); }, [embedded?.onDocumentName, doc.name]);
   const layer = doc.layers.find((l) => l.id === selection.id);
   const disabled = !layer || isTextureLayerLocked(doc, layer.id);
   const index = doc.layers.findIndex((l) => l.id === selection.id);
@@ -552,7 +558,9 @@ export default function TexturePaintStudio({
     else surfaceGradient = { ...surfaceGradient, fill: liveGradient };
   }
 
+  const [embeddedTool, setEmbeddedTool] = useState(null);
   const [paintMenuCatalogue, setPaintMenuCatalogue] = useState(false);
+  const [paintMenuFamily, setPaintMenuFamily] = useState(null);
   const [paintMenuOpen, setPaintMenuOpen] = useState(false),
     [browserOpen, setBrowserOpen] = useState(false);
   const toolButton = useRef(null);
@@ -609,13 +617,15 @@ export default function TexturePaintStudio({
   }
   function painting(next) {
     const current = history.docRef.current,
-      value = normalizePaintSettings(next);
+      incoming = normalizePaintSettings(next),
+      value = incoming.toolId !== current.painting.toolId && current.instrumentProfiles?.[incoming.toolId]
+        ? current.instrumentProfiles[incoming.toolId] : incoming;
     const keys = Object.keys(value.params).filter(
       (k) => value.params[k] !== current.painting.params[k],
     );
     if (value.color !== current.painting.color) keys.push("color");
     history.commit(
-      { ...current, painting: value },
+      { ...current, painting: value, instrumentProfiles: { ...current.instrumentProfiles, [current.painting.toolId]: current.painting, [value.toolId]: value } },
       {
         key:
           value.toolId === current.painting.toolId
@@ -655,17 +665,35 @@ export default function TexturePaintStudio({
       { selection: { id: owner.id } },
     );
   }
+  function openEmbeddedTool(id, event) {
+    event?.preventDefault(); event?.stopPropagation(); event?.currentTarget?.focus();
+    surfaceAPI.current?.navigate(); digitalPainting.cancel(); maskEditing.cancel();
+    if (["paint", "erase", "fill"].includes(id) && digitalPainting.brush.tool !== id)
+      digitalPainting.changeBrush({ ...digitalPainting.brush, tool: id }, { discrete: true });
+    if (id.startsWith("family:")) {
+      const family = id.slice(7), current = history.docRef.current;
+      const tool = paintTool(current.painting.toolId).key === family ? paintTool(current.painting.toolId) : PAINT_TOOLS.find(t => t.key === family);
+      if (tool && tool.id !== current.painting.toolId) painting(current.instrumentProfiles?.[tool.id] || { toolId: tool.id });
+    }
+    setEmbeddedTool(id);
+  }
+  function patchExtraPaintTool(id, value) {
+    const current = history.docRef.current;
+    history.commit({ ...current, extraPaintTools: normalizeExtraPaintTools({ ...current.extraPaintTools, [id]: value }) }, { key: `extra-paint-${id}` });
+  }
   function openDigitalMenu() {
     surfaceAPI.current?.navigate();
     digitalPainting.cancel();
     maskEditing.cancel();
+    setPaintMenuFamily(null);
     setPaintMenuCatalogue(false);
     setPaintMenuOpen(true);
   }
-  function openSourceTools() {
+  function openSourceTools(family = null) {
     surfaceAPI.current?.navigate();
     digitalPainting.cancel();
     maskEditing.cancel();
+    setPaintMenuFamily(typeof family === "string" ? family : null);
     setPaintMenuCatalogue(true);
     setPaintMenuOpen(true);
   }
@@ -1616,8 +1644,21 @@ export default function TexturePaintStudio({
       <input ref={fileRef} type="file" accept=".json,application/json" hidden aria-label="Open texture layer JSON" onChange={openProject} />
       {embedded.left && createPortal(scope(<>{layerDock}<div className="alloy-embed-note">Studio layer draft only · not connected to scene painting or materials.</div></>, "alloy-embedded-layers"), embedded.left)}
       {embedded.right && createPortal(scope(inspectorDock, "alloy-embedded-inspector"), embedded.right)}
-      {embedded.header && createPortal(scope(<div className="alloy-embed-toolbar"><strong>TEXTURE PAINT STUDIO</strong><DigitalPaintToolbar painting={digitalPainting} onOpen={openDigitalMenu} mask={selection.mask} /><button type="button" className="workspace-more-tools" data-tool-more title="More Texture Studio tools" aria-label="More Texture Studio tools">More tools</button><button type="button" onClick={openDigitalMenu} aria-label="Open paint tool menu"><Brush size={14}/> Brush settings</button><button type="button" onClick={() => fileRef.current.click()} title="Open studio draft" aria-label="Open studio draft"><FolderOpen size={14}/></button><button type="button" onClick={saveProject} title="Save studio draft" aria-label="Save studio draft"><Save size={14}/></button><button type="button" onClick={history.undo} disabled={!history.canUndo} aria-label="Undo studio layer edit" title="Undo layer edit"><Undo2 size={14}/></button><button type="button" onClick={history.redo} disabled={!history.canRedo} aria-label="Redo studio layer edit" title="Redo layer edit"><Redo2 size={14}/></button><span>Studio UI · scene painting not connected</span></div>, "alloy-embedded-header"), embedded.header)}
-      {createPortal(<div className="alloy-scope alloy-modal-host"><div className="tp-studio alloy-modal-studio"><DigitalPaintMenu painting={digitalPainting} initialCatalogue={paintMenuCatalogue} layer={layer} mask={!!selection.mask} ink={maskEditing.state.value} onInk={(value) => { digitalPainting.cancel(); maskEditing.change({ value }); }} onPatch={(changes) => { digitalPainting.cancel(); patch(layer.id, changes, { discrete: true }); }} disabled={disabled || !isTextureLayerVisible(doc, layer?.id)} legacySettings={doc.painting} onLegacyChange={painting} open={paintMenuOpen} onClose={closePaintMenu} onSave={saveProject} onUndo={history.undo} onRedo={history.redo} /></div></div>, document.body)}
+      {embedded.header && createPortal(scope(<div className="alloy-embed-toolbar">
+        <DigitalPaintToolbar painting={digitalPainting} embedded onToolSettings={openEmbeddedTool} mask={selection.mask} />
+        <div className="alloy-family-tools" role="toolbar" aria-label="Paint instrument families">
+          {PAINT_FAMILIES.map((family, index) => {
+            const Icon = [PenTool, Pencil, Pencil, Brush, Highlighter, Eraser, PenLine, SprayCan, Feather, Sparkles][index] || Wand2;
+            return <button key={family.key} type="button" data-family-active={paintTool(doc.painting.toolId).key === family.key || undefined} data-custom-tool-settings={`family:${family.key}`} onContextMenu={e => openEmbeddedTool(`family:${family.key}`, e)} onKeyDown={e => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) openEmbeddedTool(`family:${family.key}`, e); }} aria-label={`${family.label} instruments`} title={`${family.label} · instrument configuration only`} style={{ "--family-color": family.dot }} onClick={() => openSourceTools(family.key)}><Icon size={18} /></button>;
+          })}
+        </div>
+        <div className="alloy-extra-tools" role="toolbar" aria-label="Additional paint tools">
+          {[["stamp", "Stamp", Stamp], ["text", "Text", Type], ["gradient", "Gradient", Blend]].map(([id, label, Icon]) => <button type="button" key={id} data-custom-tool-settings={id} aria-label={`${label} tool`} title={`${label} · configuration preview only, right-click for settings`} onClick={e => openEmbeddedTool(id, e)} onContextMenu={e => openEmbeddedTool(id, e)} onKeyDown={e => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) openEmbeddedTool(id, e); }}><Icon size={18}/></button>)}
+        </div>
+        <button type="button" onClick={() => fileRef.current.click()} title="Open studio draft" aria-label="Open studio draft"><FolderOpen size={14}/></button><button type="button" onClick={saveProject} title="Save studio draft" aria-label="Save studio draft"><Save size={14}/></button><button type="button" onClick={history.undo} disabled={!history.canUndo} aria-label="Undo studio layer edit" title="Undo layer edit"><Undo2 size={14}/></button><button type="button" onClick={history.redo} disabled={!history.canRedo} aria-label="Redo studio layer edit" title="Redo layer edit"><Redo2 size={14}/></button>
+      </div>, "alloy-embedded-header"), embedded.header)}
+      {embeddedTool && createPortal(<div className="alloy-scope alloy-modal-host"><div className="tp-studio alloy-modal-studio"><EmbeddedToolStudio tool={embeddedTool} onClose={() => setEmbeddedTool(null)} painting={digitalPainting} layer={layer} mask={!!selection.mask} ink={maskEditing.state.value} onInk={(value) => { digitalPainting.cancel(); maskEditing.change({ value }); }} onPatch={(changes) => { digitalPainting.cancel(); patch(layer.id, changes, { discrete: true }); }} disabled={disabled || !isTextureLayerVisible(doc, layer?.id)} instrument={doc.painting} instrumentProfiles={doc.instrumentProfiles || {}} onInstrument={painting} extra={doc.extraPaintTools} onExtra={patchExtraPaintTool}/></div></div>, document.body)}
+      {createPortal(<div className="alloy-scope alloy-modal-host"><div className="tp-studio alloy-modal-studio"><DigitalPaintMenu painting={digitalPainting} initialCatalogue={paintMenuCatalogue} initialFamily={paintMenuFamily} layer={layer} mask={!!selection.mask} ink={maskEditing.state.value} onInk={(value) => { digitalPainting.cancel(); maskEditing.change({ value }); }} onPatch={(changes) => { digitalPainting.cancel(); patch(layer.id, changes, { discrete: true }); }} disabled={disabled || !isTextureLayerVisible(doc, layer?.id)} legacySettings={doc.painting} onLegacyChange={painting} open={paintMenuOpen} onClose={closePaintMenu} onSave={saveProject} onUndo={history.undo} onRedo={history.redo} /></div></div>, document.body)}
       {history.error && <div className="alloy-embed-error" role="alert">{history.error}<button type="button" onClick={() => history.setError("")}>Dismiss</button></div>}
     </>;
   }

@@ -203,7 +203,6 @@ export default function ReferencePanel({
       data-reference-kind={TypeOf(Subject)}
       data-reference-slice={Slice}
     >
-      {["moon", "stars", "atmosphere", "height-fog", "wind"].includes(Subject.Panel) && <p className="reference-copy-note">{Subject.Panel === "moon" ? "Reference study · selected moon slot. Track is illustrative and its clock is not connected; moonlight is a reference estimate." : Subject.Panel === "stars" ? "Reference study · star count, magnitude and drift are reference estimates, not the viewport catalogue." : Subject.Panel === "atmosphere" ? "Reference study · turbidity, visibility and the illustrated Sun use the source model, not the viewport sky solver." : Subject.Panel === "wind" ? "Reference study · gust and lull are source-model estimates." : "Reference study · source visibility uses exponential-squared fog; the scene uses a different extinction model."}</p>}
       <iframe
         ref={Frame}
         title={
@@ -225,6 +224,7 @@ export default function ReferencePanel({
           background: "#121212",
         }}
       />
+      {["moon", "stars", "atmosphere", "height-fog", "wind"].includes(Subject.Panel) && <p className="reference-copy-note">{Subject.Panel === "moon" ? "Reference study · selected moon slot. Track is illustrative and its clock is not connected; moonlight is a reference estimate." : Subject.Panel === "stars" ? "Reference study · star count, magnitude and drift are reference estimates, not the viewport catalogue." : Subject.Panel === "atmosphere" ? "Reference study · turbidity, visibility and the illustrated Sun use the source model, not the viewport sky solver." : Subject.Panel === "wind" ? "Reference study · gust and lull are source-model estimates." : "Reference study · source visibility uses exponential-squared fog; the scene uses a different extinction model."}</p>}
     </section>
   );
 }

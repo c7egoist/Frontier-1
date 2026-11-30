@@ -7,8 +7,8 @@ const errors=[]; page.on('pageerror',e=>errors.push(e.stack));
 const saved=(id,key)=>page.waitForFunction(([id,key])=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1')||'{}').Values?.[id]?.[key] !== undefined,[id,key]);
 try {
  await page.goto(url); await page.evaluate(()=>localStorage.clear()); await page.goto(url+'?inspect=atmosphere');
- const planet=page.getByRole('region',{name:'Planet and atmosphere card'}), sky=page.getByRole('region',{name:'Atmosphere sky summary card'}); await planet.waitFor(); await sky.waitFor();
- assert.equal(await page.locator('[data-card="Atmosphere overview"]').count(),1,'original atmosphere card retained');
+ const planet=page.getByRole('region',{name:'Planet and atmosphere card'}); await planet.waitFor();
+ assert.equal(await page.locator('[data-card="Atmosphere overview"]').count(),0); assert.equal(await page.getByRole('region',{name:'Atmosphere sky summary card'}).count(),0);
  await planet.getByRole('slider',{name:'Planet radius'}).fill('3915'); await planet.getByRole('slider',{name:'Atmosphere top'}).fill('100000');
  await saved('atmosphere','Planet radius'); await saved('atmosphere','Atmosphere');
  assert.match(await planet.innerText(),/3915/); assert.match(await planet.innerText(),/100\.0 km/);
@@ -17,8 +17,6 @@ try {
  await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height*topY/180); await page.mouse.down(); await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height*(topY-12)/180); await page.mouse.up();
  assert(+await planet.getByRole('slider',{name:'Atmosphere top'}).inputValue()>100000,'shell drag adjusts height');
  await planet.getByRole('slider',{name:'Atmosphere top'}).fill('100000');
- await page.waitForFunction(()=>!!document.querySelector('[aria-label="Atmosphere sky preview"]')?.dataset.painted,null,{timeout:90000});
- assert.match(await sky.innerText(),/Turbidity/); assert.match(await sky.innerText(),/not an authored setting/);
  await page.reload(); await planet.waitFor(); assert.equal(await planet.getByRole('slider',{name:'Planet radius'}).inputValue(),'3915'); assert.equal(await planet.getByRole('slider',{name:'Atmosphere top'}).inputValue(),'100000');
  await page.goto(url+'?inspect=moon');
  const position=page.getByRole('region',{name:'Moon position card'}), texture=page.getByRole('region',{name:'Moon texture card'}); await position.waitFor(); await texture.waitFor();
@@ -37,5 +35,5 @@ try {
  await page.getByRole('button',{name:'Follow Sky',exact:true}).click(); assert(await position.getByLabel('Moon chart azimuth').isDisabled()); assert.match(await position.innerText(),/not solved in this preview/);
  await page.setViewportSize({width:950,height:900});
  for (const node of [position,texture]) assert(await node.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'cards fit narrower inspector');
- assert.deepEqual(errors,[]); console.log('PASS: added Atmosphere and Moon cards, linked controls, rendering, persistence, slot isolation and retained originals.');
+ assert.deepEqual(errors,[]); console.log('PASS: remaining Atmosphere and Moon cards, linked controls, rendering, persistence, slot isolation and retained originals.');
 } finally { await browser.close(); }

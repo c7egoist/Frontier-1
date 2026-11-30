@@ -37,8 +37,13 @@ function validSelection(doc, selection) {
     mask: !!(layer?.mask && selection?.id === layer.id && selection?.mask),
   };
 }
-export default function useTextureDocument({ draftKey = TEXTURE_DRAFT_KEY, authoringKey = "alloy-texture-authoring-v1" } = {}) {
-  const [initial] = useState(() => restore(draftKey));
+export default function useTextureDocument({ draftKey = TEXTURE_DRAFT_KEY, authoringKey = "alloy-texture-authoring-v1", initialName = null } = {}) {
+  const [initial] = useState(() => {
+    const result = restore(draftKey);
+    // The standalone teapot starter must never name every scene object's draft.
+    if (initialName && (!result.restored || result.doc.name === "Teapot study")) result.doc = { ...result.doc, name: initialName };
+    return result;
+  });
   const [state, setState] = useState(() =>
     createTextureHistory(
       {

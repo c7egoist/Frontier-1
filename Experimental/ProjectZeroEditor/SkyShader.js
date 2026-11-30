@@ -42,6 +42,13 @@ export function KelvinTint(Kelvin = 6500) {
   return Channels.map((C) => C / Peak);
 }
 
+// Select the authored RGB tint or Kelvin colour for the sun and sky previews.
+export function SunColour(Sun) {
+  if (Sun("Colour source")) return KelvinTint(Sun("Temperature") ?? 6500);
+  const Colour = Hex(Sun("Sun Tint"), [1, 1, 1]);
+  return Colour.map((C) => C <= 0.04045 ? C / 12.92 : ((C + 0.055) / 1.055) ** 2.4);
+}
+
 // The authored atmosphere as shader inputs. `Air(Name)` reads the Atmosphere object's values (with defaults).
 export function SkyMedium(Air, { Planet = null } = {}) {
   const Read = (Name, Fallback) => {

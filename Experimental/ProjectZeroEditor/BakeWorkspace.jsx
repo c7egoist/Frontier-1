@@ -1,3 +1,4 @@
+import MeshBakeInspector from "../TextureStudio/src/MeshBakeInspector.jsx";
 //============================================================================================================================================
 //                                                              BAKEWORKSPACE.JSX
 //============================================================================================================================================
@@ -16,7 +17,7 @@
 
 import { createPortal } from "react-dom";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Flame, Download, CircleStop, Check, MousePointer2, Orbit, Maximize } from "lucide-react";
+import { Flame, Download, CircleStop, Check, MousePointer2, Orbit, Maximize, TriangleAlert } from "lucide-react";
 import * as THREE from "three";
 import ArtworkOutliner from "./ArtworkOutliner.jsx";
 import { DockTabs, ViewportHeader } from "./SurfaceDocks.jsx";
@@ -25,7 +26,6 @@ import { Control, Card, Metric } from "./Inspectors.jsx";
 import ShaderViewport, { PreviewGeometry, PreviewShapes, BoundShape } from "./ShaderViewport.jsx";
 import { OverlappingUvs } from "./BoundSurface.js";
 import GeometryMapIcon from "./GeometryMapIcons.jsx";
-import { SdfView, SdfPanel } from "./SdfWorkspace.jsx";
 import { ChannelPicture } from "./PaintWorkspace.jsx";
 import { MaterialChannels, ShownChannel } from "./MaterialSpecification.js";
 import { TextureEdge, ChannelCanvas, EncodePicture, WithPicture } from "./SurfaceTextures.js";
@@ -54,8 +54,6 @@ const Pages = [
   { Id: "settings", Label: "Settings" },
   { Id: "map", Label: "Map" },
   { Id: "material", Label: "Material" },
-  // Follow-up 75: the signed distance field (SdfWorkspace.jsx) belongs to Baking; it needs a scene object rather than a preview shape.
-  { Id: "sdf", Label: "Distance field" },
 ];
 const Resolutions = [128, 256, 512];
 const DustAxes = ["+Y", "-Y", "+X", "-X", "+Z", "-Z"];
@@ -121,8 +119,8 @@ function Picture({ Canvas, Size = 26 }) {
   return <canvas ref={Own} className="pw-thumbnail" width={Size * 2} height={Size * 2} style={{ width: Size, height: Size }} aria-hidden="true" />;
 }
 
-// Scene: { Subject, Values, Change } of the bound scene object (a primitive), for the distance field; Open: "sdf" opens on it.
-export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, KeepBakes, Shape, ChooseShape, Bound = null, OpenStudio, Scene = null, Open = "", OpenAt = 0, DockTargets = null, SceneBridge = null }) {
+// Scene describes the bound object used by the baking inspector.
+export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, KeepBakes, Shape, ChooseShape, Bound = null, OpenStudio, Scene = null, DockTargets = null, SceneBridge = null }) {
   const Shapes = Bound ? [...PreviewShapes, BoundShape] : PreviewShapes;
   const ShapeName = (Name) => (Name === BoundShape ? Bound?.Name || "bound object" : Name);
   // The bound object bakes when its UVs allow it (the UV tab's layout always does; a primitive's own UVs may overlap).
@@ -134,9 +132,7 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
   }, [Shape, Bound?.Key]);
   const [Chosen, Choose] = useState(() => new Set(["occlusion", "curvature", "cavity", "edge-wear", "thickness"]));
   const [Focus, FocusOn] = useState(() => Object.keys(Bakes)[0] || "occlusion");
-  const [Mode, ChooseMode] = useState(Open === "sdf" ? "sdf" : "lit");
-  const [FieldLook, LookAtField] = useState({ Tool: "sdf" });
-  const SetFieldLook = (Next) => LookAtField((Before) => (typeof Next === "function" ? Next(Before) : Next) || Before);
+  const [Mode, ChooseMode] = useState("lit");
   const [Settings, Tune] = useState({ resolution: 256, samples: 16, aoDistance: 0.35, curvatureRadius: 0.03, thicknessRange: 1.2, padding: 6, maskStrength: 3, dustAxis: "+Y", dustFalloff: 2 });
   const [Progress, Report] = useState(null); // { Phase, Done, Total } while baking
   const [Status, Say] = useState("");
@@ -237,46 +233,21 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
       Label: Short[Id] + " map",
       Detail: Bakes[Id] ? `Baked · ${Bakes[Id].Resolution}² · ${Bakes[Id].Named.toLowerCase()}` : Chosen.has(Id) ? "In the next bake" : "Skipped",
       Picture: Bakes[Id] ? <Picture Canvas={Bakes[Id].Canvas} /> : <GeometryMapIcon Name={Id} />,
-      Chosen: Focus === Id && Mode !== "sdf",
+      Chosen: Focus === Id,
       Pick: () => {
         FocusOn(Id);
-        if (Mode === "sdf" || (Bakes[Id] && Mode === "lit")) ChooseMode(Bakes[Id] ? "map" : "lit");
+        if (Bakes[Id] && Mode === "lit") ChooseMode(Bakes[Id] ? "map" : "lit");
       },
       Hidden: !Chosen.has(Id),
       Show: () => Flip(Id),
     }));
-  // The distance field, last: it is baked from the scene object on its own page rather than through the UVs.
-  if ("distance field".includes(Query.toLowerCase()) && Filter !== "hidden")
-    Rows.push({
-      Id: "distance-field",
-      Name: "Distance field",
-      Label: "Signed distance field",
-      Detail: Scene ? `Sparse SDF · ${Scene.Subject.Name}` : "Needs a scene object",
-      Picture: <GeometryMapIcon Name="distance-field" />,
-      Chosen: Mode === "sdf",
-      Pick: () => ShowField(),
-    });
-
-  const [Page, TurnTo] = useState(Open === "sdf" ? 3 : 0);
+  const [Page, TurnTo] = useState(0);
   const Motion = PageTurn(Page);
   const Turn = (At) => {
     Motion.Turn(At);
     TurnTo(At);
   };
   const [Shut, ShutDocks] = useState({});
-  const ShowField = () => {
-    ChooseMode("sdf");
-    Turn(Pages.findIndex((Each) => Each.Id === "sdf"));
-  };
-  useEffect(() => {
-    if (Open === "sdf" && OpenAt) ShowField();
-  }, [OpenAt]);
-  const Unbound = (
-    <Card Title="Distance field">
-      <p className="card-foot">The distance field is baked from a scene object. Bind a primitive with "Bound to" (or follow the selection) to bake it.</p>
-    </Card>
-  );
-  const FieldKit = { Card, Control, Metric };
   const Tuner = (Key) => (Amount) => Tune((Before) => ({ ...Before, [Key]: Amount }));
   const PageBodies = [
     <>
@@ -363,13 +334,12 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
         <p className="card-foot">Gradients, GLSL and linked channels become {TextureEdge} × {TextureEdge} pictures the engine reads directly.</p>
       </Card>
     </>,
-    Scene ? <SdfPanel {...Scene} Workspace={FieldLook} SetWorkspace={SetFieldLook} Kit={FieldKit} /> : Unbound,
   ];
 
   const Baked = BakeMaps.filter((Id) => Bakes[Id]);
   const Showing = Mode === "map" && Focused ? Focused.Canvas : null;
-  if (SceneBridge) SceneBridge.current = { Showing, Mode, Focus };
-  useEffect(() => { if (SceneBridge) SceneBridge.Notify(); }, [SceneBridge, Showing, Mode, Focus]);
+  if (SceneBridge) SceneBridge.current = { Showing, Mode, Focus, Maps: Bakes };
+  useEffect(() => { if (SceneBridge) SceneBridge.Notify(); }, [SceneBridge, Showing, Mode, Focus, Bakes]);
   if (DockTargets) return <div className="workspace-studio-controller" data-surface-workspace="bake">
 
     {DockTargets.Left && createPortal(<div className="surface-workspace dock-surface">          <section className="sfw-rail ao-rail sfw-pane left" aria-label="LayerStack dock">
@@ -403,17 +373,11 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
               }
             />
           </section></div>, DockTargets.Left)}
-    {DockTargets.Right && createPortal(<div className="surface-workspace dock-surface">          <section className="sfw-inspector sfw-pane right" aria-label="Inspector dock">
-
-            <PageStrip Owner="Baking" Pages={Pages} Index={Page} Pick={Turn} />
-            <div className="sfw-pages pw-pages">
-              {PageBodies.map((Body, At) => (
-                <div key={Pages[At].Id} {...PageLook(At, Page, Motion)} data-page={Pages[At].Id}>
-                  {Body}
-                </div>
-              ))}
-            </div>
-          </section></div>, DockTargets.Right)}
+    {DockTargets.Right && createPortal(<div className="alloy-scope embedded-bake-inspector"><div className="bk-inspector-scroll">
+      <MeshBakeInspector embedded targets={[Scene?.Subject]} settings={{ ...Settings, channels:[...Chosen], normalY:"+Y", projection:"nearest", front:0.02, back:0.02, matchByName:false, secondaryAoDistance:Settings.aoDistance, wireWidth:1, bevelRadius:0.05, bevelStrength:1, bevelSamples:8 }} selectedMap={MESH_MAPS[Focus]} inspectMap={Focus} locked={!!Progress} patch={(Key, Value) => Tuner(Key)(Value)} supported={(Key) => ["resolution", "resolution:128", "resolution:256", "resolution:512", "padding", "samples", "aoDistance", "thicknessRange", "curvatureRadius", "maskStrength", "dustAxis", "dustFalloff"].includes(Key)} />
+      {Focused && <div className="surface-workspace embedded-bake-result">{PageBodies[1]}</div>}
+    </div></div>, DockTargets.Right)}
+    {DockTargets.Warning && Refusal && createPortal(<button type="button" className="outliner-bake-warning-icon" aria-label={`Cannot bake ${Scene?.Subject?.Name || ShapeName(Shape)}: ${Refusal}. Open UV workspace`} title={`Cannot bake: ${Refusal}. Click to open the UV workspace.`} onClick={(Event) => { Event.stopPropagation(); OpenStudio?.("uv"); }}><TriangleAlert size={14} aria-hidden="true" /></button>, DockTargets.Warning)}
     {DockTargets.Header && createPortal(<div className="surface-workspace dock-surface-header">          <ViewportHeader
             Picture={
               <span className="sfw-view-picture">
@@ -443,7 +407,6 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
               <>
               <span className="sfw-view-family bake-scene-tools" role="toolbar" aria-label="Baking tools">
                 {[["Select", MousePointer2], ["Orbit", Orbit], ["Frame", Maximize]].map(([Name, Icon]) => <button key={Name} type="button" className="sfw-tool" aria-disabled="true" aria-label={Name} title={`${Name} · planned tool`}><Icon size={15}/></button>)}
-                <button type="button" className="workspace-more-tools" data-tool-more title="More Baking tools" aria-label="More Baking tools">More tools</button>
               </span>
               <span className="sfw-view-divider" />
               <span className="sfw-view-family" role="group" aria-label="Resolution">
@@ -465,7 +428,7 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
                 <span className="sfw-view-note">{Settings.samples} samples</span>
               </>
             }
-          />{Refusal && <div className="scene-bake-refusal" role="note">Cannot bake: {Refusal}. <button type="button" onClick={() => OpenStudio?.("uv")}>Unwrap in the UV tab</button></div>}</div>, DockTargets.Header)}
+          /></div>, DockTargets.Header)}
   </div>;
 
   return (
@@ -519,7 +482,6 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
               ["lit", "Lit", Mode === "lit", () => ChooseMode("lit")],
               ["map", "Map", Mode === "map", () => ChooseMode("map")],
               ["sheet", "Sheet", Mode === "sheet", () => ChooseMode("sheet")],
-              ["sdf", "Distance field", Mode === "sdf", ShowField],
             ]}
             Actions={null}
             Primary={
@@ -554,7 +516,7 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
             }
           />
           <main className="sfw-centre pw-centre">
-            {Refusal && !Progress && Mode !== "sdf" && (
+            {Refusal && !Progress && (
               <div className="bw-refusal" role="note">
                 <span>
                   The {ShapeName(Shape).toLowerCase()} cannot be baked: {Refusal}.
@@ -585,14 +547,6 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
                   {Math.round((100 * Progress.Done) / Progress.Total)} % · {Chosen.size} maps · {Settings.resolution}² · {Settings.samples} samples
                 </small>
               </div>
-            ) : Mode === "sdf" ? (
-              Scene ? (
-                <div className="bw-field">
-                  <SdfView {...Scene} Workspace={FieldLook} SetWorkspace={SetFieldLook} />
-                </div>
-              ) : (
-                <p className="bw-empty">The distance field is baked from a scene object · bind one with "Bound to" above.</p>
-              )
             ) : Mode === "sheet" ? (
               <div className="bw-sheet">
                 {Baked.length ? (
@@ -622,7 +576,7 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
               />
             )}
           </main>
-          <div className="sfw-view-foot">{Mode === "sdf" ? "Sparse signed distance field of the bound object · drag to orbit · the slice reads the field inside it" : Mode === "map" && Focused && Focused.Shape !== Shape ? `Baked on the ${Focused.Named.toLowerCase()} · shown on the ${ShapeName(Shape).toLowerCase()}` : "Bakes in the page · the shape is baked against itself"}</div>
+          <div className="sfw-view-foot">{Mode === "map" && Focused && Focused.Shape !== Shape ? `Baked on the ${Focused.Named.toLowerCase()} · shown on the ${ShapeName(Shape).toLowerCase()}` : "Bakes in the page · the shape is baked against itself"}</div>
         </section>
         {!Shut.right && (
           <section className="sfw-inspector sfw-pane right" aria-label="Inspector dock">

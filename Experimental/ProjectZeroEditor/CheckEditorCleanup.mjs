@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { RENDERERS, RENDER_ENGINES, ResolveRenderSettings, MasterTier } from './RenderSettings.js';
+import { WorkspaceMode } from './EditWorkspaces.js';
+import { DebugViews } from './DebugViews.js';
+assert.equal(WorkspaceMode('object-sdf').Id,'scene');
+assert(!RENDERERS.some(x=>x.id==='sdf'));
+assert(!RENDER_ENGINES.some(x=>x.id==='gtx_sdf_gi'));
+const legacy=ResolveRenderSettings({RenderEngine:'gtx_sdf_gi',SdfSteps:48,ExposureGain:2});
+assert.equal(legacy.RenderEngine,'openpbr_direct');
+assert.equal(legacy.ExposureGain,2);
+assert.equal(legacy.SdfSteps,48,'legacy values retained');
+assert.equal(typeof MasterTier(legacy),'number');
+assert(!DebugViews.some(v=>/sdf/i.test(v.Name)));
+const url=process.env.FRONTIER_EDITOR_URL||'http://127.0.0.1:8093/';
+const browser=await chromium.launch({executablePath:process.env.FRONTIER_BROWSER_EXECUTABLE||'/tmp/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page=await browser.newPage({viewport:{width:1300,height:900},reducedMotion:'reduce'});page.setDefaultTimeout(40000);
+const errors=[];page.on('pageerror',e=>errors.push(e.stack));
+try {
+ await page.goto(url);await page.evaluate(()=>localStorage.clear());await page.goto(url+'?inspect=cube');
+ const workspace=page.getByLabel('Edit workspace');await workspace.waitFor();
+ assert.equal(await workspace.locator('option[value=object-sdf]').count(),0);
+ assert.equal(await page.getByRole('tab',{name:'SDF',exact:true}).count(),0);
+ // Seed a previous project with removed workspace, renderer and collider choices.
+ await page.waitForFunction(()=>localStorage.getItem('Frontier.ProjectZeroHtml.v1'));
+ await page.evaluate(()=>{const key='Frontier.ProjectZeroHtml.v1', d=JSON.parse(localStorage.getItem(key));d.ToolWorkspace='object-sdf';d.Values.cube={...d.Values.cube,'Collision Shape':'sdf','SDF Bake':{Baked:{Resolution:64,Bricks:8}}};d.Values.cine={...d.Values.cine,'Render Settings':{RenderEngine:'gtx_sdf_gi',SdfSteps:48,ExposureGain:2}};localStorage.setItem(key,JSON.stringify(d));});
+ await page.reload();await workspace.waitFor();assert.equal(await workspace.inputValue(),'scene');
+ await page.locator('.oc-link[data-component="Collision"]').click();
+ const shape=page.getByLabel('Shape',{exact:true}).last();await shape.waitFor();
+ assert(!/sdf|distance field/i.test((await shape.locator('option').allTextContents()).join(' ')));
+ assert.match(await shape.locator('option:checked').innerText(),/Triangles/);
+ await page.goto(url+'?inspect=cine');await page.getByRole('tab',{name:'Render',exact:true}).first().click();
+ const engine=page.locator('.render-settings-card').getByLabel('Render engine');await engine.waitFor();
+ assert.equal(await engine.inputValue(),'openpbr_direct');assert(!/sdf/i.test((await engine.locator('option').allTextContents()).join(' ')));
+ await page.getByRole('tab',{name:'Components',exact:true}).first().click();await page.locator('.cc-stack [data-component="Camera Settings"] .cc-open').click();
+ await page.locator('[data-component-live="cine-camera-settings"] .rc-settings').waitFor();
+ assert.equal(await page.getByRole('button',{name:/SDF/i}).count(),0);
+ await page.goto(url+'?inspect=cube');await workspace.selectOption('object-bake');
+ assert.equal(await page.getByRole('tab',{name:/distance field/i}).count(),0);
+ assert.equal(await page.getByRole('button',{name:/distance field/i}).count(),0);
+ const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1')));
+ assert.equal(saved.Values.cube['SDF Bake'].Baked.Resolution,64);
+ assert.equal(saved.Values.cine['Render Settings'].SdfSteps,48);
+ assert.deepEqual(errors,[]);console.log('PASS: removed SDF entry points, legacy fallbacks and retained stored data.');
+} finally {await browser.close();}

@@ -3895,8 +3895,10 @@ img {
 .workspace-surface-header { flex:0 0 auto; min-width:0; }
 .dock-surface-header { display:block; }
 .dock-surface-header .sfw-view-head { width:100%; }
-.scene-bake-refusal { padding:6px 12px; background:#453522; color:#f3d5a2; }
-.scene-bake-refusal button { color:inherit; margin-left:8px; }
+/* A compact per-object warning, alongside the Outliner's other status icons. */
+.outliner-bake-status-slot { flex:none; display:flex; }
+.outliner-bake-warning-icon { display:grid; place-items:center; width:24px; height:24px; padding:4px; border:0; border-radius:50%; background:#463726; color:#efc17c; }
+.outliner-bake-warning-icon:hover,.outliner-bake-warning-icon:focus-visible { background:#6b5030; color:#fff0d2; }
 .scene-uv-sheet { flex:1; min-width:0; min-height:0; background:#131416; }
 .scene-uv-sheet .ws-uv-split { height:100%; }
 .workspace-scene-notice { position:absolute; top:10px; left:50%; transform:translateX(-50%); padding:8px 12px; background:#242529e8; border:1px solid #52545a; border-radius:8px; color:#ddd; font-size:11px; z-index:2; }
@@ -4022,3 +4024,156 @@ img {
 .alloy-embedded-header .tp-studio.tp-embedded .alloy-embed-toolbar > button svg { width:17px; height:17px; }
 .alloy-embedded-header .alloy-embed-toolbar > span { font-size:11px; }
 .reference-copy-note { margin:4px 2px 10px; color:#858985; font-size:10px; line-height:1.45; }
+
+/* Document-first workspace headings, with the mode chooser beside projection. */
+.workspace-switch-slot { min-width:0; flex:none; }
+.ew-workspace-switcher { display:flex; align-items:center; gap:5px; }
+.ew-workspace-switcher .ew-animated { min-width:0; gap:5px; }
+.ew-workspace-switcher .ew-mode-copy small { display:none; }
+.ew-workspace-switcher .ew-mode-copy b { font-size:10px; }
+.ew-workspace-switcher .ew-mode-icon { width:25px; height:25px; border-radius:8px; }
+.ew-workspace-switcher .ew-select { display:none; }
+.viewport-action-row { flex-wrap:wrap; }
+.workspace-document-heading { flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px 8px; background:#151617; }
+.workspace-document-heading > div { min-width:0; display:flex; flex-direction:column; gap:6px; }
+.workspace-document-heading small { color:#838a7c; font-size:9px; letter-spacing:.07em; }
+.workspace-document-heading strong { color:#dddeda; font-size:18px; line-height:1.2; font-weight:400; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.workspace-paint-mode { display:grid; place-items:center; width:30px; height:30px; border-radius:8px; color:#a7aba2; background:#242624; }
+.edit-workspace-toolbar { min-height:0; padding:4px 8px 7px; border:0; overflow:visible; }
+.ew-tool-window { overflow:visible; }
+.dock-surface-header .sfw-view-title > .sfw-view-picture,
+.dock-surface-header .sfw-view-title .sfw-view-name,
+.dock-surface-header .sfw-view-title .sfw-view-badge { display:none; }
+.dock-surface-header .sfw-view-heading { padding-top:0; padding-bottom:0; }
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools { display:flex; flex-wrap:wrap; gap:6px; }
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools button { flex:none; display:grid; place-items:center; width:40px; height:40px; min-width:40px; min-height:40px; padding:8px; border-radius:50%; color:var(--family-color); border:1px solid color-mix(in srgb,var(--family-color) 30%,transparent); background:#202220; }
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools button:hover { background:#343931; }
+.ew-workspace-switcher .ew-mode-copy { display:none; }
+.ew-workspace-switcher .ew-select { display:block; }
+.ew-workspace-switcher .ew-select select { max-width:112px; }
+
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools button[data-family-active] { background:#383d33; border-color:var(--family-color); box-shadow:0 0 0 1px #768a6e66; }
+/* One uninterrupted paint tray: no nested settings group or top-bar settings button. */
+.alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools { padding:0; border:0; border-radius:0; background:transparent; }
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-extra-tools { display:flex; flex-wrap:wrap; gap:6px; }
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-extra-tools button { display:grid; place-items:center; width:40px; height:40px; min-height:40px; padding:8px; border-radius:50%; border:1px solid #ffffff20; background:#202220; color:#c6b3eb; }
+.alloy-embedded-header .tp-studio.tp-embedded .alloy-extra-tools button:hover { background:#343931; }
+.lod-outliner { flex:none; margin:0 14px 8px; padding:10px; border:1px solid #ffffff12; border-radius:10px; background:#1a1b1d; }
+.lod-outliner header { display:flex; justify-content:space-between; align-items:center; gap:8px; }.lod-outliner header div { display:flex; flex-direction:column; gap:3px; min-width:0; }.lod-outliner header small { font-size:9px; color:#b7a5cf; letter-spacing:.09em; }.lod-outliner header strong { font-size:12px; overflow:hidden; text-overflow:ellipsis; }.lod-outliner header button { font-size:10px; padding:5px 8px; border-radius:6px; background:#302a39; color:#ddc9f4; }
+.lod-outliner-summary { color:#9c9ea1; font-size:10px; margin:8px 0; }.lod-outliner-summary span { color:#d8b7f3; }
+.lod-outliner-levels { display:grid; gap:3px; max-height:175px; overflow:auto; }.lod-outliner-levels button { display:flex; align-items:center; gap:7px; width:100%; text-align:left; border:1px solid transparent; background:#222326; color:#d6d6d8; border-radius:7px; padding:7px; font-size:10px; }.lod-outliner-levels button[aria-selected=true] { border-color:#9c80b0; background:#38303e; }.lod-outliner-levels button i { width:7px; height:7px; border-radius:50%; flex:none; }.lod-outliner-levels button b { font-size:10px; font-weight:500; white-space:nowrap; }.lod-outliner-levels button small { flex:1; text-align:right; color:#96999b; }.lod-outliner-levels button span { color:#b9e4bd; }
+.workspace-no-texture { margin:14px; padding:16px; border:1px solid #ffffff17; border-radius:12px; background:#1e201f; }.workspace-no-texture h2 { margin:0 0 8px; color:#e5e6de; font-size:14px; font-weight:500; }.workspace-no-texture p { color:#a2aaa2; font-size:11px; line-height:1.5; }.workspace-no-texture button { padding:8px 12px; border-radius:7px; background:#455843; color:#e3f0de; font-size:11px; }
+.embedded-bake-inspector { padding:12px; color:#dedfd6; }.embedded-bake-inspector .bk-inspector-scroll { overflow:visible; }
+.workspace-debug-select { display:flex; align-items:center; gap:5px; padding:0 7px; height:31px; border:1px solid #ffffff12; border-radius:8px; background:#1a1a1a; color:#9da39a; font-size:10px; }
+.workspace-debug-select select { min-width:0; max-width:135px; background:transparent; border:0; color:#d0d4cc; font-size:10px; }
+.lod-outliner-levels .lod-level-row { display:flex; gap:3px; }.lod-outliner-levels .lod-level-row > button:first-child { flex:1; min-width:0; }.lod-outliner-levels .lod-level-row > .lod-expand { flex:none; width:24px; justify-content:center; padding:4px; font-size:14px; }.lod-cluster-list { display:grid; gap:2px; padding-left:12px; }.lod-cluster-list button i { background:#777; }.lod-cluster-list button i.lod-active { background:#9de0a7; }.lod-cluster-detail { color:#babeb5; font-size:10px; line-height:1.4; margin:8px 0 0; }
+.outliner-row:has(.outliner-bake-warning-icon) > .row-status.ok { display:none; }
+
+/* LOD always opens on its own hierarchy and the selectable scene, never the paint channels page. */
+.lod-outliner-page { height:100%; min-height:0; display:flex; flex-direction:column; overflow:auto; }
+.lod-outliner-page .outliner-rows { min-height:90px; }
+.lod-outliner-empty { color:#c7c7ca; font-size:11px; line-height:1.5; }
+.lod-outliner-empty p { margin:6px 0 0; color:#96999b; }
+.lobby-switcher { display:flex; align-items:center; gap:6px; min-width:0; color:#a3b3ae; font-size:10px; }
+.lobby-switcher select { max-width:180px; padding:6px 8px; border:1px solid #3b4a46; border-radius:8px; background:#202a28; color:#d5e7e1; font-size:11px; }
+.lobby-return { border-radius:8px; padding:6px 9px; background:#262d2b; color:#b8c8c2; font-size:10px; white-space:nowrap; }
+
+.lobby-light-note { margin:12px 16px; color:#9aa9a2; font-size:10px; line-height:1.5; }
+
+.drive-hud { position:absolute; z-index:8; left:18px; bottom:35px; max-width:min(460px,calc(100% - 36px)); padding:13px 15px; border:1px solid #75d3b357; border-radius:14px; background:#101b1eea; color:#ebf7ef; box-shadow:0 8px 28px #0008; pointer-events:auto; }
+.drive-hud div { display:flex; align-items:baseline; justify-content:space-between; gap:24px; }
+.drive-hud small { color:#85d7bb; font-size:10px; letter-spacing:.1em; }.drive-hud strong { font-size:26px; line-height:1; font-weight:600; }.drive-hud em { font-size:10px; font-style:normal; color:#b8cbc2; }.drive-hud p { margin:8px 0; font-size:11px; line-height:1.45; color:#c7d9d1; }.drive-hud button { border:1px solid #598778; border-radius:7px; background:#1e3934; color:#dbf8eb; padding:5px 9px; cursor:pointer; }.drive-hud kbd { margin-left:6px; color:#a8cebd; }
+
+.drive-touch { position:absolute; z-index:8; right:18px; bottom:35px; display:flex; gap:6px; touch-action:none; }
+.drive-touch button { height:42px; min-width:42px; padding:0 10px; border:1px solid #86baa780; border-radius:9px; background:#132924d9; color:#d6f5e7; font-size:12px; touch-action:none; user-select:none; }
+.drive-touch button:active { background:#416b5c; }
+.drive-hud .drive-camera-controls { justify-content:flex-start; gap:6px; margin-top:8px; }
+.drive-camera-controls button[aria-pressed="true"] { background:#477765; border-color:#a1dcc4; }
+
+/* Controls retained from the removed preview cards. */
+.direction-sliders, .inspector-inline-controls { padding: 0 14px; }
+
+/* The level is the viewport identity. Workspace controls live with the workspace,
+   leaving the action row short and predictable. */
+.viewport-toolbar { position:relative; z-index:12; }
+.workspace-document-heading .workspace-heading-controls { flex:none; display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px; }
+.workspace-heading-controls .workspace-switch-slot { max-width:100%; }
+@container (max-width: 580px) { .workspace-document-heading { flex-wrap:wrap; } .workspace-document-heading .workspace-heading-controls { justify-content:flex-start; } }
+
+.viewport-modes .viewport-run { color:#85d9a8; background:#173323; }
+.viewport-modes .viewport-run:hover, .viewport-modes .viewport-run.active { color:#b2f0c8; background:#24553a; }
+
+/* Flat workspace tool strip: compact, neutral circles as in the viewport reference. */
+.workspace-tool-strip { flex:none; display:flex; align-items:center; flex-wrap:wrap; min-width:0; gap:4px; padding:3px 8px; background:#141516; border-block:1px solid #ffffff0b; border-radius:0; }
+.workspace-tool-strip .edit-workspace-toolbar { flex:1 1 260px; min-width:0; min-height:0; padding:0; background:transparent; }
+.workspace-tool-strip .ew-tool-window { flex:1; }
+.workspace-tool-strip .ew-tool-rail, .workspace-tool-strip .uv-view-header,
+.workspace-tool-strip .alloy-embed-toolbar, .workspace-tool-strip .dock-surface-header .sfw-view-actions { margin:0; padding:0; border:0; border-radius:0; background:transparent; }
+.workspace-tool-strip .ew-tool-rail, .workspace-tool-strip .uv-view-tools { gap:4px; }
+.workspace-tool-strip .workspace-surface-header { flex:1 1 240px; }
+.workspace-tool-strip .uv-view-headers { flex:1 1 260px; min-width:0; background:transparent; }
+.workspace-tool-strip .uv-view-header { min-height:24px; gap:4px; }
+.workspace-tool-strip .workspace-debug-select { flex:none; margin-left:auto; height:24px; padding:0 5px; border-radius:3px; }
+.workspace-tool-strip .uv-debug select { max-width:90px; padding:3px; border-radius:3px; }
+.workspace-tool-strip .ew-tool-rail .ew-tool-wrap button,
+.workspace-tool-strip .uv-view-tools > span:not(.workspace-group-tool) > button,
+.workspace-tool-strip .uv-view-tools > button,
+.workspace-tool-strip .ew-tool-rail .workspace-group-tool .workspace-group-current,
+.workspace-tool-strip .uv-view-tools .workspace-group-tool .workspace-group-current,
+.workspace-tool-strip .dock-surface-header .sfw-view-actions .bake-scene-tools .sfw-tool,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools button,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-extra-tools button,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-embed-toolbar > button { flex:none; display:grid; place-items:center; width:22px; min-width:22px; height:22px; min-height:22px; padding:0; border:1px solid #343638; border-radius:50%; background:#191a1c; color:#a1a4a8; box-shadow:none; }
+.workspace-tool-strip .ew-tool-rail button svg, .workspace-tool-strip .uv-view-tools button svg,
+.workspace-tool-strip .dock-surface-header .bake-scene-tools button svg,
+.workspace-tool-strip .alloy-embedded-header .alloy-embed-toolbar button svg { width:11px; height:11px; }
+.workspace-tool-strip .ew-tool-rail .workspace-group-tool .workspace-group-expand,
+.workspace-tool-strip .uv-view-tools .workspace-group-tool .workspace-group-expand { width:10px; min-width:10px; height:16px; min-height:16px; padding:0; border:0; border-radius:0; background:transparent; color:#999; }
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-extra-tools { gap:4px; padding:0; border:0; border-radius:0; background:transparent; }
+.workspace-tool-strip .alloy-embedded-header .alloy-embed-toolbar { gap:4px; }
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools button[data-family-active],
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools button[aria-pressed="true"],
+.workspace-tool-strip button[data-context-selected] { background:#30352e; border-color:#626d5e; color:#c3c9bb; box-shadow:none; }
+.workspace-tool-strip .dock-surface-header .sfw-view-heading { padding:0; }
+.workspace-tool-strip .dock-surface-header .sfw-view-actions { gap:4px; }
+@media(max-width:750px) { .workspace-tool-strip .uv-view-headers.split { grid-template-columns:minmax(0,1fr); } }
+
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-embed-toolbar button svg { width:11px; height:11px; }
+
+/* World overview quick controls use the compact presence cells. */
+.world-quick-presence { padding:0; margin:0 0 12px; border:0; background:transparent; }
+.world-quick-presence h3 { margin:3px 4px 7px; color:#777; font-size:9px; font-weight:500; letter-spacing:.1em; }
+.world-quick-presence .quick-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+.world-quick-presence .quick-grid .quick-tile { width:100%; min-width:0; min-height:68px; height:auto; aspect-ratio:auto; padding:8px 2px; display:flex; align-items:center; justify-content:flex-start; flex-direction:column; gap:5px; text-align:center; border-radius:15px; background:#1b1c1d; border:1px solid #ffffff1d; }
+.world-quick-presence .quick-grid .quick-tile .quick-icon-seat,
+.world-quick-presence .quick-grid .quick-tile.on:not(:disabled) .quick-icon-seat { width:25px; height:25px; flex:none; display:grid; place-items:center; border-radius:50%; background:#165c32; color:#24ce69; box-shadow:none; font-size:14px; line-height:1; }
+.world-quick-presence .quick-grid .quick-tile.on:not(:disabled) .quick-icon-seat { background:#29bd5d; color:#122e1b; }
+.world-quick-presence .quick-grid .quick-tile .quick-label { flex:none; max-width:100%; color:#eee; font-size:10px; line-height:1.1; white-space:normal; overflow-wrap:anywhere; text-align:center; }
+.world-quick-presence .quick-grid .quick-tile .quick-status { color:#52ca7d; font-size:8px; line-height:1; }
+.world-quick-presence .quick-grid .quick-tile:focus-visible { outline:2px solid #69dc91; outline-offset:2px; }
+.sun-temperature-control { margin-top:14px; }
+.sun-temperature-label { display:flex; justify-content:space-between; align-items:center; gap:8px; color:#aaa; font-size:11px; }
+.sun-temperature-value { display:flex; align-items:baseline; gap:3px; color:#aaa; }
+.sun-temperature-value input { width:65px; padding:3px; border:0; background:transparent; color:#eee; text-align:right; font-size:18px; }
+.sun-temperature-control input[type=range] { appearance:none; display:block; width:100%; height:14px; margin:12px 0 7px; padding:0; border:0; border-radius:10px; background:linear-gradient(90deg,#ff7700,#ffd6ac 20%,#f9f3e8 43%,#b7cbff 75%,#9ebaff); cursor:pointer; }
+.sun-temperature-control input[type=range]::-webkit-slider-thumb { appearance:none; width:20px; height:20px; border-radius:50%; background:#fff4e8; border:1px solid #eee; box-shadow:0 2px 6px #0008; }
+.sun-temperature-control input[type=range]::-moz-range-thumb { width:18px; height:18px; border-radius:50%; background:#fff4e8; border:1px solid #eee; box-shadow:0 2px 6px #0008; }
+.sun-temperature-control input[type=range]:focus-visible { outline:2px solid #e8be85; outline-offset:4px; }
+.sun-temperature-scale { display:flex; justify-content:space-between; gap:4px; color:#858585; font-size:9px; }
+.sun-temperature-control p { color:#a8a8a8; font-size:10px; }
+
+/* Truthful outliner diagnostics and explicitly labelled examples. */
+.row-status.info { color:#59b9f4; }
+.row-status.warning, .row-status.error { color:#f06b68; }
+.status-examples { display:flex; align-items:center; gap:12px; padding:8px 12px; }
+.fog-overview-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 12px; }
+.fog-overview-stats > div { min-width:0; min-height:66px; padding:10px; border:1px solid #ffffff0c; border-radius:16px; background:#1b1c1d; display:grid; grid-template-columns:1fr auto; align-items:end; gap:5px; }
+.fog-overview-stats > div > span { grid-column:1/-1; color:#83b7c6; font-size:13px; }
+.fog-overview-stats > div:first-child > span { color:#e18b80; }
+.fog-overview-stats small { color:#8d9291; font-size:10px; }
+.fog-overview-stats strong { font-weight:400; font-size:19px; color:#e6e8e7; white-space:nowrap; }
+.fog-overview-stats p { grid-column:1/-1; margin:0; color:#818582; font-size:9px; line-height:1.4; }
+.outliner-status-demo { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 12px; border-bottom:1px solid #ffffff0d; color:#7e898c; font-size:8px; font-weight:600; letter-spacing:.09em; }.outliner-status-demo > div { display:flex; align-items:center; gap:8px; }.outliner-status-demo .row-status { flex:none; }

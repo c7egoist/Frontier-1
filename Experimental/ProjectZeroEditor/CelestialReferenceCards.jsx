@@ -1,6 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { SunDay, SunView } from './SunCards.jsx';
-import { Direction, KelvinTint, PaintSky, SkyMedium } from './SkyShader.js';
+import React, { useRef } from 'react';
+import { SunDay } from './SunCards.jsx';
 import './CelestialReferenceCards.css';
 
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
@@ -23,11 +22,22 @@ function PlanetCard({ V, Change }) {
   return <section className="cel-ref-card planet-ref" aria-label="Planet and atmosphere card">
     <div className="cel-ref-head"><div><b>Planet &amp; Atmosphere</b><small>Drag the limb to resize the planet · drag the shell for atmosphere top</small></div><div className="cel-ref-values"><span>{radius.toFixed(0)}<small> km<br/>R</small></span><span>{top.toFixed(0)}<small> km<br/>top</small></span></div></div>
     <svg viewBox="0 0 320 180" className="cel-ref-planet" role="img" aria-label="Planet limb and atmosphere shell schematic, drag either line to adjust">
-      <defs><linearGradient id="planet-air-reference" x2="0" y2="1"><stop stopColor="#5289b8" stopOpacity=".25"/><stop offset="1" stopColor="#5289b8" stopOpacity=".04"/></linearGradient></defs>
-      <rect width="320" height="180" rx="13" fill="#252a2d"/><text x="14" y="18">{(radius/6371).toFixed(2)}× Earth · schematic</text>
+      <defs>
+        <linearGradient id="planet-space" x2="0" y2="1"><stop stopColor="#020407"/><stop offset="1" stopColor="#172336"/></linearGradient>
+        <linearGradient id="planet-surface" x2="0" y2="1"><stop stopColor="#a5b9cc"/><stop offset=".18" stopColor="#667e9b"/><stop offset=".55" stopColor="#344c70"/><stop offset="1" stopColor="#1b2a43"/></linearGradient>
+        <linearGradient id="planet-air-reference" x2="0" y2="1"><stop stopColor="#64a8ed" stopOpacity=".02"/><stop offset=".70" stopColor="#8fcaff" stopOpacity=".26"/><stop offset="1" stopColor="#d8e7f5" stopOpacity=".58"/></linearGradient>
+        <filter id="planet-glow"><feGaussianBlur stdDeviation="5"/></filter>
+      </defs>
+      <rect width="320" height="180" rx="13" fill="url(#planet-space)"/>
+      {[[20,24],[48,50],[76,17],[107,43],[135,11],[178,27],[209,13],[243,40],[278,20],[305,54],[30,79],[96,70],[154,52],[224,69],[288,83]].map(([x,y],i)=><circle key={i} cx={x} cy={y} r={i%4===0 ? 1.1 : .55} fill="#e4efff" opacity={i%3===0 ? .7 : .4}/>)}
+      <path d={`M0 ${groundY+70} Q160 ${groundY-70} 320 ${groundY+70} L320 180 H0Z`} fill="url(#planet-surface)"/>
+      <path d={`M0 ${groundY+70} Q160 ${groundY-70} 320 ${groundY+70}`} fill="none" stroke="#8fcfff" strokeOpacity=".8" strokeWidth="13" filter="url(#planet-glow)"/>
+      <path d={`M0 ${groundY+70} Q160 ${groundY-70} 320 ${groundY+70}`} fill="none" stroke="#d5eaff" strokeOpacity=".72" strokeWidth="1.4"/>
       <path d={`M0 ${topY+70} Q160 ${topY-70} 320 ${topY+70} L320 180 H0Z`} fill="url(#planet-air-reference)"/>
       <path d={`M0 ${topY+70} Q160 ${topY-70} 320 ${topY+70}`} fill="none" stroke="#4bb4ff" strokeWidth="1.5" strokeDasharray="4 3"/>
-      <path d={`M0 ${groundY+70} Q160 ${groundY-70} 320 ${groundY+70} L320 180 H0Z`} fill="#15191b" stroke="#e6edf1" strokeWidth="1.5"/>
+      <circle cx="160" cy={topY} r="4" fill="#f5f9ff" stroke="#82c5ff" strokeWidth="1" pointerEvents="none" />
+      <text x="160" y={Math.max(18, topY-10)} textAnchor="middle">{top.toFixed(1)} km</text>
+      <text x="12" y="16">R {radius.toFixed(0)} km · {top.toFixed(1)} km top</text>
       <path d={`M0 ${topY+70} Q160 ${topY-70} 320 ${topY+70}`} className="cel-ref-hit" onPointerDown={e=>start(e,'top',top)} onPointerMove={move} onPointerUp={()=>drag.current=null} onPointerCancel={()=>drag.current=null}/>
       <path d={`M0 ${groundY+70} Q160 ${groundY-70} 320 ${groundY+70}`} className="cel-ref-hit" onPointerDown={e=>start(e,'radius',radius)} onPointerMove={move} onPointerUp={()=>drag.current=null} onPointerCancel={()=>drag.current=null}/>
       <text x="14" y="159">R {radius.toFixed(0)} km · horizon {horizon.toFixed(1)} km · dip {dip.toFixed(2)}°</text>
@@ -37,26 +47,7 @@ function PlanetCard({ V, Change }) {
     <label>Atmosphere top <output>{top.toFixed(1)} km</output><input aria-label="Atmosphere top" type="range" min="10000" max="120000" step="500" value={top*1000} onChange={e=>Change('Atmosphere',+e.target.value)}/></label>
   </section>;
 }
-function SkyCard({ V, Sun }) {
-  const host=useRef(null), canvas=useRef(null), [size, resize]=useState([0,0]), [unsupported, setUnsupported]=useState(false);
-  const medium=SkyMedium(V), day=SunDay(Sun || (()=>undefined));
-  const key=JSON.stringify([medium,day.Elevation,day.Azimuth,day.Kelvin,size]);
-  useEffect(()=>{const observer=new ResizeObserver(([entry])=>resize([Math.round(entry.contentRect.width),Math.round(entry.contentRect.height)])); observer.observe(host.current); return ()=>observer.disconnect();},[]);
-  useEffect(()=>{
-    if (!size[0] || !canvas.current) return;
-    const frame=requestAnimationFrame(()=>{const target=canvas.current; if (!target) return; const scale=Math.min(1.5,devicePixelRatio||1); target.width=Math.round(size[0]*scale); target.height=Math.round(size[1]*scale); setUnsupported(!PaintSky(target,medium,{Sun:Direction(day.Elevation,day.Azimuth),Tint:KelvinTint(day.Kelvin)},SunView('sky',day,target.width/target.height))); target.dataset.painted=key;});
-    return ()=>cancelAnimationFrame(frame);
-  },[key]);
-  const extinction=medium.Rayleigh[1]+medium.Mie*1.11+medium.Ozone[1], visibility=extinction>0?3.912/extinction/1000:Infinity;
-  const metrics=[['Rayleigh',Number(V('Rayleigh')).toFixed(2)],['Turbidity','—'],['Mie',Number(V('Mie')).toFixed(2)],['Ozone',Number(V('Ozone')).toFixed(2)]];
-  return <section className="cel-ref-sky" aria-label="Atmosphere sky summary card">
-    <div className="cel-ref-sky-image" ref={host}><canvas ref={canvas} role="img" aria-label="Atmosphere sky preview"/>{unsupported && <p>Sky preview requires WebGL2.</p>}<div><b>Atmosphere sky</b><small>Live scattering preview · Sun direction</small></div></div>
-    <div className="cel-ref-metrics">{metrics.map(([label,value])=><div key={label}><strong>{value}</strong><small>{label}</small></div>)}</div>
-    <div className="cel-ref-mini"><div><small>Visibility estimate</small><strong>{Number.isFinite(visibility)?visibility.toFixed(1):'∞'} <em>km</em></strong></div><div><small>Sky brightness</small><strong>{Number(V('Sky Brightness')).toFixed(2)} <em>×</em></strong></div></div>
-    <p>Visibility is a sea-level extinction estimate, not a fog distance. Turbidity is not an authored setting.</p>
-  </section>;
-}
-export function AtmosphereReferenceCards({ V, Change, Sun }) { return <div className="cel-ref-set" aria-label="Additional Atmosphere cards"><PlanetCard V={V} Change={Change}/><SkyCard V={V} Sun={Sun}/></div>; }
+export function AtmosphereReferenceCards({ V, Change }) { return <div className="cel-ref-set" aria-label="Additional Atmosphere cards"><PlanetCard V={V} Change={Change}/></div>; }
 
 function SkyPosition({ V, Change, Sun }) {
   const az=Number(V('Azimuth')), el=Number(V('Elevation')), follow=!!V('Follow Sky'), day=SunDay(Sun || (()=>undefined));

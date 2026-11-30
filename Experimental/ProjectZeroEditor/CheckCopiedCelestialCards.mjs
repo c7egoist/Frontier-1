@@ -15,7 +15,8 @@ async function drag(node, dx=35, dy=5){await node.scrollIntoViewIfNeeded();const
 try{
  await page.goto(url);await page.evaluate(()=>localStorage.clear());
  let f=await open('moon');
- for(const css of ['.mp-hero','.mp-rail','.mp-duo','.mp-metric','.mp-atlas','.mp-track2']) assert.equal(await f.locator(css).count(),1,`moon ${css}`);
+ for(const css of ['.mp-rail','.mp-duo','.mp-metric','.mp-atlas','.mp-track2']) assert.equal(await f.locator(css).count(),1,`moon ${css}`);
+ assert.equal(await f.locator('.mp-hero').count(),0);
  assert.equal(await page.locator('[data-card="Lunar phase"]').count(),1);assert.equal(await page.getByRole('region',{name:'Moon position card'}).count(),1);
  await drag(f.locator('.mp-atlas canvas'),40,0); await page.waitForFunction(()=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1'))?.Values?.moon?.['moon0:Phase']!==undefined);
  await page.waitForTimeout(800); const phase=(await record()).Values.moon['moon0:Phase']; assert.notEqual(phase,.62);
@@ -24,16 +25,21 @@ try{
  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1'))?.Values?.moon?.['moon1:Phase']!==undefined);
  assert.equal((await record()).Values.moon['moon0:Phase'],phase,'moon slot isolation');
  f=await open('stars'); for(const css of ['.st-hero','.mp-rail','.mp-duo']) assert.equal(await f.locator(css).count(),1,`stars ${css}`);
- assert.equal(await page.locator('[data-card="Star field"]').count(),1);
+ assert.equal(await page.locator('[data-card="Star field"]').count(),0);
+ await page.getByLabel('Limiting magnitude',{exact:true}).first().fill('4');
+ await page.waitForFunction(()=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1'))?.Values?.stars?.['Limiting magnitude'] === 4);
  await drag(f.locator('.st-hero canvas')); await page.waitForFunction(()=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1'))?.Values?.stars?.['Celestial rotation']!==undefined);
  f=await open('height-fog'); for(const css of ['.mp-rail','.mp-duo','.fg-vis']) assert.equal(await f.locator(css).count(),1,`fog ${css}`);
- assert.equal(await page.locator('[data-card="Fog layer"]').count(),1);
+ assert.equal(await page.locator('[data-card="Fog layer"]').count(),0);
+ await page.getByLabel('Density value',{exact:true}).fill('0.05');
+ await page.getByLabel('Falloff Height value',{exact:true}).fill('30');
+ await page.waitForFunction(()=>{const v=JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1'))?.Values?.['height-fog']; return v?.Density === 0.05 && v?.['Falloff Height'] === 30;});
  await drag(f.locator('.fg-vis canvas')); await page.waitForFunction(()=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1'))?.Values?.['height-fog']?.Density !== undefined);
  f=await open('wind'); for(const css of ['.wf-hero','.mp-rail','.mp-duo']) assert.equal(await f.locator('.sheet').first().locator(css).count(),1,`wind ${css}`); assert.equal(await f.locator('.wf-trace').count(),1);
  assert.equal(await f.locator('.sheet').first().locator('.mp-rail').evaluate(n=>getComputedStyle(n).gridTemplateColumns.split(' ').length),4,'reference wind metrics retain four columns');
  await drag(f.locator('.wf-hero canvas')); await page.waitForFunction(()=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1'))?.Values?.wind?.Speed !== undefined);
  f=await open('atmosphere'); for(const css of ['.sk-hero','.mp-rail','.mp-duo']) assert.equal(await f.locator(css).count(),1,`atmosphere ${css}`);
- assert.equal(await page.getByRole('region',{name:'Planet and atmosphere card'}).count(),1); assert.equal(await page.locator('[data-card="Atmosphere overview"]').count(),1);
+ assert.equal(await page.getByRole('region',{name:'Planet and atmosphere card'}).count(),1); assert.equal(await page.locator('[data-card="Atmosphere overview"]').count(),0); assert.equal(await page.getByRole('region',{name:'Atmosphere sky summary card'}).count(),0);
  await drag(f.locator('.sk-hero canvas')); await page.waitForFunction(()=>JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1'))?.Values?.atmosphere?.Rayleigh!==undefined);
- assert.deepEqual(errors,[]);console.log('PASS: original source cards, live shared controls, independent moon slots, existing cards and labeled reference models.');
+ assert.deepEqual(errors,[]);console.log('PASS: remaining reference cards, live shared controls, independent moon slots, existing cards and labeled reference models.');
 }finally{await browser.close();}

@@ -16,7 +16,7 @@ const Rows = [{ Id: "root", Panel: "group" }, { Id: "fern", Parent: "root", Pane
 let Members = WorkspaceMembership(Rows, "foliage");
 assert(Members.has("fern") && Members.has("root") && Members.has("sun") && Members.has("camera") && Members.has("field") && !Members.has("cube"));
 assert.deepEqual(DirectLayers({ Panel: "fern", WorkspaceLayers: [] }), []);
-assert(WorkspaceMembership([{ Id: "foreign", Panel: "group", WorkspaceLayerOwner: "object-uv" }, { Id: "camera", Parent: "foreign", Panel: "camera" }], "object-sdf").has("camera"), "the permanent editor camera survives foreign collection boundaries");
+assert(WorkspaceMembership([{ Id: "foreign", Panel: "group", WorkspaceLayerOwner: "object-uv" }, { Id: "camera", Parent: "foreign", Panel: "camera" }], "object-lod").has("camera"), "the permanent editor camera survives foreign collection boundaries");
 Rows[0].WorkspaceLayers = ["foliage"];
 assert(WorkspaceMembership(Rows, "foliage").has("cube"), "folder membership includes children");
 
@@ -41,7 +41,7 @@ try {
   await Page.getByLabel("Search outliner").fill("not a camera");
   assert.equal(await Camera.count(), 1, "editor camera is pinned even during search");
   await Page.getByLabel("Search outliner").clear();
-  for (const Id of ["scene", "foliage", "hair", "landscape", "spline", "forcefield", "object-uv", "object-sdf", "object-paint", "object-bake", "object-lod"]) {
+  for (const Id of ["scene", "foliage", "hair", "landscape", "spline", "forcefield", "object-uv", "object-paint", "object-bake", "object-lod"]) {
     await Page.getByLabel("Edit workspace").selectOption(Id);
     assert.equal(await Camera.count(), 1, `editor camera is present in ${Id}`);
     assert.equal(await Camera.getByLabel("Toggle Editor Camera visibility").isDisabled(), true);

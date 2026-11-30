@@ -126,7 +126,6 @@ function BoundCard({ Subject, Values, Here, OpenStudio, Facts = [] }) {
     ["uv", "UV", "uv"],
     ["fracture", "Fracture", "fracture"],
     ["nanite", "Nanite", "lod"],
-    ["sdf", "Distance field", "sdf"],
     ["capture", "Icon capture", "capture"],
   ].filter(([Id]) => Id !== Here);
   return (
