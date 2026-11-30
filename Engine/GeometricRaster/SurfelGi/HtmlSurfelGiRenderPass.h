@@ -181,6 +181,8 @@ private:
     uint32_t ProgPenumbraFilter     = UINT32_MAX;
     uint32_t ProgDepthPyramid       = UINT32_MAX;
     uint32_t ProgHiZGtao            = UINT32_MAX;
+    uint32_t ProgGlossyReflections  = UINT32_MAX; // P3: Half-Res RIS Glossy Reflections
+    uint32_t ProgSpecularDenoise    = UINT32_MAX; // P3: Full-Res Blue-Noise BRDF Filter + Bilateral Cleanup
     uint32_t ProgSpecularResolve    = UINT32_MAX;
 
     // Persistent DEVICE_LOCAL Surfel GI VRAM pools
@@ -232,7 +234,10 @@ private:
     DeviceImageResource HiZDepthPyramid {}; // R32_SFLOAT linear view-Z pyramid (up to 5 mips)
     std::array<VkImageView, 5u> HiZDepthMipViews {};
     uint32_t            HiZDepthMipCount = 0u;
-    DeviceImageResource GtaoBentVis   {}; // RGBA16_SFLOAT (WorldBentNormal.xyz, AoVisibility)
+    DeviceImageResource GtaoBentVis     {}; // RGBA16_SFLOAT (WorldBentNormal.xyz, AoVisibility)
+    DeviceImageResource HalfReflRadDist {}; // P3: Half-Res RGBA16_SFLOAT (RIS ReflRadiance.rgb, HitDistance)
+    DeviceImageResource HalfReflMeta    {}; // P3: Half-Res RGBA16_SFLOAT (SubIdx, EffRough, BrdfPdf, MatSlot)
+    DeviceImageResource FilteredRefl    {}; // P3: Full-Res RGBA16_SFLOAT (Bilateral-Cleaned Refl.rgb, HitDistance)
 
     // CPU Surfel Forest Cache & Toroidal Clipmap Field
     struct CachedPyramidForest

@@ -241,7 +241,45 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
     }};
     ProgHiZGtao = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelHiZGtao.comp.spv", HiZGtaoBindings, "ComputeEntry", 0u);
 
-    const std::array<VkDescriptorType, 26u> ResolveBindings = {{
+    const std::array<VkDescriptorType, 18u> GlossyReflBindings = {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 3 CwbvhShading
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 4 TlasNodes
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 5 TlasInstances
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 6 TlasPrimIndices
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 7 Materials
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 8 sSurfelGeometry
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 9 sSurfelGrid
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 10 sSurfelIrrRead
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 11 sSurfelDepthAtlas
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 12 sBlueNoise
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 13 tGBufPosMat
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 14 tGBufNormDep
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 15 tGBufGeomNorm
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 16 outHalfReflRadDist
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 17 outHalfReflMeta
+    }};
+    ProgGlossyReflections = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGlossyReflections.comp.spv", GlossyReflBindings, "ComputeEntry", 0u);
+
+    const std::array<VkDescriptorType, 12u> SpecDenoiseBindings = {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 Materials
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 InstMotion
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 3 tGBufPosMat
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 4 tGBufNormDep
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 5 tGBufGeomNorm
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 6 tPrevNormDep
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 7 tHalfReflRadDist
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 8 tHalfReflMeta
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 9 tHistRefl
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 10 outNextHistRefl
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 11 outFilteredRefl
+    }};
+    ProgSpecularDenoise = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelSpecularDenoise.comp.spv", SpecDenoiseBindings, "ComputeEntry", 0u);
+
+    const std::array<VkDescriptorType, 25u> ResolveBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
@@ -262,12 +300,11 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 17 tFilteredDiff
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 18 tFilteredSpec
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 19 tHistGi
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 20 tHistRefl
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 20 tFilteredRefl (P3)
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 21 outNextHistGi
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 22 outNextHistRefl
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 23 outDisplayRgba8
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 24 tGtaoBentVis
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 25 sSurfelDepthAtlas (P2: 4x4 MSM4 radial depth)
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 22 outDisplayRgba8
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 23 tGtaoBentVis
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 24 sSurfelDepthAtlas (P2: 4x4 MSM4 radial depth)
     }};
     ProgSpecularResolve = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGiSpecularResolve.comp.spv", ResolveBindings, "ComputeEntry", 0u);
 
@@ -279,6 +316,8 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         ProgPenumbraFilter     == UINT32_MAX ||
         ProgDepthPyramid       == UINT32_MAX ||
         ProgHiZGtao            == UINT32_MAX ||
+        ProgGlossyReflections  == UINT32_MAX ||
+        ProgSpecularDenoise    == UINT32_MAX ||
         ProgSpecularResolve    == UINT32_MAX)
     {
         Teardown();
@@ -337,6 +376,9 @@ void HtmlSurfelGiRenderPass::ReleaseViewportImages() noexcept
     HiZDepthMipCount = 0u;
     BoundDevice->ReleaseImage2D(HiZDepthPyramid);
     BoundDevice->ReleaseImage2D(GtaoBentVis);
+    BoundDevice->ReleaseImage2D(HalfReflRadDist);
+    BoundDevice->ReleaseImage2D(HalfReflMeta);
+    BoundDevice->ReleaseImage2D(FilteredRefl);
     BoundDevice->ReleaseImage2D(GBufPosMat);
     BoundDevice->ReleaseImage2D(GBufNormDepA);
     BoundDevice->ReleaseImage2D(GBufNormDepB);
@@ -451,9 +493,14 @@ bool HtmlSurfelGiRenderPass::EnsureViewportImages(uint32_t WidthPx, uint32_t Hei
     HistGiB      = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     HistReflA    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     HistReflB    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    DisplayRgba8 = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R8G8B8A8_UNORM,      ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    DummyVisUint = BoundDevice->AllocateImage2D(1u,      1u,       VK_FORMAT_R32_UINT,            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
-    GtaoBentVis  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    DisplayRgba8    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R8G8B8A8_UNORM,      ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    DummyVisUint    = BoundDevice->AllocateImage2D(1u,      1u,       VK_FORMAT_R32_UINT,            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    GtaoBentVis     = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    const uint32_t HalfW = std::max(1u, (WidthPx  + 1u) >> 1u);
+    const uint32_t HalfH = std::max(1u, (HeightPx + 1u) >> 1u);
+    HalfReflRadDist = BoundDevice->AllocateImage2D(HalfW,   HalfH,    VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    HalfReflMeta    = BoundDevice->AllocateImage2D(HalfW,   HalfH,    VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    FilteredRefl    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
 
     uint32_t MipCount = 1u;
     uint32_t Dim = std::max(WidthPx, HeightPx);
@@ -481,7 +528,8 @@ bool HtmlSurfelGiRenderPass::EnsureViewportImages(uint32_t WidthPx, uint32_t Hei
     if (DisplayRgba8.ImageHandle == VK_NULL_HANDLE || GBufPosMat.ImageHandle == VK_NULL_HANDLE ||
         RestirResA0.ImageHandle  == VK_NULL_HANDLE || RestirResB1.ImageHandle == VK_NULL_HANDLE ||
         DummyVisUint.ImageHandle == VK_NULL_HANDLE || GtaoBentVis.ImageHandle == VK_NULL_HANDLE ||
-        HiZDepthPyramid.ImageHandle == VK_NULL_HANDLE)
+        HalfReflRadDist.ImageHandle == VK_NULL_HANDLE || HalfReflMeta.ImageHandle == VK_NULL_HANDLE ||
+        FilteredRefl.ImageHandle == VK_NULL_HANDLE || HiZDepthPyramid.ImageHandle == VK_NULL_HANDLE)
     {
         ReleaseViewportImages();
         return false;
@@ -899,13 +947,13 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     // 2. Initial viewport image layout transition to GENERAL (including ReSTIR reservoirs & all 5 Hi-Z Depth Pyramid mips!)
     if (ViewportImagesNeedInitTransition)
     {
-        const std::array<VkImage, 21u> AllImgs = {{
+        const std::array<VkImage, 24u> AllImgs = {{
             GBufPosMat.ImageHandle, GBufNormDepA.ImageHandle, GBufNormDepB.ImageHandle, GBufGeomNorm.ImageHandle,
             RestirResA0.ImageHandle, RestirResB0.ImageHandle, RestirResA1.ImageHandle, RestirResB1.ImageHandle,
             RawDiff.ImageHandle, RawSpec.ImageHandle, HistDiffA.ImageHandle, HistDiffB.ImageHandle,
             HistSpecA.ImageHandle, HistSpecB.ImageHandle, HistGiA.ImageHandle, HistGiB.ImageHandle,
             HistReflA.ImageHandle, HistReflB.ImageHandle, DisplayRgba8.ImageHandle, DummyVisUint.ImageHandle,
-            GtaoBentVis.ImageHandle,
+            GtaoBentVis.ImageHandle, HalfReflRadDist.ImageHandle, HalfReflMeta.ImageHandle, FilteredRefl.ImageHandle,
         }};
         TransitionImagesToGeneral(Cmd, AllImgs, VK_IMAGE_LAYOUT_UNDEFINED);
 
@@ -1569,12 +1617,79 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 5 + 6: 3D Surfel SH1 Gather + Hi-Z GTAO + CWBVH8 Reflections + Viewport Debug Modes + AgX Studio Neutral
+    // PASS 4c + 4d (P3): Half-Res Blue-Noise RIS Glossy Reflections + Full-Res BRDF Spatial-Temporal Filter + Bilateral Cleanup
+    //--------------------------------------------------------------------------------------------------------------------
+    const uint32_t EffModeForRefl = (Config.DebugChannel >= 30u && Config.DebugChannel <= 37u)
+        ? (Config.DebugChannel - 29u)
+        : std::min<uint32_t>(Config.SurfelGiRenderMode, 8u);
+    const bool PureNonReflDbg = (Config.DebugChannel >= 1u && Config.DebugChannel <= 10u) ||
+                                (Config.DebugChannel == 28u || Config.DebugChannel == 29u);
+    const bool NeedGlossyRefl = !PureNonReflDbg &&
+                                (EffModeForRefl == 0u || EffModeForRefl == 4u || EffModeForRefl == 5u || EffModeForRefl == 7u ||
+                                 Config.DebugChannel == 11u);
+    const VkBuffer LatestIrrForRefl = (SurfelIrrLatestIsB == 0u) ? SurfelIrrBufferA.BufferHandle : SurfelIrrBufferB.BufferHandle;
+
+    if (NeedGlossyRefl)
+    {
+        const uint32_t HalfW   = std::max(1u, (W + 1u) >> 1u);
+        const uint32_t HalfH   = std::max(1u, (H + 1u) >> 1u);
+        const uint32_t HalfGx8 = (HalfW + 7u) / 8u;
+        const uint32_t HalfGy8 = (HalfH + 7u) / 8u;
+
+        // Pass 4c: Half-Res Blue-Noise 2x2 Partitioned RIS Glossy Reflections (4x fewer glossy rays!)
+        {
+            const std::array<ComputeSlotDescriptor, 18u> Slots = {{
+                { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
+                { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
+                { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
+                { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTriShading),         VK_WHOLE_SIZE },
+                { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),          VK_WHOLE_SIZE },
+                { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasInstances),      VK_WHOLE_SIZE },
+                { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasPrimIndices),    VK_WHOLE_SIZE },
+                { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
+                { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGeomBuffer.BufferHandle,           VK_WHOLE_SIZE },
+                { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGridBuffer.BufferHandle,           VK_WHOLE_SIZE },
+                { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LatestIrrForRefl,                        VK_WHOLE_SIZE },
+                { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle,     VK_WHOLE_SIZE },
+                { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelBlueNoiseBuffer.BufferHandle,      VK_WHOLE_SIZE },
+                { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 15u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflRadDist.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflMeta.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            }};
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgGlossyReflections, Slots, HalfGx8, HalfGy8, 1u)) return false;
+            RecordComputeToComputeBarrier(Cmd);
+        }
+
+        // Pass 4d: Full-Res Blue-Noise BRDF Spatial-Temporal Filter + Variance-Adaptive Hit-Distance Bilateral Cleanup
+        {
+            const std::array<ComputeSlotDescriptor, 12u> Slots = {{
+                { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
+                { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
+                { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelInstanceMotionBuffer.BufferHandle, VK_WHOLE_SIZE },
+                { 3u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 4u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 5u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 6u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevNormDepView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 7u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflRadDist.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 8u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflMeta.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 9u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevHistReflView,           VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 10u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistReflView,           VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 11u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, FilteredRefl.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            }};
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgSpecularDenoise, Slots, Gx8, Gy8, 1u)) return false;
+            RecordComputeToComputeBarrier(Cmd);
+        }
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------
+    // PASS 5 + 6: 3D Surfel SH1 Gather + Hi-Z GTAO + Filtered Reflections + Viewport Debug Modes + AgX Studio Neutral
     //--------------------------------------------------------------------------------------------------------------------
     {
-        const VkBuffer    LatestIrr = (SurfelIrrLatestIsB == 0u) ? SurfelIrrBufferA.BufferHandle : SurfelIrrBufferB.BufferHandle;
+        const VkBuffer    LatestIrr = LatestIrrForRefl;
         const VkImageView DstView   = (Ext.ExternalOutputView != VK_NULL_HANDLE) ? Ext.ExternalOutputView : DisplayRgba8.ViewHandle;
-        const std::array<ComputeSlotDescriptor, 26u> Slots = {{
+        const std::array<ComputeSlotDescriptor, 25u> Slots = {{
             { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
             { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
             { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
@@ -1595,12 +1710,11 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             { 17u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistDiffView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 18u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistSpecView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 19u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevHistGiView,          VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 20u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevHistReflView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 20u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, FilteredRefl.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 21u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistGiView,          VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 22u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistReflView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 23u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, DstView,                 VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 24u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GtaoBentVis.ViewHandle,  VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 25u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle,     VK_WHOLE_SIZE },
+            { 22u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, DstView,                 VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 23u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GtaoBentVis.ViewHandle,  VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 24u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle,     VK_WHOLE_SIZE },
         }};
         if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgSpecularResolve, Slots, Gx8, Gy8, 1u)) return false;
         RecordComputeToComputeBarrier(Cmd);

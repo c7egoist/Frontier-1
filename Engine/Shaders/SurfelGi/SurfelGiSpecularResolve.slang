@@ -27,12 +27,11 @@
 [[vk::binding(17, 0)]] Texture2D<float4>                          tFilteredDiff;
 [[vk::binding(18, 0)]] Texture2D<float4>                          tFilteredSpec;
 [[vk::binding(19, 0)]] Texture2D<float4>                          tHistGi;
-[[vk::binding(20, 0)]] Texture2D<float4>                          tHistRefl;
+[[vk::binding(20, 0)]] Texture2D<float4>                          tFilteredRefl; // P3: Pass 4d denoised glossy reflection (rgb, hitDist)
 [[vk::binding(21, 0)]] RWTexture2D<float4>                        outNextHistGi;
-[[vk::binding(22, 0)]] RWTexture2D<float4>                        outNextHistRefl;
-[[vk::binding(23, 0)]] RWTexture2D<float4>                        outDisplayRgba8;
-[[vk::binding(24, 0)]] Texture2D<float4>                          tGtaoBentVis; // (WorldBentNormal.xyz, AoVisibility)
-[[vk::binding(25, 0)]] RWStructuredBuffer<float4>                 sSurfelDepthAtlas; // P2: 4x4 MSM4 radial depth atlas
+[[vk::binding(22, 0)]] RWTexture2D<float4>                        outDisplayRgba8;
+[[vk::binding(23, 0)]] Texture2D<float4>                          tGtaoBentVis; // (WorldBentNormal.xyz, AoVisibility)
+[[vk::binding(24, 0)]] RWStructuredBuffer<float4>                 sSurfelDepthAtlas; // P2: 4x4 MSM4 radial depth atlas
 
 float3 EvaluateSecondaryLitRadiance(SurfelRayHit Hit, float3 IncomingDir)
 {
@@ -209,16 +208,14 @@ float4 ApplySurfelSelectionOutline(
 }
 
 groupshared float3 sTileGi[8][8];
-groupshared float3 sTileRefl[8][8];
 groupshared float  sTileDep[8][8];
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID)
 {
-    sTileGi[Gtid.y][Gtid.x]   = float3(0.0);
-    sTileRefl[Gtid.y][Gtid.x] = float3(0.0);
-    sTileDep[Gtid.y][Gtid.x]  = -1.0;
+    sTileGi[Gtid.y][Gtid.x]  = float3(0.0);
+    sTileDep[Gtid.y][Gtid.x] = -1.0;
 
     uint2 Dims     = uFrame.ViewportAndFrame.xy;
     bool  InBounds = (Tid.x < Dims.x && Tid.y < Dims.y);
@@ -238,8 +235,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
 
     if (!DoneEarly && (NormDep.w <= 0.0 || NormDep.w >= 1.0e5))
     {
-        outNextHistGi[Px]   = float4(0.0, 0.0, 0.0, 1.0);
-        outNextHistRefl[Px] = float4(0.0);
+        outNextHistGi[Px] = float4(0.0, 0.0, 0.0, 1.0);
         if (DebugChannel == 28u || DebugChannel == 9u)
         {
             outDisplayRgba8[Px] = float4(1.0, 1.0, 1.0, 1.0);
@@ -282,8 +278,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
         if ((Mat.Flags & kSurfelMatFlagSkyDome) != 0u)
         {
             float3 SkyCol = max(Mat.Emission, EvaluateSurfelSkyEnvironment(uFrame, PrimaryDir));
-            outNextHistGi[Px]   = float4(0.0, 0.0, 0.0, 1.0);
-            outNextHistRefl[Px] = float4(0.0);
+            outNextHistGi[Px] = float4(0.0, 0.0, 0.0, 1.0);
             if (DebugChannel == 28u || DebugChannel == 9u)
             {
                 outDisplayRgba8[Px] = float4(1.0, 1.0, 1.0, 1.0);
@@ -387,12 +382,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
     SurfelGatherResult SurfelGather = (SurfelGatherResult)0;
     float3 IndirectIrr      = float3(0.0);
     float  CombinedAo       = HiZGtaoVis;
-    float3 RawReflRadiance  = float3(0.0);
+    float3 ResolvedRefl     = float3(0.0);
     float3 GlassTransmitted = float3(0.0);
     float  EffRough         = 0.5;
-    float3 MirrorDir        = float3(0.0, 0.0, 1.0);
     bool   DidTraceReflRay  = false;
-    float  ReflHitDist      = 0.0;
 
     if (!DoneEarly)
     {
@@ -408,31 +401,33 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
             IndirectIrr = SurfelGather.Irradiance * uFrame.QualityKnobs.x;
         }
 
-        // 2 + 3. Unified Secondary CWBVH8 Ray Loop (0=ContactCrevice, 1=GlossyReflection, 2=ThinGlassTransmission)
-        float ContactRange = uFrame.GiTraceKnobs.w;
-        EffRough  = (Mat.CoatWeight > 0.25) ? min(Mat.Roughness, Mat.CoatRoughness) : Mat.Roughness;
-        MirrorDir = reflect(-ViewDir, ShadeN);
+        // 2. P3 Consume Half-Res RIS + Blue-Noise BRDF Denoised Glossy Reflections from Pass 4c + 4d!
+        EffRough = (Mat.CoatWeight > 0.25) ? min(Mat.Roughness, Mat.CoatRoughness) : Mat.Roughness;
+        bool NeedReflWork = !PureGtaoDebug && (RenderMode == 0u || RenderMode == 5u || RenderMode == 7u || RenderMode == 4u || DebugChannel == 11u);
+        if (NeedReflWork)
+        {
+            float4 FiltRefl4 = tFilteredRefl.Load(int3(Px, 0));
+            ResolvedRefl     = FiltRefl4.xyz;
+            DidTraceReflRay  = (FiltRefl4.w > 0.01);
+        }
 
-        bool RunContactRay = EnableContactRay && ContactRange > 0.02 && !IsThinGlass && !PureGtaoDebug &&
-                             (!EnableHiZGtao || QualityTier >= 4u);
-        bool NeedReflWork  = !PureGtaoDebug && (RenderMode == 0u || RenderMode == 5u || RenderMode == 7u || RenderMode == 4u || DebugChannel == 11u);
-        DidTraceReflRay    = NeedReflWork && EnableRefl &&
-                             (IsThinGlass || Mat.CoatWeight > 0.12 || Mat.Metalness > 0.25 || Mat.Roughness < 0.29);
-        bool RunGlassRay   = IsThinGlass && !PureGtaoDebug;
+        // 3. Optional Full-Res CWBVH8 Contact Crevice Ray + Thin-Glass Cabin Refraction
+        float ContactRange  = uFrame.GiTraceKnobs.w;
+        bool  RunContactRay = EnableContactRay && ContactRange > 0.02 && !IsThinGlass && !PureGtaoDebug &&
+                              (!EnableHiZGtao || QualityTier >= 4u);
+        bool  RunGlassRay   = IsThinGlass && !PureGtaoDebug;
 
-        // Skip loop & blue-noise buffer fetches entirely for matte/rough surfaces (~60% of frame!)
-        if (RunContactRay || DidTraceReflRay || RunGlassRay)
+        if (RunContactRay || RunGlassRay)
         {
             uint StbnPhase = FrameIdx & 15u;
             [loop]
-            for (uint RayPass = 0u; RayPass < 3u; ++RayPass)
+            for (uint RayPass = 0u; RayPass < 2u; ++RayPass)
             {
                 bool   DoTrace   = false;
                 float3 RayOrig   = float3(0.0);
                 float3 RayDir    = float3(0.0);
                 float  RayTMin   = 0.004;
                 float  RayTMax   = 1.0;
-                bool   SkipGlass = false;
 
                 if (RayPass == 0u && RunContactRay)
                 {
@@ -440,46 +435,20 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
                     float3 CDir = SurfelSampleCosineHemisphere(BnContact, ShadeN);
                     if (dot(CDir, GeomN) > 0.03)
                     {
-                        DoTrace   = true;
-                        RayOrig   = WorldPos + GeomN * clamp(0.002 + CamDist * 0.0004, 0.002, 0.012);
-                        RayDir    = CDir;
-                        RayTMin   = 0.004;
-                        RayTMax   = ContactRange;
-                        SkipGlass = true;
+                        DoTrace = true;
+                        RayOrig = WorldPos + GeomN * clamp(0.002 + CamDist * 0.0004, 0.002, 0.012);
+                        RayDir  = CDir;
+                        RayTMin = 0.004;
+                        RayTMax = ContactRange;
                     }
                 }
-                else if (RayPass == 1u && DidTraceReflRay)
+                else if (RayPass == 1u && RunGlassRay)
                 {
-                    float3 ReflDir = MirrorDir;
-                    if (EffRough > 0.14)
-                    {
-                        float3 RT, RB;
-                        SurfelBuildOrthonormalBasis(MirrorDir, RT, RB);
-                        float2 BnRefl     = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, (EffRough > 0.22) ? (StbnPhase + 17u) : 0u);
-                        float  LobeSpread = (EffRough - 0.14) * EffRough * 0.12;
-                        float  RAng       = kSurfelTau * BnRefl.x;
-                        float  RRad       = sqrt(BnRefl.y) * LobeSpread;
-                        ReflDir = normalize(MirrorDir + (RT * cos(RAng) + RB * sin(RAng)) * RRad);
-                    }
-                    if (dot(ReflDir, GeomN) < 0.02)
-                    {
-                        ReflDir = normalize(ReflDir - GeomN * (dot(ReflDir, GeomN) - 0.03));
-                    }
-                    DoTrace   = true;
-                    RayOrig   = WorldPos + GeomN * clamp(0.003 + CamDist * 0.0005, 0.003, 0.016);
-                    RayDir    = ReflDir;
-                    RayTMin   = 0.006;
-                    RayTMax   = clamp(uFrame.GiTraceKnobs.y * 2.0, 16.0, 72.0);
-                    SkipGlass = false;
-                }
-                else if (RayPass == 2u && RunGlassRay)
-                {
-                    DoTrace   = true;
-                    RayOrig   = WorldPos - GeomN * 0.012;
-                    RayDir    = -ViewDir;
-                    RayTMin   = 0.015;
-                    RayTMax   = 72.0;
-                    SkipGlass = true;
+                    DoTrace = true;
+                    RayOrig = WorldPos - GeomN * 0.012;
+                    RayDir  = -ViewDir;
+                    RayTMin = 0.015;
+                    RayTMax = 72.0;
                 }
 
                 if (!DoTrace) continue;
@@ -488,7 +457,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
                     CwbvhNodes, CwbvhTris, CwbvhShading,
                     TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
                     Materials, uFrame.GridAndVisMeta.z,
-                    RayOrig, RayDir, RayTMin, RayTMax, SkipGlass);
+                    RayOrig, RayDir, RayTMin, RayTMax, true);
 
                 float3 HitRad = Hit.Hit
                     ? EvaluateSecondaryLitRadiance(Hit, RayDir)
@@ -504,11 +473,6 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
                         CombinedAo  = EnableHiZGtao ? min(CombinedAo, RayAo) : RayAo;
                     }
                 }
-                else if (RayPass == 1u)
-                {
-                    RawReflRadiance = min(HitRad, float3(16.0));
-                    ReflHitDist     = Hit.Hit ? clamp(Hit.Distance, 0.05, 64.0) : 64.0;
-                }
                 else
                 {
                     GlassTransmitted = HitRad;
@@ -516,19 +480,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
             }
         }
 
-        if (!DidTraceReflRay && !PureGtaoDebug)
-        {
-            // Zero-cost directional rough specular directly from primary SurfelGather SH1 bands!
-            float3 RoughSpecDir = normalize(lerp(MirrorDir, ShadeN, 0.55));
-            RawReflRadiance = ReconstructSurfelDirectionalIrradiance(
-                SurfelGather.ShL0, SurfelGather.ShL1x, SurfelGather.ShL1y, SurfelGather.ShL1z, RoughSpecDir) * kSurfelInvPi;
-        }
-
         if (!IsThinGlass && !PureGtaoDebug)
         {
-            sTileGi[Gtid.y][Gtid.x]   = IndirectIrr;
-            sTileRefl[Gtid.y][Gtid.x] = RawReflRadiance;
-            sTileDep[Gtid.y][Gtid.x]  = NormDep.w;
+            sTileGi[Gtid.y][Gtid.x]  = IndirectIrr;
+            sTileDep[Gtid.y][Gtid.x] = NormDep.w;
         }
     }
 
@@ -539,20 +494,15 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
         return;
     }
 
-    // 4. Zero-Ghosting Reprojection: 3x3 LDS Variance Clamp + Virtual Reflection Hit-Point + View-Angle Delta Rejection
-    float3 ResolvedGi   = IndirectIrr;
-    float3 ResolvedRefl = RawReflRadiance;
-    float  ResolvedAo   = CombinedAo;
-    float  ReflAge      = 1.0;
+    // 4. Zero-Ghosting GI + AO Temporal Reprojection: 3x3 LDS Variance Clamp
+    float3 ResolvedGi = IndirectIrr;
+    float  ResolvedAo = CombinedAo;
 
     if (HasPrevHist && !IsThinGlass)
     {
-        // Compute tight 3x3 depth-gated neighborhood variance bounds from 8x8 LDS tile (0 extra VRAM reads!)
-        float3 GiM1   = IndirectIrr;
-        float3 GiM2   = IndirectIrr * IndirectIrr;
-        float3 ReflM1 = RawReflRadiance;
-        float3 ReflM2 = RawReflRadiance * RawReflRadiance;
-        float  TileW  = 1.0;
+        float3 GiM1  = IndirectIrr;
+        float3 GiM2  = IndirectIrr * IndirectIrr;
+        float  TileW = 1.0;
 
         for (int Dy = -1; Dy <= 1; ++Dy)
         {
@@ -568,20 +518,15 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
                 if (NDep <= 0.0) continue;
                 if (abs(NDep - NormDep.w) / max(0.25, NormDep.w) > 0.08) continue;
 
-                float3 NGi   = sTileGi[Ly][Lx];
-                float3 NRefl = sTileRefl[Ly][Lx];
-                GiM1   += NGi;
-                GiM2   += NGi * NGi;
-                ReflM1 += NRefl;
-                ReflM2 += NRefl * NRefl;
-                TileW  += 1.0;
+                float3 NGi = sTileGi[Ly][Lx];
+                GiM1  += NGi;
+                GiM2  += NGi * NGi;
+                TileW += 1.0;
             }
         }
 
-        float3 GiMean   = GiM1 / TileW;
-        float3 GiStd    = sqrt(max(float3(1.0e-4), GiM2 / TileW - GiMean * GiMean));
-        float3 ReflMean = ReflM1 / TileW;
-        float3 ReflStd  = sqrt(max(float3(1.0e-4), ReflM2 / TileW - ReflMean * ReflMean));
+        float3 GiMean = GiM1 / TileW;
+        float3 GiStd  = sqrt(max(float3(1.0e-4), GiM2 / TileW - GiMean * GiMean));
 
         float3 PrevWorld = ComputeSurfelPrevWorldPos(InstMotion, uFrame.GridAndVisMeta.w, WorldPos, InstIdx);
         float2 PrevF;
@@ -592,9 +537,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
             float2 FracUv = PrevF - float2(P0);
             if (P0.x >= 0 && P0.y >= 0 && P0.x + 1 < int(Dims.x) && P0.y + 1 < int(Dims.y))
             {
-                float4 AccGi   = float4(0.0);
-                float4 AccRefl = float4(0.0);
-                float  AccW    = 0.0;
+                float4 AccGi = float4(0.0);
+                float  AccW  = 0.0;
 
                 for (int Oy = 0; Oy <= 1; ++Oy)
                 {
@@ -609,54 +553,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
                             if (DepthErr < 0.05 && NormSim > 0.86)
                             {
                                 float Bw = ((Ox == 1) ? FracUv.x : (1.0 - FracUv.x)) * ((Oy == 1) ? FracUv.y : (1.0 - FracUv.y));
-                                AccGi   += tHistGi.Load(int3(Hp, 0))   * Bw;
-                                AccRefl += tHistRefl.Load(int3(Hp, 0)) * Bw;
-                                AccW    += Bw;
-                            }
-                        }
-                    }
-                }
-
-                // Virtual Reflection Hit-Point Reprojection for glossy planar floors & smooth clearcoat!
-                float3 VirtReflHist  = float3(0.0);
-                bool   HasVirtRefl   = false;
-                if (DidTraceReflRay && EffRough < 0.25 && ReflHitDist > 0.10)
-                {
-                    float3 VirtWorld     = WorldPos + MirrorDir * ReflHitDist;
-                    float3 PrevVirtWorld = ComputeSurfelPrevWorldPos(InstMotion, uFrame.GridAndVisMeta.w, VirtWorld, InstIdx);
-                    float2 VirtPrevF;
-                    float  VirtClipW;
-                    if (ProjectToPrevFrame(uFrame, PrevVirtWorld, VirtPrevF, VirtClipW))
-                    {
-                        int2   VP0   = int2(floor(VirtPrevF));
-                        float2 VFrac = VirtPrevF - float2(VP0);
-                        if (VP0.x >= 0 && VP0.y >= 0 && VP0.x + 1 < int(Dims.x) && VP0.y + 1 < int(Dims.y))
-                        {
-                            float3 VAcc = float3(0.0);
-                            float  VW   = 0.0;
-                            for (int Oy = 0; Oy <= 1; ++Oy)
-                            {
-                                for (int Ox = 0; Ox <= 1; ++Ox)
-                                {
-                                    int2   VHp  = VP0 + int2(Ox, Oy);
-                                    float4 VPnd = tPrevNormDep.Load(int3(VHp, 0));
-                                    if (VPnd.w > 0.0 && VPnd.w < 1.0e5)
-                                    {
-                                        float VDepthErr = abs(VPnd.w - PrevClipW) / max(0.35, PrevClipW);
-                                        float VNormSim  = dot(normalize(VPnd.xyz), ShadeN);
-                                        if (VDepthErr < 0.14 && VNormSim > 0.92)
-                                        {
-                                            float Bw = ((Ox == 1) ? VFrac.x : (1.0 - VFrac.x)) * ((Oy == 1) ? VFrac.y : (1.0 - VFrac.y));
-                                            VAcc += tHistRefl.Load(int3(VHp, 0)).xyz * Bw;
-                                            VW   += Bw;
-                                        }
-                                    }
-                                }
-                            }
-                            if (VW > 0.25)
-                            {
-                                VirtReflHist = VAcc / VW;
-                                HasVirtRefl  = true;
+                                AccGi += tHistGi.Load(int3(Hp, 0)) * Bw;
+                                AccW  += Bw;
                             }
                         }
                     }
@@ -664,40 +562,23 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
 
                 if (AccW > 0.15)
                 {
-                    float3 HGi    = AccGi.xyz / AccW;
-                    float  HAo    = AccGi.w / AccW;
-                    float3 HRefl  = HasVirtRefl ? lerp(VirtReflHist, AccRefl.xyz / AccW, saturate(EffRough * 4.0)) : (AccRefl.xyz / AccW);
-                    float  PrevRA = max(1.0, AccRefl.w / AccW);
-
+                    float3 HGi          = AccGi.xyz / AccW;
+                    float  HAo          = AccGi.w   / AccW;
                     float  SubpixelMove = length(PrevF - float2(Px));
-                    float3 PrevViewDir  = normalize(uFrame.PrevCamOriginTanX.xyz - PrevWorld);
-                    float  ViewDelta    = 1.0 - saturate(dot(PrevViewDir, ViewDir));
+                    float  GammaGi      = (AnyMove || IsDynamic) ? 1.45 : lerp(2.4, 1.5, saturate(SubpixelMove));
+                    float3 ClampedHGi   = clamp(HGi, max(float3(0.0), GiMean - GiStd * GammaGi), GiMean + GiStd * GammaGi);
 
-                    float GammaGi   = (AnyMove || IsDynamic) ? 1.45 : lerp(2.4, 1.5, saturate(SubpixelMove));
-                    float GammaRefl = (AnyMove || IsDynamic) ? 1.25 : lerp(2.1, 1.05, saturate(SubpixelMove + ViewDelta * 25.0));
+                    float GiAlpha = LumTopoChanged ? 0.40 : (LightsChanged ? 0.28 : (GeomMoved ? 0.22 : (IsDynamic ? 0.16 : ((SubpixelMove > 0.35) ? 0.12 : 0.06))));
+                    float AoAlpha = max(0.10, GiAlpha * 1.4);
 
-                    float3 ClampedHGi   = clamp(HGi,   max(float3(0.0), GiMean   - GiStd   * GammaGi),   GiMean   + GiStd   * GammaGi);
-                    float3 ClampedHRefl = clamp(HRefl, max(float3(0.0), ReflMean - ReflStd * GammaRefl), ReflMean + ReflStd * GammaRefl);
-
-                    float MaxRA = LumTopoChanged ? 2.0 : (LightsChanged ? 3.5 : (GeomMoved ? 5.0 : (IsDynamic ? 7.0 : ((SubpixelMove > 0.35) ? 10.0 : 28.0))));
-                    ReflAge     = min(MaxRA, PrevRA + 1.0);
-
-                    float GiAlpha   = LumTopoChanged ? 0.40 : (LightsChanged ? 0.28 : (GeomMoved ? 0.22 : (IsDynamic ? max(0.16, 1.0 / ReflAge) : max(0.045, 1.0 / ReflAge))));
-                    float AoAlpha   = max(0.10, 1.5 / ReflAge);
-                    float ViewBoost = saturate(ViewDelta * (HasVirtRefl ? 14.0 : (42.0 / max(0.08, EffRough))));
-                    float ReflBase  = LumTopoChanged ? 0.55 : (LightsChanged ? 0.42 : (GeomMoved ? 0.32 : (SubpixelMove > 0.25 ? 0.30 : max(0.06, 1.0 / ReflAge))));
-                    float ReflAlpha = clamp(max(ReflBase, ViewBoost), 0.06, 0.90);
-
-                    ResolvedGi   = lerp(ClampedHGi,   IndirectIrr,     GiAlpha);
-                    ResolvedAo   = lerp(HAo,          CombinedAo,      AoAlpha);
-                    ResolvedRefl = lerp(ClampedHRefl, RawReflRadiance, ReflAlpha);
+                    ResolvedGi = lerp(ClampedHGi, IndirectIrr, GiAlpha);
+                    ResolvedAo = lerp(HAo,        CombinedAo,  AoAlpha);
                 }
             }
         }
     }
 
-    outNextHistGi[Px]   = float4(ResolvedGi, ResolvedAo);
-    outNextHistRefl[Px] = float4(ResolvedRefl, ReflAge);
+    outNextHistGi[Px] = float4(ResolvedGi, ResolvedAo);
 
     // Hi-Z GTAO Occlusion Debug View (DebugChannel 28 or 9)
     if (DebugChannel == 28u || DebugChannel == 9u)

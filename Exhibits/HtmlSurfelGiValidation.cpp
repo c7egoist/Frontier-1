@@ -994,6 +994,39 @@ int main()
                      "P2 4x4 MSM4 Radial Depth Atlas + 6x6 Guided Hemisphere Sampling stays energy-conserving & shimmer-free");
     }
 
+    // 17. P3 Audit: Half-Res RIS Glossy Reflections + Blue-Noise BRDF Filter + Variance-Adaptive Bilateral Cleanup
+    {
+        const auto ReflSpv   = ShaderDir / "SurfelGlossyReflections.comp.spv";
+        const auto DenSpv    = ShaderDir / "SurfelSpecularDenoise.comp.spv";
+        const uint64_t SzRef = std::filesystem::exists(ReflSpv) ? std::filesystem::file_size(ReflSpv) : 0ull;
+        const uint64_t SzDen = std::filesystem::exists(DenSpv)  ? std::filesystem::file_size(DenSpv)  : 0ull;
+        std::printf("  [SPIR-V P3] SurfelGlossyReflections.comp.spv  : %6llu bytes\n", static_cast<unsigned long long>(SzRef));
+        std::printf("  [SPIR-V P3] SurfelSpecularDenoise.comp.spv    : %6llu bytes\n", static_cast<unsigned long long>(SzDen));
+        Tally.Verify(SzRef >= 1024ull && SzRef <= 80ull * 1024ull && SzDen >= 1024ull && SzDen <= 80ull * 1024ull,
+                     "P3 modular Half-Res RIS Reflection & BRDF Denoiser SPIR-V shaders compiled & lean (< 80 KB each)");
+
+        const uint32_t P3W = 240u, P3H = 135u;
+        PerspectiveCameraBasis P3Cam = Cam;
+        P3Cam.ViewportWidthPx  = P3W;
+        P3Cam.ViewportHeightPx = P3H;
+        WorldRenderConfiguration P3Cfg = MakeSurfelCfg(5u); // Mode 5: Pure Glossy & Clearcoat Reflections
+        P3Cfg.DebugChannel             = 0u;
+
+        std::vector<uint8_t> PrevRefl {}, CurrRefl {};
+        bool OkP3 = true;
+        for (uint32_t F = 840u; F <= 845u; ++F)
+        {
+            PrevRefl.swap(CurrRefl);
+            OkP3 = OkP3 && Renderer.RenderWorldViewportWithEngine(P3Cfg, F, P3Cam, Scene, CurrRefl);
+        }
+        const double ReflLuma    = OkP3 ? ComputeMeanLuma(CurrRefl, P3W, P3H) : 0.0;
+        const double ReflShimmer = OkP3 ? ComputeRgbRmse(PrevRefl, CurrRefl, P3W, P3H) : 1.0;
+        std::printf("[HtmlSurfelGiValidation] P3 Half-Res RIS Reflections + BRDF Bilateral: Mode5Luma=%.1f ShimmerRMSE=%.4f\n",
+                    ReflLuma, ReflShimmer);
+        Tally.Verify(OkP3 && ReflLuma >= 65.0 && ReflLuma <= 215.0 && ReflShimmer < 0.025,
+                     "P3 Half-Res RIS Glossy Reflections + BRDF Spatial-Temporal Filter + Bilateral Cleanup converges cleanly");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

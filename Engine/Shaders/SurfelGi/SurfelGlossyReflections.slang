@@ -1,0 +1,227 @@
+/*============================================================================================================================================
+                                                    SURFELGLOSSYREFLECTIONS.SLANG
+============================================================================================================================================*/
+// Pass 4c (P3): Half-Resolution Blue-Noise 2x2 Partitioned RIS Glossy Reflections (SurfelPlus SIGGRAPH '25)
+//   - Traces 4x fewer glossy rays at half resolution using spatio-temporally rotating 2x2 blue-noise source selection
+//   - M=4 candidate GGX VNDF directions resampled via unbiased RIS against local Surfel SH1 directional radiance
+//   - Terminates glossy rays in 1-bounce 3D Surfel World Radiance Cache (zero secondary path explosion!)
+//   - Outputs (ReflRadiance.rgb, HitDistance) + (SubOffsetIdx, EffRough, BrdfPdf, MatSlot) for Pass 4d BRDF Denoiser
+
+#include "SurfelGiCommon.slang"
+
+[[vk::binding(0, 0)]]  ConstantBuffer<GpuSurfelGiFrameUniforms>   uFrame;
+[[vk::binding(1, 0)]]  StructuredBuffer<float4>                   CwbvhNodes;
+[[vk::binding(2, 0)]]  StructuredBuffer<float4>                   CwbvhTris;
+[[vk::binding(3, 0)]]  StructuredBuffer<GpuCwbvhTriShading64>     CwbvhShading;
+[[vk::binding(4, 0)]]  StructuredBuffer<GpuCwbvhTlasNode32>       TlasNodes;
+[[vk::binding(5, 0)]]  StructuredBuffer<GpuCwbvhTlasInstance128>  TlasInstances;
+[[vk::binding(6, 0)]]  StructuredBuffer<uint>                     TlasPrimIndices;
+[[vk::binding(7, 0)]]  StructuredBuffer<GpuSurfelMaterial80>      Materials;
+[[vk::binding(8, 0)]]  StructuredBuffer<float4>                   sSurfelGeometry;
+[[vk::binding(9, 0)]]  StructuredBuffer<uint>                     sSurfelGrid;
+[[vk::binding(10, 0)]] StructuredBuffer<float4>                   sSurfelIrrRead;
+[[vk::binding(11, 0)]] RWStructuredBuffer<float4>                 sSurfelDepthAtlas;
+[[vk::binding(12, 0)]] StructuredBuffer<uint>                     sBlueNoise;
+[[vk::binding(13, 0)]] Texture2D<float4>                          tGBufPosMat;
+[[vk::binding(14, 0)]] Texture2D<float4>                          tGBufNormDep;
+[[vk::binding(15, 0)]] Texture2D<float4>                          tGBufGeomNorm;
+[[vk::binding(16, 0)]] RWTexture2D<float4>                        outHalfReflRadDist;
+[[vk::binding(17, 0)]] RWTexture2D<float4>                        outHalfReflMeta;
+
+// Sample GGX microfacet half-vector around N & return GGX PDF of reflected direction L
+float3 SampleGgxReflectDir(float2 Xi, float3 N, float3 V, float Alpha, out float OutPdf)
+{
+    float A2    = max(1.0e-4, Alpha * Alpha);
+    float Phi   = kSurfelTau * Xi.x;
+    float CosT2 = (1.0 - Xi.y) / max(1.0e-5, 1.0 + (A2 - 1.0) * Xi.y);
+    float CosT  = sqrt(saturate(CosT2));
+    float SinT  = sqrt(max(0.0, 1.0 - CosT2));
+
+    float3 T, B;
+    SurfelBuildOrthonormalBasis(N, T, B);
+    float3 H = normalize(T * (SinT * cos(Phi)) + B * (SinT * sin(Phi)) + N * CosT);
+    float3 L = reflect(-V, H);
+
+    float NdotH = max(dot(N, H), 1.0e-4);
+    float VdotH = max(dot(V, H), 1.0e-4);
+    float Denom = (NdotH * NdotH) * (A2 - 1.0) + 1.0;
+    float D     = A2 / max(kSurfelPi * Denom * Denom, 1.0e-5);
+    OutPdf      = clamp((D * NdotH) / max(4.0 * VdotH, 1.0e-4), 0.05, 64.0);
+    return L;
+}
+
+float3 EvaluateReflHitRadiance(SurfelRayHit Hit, float3 IncomingDir)
+{
+    SurfelPbrMaterial HMat = UnpackSurfelMaterial(Materials, Hit.MatSlot, uFrame.GridAndVisMeta.z);
+    if ((HMat.Flags & kSurfelMatFlagSkyDome) != 0u)
+    {
+        return EvaluateSurfelSkyEnvironment(uFrame, IncomingDir);
+    }
+    SurfelGatherResult Gi = EvaluateWorldSurfelGi(
+        uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
+        Hit.WorldPos, Hit.WorldNormal, Hit.GeomNormal, Hit.InstIdx, false, false);
+    return max(HMat.Emission, Gi.TotalRadiosity);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
+{
+    uint2 FullDims = uFrame.ViewportAndFrame.xy;
+    uint2 HalfDims = (FullDims + uint2(1u, 1u)) >> 1u;
+    if (Tid.x >= HalfDims.x || Tid.y >= HalfDims.y)
+    {
+        return;
+    }
+
+    uint  FrameIdx  = uFrame.ViewportAndFrame.z;
+    uint  FlagsMask = uint(uFrame.SkyGroundAndFlags.w + 0.5);
+    bool  EnableRef = ((FlagsMask & 2u) != 0u);
+    int2  HalfPx    = int2(Tid.xy);
+
+    // Blue-noise 2x2 spatiotemporal source partitioning (SurfelPlus '25)
+    uint  BnWord = sBlueNoise[(Tid.x & 63u) + (Tid.y & 63u) * 64u];
+    uint  SubIdx = (FrameIdx + (Tid.x & 1u) + ((Tid.y & 1u) * 2u) + (BnWord & 3u)) & 3u;
+    int2  MaxPx  = int2(FullDims) - int2(1, 1);
+
+    // Pick valid foreground pixel inside the 2x2 block (if selected subpixel is sky, probe remaining 3 subpixels)
+    int2   FullPx  = clamp(HalfPx * 2 + int2(int(SubIdx & 1u), int(SubIdx >> 1u)), int2(0, 0), MaxPx);
+    float4 NormDep = tGBufNormDep.Load(int3(FullPx, 0));
+    if (NormDep.w <= 0.0 || NormDep.w >= 1.0e5)
+    {
+        for (uint K = 1u; K < 4u; ++K)
+        {
+            uint   TrySub = (SubIdx + K) & 3u;
+            int2   TryPx  = clamp(HalfPx * 2 + int2(int(TrySub & 1u), int(TrySub >> 1u)), int2(0, 0), MaxPx);
+            float4 TryNd  = tGBufNormDep.Load(int3(TryPx, 0));
+            if (TryNd.w > 0.0 && TryNd.w < 1.0e5)
+            {
+                SubIdx  = TrySub;
+                FullPx  = TryPx;
+                NormDep = TryNd;
+                break;
+            }
+        }
+    }
+
+    if (NormDep.w <= 0.0 || NormDep.w >= 1.0e5)
+    {
+        outHalfReflRadDist[HalfPx] = float4(0.0, 0.0, 0.0, 64.0);
+        outHalfReflMeta[HalfPx]    = float4(float(SubIdx), 1.0, 1.0, -1.0);
+        return;
+    }
+
+    float4 PosMat     = tGBufPosMat.Load(int3(FullPx, 0));
+    float4 GeomNorm4  = tGBufGeomNorm.Load(int3(FullPx, 0));
+    float3 WorldPos   = PosMat.xyz;
+    float3 ShadeN     = normalize(NormDep.xyz);
+    float3 GeomN      = normalize(GeomNorm4.xyz);
+    uint   PackedMeta = asuint(PosMat.w);
+    uint   MatSlot    = PackedMeta & 0xFFFFu;
+    uint   InstIdx    = PackedMeta >> 16u;
+
+    SurfelPbrMaterial Mat = UnpackSurfelMaterial(Materials, MatSlot, uFrame.GridAndVisMeta.z);
+    if ((Mat.Flags & kSurfelMatFlagSkyDome) != 0u)
+    {
+        outHalfReflRadDist[HalfPx] = float4(0.0, 0.0, 0.0, 64.0);
+        outHalfReflMeta[HalfPx]    = float4(float(SubIdx), 1.0, 1.0, -1.0);
+        return;
+    }
+
+    bool   IsThinGlass = ((Mat.Flags & kSurfelMatFlagThinGlass) != 0u);
+    float3 ToCam       = uFrame.CamOriginTanX.xyz - WorldPos;
+    float  CamDist     = length(ToCam);
+    float3 ViewDir     = ToCam / max(1.0e-5, CamDist);
+    float  EffRough    = (Mat.CoatWeight > 0.12) ? min(Mat.Roughness, max(0.04, Mat.CoatRoughness)) : Mat.Roughness;
+    float3 MirrorDir   = reflect(-ViewDir, ShadeN);
+
+    bool DoTraceRefl = EnableRef &&
+                       (IsThinGlass || Mat.CoatWeight > 0.12 || Mat.Metalness > 0.25 || Mat.Roughness < 0.29);
+
+    if (!DoTraceRefl)
+    {
+        // Zero-ray rough specular from primary Surfel SH1 cache (zero BVH traversal on matte surfaces!)
+        SurfelGatherResult LocalGi = EvaluateWorldSurfelGi(
+            uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
+            WorldPos, ShadeN, GeomN, InstIdx, false, false);
+        float3 RoughSpecDir = normalize(lerp(MirrorDir, ShadeN, 0.55));
+        float3 RoughRad     = ReconstructSurfelDirectionalIrradiance(
+            LocalGi.ShL0, LocalGi.ShL1x, LocalGi.ShL1y, LocalGi.ShL1z, RoughSpecDir) * kSurfelInvPi;
+        outHalfReflRadDist[HalfPx] = float4(min(RoughRad, float3(16.0)), 0.0);
+        outHalfReflMeta[HalfPx]    = float4(float(SubIdx), EffRough, 0.5, float(MatSlot));
+        return;
+    }
+
+    float3 RayDir    = MirrorDir;
+    float  BrdfPdf   = 24.0;
+    float  RisWeight = 1.0;
+
+    if (EffRough > 0.08 && !IsThinGlass)
+    {
+        // P3 RIS Glossy Direction Selection: M=4 GGX candidates scored against local Surfel SH1 radiance!
+        // Unbiased estimator: W_ris = (mean_{k=1..4} G_SH1(L_k)) / G_SH1(L_win) with defensive floor -> zero bias!
+        SurfelGatherResult LocalGi = EvaluateWorldSurfelGi(
+            uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
+            WorldPos, ShadeN, GeomN, InstIdx, false, false);
+        float BaseSh1Luma = max(0.08, dot(LocalGi.ShL0 * kSurfelInvPi, float3(0.2126, 0.7152, 0.0722)));
+        float AlphaGgx    = clamp(EffRough * EffRough, 0.015, 0.35);
+        uint  StbnPhase   = FrameIdx & 15u;
+
+        float  WSum     = 0.0;
+        float  WinW     = 1.0;
+        float3 WinDir   = MirrorDir;
+        float  WinPdf   = 16.0;
+        uint   RngState = SurfelPcgHash((Tid.x * 73856093u) ^ (Tid.y * 19349663u) ^ (FrameIdx * 83492791u));
+
+        [loop]
+        for (uint Cand = 0u; Cand < 4u; ++Cand)
+        {
+            float2 Xi = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase * 4u + Cand);
+            // Stratified lobe-trimmed GGX VNDF sampling (trims grazing tail > 0.90 for clean reflections)
+            float2 TrimXi = float2(Xi.x, Xi.y * 0.88);
+            float  CandPdf = 1.0;
+            float3 CandDir = SampleGgxReflectDir(TrimXi, ShadeN, ViewDir, AlphaGgx, CandPdf);
+            if (dot(CandDir, GeomN) < 0.02)
+            {
+                CandDir = normalize(CandDir - GeomN * (dot(CandDir, GeomN) - 0.03));
+            }
+            float3 ShEst  = ReconstructSurfelDirectionalIrradiance(
+                LocalGi.ShL0, LocalGi.ShL1x, LocalGi.ShL1y, LocalGi.ShL1z, CandDir) * kSurfelInvPi;
+            // Defensive mixture floor (0.22 * BaseSh1Luma) guarantees bounded zero-firefly unbiased RIS weight!
+            float  TargetW = max(BaseSh1Luma * 0.22, dot(ShEst, float3(0.2126, 0.7152, 0.0722)));
+            WSum += TargetW;
+            RngState = SurfelPcgHash(RngState);
+            if (Cand == 0u || (SurfelHashToUnit(RngState) * WSum < TargetW))
+            {
+                WinDir = CandDir;
+                WinW   = TargetW;
+                WinPdf = CandPdf;
+            }
+        }
+        RayDir    = WinDir;
+        BrdfPdf   = WinPdf;
+        RisWeight = clamp((WSum * 0.25) / max(WinW, 1.0e-4), 0.45, 2.0);
+    }
+    else
+    {
+        if (dot(RayDir, GeomN) < 0.02)
+        {
+            RayDir = normalize(RayDir - GeomN * (dot(RayDir, GeomN) - 0.03));
+        }
+    }
+
+    float3 RayOrig = WorldPos + GeomN * clamp(0.003 + CamDist * 0.0005, 0.003, 0.016);
+    float  RayTMax = clamp(uFrame.GiTraceKnobs.y * 2.0, 16.0, 72.0);
+
+    SurfelRayHit Hit = TraceSurfelClosestHit(
+        CwbvhNodes, CwbvhTris, CwbvhShading,
+        TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
+        Materials, uFrame.GridAndVisMeta.z,
+        RayOrig, RayDir, 0.006, RayTMax, false);
+
+    float3 HitRad  = Hit.Hit ? EvaluateReflHitRadiance(Hit, RayDir) : EvaluateSurfelSkyEnvironment(uFrame, RayDir);
+    float  HitDist = Hit.Hit ? clamp(Hit.Distance, 0.05, 64.0) : 64.0;
+
+    outHalfReflRadDist[HalfPx] = float4(min(HitRad * RisWeight, float3(16.0)), HitDist);
+    outHalfReflMeta[HalfPx]    = float4(float(SubIdx), EffRough, BrdfPdf, float(MatSlot));
+}

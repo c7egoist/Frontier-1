@@ -590,6 +590,8 @@ frontier_compile_modular_slang_shader(SurfelGi/SurfelRestirSpatial.slang        
 frontier_compile_modular_slang_shader(SurfelGi/BlockerPenumbraFilter.slang                       ComputeEntry                    compute  BlockerPenumbraFilter.comp.spv)
 frontier_compile_modular_slang_shader(SurfelGi/SurfelDepthPyramid.slang                          ComputeEntry                    compute  SurfelDepthPyramid.comp.spv)
 frontier_compile_modular_slang_shader(SurfelGi/SurfelHiZGtao.slang                               ComputeEntry                    compute  SurfelHiZGtao.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelGlossyReflections.slang                     ComputeEntry                    compute  SurfelGlossyReflections.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelSpecularDenoise.slang                       ComputeEntry                    compute  SurfelSpecularDenoise.comp.spv)
 frontier_compile_modular_slang_shader(SurfelGi/SurfelGiSpecularResolve.slang                     ComputeEntry                    compute  SurfelGiSpecularResolve.comp.spv)
 frontier_compile_modular_slang_shader(Visibility/MicroFaceSoftwareRasterization.slang            MicroFaceComputeEntry           compute  MicroFaceSoftwareRasterization.comp.spv)
 frontier_compile_modular_slang_shader(Visibility/AnalyticBarycentricResolve.slang                AnalyticResolveComputeEntry     compute  AnalyticBarycentricResolve.comp.spv)
