@@ -183,7 +183,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                     SurfelGatherResult PrevB = EvaluateWorldSurfelGi(
                         uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead,
                         Hit.WorldPos, Hit.WorldNormal, Hit.GeomNormal, Hit.InstIdx, false);
-                    IncomingLi = PrevB.TotalRadiosity * min(1.30, BounceBst);
+                    // Triangle-exact bounded self-emission on genuine line-of-sight emissive hits (never smeared onto 62 cm surfels!)
+                    float3 TriEmit = min(HitMat.Emission * 0.035, float3(0.24));
+                    IncomingLi = PrevB.TotalRadiosity * min(1.30, BounceBst) + TriEmit;
                 }
             }
             else
@@ -218,9 +220,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         }
     }
 
-    // Bounded self-emission cap prevents small emissive LED fixture strips from spawning hot firefly discs on adjacent walls
-    float3 ClampedEmit = min(SMat.Emission * 0.14, float3(1.25));
-    float3 SampleTotRad = min(float3(22.0), ClampedEmit + (DiffReflectance * kSurfelInvPi) * (DirectNeeIrr + IndL0));
+    // Do NOT smear coarse-surfel self-emission onto 0.31m surfels: high-flux emissive clusters (vehicle
+    // headlights/taillights, orbs, fixtures) are already evaluated via exact oriented NEE luminaires and
+    // triangle-exact hemisphere hits above — preventing giant red/white taillight/headlight bleed halos!
+    float3 SampleTotRad = min(float3(22.0), (DiffReflectance * kSurfelInvPi) * (DirectNeeIrr + IndL0));
 
     // 4. Variance-Contracting Progressive Accumulation (Decoupled Indirect vs Direct+Total Alphas)
     if (ResetCloud)
@@ -238,13 +241,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float4 Prev3 = sSurfelIrrRead[IBase + 3u];
         float3 PrevTot = float3(Prev1.w, Prev2.w, Prev3.w);
 
-        float SampleCap   = LumTopoChanged ? 6.0 : (LightsChanged ? 10.0 : (GeomMoved ? 14.0 : (IsDynamicChange ? 18.0 : 240.0)));
+        float SampleCap   = LumTopoChanged ? 4.0 : (LightsChanged ? 10.0 : (GeomMoved ? 14.0 : (IsDynamicChange ? 18.0 : 240.0)));
         float PrevSamples = min(Prev0.w, SampleCap);
         float NextSamples = min(240.0, PrevSamples + 1.0);
         float AlphaInd    = IsWarmup ? ((FrameIdx <= 1u) ? 1.0  : (1.0 / float(FrameIdx))) : (1.0 / NextSamples);
         float AlphaTot    = IsWarmup
-            ? ((FrameIdx <= 1u) ? 0.78 : (1.0 / float(FrameIdx)))
-            : max(AlphaInd, LumTopoChanged ? 0.35 : (LightsChanged ? 0.28 : (GeomMoved ? 0.22 : AlphaInd)));
+            ? ((FrameIdx <= 1u) ? 1.0 : (1.0 / float(FrameIdx)))
+            : max(AlphaInd, LumTopoChanged ? 0.55 : (LightsChanged ? 0.30 : (GeomMoved ? 0.22 : AlphaInd)));
 
         float3 Next0   = lerp(Prev0.xyz, IndL0,  AlphaInd);
         float3 NextX   = lerp(Prev1.xyz, IndL1x, AlphaInd);

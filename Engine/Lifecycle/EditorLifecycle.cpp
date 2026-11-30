@@ -3766,13 +3766,14 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 *ShowcaseBundle,
                 NeedsPrep,
                 UseGpuDynamicSync) || ApocalypticSimMutated || WorldRegisterMutated || ProjectAdapterMutated;
-            if (ProjectAdapterMutated && GpuReady && GpuWorldRenderer != nullptr)
+            if (SceneMutated && !NeedsPrep && GpuReady && GpuWorldRenderer != nullptr)
             {
                 if (ProjectAdapterMaterialsDirty)
                 {
                     (void)GpuWorldRenderer->SynchronizeMaterialEntriesIfChanged(ShowcaseBundle->Scene);
                 }
-                // Fast dynamic-only GPU sync: NEVER rebuild static baked BVH/GDF/shadows on dynamic motion!
+                // Fast dynamic-only GPU sync: immediately updates TLAS/VisBuffer visibility (e.g. hiding a light's
+                // coupled diffuser mesh or moving a dynamic prop) without rebuilding static baked BVH/GDF/shadows!
                 GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, false);
             }
             if (InteractionSceneSync && !NeedsPrep && !InteractionFastDrag && !WorldTransformGizmo.QueryDragging())
@@ -3813,7 +3814,10 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             const bool DiagnosticsLiveActive =
                 Panes->Viewport.QueryDiagnosticsVisible() && !Panes->Viewport.QueryDiagnosticsPaused();
             const bool SelectionOutlineChanged = (CurrentSel != LastOutlinedSlot);
-            if (InteractionWorldRefresh || SceneMutated || WorldSimStepped || DisplayChanged || SelectionOutlineChanged || ProgressiveOrder3Active || DiagnosticsLiveActive)
+            const bool TemporalSettlePending =
+                GpuReady && GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryNeedsTemporalSettleFrame();
+            if (InteractionWorldRefresh || SceneMutated || WorldSimStepped || DisplayChanged ||
+                SelectionOutlineChanged || ProgressiveOrder3Active || DiagnosticsLiveActive || TemporalSettlePending)
             {
                 FRONTIER_THOUGHT_SCOPE("Editor.ViewportRaster");
                 RefreshShowcaseViewportRaster();
@@ -3900,6 +3904,11 @@ bool EditorLifecycle::QueryRequiresContinuousRefresh() noexcept
             {
                 return true;
             }
+        }
+        if (GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady() &&
+            GpuWorldRenderer->QueryNeedsTemporalSettleFrame())
+        {
+            return true;
         }
     }
     return false;

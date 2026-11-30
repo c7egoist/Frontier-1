@@ -2031,6 +2031,12 @@ bool SynchronizeShowcaseGalleryFromOutliner(
             UserScale          = std::clamp(MaxDim / BaseExtent, 0.10f, 8.0f);
         }
         const float TargetScale = EffectiveVis ? UserScale : 0.0f;
+        if (Inst.VisibilityEnabled != EffectiveVis)
+        {
+            Inst.VisibilityEnabled = EffectiveVis;
+            Changed                = true;
+            AccelInvalidated       = true;
+        }
         if (!NearlyEqualFloat(Inst.UniformScale, TargetScale))
         {
             Inst.UniformScale    = TargetScale;
@@ -2547,6 +2553,12 @@ bool SynchronizeShowcaseGallerySceneLive(
             UserScale          = std::clamp(MaxDim / AuthoredMaxExtent, 0.10f, 8.0f);
         }
         const float TargetScale = EffectiveVis ? UserScale : 0.0f;
+        if (Inst.VisibilityEnabled != EffectiveVis)
+        {
+            Inst.VisibilityEnabled = EffectiveVis;
+            Changed                = true;
+            AccelInvalidated       = true;
+        }
         if (!NearlyEqualFloat(Inst.UniformScale, TargetScale))
         {
             Inst.UniformScale    = TargetScale;

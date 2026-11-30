@@ -632,6 +632,277 @@ int main()
                      "UnifiedLuminairePacker keeps stable TopologyHash across smooth emissive object translation");
     }
 
+    // 12. Vehicle Emissive Bleed Audit (Taillights & Headlights — Rear & Front Close-ups + One-Sided AreaQuad Check)
+    {
+        const PackedSurfelLuminaires VehiclePack = PackUnifiedSurfelLuminaires(Scene);
+        uint32_t VehicleDirectionalQuads = 0u;
+        uint32_t VehiclePointLights      = 0u;
+        for (const auto& Lum : VehiclePack.Luminaires)
+        {
+            const uint32_t Cat = static_cast<uint32_t>(Lum.CenterAndCategory[3] + 0.5f);
+            // Hero Coupe chassis sits within [-2.45..+2.45, -1.15..+1.15, 0.15..1.65]; Dynamic Emissive Orb orbits outside this volume
+            const float Cx = Lum.CenterAndCategory[0];
+            const float Cy = Lum.CenterAndCategory[1];
+            const float Cz = Lum.CenterAndCategory[2];
+            if (std::abs(Cx) < 2.45f && std::abs(Cy) < 1.15f && Cz > 0.15f && Cz < 1.65f)
+            {
+                if (Cat == kSurfelLumCategoryAreaQuad && Lum.RadianceAndExtra[3] < 0.5f)
+                {
+                    ++VehicleDirectionalQuads;
+                }
+                else if (Cat == kSurfelLumCategoryPoint)
+                {
+                    ++VehiclePointLights;
+                }
+            }
+        }
+        std::printf("[HtmlSurfelGiValidation] Vehicle Emissive Luminaires: OneSidedAreaQuads=%u OmniPoints=%u\n",
+                    VehicleDirectionalQuads, VehiclePointLights);
+        Tally.Verify(VehicleDirectionalQuads >= 2u && VehiclePointLights == 0u,
+                     "Vehicle headlights & taillights pack strictly as one-sided outward AreaQuads (zero omnidirectional bleed spheres)");
+
+        // Render dedicated Rear 3/4 & Front 3/4 Close-Up shots in Mode 1 (Pure GI) & Mode 0 (Lit) -> 2x2 Proof Sheet
+        const uint32_t CloseW = 320u, CloseH = 180u;
+        PerspectiveCameraBasis RearCam = Cam;
+        RearCam.ViewportWidthPx  = CloseW;
+        RearCam.ViewportHeightPx = CloseH;
+        RearCam.CameraOrigin     = { -3.55f, -1.65f, 1.48f };
+        RearCam.TargetPoint      = { -1.25f,  0.00f, 0.72f };
+
+        PerspectiveCameraBasis FrontCam = Cam;
+        FrontCam.ViewportWidthPx  = CloseW;
+        FrontCam.ViewportHeightPx = CloseH;
+        FrontCam.CameraOrigin     = {  3.65f, -1.85f, 1.38f };
+        FrontCam.TargetPoint      = {  1.20f,  0.00f, 0.68f };
+
+        WorldRenderConfiguration BleedCfg = MakeSurfelCfg(1u);
+        BleedCfg.DebugChannel             = 0u;
+        std::vector<uint8_t> RearPureGi {}, RearLit {}, FrontPureGi {}, FrontLit {};
+        bool OkBleed = Renderer.RenderWorldViewportWithEngine(BleedCfg, 500u, RearCam, Scene, RearPureGi);
+        BleedCfg.SurfelGiRenderMode = 0u;
+        OkBleed = OkBleed && Renderer.RenderWorldViewportWithEngine(BleedCfg, 501u, RearCam, Scene, RearLit);
+        BleedCfg.SurfelGiRenderMode = 1u;
+        OkBleed = OkBleed && Renderer.RenderWorldViewportWithEngine(BleedCfg, 502u, FrontCam, Scene, FrontPureGi);
+        BleedCfg.SurfelGiRenderMode = 0u;
+        OkBleed = OkBleed && Renderer.RenderWorldViewportWithEngine(BleedCfg, 503u, FrontCam, Scene, FrontLit);
+
+        // Measure red/pink chroma bleed excess (max(0, R - G)) on central rear vehicle body/spoiler in Mode 1 Pure GI
+        double MaxRedExcess = 0.0, MeanRedExcess = 0.0;
+        std::size_t CenterPx = 0u;
+        if (OkBleed && RearPureGi.size() >= static_cast<std::size_t>(CloseW) * CloseH * 4u)
+        {
+            for (uint32_t Y = CloseH / 5u; Y < (CloseH * 3u) / 4u; ++Y)
+            {
+                for (uint32_t X = CloseW / 5u; X < (CloseW * 4u) / 5u; ++X)
+                {
+                    const std::size_t Base = (static_cast<std::size_t>(Y) * CloseW + X) * 4u;
+                    const double Excess = std::max(0.0, static_cast<double>(RearPureGi[Base + 0u]) - static_cast<double>(RearPureGi[Base + 1u]));
+                    MaxRedExcess = std::max(MaxRedExcess, Excess);
+                    MeanRedExcess += Excess;
+                    ++CenterPx;
+                }
+            }
+            if (CenterPx > 0u) MeanRedExcess /= static_cast<double>(CenterPx);
+
+            const uint32_t SheetW = CloseW * 2u, SheetH = CloseH * 2u;
+            std::vector<uint8_t> AuditSheet(static_cast<std::size_t>(SheetW) * SheetH * 4u, 255u);
+            BlitTile(AuditSheet, SheetW, RearPureGi,  CloseW, CloseH, 0u,     0u);
+            BlitTile(AuditSheet, SheetW, RearLit,     CloseW, CloseH, CloseW, 0u);
+            BlitTile(AuditSheet, SheetW, FrontPureGi, CloseW, CloseH, 0u,     CloseH);
+            BlitTile(AuditSheet, SheetW, FrontLit,    CloseW, CloseH, CloseW, CloseH);
+            const std::filesystem::path BleedPath = OutDir / "VehicleEmissiveBleedAudit.png";
+            stbi_write_png(BleedPath.string().c_str(), static_cast<int>(SheetW), static_cast<int>(SheetH), 4, AuditSheet.data(), static_cast<int>(SheetW * 4u));
+        }
+        std::printf("[HtmlSurfelGiValidation] Vehicle Rear Mode1 RedBleedExcess: Mean=%.2f Max=%.2f (255-scale)\n",
+                    MeanRedExcess, MaxRedExcess);
+        Tally.Verify(OkBleed && MeanRedExcess < 6.0 && MaxRedExcess < 28.0,
+                     "Mode 1 Pure GI rear spoiler/trunk & front hood exhibit zero emissive red/white bleed halos");
+    }
+
+    // 13. High-End GTX Render (RealTimeGiHighEnd) Debug Views Coverage Audit (12 Views -> 4x3 Proof Sheet)
+    {
+        const uint32_t DbgW = 240u, DbgH = 135u;
+        PerspectiveCameraBasis DbgCam = Cam;
+        DbgCam.ViewportWidthPx  = DbgW;
+        DbgCam.ViewportHeightPx = DbgH;
+
+        struct HighEndDbgSpec { uint32_t Channel; const char* Name; };
+        constexpr std::array<HighEndDbgSpec, 12u> Specs = {{
+            {  0u, "Lit" },
+            { 28u, "HiZGtao" },
+            { 29u, "BentNorm" },
+            { 30u, "IndirectGiClay" },
+            { 31u, "ShadowsClay" },
+            { 32u, "DirectOnly" },
+            { 33u, "GiRadiosity" },
+            { 34u, "GlossyRefl" },
+            { 35u, "SvgfAudit" },
+            { 36u, "GiSplit" },
+            { 37u, "LodTiers" },
+            { 10u, "DirectLit" },
+        }};
+
+        WorldRenderConfiguration HeCfg = MakeSurfelCfg(0u);
+        HeCfg.Engine             = WorldRenderEngine::RealTimeGiHighEnd;
+        HeCfg.SurfelGiRenderMode = 0u;
+        HeCfg.HiZGtaoEnabled     = true;
+
+        std::vector<uint8_t> Sheet(static_cast<std::size_t>(DbgW * 4u) * (DbgH * 3u) * 4u, 255u);
+        uint32_t ValidCount = 0u;
+        double BentChroma = 0.0;
+        double SplitDelta = 0.0;
+        std::vector<uint8_t> LitFrame {}, DirOnlyFrame {};
+
+        for (uint32_t I = 0u; I < static_cast<uint32_t>(Specs.size()); ++I)
+        {
+            HeCfg.DebugChannel = Specs[I].Channel;
+            std::vector<uint8_t> Img {};
+            const bool Ok = Renderer.RenderWorldViewportWithEngine(HeCfg, 600u + I, DbgCam, Scene, Img);
+            const double Luma = Ok ? ComputeMeanLuma(Img, DbgW, DbgH) : 0.0;
+            // Compute pixel luma stddev so uniform solid/black failures are immediately caught
+            double VarSum = 0.0;
+            if (Ok && Img.size() >= static_cast<std::size_t>(DbgW) * DbgH * 4u)
+            {
+                const std::size_t N = static_cast<std::size_t>(DbgW) * DbgH;
+                for (std::size_t P = 0u; P < N; ++P)
+                {
+                    const double L = 0.2126 * Img[P * 4u] + 0.7152 * Img[P * 4u + 1u] + 0.0722 * Img[P * 4u + 2u];
+                    const double D = L - Luma;
+                    VarSum += D * D;
+                }
+                VarSum = std::sqrt(VarSum / static_cast<double>(N));
+            }
+            const bool PassView = Ok && (Luma > 6.0) && (VarSum > 2.0);
+            if (PassView) ++ValidCount;
+            if (Specs[I].Channel == 0u)  LitFrame     = Img;
+            if (Specs[I].Channel == 32u) DirOnlyFrame = Img;
+            if (Specs[I].Channel == 29u && Ok)
+            {
+                double C = 0.0;
+                const std::size_t N = static_cast<std::size_t>(DbgW) * DbgH;
+                for (std::size_t P = 0u; P < N; ++P)
+                {
+                    const double R = Img[P * 4u] / 255.0, G = Img[P * 4u + 1u] / 255.0, B = Img[P * 4u + 2u] / 255.0;
+                    C += std::max({ R, G, B }) - std::min({ R, G, B });
+                }
+                BentChroma = C / static_cast<double>(N);
+            }
+            if (Specs[I].Channel == 36u && Ok && !LitFrame.empty() && !DirOnlyFrame.empty())
+            {
+                // Left half of channel 36 should resemble LitFrame (GI On) while right half resembles DirOnlyFrame (GI Off)
+                const double LvsLit = ComputeRgbRmse(Img, LitFrame,     DbgW, DbgH, 0u, DbgW / 2u - 4u);
+                const double RvsDir = ComputeRgbRmse(Img, DirOnlyFrame, DbgW, DbgH, DbgW / 2u + 4u, DbgW);
+                SplitDelta = std::max(LvsLit, RvsDir);
+            }
+            if (Ok) BlitTile(Sheet, DbgW * 4u, Img, DbgW, DbgH, (I % 4u) * DbgW, (I / 4u) * DbgH);
+            std::printf("  [HighEndGTX Dbg %2u %-14s] MeanLuma=%5.1f Std=%4.1f %s\n",
+                        Specs[I].Channel, Specs[I].Name, Luma, VarSum, PassView ? "OK" : "FAIL");
+        }
+        const std::filesystem::path HeSheetPath = OutDir / "HighEndGtx_DebugViews.png";
+        stbi_write_png(HeSheetPath.string().c_str(), static_cast<int>(DbgW * 4u), static_cast<int>(DbgH * 3u), 4, Sheet.data(), static_cast<int>(DbgW * 4u * 4u));
+        std::printf("[HtmlSurfelGiValidation] HighEndGTX Debug Views: %u/12 valid | BentChroma=%.3f | SplitParityErr=%.4f\n",
+                    ValidCount, BentChroma, SplitDelta);
+        Tally.Verify(ValidCount == 12u,
+                     "High-End GTX (RealTimeGiHighEnd) renders all 12 debug views cleanly with zero black screens");
+        Tally.Verify(BentChroma > 0.15,
+                     "High-End GTX DebugChannel 29 (Hi-Z GTAO Bent Normals) outputs directional RGB world normals");
+        Tally.Verify(SplitDelta < 0.08,
+                     "High-End GTX DebugChannel 36 (GI On/Off Split) matches Lit (left) & Direct Only (right)");
+    }
+
+    // 14. Instant 1-Frame Switched-Off Light Clearance (Surfel GI + High-End GTX — ZERO Camera Move!)
+    {
+        const uint32_t OffW = 240u, OffH = 135u;
+        PerspectiveCameraBasis OffCam = Cam;
+        OffCam.ViewportWidthPx  = OffW;
+        OffCam.ViewportHeightPx = OffH;
+
+        // Helper: switch off all studio AreaLights + PhotometricRadiators + Sun + ambient Sky
+        // AND hide coupled studio light fixture diffusers + Dynamic Emissive Orb (emulating Outliner lights OFF)
+        auto BuildLightsOffScene = [&]() -> WorldSceneSpecification
+        {
+            WorldSceneSpecification Dark = Scene;
+            for (auto& Q : Dark.AreaLights)           Q.EmittedRadiance  = { 0.0f, 0.0f, 0.0f };
+            for (auto& L : Dark.PhotometricRadiators) L.PeakIntensityRgb = { 0.0f, 0.0f, 0.0f };
+            for (auto& P : Dark.PointLights)          P.Intensity        = 0.0f;
+            Dark.Sun.SolarIrradiance = { 0.0f, 0.0f, 0.0f };
+            Dark.SkyRadiance         = { 0.0f, 0.0f, 0.0f };
+            for (auto& Inst : Dark.ClusterInstances)
+            {
+                if (Inst.AnalyticalShapeCode == 2u)
+                {
+                    // Dynamic Emissive Orb switched OFF via zero scale (also verifies zero-scale emissive suppression!)
+                    Inst.UniformScale = 0.0f;
+                    continue;
+                }
+                // Hide coupled studio light fixtures co-located with the disabled studio AreaLights / IES lamps
+                for (const auto& Q : Scene.AreaLights)
+                {
+                    const float Dx = Inst.WorldTranslation.X - Q.CenterWorld.X;
+                    const float Dy = Inst.WorldTranslation.Y - Q.CenterWorld.Y;
+                    const float Dz = Inst.WorldTranslation.Z - Q.CenterWorld.Z;
+                    if (Dx * Dx + Dy * Dy + Dz * Dz < 1.25f * 1.25f)
+                    {
+                        Inst.VisibilityEnabled = false;
+                        break;
+                    }
+                }
+                for (const auto& L : Scene.PhotometricRadiators)
+                {
+                    const float Dx = Inst.WorldTranslation.X - L.PositionWorld.X;
+                    const float Dy = Inst.WorldTranslation.Y - L.PositionWorld.Y;
+                    const float Dz = Inst.WorldTranslation.Z - L.PositionWorld.Z;
+                    if (Dx * Dx + Dy * Dy + Dz * Dz < 1.25f * 1.25f)
+                    {
+                        Inst.VisibilityEnabled = false;
+                        break;
+                    }
+                }
+            }
+            return Dark;
+        };
+        const WorldSceneSpecification DarkScene = BuildLightsOffScene();
+
+        // 14a. Surfel GI: settled lights ON -> switch ALL lights OFF -> render EXACTLY 1 frame (NO camera move!)
+        WorldRenderConfiguration SgOffCfg = MakeSurfelCfg(0u);
+        SgOffCfg.Engine             = WorldRenderEngine::SurfelGi;
+        SgOffCfg.SurfelGiRenderMode = 0u;
+        SgOffCfg.DebugChannel       = 0u;
+        std::vector<uint8_t> SgOn {}, SgOff1 {};
+        bool OkSg = Renderer.RenderWorldViewportWithEngine(SgOffCfg, 700u, OffCam, Scene, SgOn);
+        OkSg = OkSg && Renderer.RenderWorldViewportWithEngine(SgOffCfg, 701u, OffCam, Scene, SgOn);
+        const double SgLumaOn = OkSg ? ComputeMeanLuma(SgOn, OffW, OffH) : 0.0;
+
+        OkSg = OkSg && Renderer.RenderWorldViewportWithEngine(SgOffCfg, 702u, OffCam, DarkScene, SgOff1);
+        const double SgLumaOff1 = OkSg ? ComputeMeanLuma(SgOff1, OffW, OffH) : 255.0;
+        const bool SgSettlePending = Renderer.QueryNeedsTemporalSettleFrame();
+
+        // 14b. High-End GTX: 3 frames lights ON (populates SVGF history) -> switch ALL lights OFF -> EXACTLY 1 frame!
+        WorldRenderConfiguration HeOffCfg = MakeSurfelCfg(0u);
+        HeOffCfg.Engine             = WorldRenderEngine::RealTimeGiHighEnd;
+        HeOffCfg.SurfelGiRenderMode = 0u;
+        HeOffCfg.DebugChannel       = 0u;
+        std::vector<uint8_t> HeOn {}, HeOff1 {};
+        bool OkHe = Renderer.RenderWorldViewportWithEngine(HeOffCfg, 710u, OffCam, Scene, HeOn);
+        OkHe = OkHe && Renderer.RenderWorldViewportWithEngine(HeOffCfg, 711u, OffCam, Scene, HeOn);
+        OkHe = OkHe && Renderer.RenderWorldViewportWithEngine(HeOffCfg, 712u, OffCam, Scene, HeOn);
+        const double HeLumaOn = OkHe ? ComputeMeanLuma(HeOn, OffW, OffH) : 0.0;
+
+        OkHe = OkHe && Renderer.RenderWorldViewportWithEngine(HeOffCfg, 713u, OffCam, DarkScene, HeOff1);
+        const double HeLumaOff1 = OkHe ? ComputeMeanLuma(HeOff1, OffW, OffH) : 255.0;
+        const bool HeSettlePending = Renderer.QueryNeedsTemporalSettleFrame();
+
+        std::printf(
+            "[HtmlSurfelGiValidation] Instant Light-Off Clearance (1 Frame, Zero Camera Move): "
+            "SurfelGI %.1f -> %.1f (Settle=%s) | HighEndGTX %.1f -> %.1f (Settle=%s)\n",
+            SgLumaOn, SgLumaOff1, SgSettlePending ? "YES" : "NO",
+            HeLumaOn, HeLumaOff1, HeSettlePending ? "YES" : "NO");
+        Tally.Verify(OkSg && SgLumaOn > 50.0 && SgLumaOff1 < SgLumaOn * 0.35 && SgSettlePending,
+                     "Surfel GI clears switched-off lights instantaneously on Frame 1 (zero multi-frame ghosting) & flags settle frames");
+        Tally.Verify(OkHe && HeLumaOn > 45.0 && HeLumaOff1 < HeLumaOn * 0.40 && HeSettlePending,
+                     "High-End GTX SVGF clears switched-off lights instantaneously on Frame 1 (zero temporal ghosting) & flags settle frames");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

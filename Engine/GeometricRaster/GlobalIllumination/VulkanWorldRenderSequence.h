@@ -59,6 +59,7 @@ public:
     [[nodiscard]] float                      QueryLastDispatchMilliseconds() const noexcept { return LastDispatchMilliseconds; }
     [[nodiscard]] float                      QueryLastSceneSyncMilliseconds() const noexcept { return LastSceneSyncMilliseconds; }
     [[nodiscard]] uint32_t                   QueryProgressiveSampleCount() const noexcept { return ProgressiveSampleCount; }
+    [[nodiscard]] bool                       QueryNeedsTemporalSettleFrame() const noexcept;
     void                                       ResetProgressiveAccumulation() noexcept { ProgressiveSampleCount = 0u; }
 
     // Live Nanite-like cluster LOD state of the geometry the viewport actually traced last frame.
@@ -595,6 +596,7 @@ private:
     uint32_t               TemporalHistoryWidthPx        = 0u;
     uint32_t               TemporalHistoryHeightPx       = 0u;
     uint32_t               TemporalHistoryEngineIndex    = UINT32_MAX;
+    uint32_t               HighEndSvgfSettleFramesRemaining = 0u;
     float                  LastDispatchMilliseconds      = 0.0f;
     float                  LastSceneSyncMilliseconds     = 0.0f;
     ViewportTimingBreakdown LastViewportTiming           {};

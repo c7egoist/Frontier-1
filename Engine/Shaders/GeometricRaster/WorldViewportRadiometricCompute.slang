@@ -4694,7 +4694,7 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     float HitDistForClouds = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? min(PrimaryHit.Distance, PickFirstDist) : 60000.0);
     float HitDistForFog    = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? PrimaryHit.Distance : 3500.0);
 
-    bool UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u;
+    bool UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u || (DebugMode >= 28u && DebugMode <= 37u);
     if (DebugMode != 0u && !UsesShadingDebug)
     {
         float3 DbgHdr = float3(0.0);
@@ -5090,7 +5090,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             HitDistForClouds   = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? min(PrimaryHit.Distance, PickFirstDistRt) : 60000.0);
             HitDistForFog      = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? PrimaryHit.Distance : 3500.0);
 
-            bool UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u;
+            bool UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u || (DebugMode >= 28u && DebugMode <= 37u);
             if (DebugMode != 0u && !UsesShadingDebug)
             {
                 float3 DbgHdr = float3(0.0);
@@ -5221,6 +5221,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             float3 SunIrr         = WorldUniforms.SolarIrradiancePad.xyz;
             float3 SafePrimaryPos = ComputeSmoothSurfaceRayOrigin(PrimaryHit.Position, PrimaryHit.GeomNormal, N, 0.012);
 
+            float3 DirectSpecOnlyHdr = GlassGlintRt;
             DirectSurfaceHdr = Mat.EmissiveRadiancePad.xyz + GlassGlintRt;
             uint DispSlotRt  = uint(Mat.EmissiveRadiancePad.w + 0.5);
             if (DispSlotRt > 0u)
@@ -5248,8 +5249,9 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                 float3 AreaDiffIrrad, AreaSpecHdr;
                 EvaluateAreaQuadLightSplit(
                     WorldUniforms.AreaLights[L], SafePrimaryPos, PrimaryHit.GeomNormal, N, ViewDir, Mat, PixSalt + L * 7919u, ShadowJit, AreaDiffIrrad, AreaSpecHdr);
-                DirectDiffIrrad  += AreaDiffIrrad;
-                DirectSurfaceHdr += AreaSpecHdr;
+                DirectDiffIrrad   += AreaDiffIrrad;
+                DirectSurfaceHdr  += AreaSpecHdr;
+                DirectSpecOnlyHdr += AreaSpecHdr;
             }
 
             uint PackedPhotoCounts = WorldUniforms.DenoiseStepParams.z;
@@ -5269,8 +5271,9 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                 float3 EmDiffIrrad, EmSpecHdr;
                 EvaluateStokesEmissiveDirectLightingSplit(
                     SafePrimaryPos, PrimaryHit.GeomNormal, N, ViewDir, Mat, DispatchThreadID.xy, false, EmDiffIrrad, EmSpecHdr);
-                DirectDiffIrrad  += EmDiffIrrad;
-                DirectSurfaceHdr += EmSpecHdr;
+                DirectDiffIrrad   += EmDiffIrrad;
+                DirectSurfaceHdr  += EmSpecHdr;
+                DirectSpecOnlyHdr += EmSpecHdr;
             }
 
             float NdotV      = max(1.0e-3, dot(N, ViewDir));
@@ -5283,7 +5286,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             float3 BasisT, BasisB;
             ConstructOrthonormalBasis(N, BasisT, BasisB);
 
-            if (IsReflectionsEnabled())
+            if (IsReflectionsEnabled() || DebugMode == 11u || DebugMode == 34u)
             {
                 float  Ior      = max(1.02, Mat.SpecParams.z);
                 float  F0Diel   = pow((Ior - 1.0) / (Ior + 1.0), 2.0);
@@ -5298,12 +5301,18 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                     Gloss   = max(Gloss, 1.0 - Mat.CoatRoughnessOptics.x);
                 }
                 SpecScale    = Fresnel * Gloss;
+                if (DebugMode == 11u || DebugMode == 34u)
+                {
+                    // In Specular & Reflections debug mode, ensure dielectric sheen & studio floor reflections are clearly inspectable
+                    SpecScale = max(SpecScale, float3(0.06 + 0.32 * Schlick));
+                }
                 SpecMaxClamp = (SpecRough > 0.12) ? lerp(32.0, 3.5, saturate((SpecRough - 0.12) / 0.68)) : 32.0;
 
                 float3 ReflDir = reflect(-ViewDir, N);
                 float  Alpha   = max(1.0e-3, SpecRough * SpecRough);
                 float3 DomDir  = normalize(lerp(N, ReflDir, (1.0 - Alpha) * (sqrt(max(0.0, 1.0 - Alpha)) + Alpha)));
-                bool   ReflectiveLobe = (Metalness > 0.18) || (CoatW > 0.18) || (SpecRough < 0.28);
+                bool   ReflectiveLobe = (Metalness > 0.18) || (CoatW > 0.18) || (SpecRough < 0.28)
+                                     || ((DebugMode == 11u || DebugMode == 34u) && SpecRough < 0.82);
                 if (ReflectiveLobe && WorldUniforms.EngineShadowReflPad.z != 1u && IsRaytracingEnabled())
                 {
                     NeedSpecRay = true;
@@ -5314,6 +5323,11 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                 {
                     SpecReflHdr = min(EvaluateSkyDome(DomDir), float3(SpecMaxClamp)) * SpecScale;
                 }
+            }
+            if (DebugMode == 11u || DebugMode == 34u)
+            {
+                // Include direct area/emissive specular highlights in the Specular & Reflections debug channel
+                SpecReflHdr += DirectSpecOnlyHdr;
             }
 
             bool DeferHighEndGi = IsHalfResIndirectActive();
@@ -5351,7 +5365,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         if (Bounce == 0u)
         {
             float3 EnvRad = ShadeSecondaryHitNoTrace(BounceHit, BRayD);
-            SpecReflHdr   = min(EnvRad, float3(SpecMaxClamp)) * SpecScale;
+            SpecReflHdr  += min(EnvRad, float3(SpecMaxClamp)) * SpecScale;
         }
         else
         {
@@ -5484,7 +5498,11 @@ float QueryHiZGtaoStrength()
     return float((WorldUniforms.GiControlParams.w >> 8u) & 0xFFu) * (2.0 / 255.0);
 }
 
-float EvaluateGroundTruthAmbientOcclusion(uint2 PixelCoord, float3 WorldPos, float3 WorldNormal)
+float EvaluateGroundTruthAmbientOcclusionAndBentNormal(
+    uint2      PixelCoord,
+    float3     WorldPos,
+    float3     WorldNormal,
+    out float3 OutBentNormal)
 {
     uint Width  = uint(WorldUniforms.CameraUpWidth.w + 0.5);
     uint Height = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
@@ -5503,7 +5521,8 @@ float EvaluateGroundTruthAmbientOcclusion(uint2 PixelCoord, float3 WorldPos, flo
 
     const uint SliceCount = 4u;
     const uint StepsPerSide = 4u;
-    float VisibilitySum = 0.0;
+    float  VisibilitySum = 0.0;
+    float3 BentSum       = float3(0.0);
 
     for (uint SliceIdx = 0u; SliceIdx < SliceCount; ++SliceIdx)
     {
@@ -5515,6 +5534,7 @@ float EvaluateGroundTruthAmbientOcclusion(uint2 PixelCoord, float3 WorldPos, flo
         if (SliceAxisLen < 1.0e-4)
         {
             VisibilitySum += 1.0;
+            BentSum       += WorldNormal;
             continue;
         }
         SliceAxis /= SliceAxisLen;
@@ -5555,10 +5575,37 @@ float EvaluateGroundTruthAmbientOcclusion(uint2 PixelCoord, float3 WorldPos, flo
             (sin(UpperAngle - NormalAngle) - sin(LowerAngle - NormalAngle)) * 0.5,
             0.0, 1.0);
         VisibilitySum += SliceVisibility;
+
+        // Unoccluded horizon bisector gives the Jimenez et al. (2016) GTAO bent normal direction
+        float MidAngle = 0.5 * (UpperAngle + LowerAngle);
+        float3 SliceBentDir = ViewFrom * cos(MidAngle) + SliceAxis * sin(MidAngle);
+        BentSum += SliceBentDir * max(0.05, SliceVisibility);
     }
 
+    float BentLen = length(BentSum);
+    OutBentNormal = (BentLen > 1.0e-4) ? (BentSum / BentLen) : WorldNormal;
     float Gtao = clamp(VisibilitySum / float(SliceCount), 0.0, 1.0);
     return pow(Gtao, clamp(QueryHiZGtaoStrength(), 0.0, 2.0));
+}
+
+float EvaluateGroundTruthAmbientOcclusion(uint2 PixelCoord, float3 WorldPos, float3 WorldNormal)
+{
+    float3 UnusedBent;
+    return EvaluateGroundTruthAmbientOcclusionAndBentNormal(PixelCoord, WorldPos, WorldNormal, UnusedBent);
+}
+
+float3 HighEndTurboHeatmap(float T)
+{
+    float X = saturate(T);
+    float3 C0 = float3(0.114, 0.068, 0.280);
+    float3 C1 = float3(0.140, 0.560, 0.900);
+    float3 C2 = float3(0.240, 0.860, 0.420);
+    float3 C3 = float3(0.980, 0.820, 0.140);
+    float3 C4 = float3(0.880, 0.140, 0.110);
+    if (X < 0.25) return lerp(C0, C1, X * 4.0);
+    if (X < 0.50) return lerp(C1, C2, (X - 0.25) * 4.0);
+    if (X < 0.75) return lerp(C2, C3, (X - 0.50) * 4.0);
+    return lerp(C3, C4, (X - 0.75) * 4.0);
 }
 
 [shader("compute")]
@@ -6318,66 +6365,153 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     float4 DirectBase = GBufDirectBase[PixelIdx];
     float4 SunContrib = GBufSunContrib[PixelIdx];
     float4 AlbedoPack = CenterAlb;
-    bool   UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u;
+    bool   UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u || (DebugMode >= 28u && DebugMode <= 37u);
+    float2 PixelUv = (float2(DispatchThreadID.xy) + float2(0.5, 0.5)) / float2(float(Width), float(Height));
 
     float3 FinalHdr = DirectBase.xyz;
     float  ComputedGtaoAo = 1.0;
-    if (CenterPos.w > 0.0 &&
-        ((DebugMode == 0u && IsHiZGtaoEnabled()) ||
-         (DebugMode == DebugChannelFilteredAo && ((WorldUniforms.GiControlParams.w & HiZGtaoActiveBit) != 0u))))
+    float3 ComputedBentNormal = float3(0.0, 0.0, 1.0);
+    if (CenterPos.w > 0.0)
     {
-        ComputedGtaoAo = EvaluateGroundTruthAmbientOcclusion(DispatchThreadID.xy, CenterPos.xyz, normalize(CenterNorm.xyz));
+        float3 SurfN0 = normalize(CenterNorm.xyz);
+        ComputedBentNormal = SurfN0;
+        bool NeedGtao =
+            (DebugMode == 28u || DebugMode == 29u) ||
+            ((DebugMode == 0u || DebugMode == 30u || DebugMode == 32u || DebugMode == 36u) && IsHiZGtaoEnabled()) ||
+            (DebugMode == DebugChannelFilteredAo && ((WorldUniforms.GiControlParams.w & HiZGtaoActiveBit) != 0u));
+        if (NeedGtao)
+        {
+            ComputedGtaoAo = EvaluateGroundTruthAmbientOcclusionAndBentNormal(
+                DispatchThreadID.xy, CenterPos.xyz, SurfN0, ComputedBentNormal);
+        }
     }
+
     if (CenterPos.w < -0.5)
     {
         bool PrecomputedSkyBg = (WorldUniforms.AtmosphereMaskPad.w & (1u << 26u)) != 0u;
-        FinalHdr = UsesShadingDebug
-            ? float3(0.03, 0.04, 0.07)
-            : (PrecomputedSkyBg ? DirectBase.xyz : (EvaluateSkyDome(normalize(CenterPos.xyz)) + DirectBase.xyz));
+        bool SkyVisibleDebug  = (DebugMode == 0u || DebugMode == 32u || DebugMode == 34u || DebugMode == 36u);
+        float3 SkyHdr = PrecomputedSkyBg ? DirectBase.xyz : (EvaluateSkyDome(normalize(CenterPos.xyz)) + DirectBase.xyz);
+        if (DebugMode == 0u)
+        {
+            FinalHdr = SkyHdr;
+        }
+        else if (SkyVisibleDebug)
+        {
+            FinalHdr = ApplyExposureAndPostProcessGpu(SkyHdr, PixelUv);
+        }
+        else
+        {
+            FinalHdr = UsesShadingDebug ? float3(0.03, 0.04, 0.07) : SkyHdr;
+        }
     }
-    else if (CenterPos.w > 0.0 && DebugMode == 0u)
+    else if (CenterPos.w > 0.0)
     {
-        float3 CamOrigin  = WorldUniforms.CameraOriginTanX.xyz;
-        float3 VDir       = normalize(CamOrigin - CenterPos.xyz);
-        float3 SurfN      = normalize(CenterNorm.xyz);
-        float  NdotV      = max(1.0e-3, dot(SurfN, VDir));
-        float4 SpecPack   = AccumulationHdrBuffer[PixelIdx];
-        float  SpecRough  = clamp(SpecPack.w, 0.025, 1.0);
-        float3 SkyFill    = EvaluateSkyDome(SurfN);
+        float3 CamOrigin   = WorldUniforms.CameraOriginTanX.xyz;
+        float3 VDir        = normalize(CamOrigin - CenterPos.xyz);
+        float3 SurfN       = normalize(CenterNorm.xyz);
+        float  NdotV       = max(1.0e-3, dot(SurfN, VDir));
+        float4 SpecPack    = AccumulationHdrBuffer[PixelIdx];
+        float  SpecRough   = clamp(SpecPack.w, 0.025, 1.0);
+        float3 SkyFill     = EvaluateSkyDome(SurfN);
         float  SkyFillGain = 0.22;
         float  EffectiveAo = IsHiZGtaoEnabled() ? min(OutDiffAo, ComputedGtaoAo) : OutDiffAo;
-        float RawSpecAo  = saturate(pow(NdotV + EffectiveAo, exp2(-16.0 * SpecRough - 1.0)) - 1.0 + EffectiveAo);
-        bool  TracedSpec = (SpecRough < 0.18);
-        float SpecAo     = TracedSpec ? lerp(1.0, RawSpecAo, 0.55) : RawSpecAo;
-        FinalHdr = DirectBase.xyz
-                 + AlbedoPack.xyz * OutDirectDiff
-                 + AlbedoPack.xyz * OutIndirIrrad * (0.18 + 0.82 * EffectiveAo)
-                 + SpecPack.xyz * SpecAo
-                 + SunContrib.xyz * OutSunVis
-                 + AlbedoPack.xyz * SkyFill * SkyFillGain * (0.15 + 0.85 * EffectiveAo);
-    }
-    else if (CenterPos.w > 0.0 && DebugMode == 8u)
-    {
-        FinalHdr = float3(OutSunVis);
-    }
-    else if (CenterPos.w > 0.0 && DebugMode == DebugChannelFilteredAo)
-    {
-        float EffectiveAo = IsHiZGtaoEnabled() ? min(OutDiffAo, ComputedGtaoAo) : OutDiffAo;
-        FinalHdr = float3(EffectiveAo);
-    }
-    else if (CenterPos.w > 0.0 && DebugMode == DebugChannelRawAo)
-    {
-        FinalHdr = float3(InShadAo.y);
-    }
-    else if (CenterPos.w > 0.0 && DebugMode == 10u)
-    {
-        FinalHdr = ApplyAcesFilmicGpu(DirectBase.xyz + AlbedoPack.xyz * (OutDirectDiff + OutIndirIrrad) + SunContrib.xyz * OutSunVis);
-    }
-    else if (CenterPos.w > 0.0 && DebugMode == 11u)
-    {
-        // Pure specular/reflection buffer without diffuse-AO double-darkening
-        float4 SpecPack = AccumulationHdrBuffer[PixelIdx];
-        FinalHdr = ApplyAcesFilmicGpu(SpecPack.xyz);
+        float  RawSpecAo   = saturate(pow(NdotV + EffectiveAo, exp2(-16.0 * SpecRough - 1.0)) - 1.0 + EffectiveAo);
+        bool   TracedSpec  = (SpecRough < 0.18);
+        float  SpecAo      = TracedSpec ? lerp(1.0, RawSpecAo, 0.55) : RawSpecAo;
+
+        float3 DirectOnlyHdr = DirectBase.xyz
+                             + AlbedoPack.xyz * OutDirectDiff
+                             + SpecPack.xyz * SpecAo
+                             + SunContrib.xyz * OutSunVis;
+        float3 FullLitHdr    = DirectOnlyHdr
+                             + AlbedoPack.xyz * OutIndirIrrad * (0.18 + 0.82 * EffectiveAo)
+                             + AlbedoPack.xyz * SkyFill * SkyFillGain * (0.15 + 0.85 * EffectiveAo);
+
+        if (DebugMode == 0u)
+        {
+            FinalHdr = FullLitHdr;
+        }
+        else if (DebugMode == 8u)
+        {
+            FinalHdr = float3(OutSunVis);
+        }
+        else if (DebugMode == DebugChannelFilteredAo)
+        {
+            FinalHdr = float3(EffectiveAo);
+        }
+        else if (DebugMode == DebugChannelRawAo)
+        {
+            FinalHdr = float3(InShadAo.y);
+        }
+        else if (DebugMode == 10u)
+        {
+            // Pure Direct Lighting (Sun + Area/IES/Point direct diffuse + emissive, excluding indirect GI)
+            FinalHdr = ApplyAcesFilmicGpu(DirectBase.xyz + AlbedoPack.xyz * OutDirectDiff + SunContrib.xyz * OutSunVis);
+        }
+        else if (DebugMode == 11u || DebugMode == 34u)
+        {
+            // Pure Specular & Reflections buffer (without diffuse-AO double-darkening, matched to viewport exposure)
+            FinalHdr = ApplyExposureAndPostProcessGpu(SpecPack.xyz, PixelUv);
+        }
+        else if (DebugMode == 28u)
+        {
+            // Dedicated Hi-Z GTAO Occlusion View (always evaluated even if GTAO shading toggle is off)
+            FinalHdr = float3(saturate(ComputedGtaoAo));
+        }
+        else if (DebugMode == 29u)
+        {
+            // Dedicated Hi-Z GTAO World-Space Bent Normals
+            FinalHdr = ComputedBentNormal * 0.5 + 0.5;
+        }
+        else if (DebugMode == 30u)
+        {
+            // Pure Indirect GI Irradiance on neutral 0.78 studio clay (+ AO crevice shading)
+            float3 GiClay = float3(0.78) * (OutIndirIrrad + SkyFill * SkyFillGain) * (0.18 + 0.82 * EffectiveAo);
+            FinalHdr = ApplyAcesFilmicGpu(GiClay);
+        }
+        else if (DebugMode == 31u)
+        {
+            // Direct & Area Shadows Only on neutral 0.80 white clay
+            float3 ClayDirect = float3(0.80) * OutDirectDiff + SunContrib.xyz * OutSunVis;
+            FinalHdr = ApplyAcesFilmicGpu(lerp(float3(OutSunVis * 0.65), ClayDirect, 0.72));
+        }
+        else if (DebugMode == 32u)
+        {
+            // Direct + Emissive + Specular Only (Indirect GI OFF)
+            FinalHdr = ApplyExposureAndPostProcessGpu(DirectOnlyHdr, PixelUv);
+        }
+        else if (DebugMode == 33u)
+        {
+            // HighEnd CWBVH8 GI Radiosity Field (Surfel Bounce + CWBVH8 Indirect Irradiance)
+            float3 SurfelField = EvaluateSurfelGiGatherGpu(CenterPos.xyz, SurfN, SurfN);
+            FinalHdr = ApplyAcesFilmicGpu(OutIndirIrrad * 0.85 + SurfelField * 0.65);
+        }
+        else if (DebugMode == 35u)
+        {
+            // SVGF Temporal Convergence & Variance Audit Heatmap (Turbo: blue=converged/low-var, red=disoccluded/high-var)
+            float4 Mom    = CurrTemporalMoments[PixelIdx];
+            float  HistN  = saturate(Mom.z / 16.0);
+            float  VarEst = saturate(max(0.0, OutIndirMask - 1.0) * 0.65);
+            float  HeatT  = saturate((1.0 - HistN) * 0.55 + VarEst * 0.65);
+            float3 Heat   = HighEndTurboHeatmap(HeatT);
+            FinalHdr      = Heat * (0.45 + 0.55 * OutSunVis);
+        }
+        else if (DebugMode == 36u)
+        {
+            // GI On (Left) / Direct-Only GI Off (Right) Split-Screen Comparator
+            bool  IsDivider = abs(PixelUv.x - 0.5) < (1.5 / max(1.0, float(Width)));
+            float3 SplitHdr = (PixelUv.x < 0.5) ? FullLitHdr : DirectOnlyHdr;
+            FinalHdr = IsDivider ? float3(1.0, 0.96, 0.82) : ApplyExposureAndPostProcessGpu(SplitHdr, PixelUv);
+        }
+        else if (DebugMode == 37u)
+        {
+            // Adaptive Distance / CWBVH8 Spatial Tier Visualization (smooth shaded bands)
+            float  CamDistM = length(CenterPos.xyz - CamOrigin);
+            float  LodF     = clamp(log2(max(0.5, CamDistM) / 1.8), 0.0, 5.0);
+            float3 TierCol  = HighEndTurboHeatmap(LodF / 5.0);
+            float  Shade    = 0.35 + 0.65 * saturate(dot(SurfN, normalize(float3(0.45, -0.35, 0.82))) * 0.5 + 0.5);
+            FinalHdr        = TierCol * Shade * (0.55 + 0.45 * EffectiveAo);
+        }
     }
 
     // When volumetric fog, local tire smoke, god rays, or lens flare are active, store linear HDR

@@ -1117,6 +1117,15 @@ bool VulkanWorldRenderSequence::QueryHardwareGpuActive() const noexcept
     return BoundDevice != nullptr && BoundDevice->QueryHardwareAccelerated();
 }
 
+bool VulkanWorldRenderSequence::QueryNeedsTemporalSettleFrame() const noexcept
+{
+    if (LastRenderedUsedSurfelGi && HtmlSurfelGiPass != nullptr && HtmlSurfelGiPass->Ready())
+    {
+        return HtmlSurfelGiPass->QueryHasPendingSettleFrames();
+    }
+    return HighEndSvgfSettleFramesRemaining > 0u;
+}
+
 std::string_view VulkanWorldRenderSequence::QueryAdapterTitle() const noexcept
 {
     return BoundDevice != nullptr ? BoundDevice->QueryAdapterName() : std::string_view{};
@@ -5824,10 +5833,12 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
         EmissiveInputSig = HashBytes64(&Quad.CenterWorld, sizeof(Quad.CenterWorld), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Quad.HalfWidthMeters, sizeof(Quad.HalfWidthMeters), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Quad.HalfHeightMeters, sizeof(Quad.HalfHeightMeters), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Quad.EmittedRadiance, sizeof(Quad.EmittedRadiance), EmissiveInputSig);
     }
     for (const auto& Lamp : Scene.PhotometricRadiators)
     {
         EmissiveInputSig = HashBytes64(&Lamp.PositionWorld, sizeof(Lamp.PositionWorld), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Lamp.PeakIntensityRgb, sizeof(Lamp.PeakIntensityRgb), EmissiveInputSig);
     }
     if (Scene.ClusterInstances.empty())
     {
@@ -5952,7 +5963,7 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
         for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
         {
             const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
-            if (!Inst.VisibilityEnabled || Inst.PyramidAsset == nullptr || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
+            if (!Inst.VisibilityEnabled || Inst.UniformScale <= 1.0e-4f || Inst.PyramidAsset == nullptr || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
             {
                 continue;
             }
@@ -6071,27 +6082,83 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
                 {
                     break;
                 }
-                const uint32_t FirstClusterTri = static_cast<uint32_t>(EmissiveTris.size());
+                // Split spatially separated lamps of the same material (e.g. Left vs Right taillights / headlights)
+                // so a Left + Right lamp pair NEVER merges into a single midpoint buried inside the car trunk/hood!
+                struct SpatialLampSplit
+                {
+                    Mathematics::Axis3D                SumCenter { 0.0f, 0.0f, 0.0f };
+                    float                              SumArea   = 0.0f;
+                    Mathematics::Axis3D                BMin      {  1.0e9f,  1.0e9f,  1.0e9f };
+                    Mathematics::Axis3D                BMax      { -1.0e9f, -1.0e9f, -1.0e9f };
+                    std::vector<GpuEmissiveTriangle80> Tris      {};
+                };
+                constexpr float kSplitDistSq = 0.55f * 0.55f;
+                std::vector<SpatialLampSplit> Splits {};
                 for (const auto& TriEntry : Bucket.Triangles)
                 {
-                    if (EmissiveTris.size() >= MaxGpuEmissiveTris)
+                    const Mathematics::Axis3D C0{ TriEntry.VertexAPad[0], TriEntry.VertexAPad[1], TriEntry.VertexAPad[2] };
+                    const Mathematics::Axis3D C1{ TriEntry.VertexBPad[0], TriEntry.VertexBPad[1], TriEntry.VertexBPad[2] };
+                    const Mathematics::Axis3D C2{ TriEntry.VertexCPad[0], TriEntry.VertexCPad[1], TriEntry.VertexCPad[2] };
+                    const Mathematics::Axis3D Cent = (C0 + C1 + C2) * (1.0f / 3.0f);
+                    const float Area = std::max(1.0e-5f, TriEntry.VertexBPad[3]);
+                    int32_t BestSplit = -1;
+                    float   BestD2    = kSplitDistSq;
+                    for (size_t Si = 0u; Si < Splits.size(); ++Si)
+                    {
+                        const Mathematics::Axis3D MeanC = Splits[Si].SumCenter * (1.0f / std::max(1.0e-6f, Splits[Si].SumArea));
+                        const float D2 = Mathematics::EvaluateLengthSquared(Cent - MeanC);
+                        if (D2 < BestD2)
+                        {
+                            BestD2    = D2;
+                            BestSplit = static_cast<int32_t>(Si);
+                        }
+                    }
+                    if (BestSplit < 0 && Splits.size() < 4u)
+                    {
+                        BestSplit = static_cast<int32_t>(Splits.size());
+                        Splits.emplace_back();
+                    }
+                    else if (BestSplit < 0)
+                    {
+                        BestSplit = 0;
+                    }
+                    auto& Sp = Splits[static_cast<size_t>(BestSplit)];
+                    Sp.SumCenter = Sp.SumCenter + Cent * Area;
+                    Sp.SumArea  += Area;
+                    Sp.BMin.X = std::min({ Sp.BMin.X, C0.X, C1.X, C2.X }); Sp.BMax.X = std::max({ Sp.BMax.X, C0.X, C1.X, C2.X });
+                    Sp.BMin.Y = std::min({ Sp.BMin.Y, C0.Y, C1.Y, C2.Y }); Sp.BMax.Y = std::max({ Sp.BMax.Y, C0.Y, C1.Y, C2.Y });
+                    Sp.BMin.Z = std::min({ Sp.BMin.Z, C0.Z, C1.Z, C2.Z }); Sp.BMax.Z = std::max({ Sp.BMax.Z, C0.Z, C1.Z, C2.Z });
+                    Sp.Tris.push_back(TriEntry);
+                }
+
+                for (const auto& Sp : Splits)
+                {
+                    if (Sp.Tris.empty() || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
                     {
                         break;
                     }
-                    EmissiveTris.push_back(TriEntry);
-                }
-                const uint32_t AddedCount = static_cast<uint32_t>(EmissiveTris.size()) - FirstClusterTri;
-                if (AddedCount > 0u)
-                {
-                    const float ExtX = Bucket.BMax.X - Bucket.BMin.X;
-                    const float ExtY = Bucket.BMax.Y - Bucket.BMin.Y;
-                    const float ExtZ = Bucket.BMax.Z - Bucket.BMin.Z;
-                    const float MaxExt = std::max({ ExtX, ExtY, ExtZ });
-                    const float MinExt = std::min({ ExtX, ExtY, ExtZ });
-                    const float DetectedSphereR = (AddedCount >= 12u && MaxExt < 2.2f && MinExt > MaxExt * 0.72f)
-                        ? (0.5f * (ExtX + ExtY + ExtZ) * (1.0f / 3.0f))
-                        : 0.0f;
-                    AppendClusterFromTris(FirstClusterTri, static_cast<uint32_t>(EmissiveTris.size()), InstIdx, DetectedSphereR);
+                    const uint32_t FirstClusterTri = static_cast<uint32_t>(EmissiveTris.size());
+                    for (const auto& TriEntry : Sp.Tris)
+                    {
+                        if (EmissiveTris.size() >= MaxGpuEmissiveTris)
+                        {
+                            break;
+                        }
+                        EmissiveTris.push_back(TriEntry);
+                    }
+                    const uint32_t AddedCount = static_cast<uint32_t>(EmissiveTris.size()) - FirstClusterTri;
+                    if (AddedCount > 0u)
+                    {
+                        const float ExtX = Sp.BMax.X - Sp.BMin.X;
+                        const float ExtY = Sp.BMax.Y - Sp.BMin.Y;
+                        const float ExtZ = Sp.BMax.Z - Sp.BMin.Z;
+                        const float MaxExt = std::max({ ExtX, ExtY, ExtZ });
+                        const float MinExt = std::min({ ExtX, ExtY, ExtZ });
+                        const float DetectedSphereR = (AddedCount >= 12u && MaxExt < 2.2f && MinExt > MaxExt * 0.72f)
+                            ? (0.5f * (ExtX + ExtY + ExtZ) * (1.0f / 3.0f))
+                            : 0.0f;
+                        AppendClusterFromTris(FirstClusterTri, static_cast<uint32_t>(EmissiveTris.size()), InstIdx, DetectedSphereR);
+                    }
                 }
             }
         }
@@ -6356,6 +6423,27 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
         MixLightF32(Quad.HalfWidthMeters);
         MixLightF32(Quad.HalfHeightMeters);
     }
+    SurfelLightSig ^= static_cast<uint64_t>(Scene.PhotometricRadiators.size()) * 0xBF58476D1CE4E5B9ull;
+    for (const auto& Lamp : Scene.PhotometricRadiators)
+    {
+        MixLightF32(Lamp.PositionWorld.X);
+        MixLightF32(Lamp.PositionWorld.Y);
+        MixLightF32(Lamp.PositionWorld.Z);
+        MixLightF32(Lamp.PeakIntensityRgb.R);
+        MixLightF32(Lamp.PeakIntensityRgb.G);
+        MixLightF32(Lamp.PeakIntensityRgb.B);
+    }
+    SurfelLightSig ^= static_cast<uint64_t>(Scene.PointLights.size()) * 0x94D049BB133111EBull;
+    for (const auto& Pt : Scene.PointLights)
+    {
+        MixLightF32(Pt.PositionWorld.X);
+        MixLightF32(Pt.PositionWorld.Y);
+        MixLightF32(Pt.PositionWorld.Z);
+        MixLightF32(Pt.Color.R);
+        MixLightF32(Pt.Color.G);
+        MixLightF32(Pt.Color.B);
+        MixLightF32(Pt.Intensity);
+    }
     for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
     {
         if (Inst.VisibilityEnabled && Inst.UniformScale > 1.0e-4f && Inst.CastShadows)
@@ -6366,6 +6454,12 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
     }
     if (SurfelLightSig != CachedSurfelLightSignature)
     {
+        if (CachedSurfelLightSignature != 0ull)
+        {
+            // Instant 1-frame light-switch clearance for High-End GTX SVGF: never let turned-off lights linger in PrevTempInd!
+            TemporalHistoryValid             = false;
+            HighEndSvgfSettleFramesRemaining = 6u;
+        }
         CachedSurfelLightSignature = SurfelLightSig;
     }
     if (SurfelGeoSig == CachedSurfelGeometrySignature && UploadedSurfelCount > 0u)
@@ -8095,7 +8189,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.LightGlassMaterialDebug[0] = LightCount;
     Uniforms.LightGlassMaterialDebug[1] = GlassCount;
     Uniforms.LightGlassMaterialDebug[2] = UploadedMaterialCount;
-    Uniforms.LightGlassMaterialDebug[3] = (Config.DebugChannel == 28u) ? DebugChannelFilteredAo : Config.DebugChannel;
+    Uniforms.LightGlassMaterialDebug[3] = Config.DebugChannel;
 
     const uint32_t EngineOrdinal     = static_cast<uint32_t>(Config.Engine);
     const uint32_t SurfelTierOrdinal = static_cast<uint32_t>(Config.SurfelGiTier);
@@ -8782,17 +8876,22 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         (EngIdxPre == HighEndBvhOrdinalPre)
             ? (HalfResHighEndGiProgramHandle != UINT32_MAX)
             : (HalfResIndirectProgramHandle != UINT32_MAX);
+    const bool     NeedsHalfResGiDebug   =
+        (Config.DebugChannel == DebugChannelShadedLit) ||
+        (Config.DebugChannel >= DebugChannelSunShadow && Config.DebugChannel <= DebugChannelSpecular && Config.DebugChannel != DebugChannelFilteredAo) ||
+        (Config.DebugChannel >= 30u && Config.DebugChannel <= 37u);
     const bool     UseHalfResIndirect    =
         !PathTracePre &&
         HalfResProgramReady &&
         (EngIdxPre == DirectPbrOrdinalPre || EngIdxPre == SurfelGiOrdinalPre || EngIdxPre == HighEndBvhOrdinalPre) &&
-        (Config.DebugChannel == DebugChannelShadedLit ||
-         (Config.DebugChannel >= DebugChannelSunShadow && Config.DebugChannel <= DebugChannelSpecular)) &&
-        (Config.DebugChannel != DebugChannelFilteredAo);
+        NeedsHalfResGiDebug;
+    const bool     NeedsTemporalSvgfDebug =
+        (Config.DebugChannel == DebugChannelShadedLit) ||
+        (Config.DebugChannel >= 30u && Config.DebugChannel <= 36u);
     const bool     TemporalSvgfEnabled   =
         !PathTracePre &&
         (EngIdxPre == SurfelGiOrdinalPre || EngIdxPre == HighEndBvhOrdinalPre) &&
-        (Config.DebugChannel == DebugChannelShadedLit);
+        NeedsTemporalSvgfDebug;
     if (WidthPx != TemporalHistoryWidthPx ||
         HeightPx != TemporalHistoryHeightPx ||
         EngIdxPre != TemporalHistoryEngineIndex)
@@ -9149,11 +9248,15 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         const uint32_t HighEndBvhOrdinal = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiHighEnd);
         const bool ShadingDebug =
             (Config.DebugChannel == DebugChannelShadedLit) ||
-            (Config.DebugChannel >= DebugChannelSunShadow && Config.DebugChannel <= DebugChannelSpecular);
+            (Config.DebugChannel >= DebugChannelSunShadow && Config.DebugChannel <= DebugChannelSpecular) ||
+            (Config.DebugChannel == 15u) ||
+            (Config.DebugChannel >= 28u && Config.DebugChannel <= 37u);
         const bool MultiStepBilateralDenoise =
             ShadingDebug &&
             ((EngIdx >= DirectPbrOrdinal && EngIdx <= HighEndBvhOrdinal) ||
-             Config.DebugChannel == DebugChannelFilteredAo);
+             Config.DebugChannel == DebugChannelFilteredAo ||
+             Config.DebugChannel == 28u ||
+             Config.DebugChannel == 29u);
         const bool MultiStepSunFilter =
             (EngIdx == HighEndBvhOrdinal) || (EngIdx == SurfelGiOrdinal);
         const bool FirstStepSunFilter =
@@ -9244,10 +9347,15 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             TemporalHistoryWidthPx     = WidthPx;
             TemporalHistoryHeightPx    = HeightPx;
             TemporalHistoryEngineIndex = EngIdx;
+            if (HighEndSvgfSettleFramesRemaining > 0u)
+            {
+                --HighEndSvgfSettleFramesRemaining;
+            }
         }
         else
         {
-            TemporalHistoryValid = false;
+            TemporalHistoryValid             = false;
+            HighEndSvgfSettleFramesRemaining = 0u;
         }
     }
 

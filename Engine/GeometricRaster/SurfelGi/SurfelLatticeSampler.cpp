@@ -49,8 +49,11 @@ struct VoxelNormalBin
     float    Nx           = 0.0f;
     float    Ny           = 0.0f;
     float    Nz           = 0.0f;
-    float    BestWeight   = -1.0f;
     uint16_t BestSlot     = 0u;
+    float    BestSlotArea = -1.0f;
+    uint32_t SlotCount    = 0u;
+    uint16_t SlotIds[4]   = { 0u, 0u, 0u, 0u };
+    float    SlotAreas[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
 [[nodiscard]] inline uint64_t PackVoxelKey(int32_t Vx, int32_t Vy, int32_t Vz) noexcept
@@ -251,7 +254,10 @@ std::vector<LatticeSurfelLeaf> GenerateLatticeSurfelsForPyramid(
                         }
                         if (Match == nullptr && List.size() < VoxelCap)
                         {
-                            List.push_back(VoxelNormalBin { Nb6, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, Slot });
+                            VoxelNormalBin NewBin {};
+                            NewBin.NormalBucket = Nb6;
+                            NewBin.BestSlot     = Slot;
+                            List.push_back(NewBin);
                             Match = &List.back();
                         }
                         else if (Match == nullptr)
@@ -276,10 +282,31 @@ std::vector<LatticeSurfelLeaf> GenerateLatticeSurfelsForPyramid(
                         Match->Nx += Snx * SampleWeight;
                         Match->Ny += Sny * SampleWeight;
                         Match->Nz += Snz * SampleWeight;
-                        if (SampleWeight > Match->BestWeight)
+
+                        // Track cumulative per-material area inside each voxel-normal bin so a tiny emissive
+                        // taillight/headlight strip can NEVER hijack a car-body paint voxel!
+                        float UpdatedSlotArea = SampleWeight;
+                        bool  FoundSlot       = false;
+                        for (uint32_t Si = 0u; Si < Match->SlotCount; ++Si)
                         {
-                            Match->BestWeight = SampleWeight;
-                            Match->BestSlot   = Slot;
+                            if (Match->SlotIds[Si] == Slot)
+                            {
+                                Match->SlotAreas[Si] += SampleWeight;
+                                UpdatedSlotArea       = Match->SlotAreas[Si];
+                                FoundSlot             = true;
+                                break;
+                            }
+                        }
+                        if (!FoundSlot && Match->SlotCount < 4u)
+                        {
+                            Match->SlotIds[Match->SlotCount]   = Slot;
+                            Match->SlotAreas[Match->SlotCount] = SampleWeight;
+                            ++Match->SlotCount;
+                        }
+                        if (UpdatedSlotArea > Match->BestSlotArea)
+                        {
+                            Match->BestSlotArea = UpdatedSlotArea;
+                            Match->BestSlot     = Slot;
                         }
                     }
                 }

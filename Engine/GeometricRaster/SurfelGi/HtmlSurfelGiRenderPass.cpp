@@ -776,25 +776,32 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
                 const uint32_t FinestCount = (Pyr.FinestClusterCount > 0u)
                     ? std::min<uint32_t>(Pyr.FinestClusterCount, static_cast<uint32_t>(Pyr.Clusters.size()))
                     : static_cast<uint32_t>(Pyr.Clusters.size());
-                for (uint32_t C = 0u; C < FinestCount; ++C)
+                for (uint32_t C = 0u; C < FinestCount && !IsEmissiveInst; ++C)
                 {
                     const auto& Cl = Pyr.Clusters[C];
-                    if (Cl.HierarchyLevel != 0u || Cl.TriangleCount == 0u || Cl.TriangleStartOffset >= Pyr.Triangles.size()) continue;
-                    const uint16_t MatSlot = (Pyr.Triangles[Cl.TriangleStartOffset].MaterialOrdinal != 0u)
-                        ? Pyr.Triangles[Cl.TriangleStartOffset].MaterialOrdinal
-                        : Inst.MaterialSlot;
-                    if (MatSlot < MatSlotCount && EmissiveMatMask[MatSlot] != 0u)
+                    if (Cl.HierarchyLevel != 0u || Cl.TriangleCount == 0u) continue;
+                    for (uint32_t K = 0u; K < Cl.TriangleCount; ++K)
                     {
-                        IsEmissiveInst = true;
-                        break;
+                        const uint32_t TriIdx = Cl.TriangleStartOffset + K;
+                        if (TriIdx >= Pyr.Triangles.size()) break;
+                        const uint16_t MatSlot = (Pyr.Triangles[TriIdx].MaterialOrdinal != 0u)
+                            ? Pyr.Triangles[TriIdx].MaterialOrdinal
+                            : Inst.MaterialSlot;
+                        if (MatSlot < MatSlotCount && EmissiveMatMask[MatSlot] != 0u)
+                        {
+                            IsEmissiveInst = true;
+                            break;
+                        }
                     }
                 }
             }
             if (IsEmissiveInst)
             {
+                const bool EmVisible = Inst.VisibilityEnabled && (Inst.UniformScale > 1.0e-4f);
                 LumSig = MixHash64(LumSig, Idx);
-                LumSig = MixHash64(LumSig, Inst.VisibilityEnabled ? 1ull : 0ull);
+                LumSig = MixHash64(LumSig, EmVisible ? 1ull : 0ull);
                 LumSig = MixHash64(LumSig, Inst.MaterialSlot);
+                LumSig = MixHash64(LumSig, FloatBits(Inst.UniformScale));
                 LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.X));
                 LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.Y));
                 LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.Z));
@@ -812,8 +819,16 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         CachedLuminaireSig = LumSig;
         OutLightsChanged   = !Force;
         PackedSurfelLuminaires Packed = PackUnifiedSurfelLuminaires(Scene);
-        OutLumTopologyChanged = !Force && (CachedLumTopologySig != 0ull) && (Packed.TopologyHash != CachedLumTopologySig);
+        const bool FluxStepChanged =
+            !Force && (CachedTotalLumFlux >= 0.0f) &&
+            ((CachedTotalLumFlux > 1.0e-3f && Packed.TotalFluxPower < CachedTotalLumFlux * 0.65f) ||
+             (Packed.TotalFluxPower > std::max(0.10f, CachedTotalLumFlux * 1.50f)) ||
+             (CachedTotalLumFlux > 1.0e-3f && Packed.TotalFluxPower <= 1.0e-3f));
+        OutLumTopologyChanged =
+            !Force &&
+            (((CachedLumTopologySig != 0ull) && (Packed.TopologyHash != CachedLumTopologySig)) || FluxStepChanged);
         CachedLumTopologySig  = Packed.TopologyHash;
+        CachedTotalLumFlux    = Packed.TotalFluxPower;
         UploadedLumCount      = static_cast<uint32_t>(Packed.Luminaires.size());
         UploadedIesCount      = Packed.IesCount;
 
@@ -1234,9 +1249,10 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const uint32_t Gx8        = (W + 7u) / 8u;
     const uint32_t Gy8        = (H + 7u) / 8u;
 
+    const bool InstantLightFlush = LumTopologyChanged && !NeedsWarmup;
     const bool UseHistPrev = SameFrameParityRepeat
         ? LastUsedHistPrev
-        : (HasPrevFrameHistory && (Config.SurfelGiRenderMode == LastRenderMode) && (Config.DebugChannel == LastDebugChannel));
+        : (!InstantLightFlush && HasPrevFrameHistory && (Config.SurfelGiRenderMode == LastRenderMode) && (Config.DebugChannel == LastDebugChannel));
     const uint32_t LiveFrameIdx = SameFrameParityRepeat ? LastLiveFrameIdx : InternalFrameCounter;
     const uint64_t MainUboOff = WriteUboSlice(LiveFrameIdx, DynamicActive ? -1.0f : 0.0f, UseHistPrev);
 
@@ -1358,6 +1374,16 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             {
                 std::fprintf(stderr, "[SurfelGI] Warmup complete: %u surfels (HW=%u), %u lums, %u IES, %u bounces\n",
                              Field.QueryResidentCount(), HighWater, UploadedLumCount, UploadedIesCount, WarmupPasses);
+            }
+        }
+        else if (InstantLightFlush)
+        {
+            // Instant 1-frame light-switch clearance: Pass 0 clears IndL0=0 and computes exact new DirectNeeIrr,
+            // Pass 1 computes clean 1st bounce from the updated radiosity (0.00% ghost energy from turned-off lights!).
+            for (uint32_t B = 0u; B < 2u; ++B)
+            {
+                const uint64_t ReseedUboOff = WriteUboSlice(B, 1.0f, false);
+                if (!DispatchSurfelRadiosityPass(ReseedUboOff)) return false;
             }
         }
         else

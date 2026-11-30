@@ -144,6 +144,7 @@ public:
     [[nodiscard]] uint32_t QueryHighWaterSurfelCount() const noexcept { return Field.QueryHighWater(); }
     [[nodiscard]] uint32_t QueryActiveLuminaireCount() const noexcept { return UploadedLumCount; }
     [[nodiscard]] bool     WasPass2bFrozenLastFrame() const noexcept { return LastFrameRadiosityFrozen; }
+    [[nodiscard]] bool     QueryHasPendingSettleFrames() const noexcept { return LightBurstFramesRemaining > 0u; }
 
     // On-click 5x5 GPU Object-ID + Linear-Depth readback directly from Pass 1 G-Buffer (0.000 ms steady-state cost)
     [[nodiscard]] bool PickObjectAtPixel(
@@ -247,6 +248,7 @@ private:
     uint64_t CachedMaterialSig        = 0ull;
     uint64_t CachedLuminaireSig       = 0ull;
     uint64_t CachedLumTopologySig     = 0ull;
+    float    CachedTotalLumFlux       = -1.0f;
     float    CachedBaseSpacingM       = 0.24f;
     uint32_t UploadedMatCount         = 1u;
     uint32_t UploadedLumCount         = 0u;

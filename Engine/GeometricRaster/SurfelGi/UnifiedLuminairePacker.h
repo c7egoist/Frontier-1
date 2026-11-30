@@ -41,9 +41,10 @@ struct PackedSurfelLuminaires
     std::vector<GpuSurfelLuminaire64>     Luminaires    {};
     std::vector<GpuSurfelLightTreeNode32> TreeNodes     {};
     std::vector<float>                    IesProfiles   {}; // ProfileCount * 4096 floats (Phi*128 + Theta)
-    uint32_t                              IesCount      = 0u;
-    uint32_t                              EmissiveAdded = 0u;
-    uint64_t                              TopologyHash  = 0ull; // Stable hash of (count + per-slot category & identity)
+    uint32_t                              IesCount       = 0u;
+    uint32_t                              EmissiveAdded  = 0u;
+    uint64_t                              TopologyHash   = 0ull; // Stable hash of (count + per-slot category & identity)
+    float                                 TotalFluxPower = 0.0f; // Aggregate flux across all active luminaires
 };
 
 [[nodiscard]] PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification& Scene);

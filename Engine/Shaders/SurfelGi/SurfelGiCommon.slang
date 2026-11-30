@@ -680,6 +680,11 @@ SurfelGatherResult EvaluateWorldSurfelGi(
     float3 AccTotRad    = float3(0.0);
     float  AccWeight    = 0.0;
     uint   HitCount     = 0u;
+    // Grazing fallback accumulator (used ONLY when zero strictly-coplanar surfels cover a thin/curved edge -> zero corner bleed + 0% miss!)
+    float3 FbL0         = float3(0.0);
+    float3 FbTotRad     = float3(0.0);
+    float  FbWeight     = 0.0;
+    uint   FbCount      = 0u;
     float  BestDiscDist = 1.0e9;
     float3 BestDiscCol  = float3(0.0);
 
@@ -703,19 +708,20 @@ SurfelGatherResult EvaluateWorldSurfelGi(
             float  DistSq = dot(Delta, Delta);
             if (DistSq >= SRad * SRad) continue;
 
-            // Deferred load 2: G1 (16 B) — check normal alignment & ellipsoidal slab distance
+            // Deferred load 2: G1 (16 B) — strict coplanar gate blocks 90-deg corner bleed (e.g. taillight -> spoiler/trunk)
             float4 G1     = SurfelGeometry[GBase + 1u];
             float3 SNorm  = G1.xyz;
             float  NAlign = dot(GeomN, SNorm);
-            if (NAlign <= -0.32) continue;
+            if (NAlign <= -0.28) continue;
 
             float DNormRec = dot(Delta, GeomN);
             float DNormSrf = dot(Delta, SNorm);
-            if (DNormSrf < -0.36 * SRad || DNormRec > 0.38 * SRad) continue;
+            bool  StrictOk = (NAlign > 0.08) && (DNormSrf >= -0.28 * SRad) && (DNormRec <= 0.30 * SRad);
+            if (!StrictOk && (AccWeight > 1.0e-4 || DNormSrf < -0.36 * SRad || DNormRec > 0.38 * SRad)) continue;
 
             float NormDist  = max(abs(DNormRec), abs(DNormSrf));
             float TanDistSq = max(0.0, DistSq - DNormSrf * DNormSrf);
-            float NormSc    = NormDist * 2.55;
+            float NormSc    = NormDist * (StrictOk ? 2.85 : 2.45);
             float UEllipSq  = (TanDistSq + NormSc * NormSc) / max(1.0e-5, SRad * SRad);
             if (UEllipSq >= 1.0) continue;
 
@@ -727,44 +733,85 @@ SurfelGatherResult EvaluateWorldSurfelGi(
             float UEllip = sqrt(UEllipSq);
             float OneMU  = 1.0 - UEllip;
             float WEllip = (OneMU * OneMU) * (1.0 + 2.0 * UEllip);
-            float WNorm  = smoothstep(-0.32, 0.42, NAlign);
             float WInst  = (SInst == ReceiverInst) ? 1.0 : 0.20;
-            float W      = WEllip * WNorm * WInst;
-            if (W <= 1.0e-5) continue;
 
-            uint   IBase = SIdx * 4u;
-            float4 Row0  = SurfelIrrRead[IBase + 0u];
-            float4 Row1  = SurfelIrrRead[IBase + 1u];
-            float4 Row2  = SurfelIrrRead[IBase + 2u];
-            float4 Row3  = SurfelIrrRead[IBase + 3u];
-
-            AccL0     += Row0.xyz * W;
-            AccL1x    += Row1.xyz * W;
-            AccL1y    += Row2.xyz * W;
-            AccL1z    += Row3.xyz * W;
-            AccTotRad += float3(Row1.w, Row2.w, Row3.w) * W;
-            AccWeight += W;
-            HitCount  += 1u;
-
-            if (ComputeDiscVis)
+            if (StrictOk)
             {
-                bool  LodVis     = (U.ViewportAndFrame.w == 8u) || (U.DebugAndGtaoMeta.x == 37u);
-                float TanDist    = sqrt(TanDistSq);
-                float DiscR      = RawRad * 0.52;
-                float NormMetric = TanDist / max(0.03, DiscR) + NormDist * 5.0;
-                if (NormMetric < BestDiscDist)
+                float WNorm = smoothstep(0.08, 0.55, NAlign);
+                float W     = WEllip * WNorm * WInst;
+                if (W <= 1.0e-5) continue;
+
+                uint   IBase = SIdx * 4u;
+                float4 Row0  = SurfelIrrRead[IBase + 0u];
+                float4 Row1  = SurfelIrrRead[IBase + 1u];
+                float4 Row2  = SurfelIrrRead[IBase + 2u];
+                float4 Row3  = SurfelIrrRead[IBase + 3u];
+
+                AccL0     += Row0.xyz * W;
+                AccL1x    += Row1.xyz * W;
+                AccL1y    += Row2.xyz * W;
+                AccL1z    += Row3.xyz * W;
+                AccTotRad += float3(Row1.w, Row2.w, Row3.w) * W;
+                AccWeight += W;
+                HitCount  += 1u;
+
+                if (ComputeDiscVis)
                 {
-                    BestDiscDist = NormMetric;
-                    float Ring   = smoothstep(0.80, 0.94, TanDist / max(0.03, DiscR)) * (1.0 - smoothstep(0.95, 1.06, TanDist / max(0.03, DiscR)));
-                    uint  LodLvl = (MetaW >> 12u) & 0xFu;
-                    float3 Tint  = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
-                    float3 TotRadS = float3(Row1.w, Row2.w, Row3.w);
-                    float3 RadLv = LodVis ? float3(0.55) : max(float3(0.14), TotRadS * 1.15 + Row0.xyz * 0.38);
-                    float3 LitD  = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
-                    BestDiscCol  = lerp(LitD, Tint * 1.55, Ring * 0.88);
+                    bool  LodVis     = (U.ViewportAndFrame.w == 8u) || (U.DebugAndGtaoMeta.x == 37u);
+                    float TanDist    = sqrt(TanDistSq);
+                    float DiscR      = RawRad * 0.52;
+                    float NormMetric = TanDist / max(0.03, DiscR) + NormDist * 5.0;
+                    if (NormMetric < BestDiscDist)
+                    {
+                        BestDiscDist = NormMetric;
+                        float Ring   = smoothstep(0.80, 0.94, TanDist / max(0.03, DiscR)) * (1.0 - smoothstep(0.95, 1.06, TanDist / max(0.03, DiscR)));
+                        uint  LodLvl = (MetaW >> 12u) & 0xFu;
+                        float3 Tint  = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
+                        float3 TotRadS = float3(Row1.w, Row2.w, Row3.w);
+                        float3 RadLv = LodVis ? float3(0.55) : max(float3(0.14), TotRadS * 1.15 + Row0.xyz * 0.38);
+                        float3 LitD  = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
+                        BestDiscCol  = lerp(LitD, Tint * 1.55, Ring * 0.88);
+                    }
+                }
+            }
+            else
+            {
+                float WNorm = smoothstep(-0.28, 0.35, NAlign);
+                float W     = WEllip * WNorm * WInst;
+                if (W <= 1.0e-5) continue;
+
+                uint   IBase = SIdx * 4u;
+                float4 Row0  = SurfelIrrRead[IBase + 0u];
+                float4 Row1  = SurfelIrrRead[IBase + 1u];
+                float4 Row2  = SurfelIrrRead[IBase + 2u];
+                float4 Row3  = SurfelIrrRead[IBase + 3u];
+                FbL0     += Row0.xyz * W;
+                FbTotRad += float3(Row1.w, Row2.w, Row3.w) * W;
+                FbWeight += W;
+                FbCount  += 1u;
+
+                if (ComputeDiscVis && BestDiscDist > 1.0e8)
+                {
+                    bool  LodVis     = (U.ViewportAndFrame.w == 8u) || (U.DebugAndGtaoMeta.x == 37u);
+                    float TanDist    = sqrt(TanDistSq);
+                    float DiscR      = RawRad * 0.52;
+                    uint  LodLvl     = (MetaW >> 12u) & 0xFu;
+                    float3 Tint      = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
+                    float3 TotRadS   = float3(Row1.w, Row2.w, Row3.w);
+                    float3 RadLv     = LodVis ? float3(0.55) : max(float3(0.14), TotRadS * 1.15 + Row0.xyz * 0.38);
+                    BestDiscCol      = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
+                    BestDiscDist     = TanDist / max(0.03, DiscR) + NormDist * 5.0 + 10.0;
                 }
             }
         }
+    }
+
+    if (AccWeight <= 1.0e-4 && FbWeight > 1.0e-4)
+    {
+        AccL0     = FbL0;
+        AccTotRad = FbTotRad;
+        AccWeight = FbWeight;
+        HitCount  = FbCount;
     }
 
     SurfelGatherResult Res;
