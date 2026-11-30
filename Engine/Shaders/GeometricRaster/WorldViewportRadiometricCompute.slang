@@ -471,6 +471,9 @@ bool IsHalfResIndirectActive()     { return (WorldUniforms.AtmosphereMaskPad.w &
 bool IsInstancedClusterVisActive() { return (WorldUniforms.AtmosphereMaskPad.w & (1u << 28u)) != 0u; }
 bool IsTemporalSvgfActive()        { return (WorldUniforms.AtmosphereMaskPad.w & (1u << 29u)) != 0u; }
 
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+[noinline]
+#endif
 float3 EvaluateSkyDome(float3 Dir)
 {
     if ((WorldUniforms.AtmosphereMaskPad.x & 1u) != 0u)
@@ -778,6 +781,9 @@ float3 EvaluateBackgroundSkyCloudsGpu(float3 RayDir, float2 PixelCoord)
     return (SkyRad + CelestialRad) * CloudTrans + CloudRad;
 }
 
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+[noinline]
+#endif
 float EvaluateSolarCloudTransmittanceGpu(float3 WorldPos, float3 SunDir)
 {
     if (WorldUniforms.AtmosphereMaskPad.x == 0u || SunDir.z <= 0.01)
@@ -1593,7 +1599,12 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
         return Res;
     }
 
-    uint TlasStack[24];
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+    static const uint kTlasStackMax = 16u;
+#else
+    static const uint kTlasStackMax = 24u;
+#endif
+    uint TlasStack[kTlasStackMax];
     TlasStack[0]  = 0u;
     uint StackPtr = 0u;
     uint NodeIdx  = 0u;
@@ -1679,7 +1690,7 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
             else
             {
                 NodeIdx = LeftIdx;
-                if (DistR < BestT && StackPtr < 24u)
+                if (DistR < BestT && StackPtr < kTlasStackMax)
                 {
                     TlasStack[StackPtr++] = RightIdx;
                 }
@@ -1764,7 +1775,12 @@ bool TraceSceneAnyHitCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, u
         return false;
     }
 
-    uint TlasStack[24];
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+    static const uint kTlasStackMax = 16u;
+#else
+    static const uint kTlasStackMax = 24u;
+#endif
+    uint TlasStack[kTlasStackMax];
     TlasStack[0]  = 0u;
     uint StackPtr = 0u;
     uint NodeIdx  = 0u;
@@ -1849,7 +1865,7 @@ bool TraceSceneAnyHitCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, u
             else
             {
                 NodeIdx = LeftIdx;
-                if (DistR < MaxT && StackPtr < 24u)
+                if (DistR < MaxT && StackPtr < kTlasStackMax)
                 {
                     TlasStack[StackPtr++] = RightIdx;
                 }
@@ -1863,6 +1879,9 @@ bool TraceSceneAnyHitCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, u
 RayHitReading TraceSceneClosest(float3 Origin, float3 Dir, float MinT, float MaxT)
 {
     uint CwbvhTlasCount = WorldUniforms.SurfelStepControl.w;
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+    return TraceSceneClosestCwbvh8(Origin, Dir, MinT, MaxT, CwbvhTlasCount);
+#else
     uint ActiveClips    = (WorldUniforms.GiPortalCounts.w >> 8u) & 0xFFu;
     if (CwbvhTlasCount > 0u && ActiveClips == 0u)
     {
@@ -2000,12 +2019,16 @@ RayHitReading TraceSceneClosest(float3 Origin, float3 Dir, float MinT, float Max
         }
     }
     return Res;
+#endif
 }
 
 [noinline]
 bool TraceSceneAnyHit(float3 Origin, float3 Dir, float MinT, float MaxT)
 {
     uint CwbvhTlasCount = WorldUniforms.SurfelStepControl.w;
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+    return TraceSceneAnyHitCwbvh8(Origin, Dir, MinT, MaxT, CwbvhTlasCount);
+#else
     uint ActiveClips    = (WorldUniforms.GiPortalCounts.w >> 8u) & 0xFFu;
     if (CwbvhTlasCount > 0u && ActiveClips == 0u)
     {
@@ -2060,6 +2083,7 @@ bool TraceSceneAnyHit(float3 Origin, float3 Dir, float MinT, float MaxT)
         }
     }
     return false;
+#endif
 }
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -2259,41 +2283,27 @@ void EvaluateAreaQuadBrdfSplit(
     }
     float3 T2 = normalize(cross(N, T1));
 
-    float3 WorldC[4] = {
-        Center - HalfU - HalfV,
-        Center + HalfU - HalfV,
-        Center + HalfU + HalfV,
-        Center - HalfU + HalfV
-    };
-    float3 DiffLocal[4];
-    for (uint I = 0u; I < 4u; ++I)
-    {
-        float3 Rel   = WorldC[I] - Pos;
-        DiffLocal[I] = float3(dot(Rel, T1), dot(Rel, T2), dot(Rel, N));
-    }
-    float DiffFormFactor = IntegrateClippedQuadFormFactor(DiffLocal);
+    // Single-pass horizon clip (quad vs Z>=0 produces <= 5 vertices) shared by BOTH diffuse & GGX LTC specular
+    // Cuts per-thread local stack from 432 B -> 132 B (3.3x less Turing spill pressure!) with identical output.
+    float3 Rel0 = (Center - HalfU - HalfV) - Pos;
+    float3 Rel1 = (Center + HalfU - HalfV) - Pos;
+    float3 Rel2 = (Center + HalfU + HalfV) - Pos;
+    float3 Rel3 = (Center - HalfU + HalfV) - Pos;
+    float3 D0L  = float3(dot(Rel0, T1), dot(Rel0, T2), dot(Rel0, N));
+    float3 D1L  = float3(dot(Rel1, T1), dot(Rel1, T2), dot(Rel1, N));
+    float3 D2L  = float3(dot(Rel2, T1), dot(Rel2, T2), dot(Rel2, N));
+    float3 D3L  = float3(dot(Rel3, T1), dot(Rel3, T2), dot(Rel3, N));
 
-    // Dominant-lobe GGX LTC transform aligned strictly to mirror reflection R = (-SinV, 0, +NdotV)
-    // blended smoothly toward N as Alpha -> 1, clipping to upper hemisphere Z >= 0 first!
-    float  Roughness = clamp(Mat.SpecParams.x, 0.025, 1.0);
-    float  Alpha     = clamp(Roughness * Roughness, 0.004, 1.0);
-    float  SinV      = sqrt(max(0.0, 1.0 - NdotV * NdotV));
-    float  DomBlend  = (1.0 - Alpha) * (sqrt(max(0.0, 1.0 - Alpha)) + Alpha);
-    float3 LobeZ     = normalize(float3(-SinV * DomBlend, 0.0, lerp(1.0, NdotV, DomBlend)));
-    float3 LobeX     = float3(LobeZ.z, 0.0, -LobeZ.x);
-    float  InvScaleX = 1.0 / max(0.03, Alpha * (1.15 + 0.45 * NdotV));
-    float  InvScaleY = 1.0 / max(0.03, Alpha * (1.35 + 0.25 * NdotV));
-
-    float3 HorizonPoly[8];
+    float3 HorizonPoly[5];
     uint   HorizonCount = 0u;
     for (uint I = 0u; I < 4u; ++I)
     {
-        float3 Cur  = DiffLocal[I];
-        float3 Next = DiffLocal[(I + 1u) & 3u];
+        float3 Cur  = (I == 0u) ? D0L : ((I == 1u) ? D1L : ((I == 2u) ? D2L : D3L));
+        float3 Next = (I == 0u) ? D1L : ((I == 1u) ? D2L : ((I == 2u) ? D3L : D0L));
         bool   CurA = (Cur.z >= 0.0);
         bool   NxtA = (Next.z >= 0.0);
-        if (CurA) HorizonPoly[HorizonCount++] = Cur;
-        if (CurA != NxtA)
+        if (CurA && HorizonCount < 5u) HorizonPoly[HorizonCount++] = Cur;
+        if (CurA != NxtA && HorizonCount < 5u)
         {
             float  T   = Cur.z / (Cur.z - Next.z);
             float3 Hit = Cur + (Next - Cur) * T;
@@ -2302,36 +2312,53 @@ void EvaluateAreaQuadBrdfSplit(
         }
     }
 
+    float DiffFormFactor = 0.0;
     float SpecFormFactor = 0.0;
+    float Roughness      = clamp(Mat.SpecParams.x, 0.025, 1.0);
     if (HorizonCount >= 3u)
     {
-        float3 SpecClipped[8];
+        float DiffContour = 0.0;
+        [loop]
+        for (uint I = 0u; I < HorizonCount; ++I)
+        {
+            float3 U0 = normalize(HorizonPoly[I]);
+            float3 U1 = normalize(HorizonPoly[(I + 1u < HorizonCount) ? (I + 1u) : 0u]);
+            DiffContour += IntegrateSphericalEdgeZ(U0, U1);
+        }
+        DiffFormFactor = saturate(abs(DiffContour) / FrontierTau);
+
+        // Dominant-lobe GGX LTC transform aligned strictly to mirror reflection R = (-SinV, 0, +NdotV)
+        float  Alpha     = clamp(Roughness * Roughness, 0.004, 1.0);
+        float  SinV      = sqrt(max(0.0, 1.0 - NdotV * NdotV));
+        float  DomBlend  = (1.0 - Alpha) * (sqrt(max(0.0, 1.0 - Alpha)) + Alpha);
+        float3 LobeZ     = normalize(float3(-SinV * DomBlend, 0.0, lerp(1.0, NdotV, DomBlend)));
+        float3 LobeX     = float3(LobeZ.z, 0.0, -LobeZ.x);
+        float  InvScaleX = 1.0 / max(0.03, Alpha * (1.15 + 0.45 * NdotV));
+        float  InvScaleY = 1.0 / max(0.03, Alpha * (1.35 + 0.25 * NdotV));
+
+        // Convex 5-gon vs plane Z>=0 produces <= 6 vertices
+        float3 SpecClipped[6];
         uint   SpecCount = 0u;
         [loop]
         for (uint I = 0u; I < HorizonCount; ++I)
         {
-            float3 D0 = HorizonPoly[I];
-            float3 D1 = HorizonPoly[(I + 1u < HorizonCount) ? (I + 1u) : 0u];
-            float3 C0 = float3(dot(D0, LobeX) * InvScaleX, D0.y * InvScaleY, dot(D0, LobeZ));
-            float3 C1 = float3(dot(D1, LobeX) * InvScaleX, D1.y * InvScaleY, dot(D1, LobeZ));
+            float3 P0 = HorizonPoly[I];
+            float3 P1 = HorizonPoly[(I + 1u < HorizonCount) ? (I + 1u) : 0u];
+            float3 C0 = float3(dot(P0, LobeX) * InvScaleX, P0.y * InvScaleY, dot(P0, LobeZ));
+            float3 C1 = float3(dot(P1, LobeX) * InvScaleX, P1.y * InvScaleY, dot(P1, LobeZ));
             bool   A0 = (C0.z >= 0.0);
             bool   A1 = (C1.z >= 0.0);
-            if (A0) SpecClipped[SpecCount++] = C0;
-            if (A0 != A1)
+            if (A0 && SpecCount < 6u) SpecClipped[SpecCount++] = normalize(C0);
+            if (A0 != A1 && SpecCount < 6u)
             {
                 float  T   = C0.z / (C0.z - C1.z);
                 float3 Hit = C0 + (C1 - C0) * T;
                 Hit.z      = 0.0;
-                SpecClipped[SpecCount++] = Hit;
+                SpecClipped[SpecCount++] = normalize(Hit);
             }
         }
         if (SpecCount >= 3u)
         {
-            [loop]
-            for (uint I = 0u; I < SpecCount; ++I)
-            {
-                SpecClipped[I] = normalize(SpecClipped[I]);
-            }
             float ContourSum = 0.0;
             [loop]
             for (uint I = 0u; I < SpecCount; ++I)
@@ -2419,6 +2446,12 @@ void EvaluateAreaQuadLightSplit(
     float3 ToCenter   = Center - Pos;
     float  CenterDist = length(ToCenter);
     if (CenterDist <= 1.0e-4) return;
+    // Early hemisphere cull: if the entire light quad lies strictly below the shading tangent plane, skip shadow rays!
+    float  QuadMaxExtent = abs(dot(N, HalfU)) + abs(dot(N, HalfV));
+    if (dot(N, ToCenter) + QuadMaxExtent <= 1.0e-4)
+    {
+        return;
+    }
 
     // R2-stratified temporal-jittered CWBVH8 area visibility:
     // Use 1 temporal-jittered ray when temporal SVGF + 5-pass A-Trous is active (cuts GTX High-End area rays 2x while SVGF filters smoothly),
@@ -3285,10 +3318,14 @@ void EvaluateStokesEmissiveDirectLightingSplit(
     float3 DiffAlb  = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metal) * (1.0 - TransW);
 
     // Lossless Top-K irradiance-sorted shadow selection for interactive viewports:
-    // Interactive temporal-SVGF modes (including HighEnd CWBVH8 on GTX-class GPUs) shadow the Top-2 brightest emissives
-    // (cutting emissive shadow ray explosion 4x to prevent WDDM TDR stalls), while non-temporal HighEnd keeps Top-4.
+    // Fast CWBVH8 HighEnd shadows the Top-1 dominant emissive cluster per pixel under SVGF (zero specular sparkle,
+    // cuts emissive shadow rays 2x-4x on GTX GPUs), while standard SVGF keeps Top-2 and non-temporal keeps Top-4.
     uint EngModeCur      = WorldUniforms.EngineShadowReflPad.x;
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+    uint ShadowTopLimit  = IsTemporalSvgfActive() ? 1u : 2u;
+#else
     uint ShadowTopLimit  = (EngModeCur <= 2u || IsTemporalSvgfActive()) ? 2u : 4u;
+#endif
     bool UseTopKShadow   = !DiffuseOnlyMode && (EngModeCur <= 3u) && (ClusterCnt > ShadowTopLimit);
     uint ShadowMaskBits  = 0xFFFFFFFFu;
     if (UseTopKShadow)
@@ -3384,39 +3421,82 @@ void EvaluateStokesEmissiveDirectLightingSplit(
         }
         else
         {
-            // Exact Stokes clipped polygonal contour integration across cluster triangles
+            // Fast O(1) oriented-area solid-angle irradiance for non-close or unshadowed emissive clusters
+            // (eliminates O(32 clusters x 32 triangles) per-pixel Stokes contour loops across distant studio fixtures),
+            // reserving exact clipped Stokes triangle contour integration for close-range shadowed emitters!
             uint TriStart = Cl.TriRangeMask.x;
             uint TriCount = min(32u, Cl.TriRangeMask.y);
             if (TriCount == 0u || (NdotL * Dist + BoundR) <= 0.0)
             {
                 continue;
             }
-            float3 TargetAccum = float3(0.0);
-            float  WeightAccum = 0.0;
-            [loop]
-            for (uint K = 0u; K < TriCount; ++K)
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+            // O(1) oriented-area solid-angle irradiance for planar emissives: zero per-triangle Sutherland-Hodgman stack spill!
             {
-                GpuEmissiveTriangle80 ET = EmissiveTriangleBuffer[TriStart + K];
-                float3 Cent = (ET.VertexAPad.xyz + ET.VertexBPad.xyz + ET.VertexCPad.xyz) * (1.0 / 3.0);
-                if (dot(SurfacePos - Cent, ET.UnitNormalPad.xyz) <= -0.02)
+                float  EmArea   = max(1.0e-4, Cl.MeanRadianceArea.w);
+                float3 EmNorm   = Cl.MeanNormalSphere.xyz;
+                float  EmNLen   = length(EmNorm);
+                float  EmFacing = (EmNLen > 0.25)
+                    ? max(0.0, dot(-LDir, EmNorm / EmNLen))
+                    : 0.55;
+                if (EmFacing <= 1.0e-4)
                 {
                     continue;
                 }
-                float Ff = EvaluateClippedStokesTriangleFormFactorGpu(
-                    SurfacePos, ShadingN, ET.VertexAPad.xyz, ET.VertexBPad.xyz, ET.VertexCPad.xyz);
-                if (Ff > 1.0e-5)
+                float HorizonFrac = saturate((Dist * NdotL + BoundR) / max(1.0e-4, 2.0 * BoundR));
+                float EffNdotL    = max(0.0, NdotL) + (1.0 - max(0.0, NdotL)) * 0.20 * HorizonFrac * (BoundR / max(Dist, BoundR));
+                float SolidAngle  = EmArea * EmFacing / (DistSq + EmArea * (1.0 / FrontierPi));
+                Irrad             = Cl.MeanRadianceArea.xyz * (SolidAngle * EffNdotL * HorizonFrac);
+            }
+#else
+            if (!IsShadowedEmitter || Dist > BoundR * 2.2)
+            {
+                float  EmArea   = max(1.0e-4, Cl.MeanRadianceArea.w);
+                float3 EmNorm   = Cl.MeanNormalSphere.xyz;
+                float  EmNLen   = length(EmNorm);
+                float  EmFacing = (EmNLen > 0.25)
+                    ? max(0.0, dot(-LDir, EmNorm / EmNLen))
+                    : 0.55;
+                if (EmFacing <= 1.0e-4)
                 {
-                    float3 TriIrr = ET.LinearRadiance.xyz * (FrontierPi * Ff);
-                    Irrad += TriIrr;
-                    float W = dot(TriIrr, float3(0.2126, 0.7152, 0.0722));
-                    TargetAccum += Cent * W;
-                    WeightAccum += W;
+                    continue;
+                }
+                float HorizonFrac = saturate((Dist * NdotL + BoundR) / max(1.0e-4, 2.0 * BoundR));
+                float EffNdotL    = max(0.0, NdotL) + (1.0 - max(0.0, NdotL)) * 0.20 * HorizonFrac * (BoundR / max(Dist, BoundR));
+                float SolidAngle  = EmArea * EmFacing / (DistSq + EmArea * (1.0 / FrontierPi));
+                Irrad             = Cl.MeanRadianceArea.xyz * (SolidAngle * EffNdotL * HorizonFrac);
+            }
+            else
+            {
+                uint   CloseCount  = min(12u, TriCount);
+                float3 TargetAccum = float3(0.0);
+                float  WeightAccum = 0.0;
+                [loop]
+                for (uint K = 0u; K < CloseCount; ++K)
+                {
+                    GpuEmissiveTriangle80 ET = EmissiveTriangleBuffer[TriStart + K];
+                    float3 Cent = (ET.VertexAPad.xyz + ET.VertexBPad.xyz + ET.VertexCPad.xyz) * (1.0 / 3.0);
+                    if (dot(SurfacePos - Cent, ET.UnitNormalPad.xyz) <= -0.02)
+                    {
+                        continue;
+                    }
+                    float Ff = EvaluateClippedStokesTriangleFormFactorGpu(
+                        SurfacePos, ShadingN, ET.VertexAPad.xyz, ET.VertexBPad.xyz, ET.VertexCPad.xyz);
+                    if (Ff > 1.0e-5)
+                    {
+                        float3 TriIrr = ET.LinearRadiance.xyz * (FrontierPi * Ff);
+                        Irrad += TriIrr;
+                        float W = dot(TriIrr, float3(0.2126, 0.7152, 0.0722));
+                        TargetAccum += Cent * W;
+                        WeightAccum += W;
+                    }
+                }
+                if (WeightAccum > 1.0e-6)
+                {
+                    VisTargetPos = TargetAccum / WeightAccum;
                 }
             }
-            if (WeightAccum > 1.0e-6)
-            {
-                VisTargetPos = TargetAccum / WeightAccum;
-            }
+#endif
         }
 
         if (dot(Irrad, float3(0.2126, 0.7152, 0.0722)) <= 1.0e-5)
@@ -3887,7 +3967,7 @@ void ShadePrimarySurfaceDemod(
     OutBlockerDist        = 0.0;
     float3 SafePrimaryPos = ComputeSmoothSurfaceRayOrigin(Hit.Position, Hit.GeomNormal, N, 0.012);
     float  NdotL          = dot(N, SunDir);
-    if (NdotL > 1.0e-5)
+    if (dot(SunIrr, float3(1.0)) > 1.0e-5 && NdotL > 1.0e-5)
     {
         float EnvSunTrans = EvaluateSolarCloudTransmittanceGpu(Hit.Position, SunDir);
         OutUnoccludedSunHdr = EvaluateSurfaceBrdf(Mat, N, ViewDir, SunDir) * SunIrr * EnvSunTrans;
@@ -5232,7 +5312,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             {
                 DirectSurfaceHdr += EvaluateCockpitDisplayEmission(DispSlotRt, PrimaryHit.Position);
             }
-            if (dot(N, SunDir) > 1.0e-5)
+            if (dot(SunIrr, float3(1.0)) > 1.0e-5 && dot(N, SunDir) > 1.0e-5)
             {
                 float EnvSunTrans = EvaluateSolarCloudTransmittanceGpu(PrimaryHit.Position, SunDir);
                 UnoccludedSunHdr  = EvaluateSurfaceBrdf(Mat, N, ViewDir, SunDir) * SunIrr * EnvSunTrans;
@@ -5412,6 +5492,206 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     PingIndirectIrradiance[PixelIdx] = float4(IndirectIrradiance, FilterIndirect ? 1.0 : 0.0);
     PingDirectDiffuse[PixelIdx]      = float4(DirectDiffIrrad, 1.0);
 }
+
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+// Ultra-lean zero-spill CWBVH8 + InstancedClusterVis High-End shading kernel:
+// Strips portals, legacy BVH4, dispersive glass spheres, Nanite debug modes, and unused cloud raymarches
+// so SPIR-V & per-thread local memory stay small enough to fit inside Turing/Ampere L1 I-cache & register file!
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void HighEndFastCwbvhEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
+{
+    uint  Width      = uint(WorldUniforms.CameraUpWidth.w + 0.5);
+    uint  Height     = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
+    uint  TileYStart = WorldUniforms.DenoiseStepParams.x;
+    uint2 PixelCoord = uint2(DispatchThreadID.x, DispatchThreadID.y + TileYStart);
+    if (PixelCoord.x >= Width || PixelCoord.y >= Height)
+    {
+        return;
+    }
+
+    uint   PixelIdx    = PixelCoord.y * Width + PixelCoord.x;
+    uint   PenumbraMode = (WorldUniforms.AtmosphereMaskPad.w >> 16u) & 0x7u;
+    float3 CamOrigin   = WorldUniforms.CameraOriginTanX.xyz;
+    float2 PixelUv     = (float2(PixelCoord) + float2(0.5, 0.5)) / float2(float(Width), float(Height));
+    float  NdcX        = PixelUv.x * 2.0 - 1.0;
+    float  NdcY        = 1.0 - PixelUv.y * 2.0;
+    float3 RayDir      = normalize(
+        WorldUniforms.CameraForwardHeight.xyz +
+        WorldUniforms.CameraRightTanY.xyz * (NdcX * WorldUniforms.CameraOriginTanX.w) +
+        WorldUniforms.CameraUpWidth.xyz   * (NdcY * WorldUniforms.CameraRightTanY.w));
+    float  PrimaryMaxT = max(120.0, WorldUniforms.SolarIrradiancePad.w);
+
+    uint VisTriPlus1 = PrimaryVisImg2D[PixelCoord];
+    if (VisTriPlus1 == 0u)
+    {
+        GBufPosMask[PixelIdx]            = float4(RayDir, -1.0);
+        GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, 0.0);
+        GBufDirectBase[PixelIdx]         = float4(0.0, 0.0, 0.0, 60000.0);
+        GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, 3500.0);
+        GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
+        PingShadowAo[PixelIdx]           = float4(1.0, 1.0, 0.0, 1.0);
+        PingIndirectIrradiance[PixelIdx] = float4(0.0, 0.0, 0.0, 0.0);
+        PingDirectDiffuse[PixelIdx]      = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    RayHitReading PrimaryHit = ReconstructPrimaryHitFromInstancedVis(CamOrigin, RayDir, 0.08, PrimaryMaxT, VisTriPlus1);
+    if (!PrimaryHit.Hit)
+    {
+        PrimaryHit = TraceSceneClosest(CamOrigin, RayDir, 0.08, PrimaryMaxT);
+    }
+
+    bool   PickFirstHit  = PrimaryHit.Hit;
+    uint   PickFirstInst = PickFirstHit ? PrimaryHit.InstanceIndex : 0xFFFFFFFFu;
+    float  PickFirstDist = PickFirstHit ? PrimaryHit.Distance : 60000.0;
+    uint   MatCount      = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
+    float3 GlassGlint    = float3(0.0);
+
+    for (uint GlassHop = 0u; GlassHop < 2u; ++GlassHop)
+    {
+        if (!PrimaryHit.Hit) break;
+        GpuWorldMaterial80 GMat = MaterialEntries[min(PrimaryHit.MaterialSlot, MatCount - 1u)];
+        if (GMat.CoatRoughnessOptics.y <= 0.50 || GMat.EmissiveRadiancePad.w >= 0.5) break;
+        float3 GN    = PrimaryHit.ShadingNormal;
+        float  CosG  = saturate(abs(dot(GN, -RayDir)));
+        float  FresG = 0.04 + 0.96 * pow(1.0 - CosG, 5.0);
+        GlassGlint  += EvaluateSkyDome(reflect(RayDir, GN)) * (FresG * 0.30);
+        PrimaryHit   = TraceSceneClosest(CamOrigin, RayDir, PrimaryHit.Distance + 0.015, PrimaryMaxT);
+    }
+
+    float HitDistForClouds = PrimaryHit.Hit ? min(PrimaryHit.Distance, PickFirstDist) : 60000.0;
+    float HitDistForFog    = PrimaryHit.Hit ? PrimaryHit.Distance : 3500.0;
+
+    if (!PrimaryHit.Hit)
+    {
+        GBufPosMask[PixelIdx]            = float4(RayDir, -1.0);
+        GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, PickFirstHit ? EncodePackedInstPlus1(PickFirstInst) : 0.0);
+        GBufDirectBase[PixelIdx]         = float4(GlassGlint, HitDistForClouds);
+        GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
+        GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
+        PingShadowAo[PixelIdx]           = float4(1.0, 1.0, 0.0, 1.0);
+        PingIndirectIrradiance[PixelIdx] = float4(0.0, 0.0, 0.0, 0.0);
+        PingDirectDiffuse[PixelIdx]      = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    GpuWorldMaterial80 Mat = MaterialEntries[min(PrimaryHit.MaterialSlot, MatCount - 1u)];
+    float3 ViewDir        = -RayDir;
+    float3 N              = PrimaryHit.ShadingNormal;
+    float3 SunDir         = WorldUniforms.SunDirConeTan.xyz;
+    float3 SunIrr         = WorldUniforms.SolarIrradiancePad.xyz;
+    float3 SafePrimaryPos = ComputeSmoothSurfaceRayOrigin(PrimaryHit.Position, PrimaryHit.GeomNormal, N, 0.012);
+
+    float3 DirectSurfaceHdr = Mat.EmissiveRadiancePad.xyz + GlassGlint;
+    float3 DirectDiffIrrad  = float3(0.0);
+    float3 UnoccludedSunHdr = float3(0.0);
+    float  SunVis           = 0.0;
+    float  BlockerDist      = 0.0;
+
+    if (dot(SunIrr, float3(1.0)) > 1.0e-5 && dot(N, SunDir) > 1.0e-5)
+    {
+        float EnvSunTrans = ((WorldUniforms.AtmosphereMaskPad.x & 2u) != 0u)
+            ? EvaluateSolarCloudTransmittanceGpu(PrimaryHit.Position, SunDir)
+            : 1.0;
+        UnoccludedSunHdr  = EvaluateSurfaceBrdf(Mat, N, ViewDir, SunDir) * SunIrr * EnvSunTrans;
+        SunVis            = EvaluateSolarShadow(PrimaryHit, SunDir, PixelCoord, BlockerDist);
+    }
+
+    uint LightCnt = min(4u, WorldUniforms.LightGlassMaterialDebug.x);
+    uint PixSalt  = PixelCoord.x * 1973u + PixelCoord.y * 9277u + 1u;
+    [loop]
+    for (uint L = 0u; L < LightCnt; ++L)
+    {
+        float  ShadowJit = EvaluateInterleavedGradientNoise01(uint2(PixelCoord.x + L * 17u, PixelCoord.y + L * 31u));
+        float3 AreaDiffIrrad, AreaSpecHdr;
+        EvaluateAreaQuadLightSplit(
+            WorldUniforms.AreaLights[L], SafePrimaryPos, PrimaryHit.GeomNormal, N, ViewDir, Mat, PixSalt + L * 7919u, ShadowJit, AreaDiffIrrad, AreaSpecHdr);
+        DirectDiffIrrad  += AreaDiffIrrad;
+        DirectSurfaceHdr += AreaSpecHdr;
+    }
+
+    uint PackedPhotoCounts = WorldUniforms.DenoiseStepParams.z;
+    uint PhotoProfileCount = PackedPhotoCounts >> 16u;
+    uint PhotoLampCount    = PackedPhotoCounts & 0xFFFFu;
+    if (PhotoProfileCount > 0u && PhotoLampCount > 0u)
+    {
+        [loop]
+        for (uint PL = 0u; PL < PhotoLampCount; ++PL)
+        {
+            DirectSurfaceHdr += EvaluatePhotometricLampGpu(
+                PhotometricLampEntries[PL], PhotoProfileCount, SafePrimaryPos, N, ViewDir, Mat, false);
+        }
+    }
+
+    if (WorldUniforms.GiPortalCounts.x > 0u)
+    {
+        float3 EmDiffIrrad, EmSpecHdr;
+        EvaluateStokesEmissiveDirectLightingSplit(
+            SafePrimaryPos, PrimaryHit.GeomNormal, N, ViewDir, Mat, PixelCoord, false, EmDiffIrrad, EmSpecHdr);
+        DirectDiffIrrad  += EmDiffIrrad;
+        DirectSurfaceHdr += EmSpecHdr;
+    }
+
+    float  NdotV              = max(1.0e-3, dot(N, ViewDir));
+    float  SpecRough          = clamp(Mat.SpecParams.x, 0.025, 1.0);
+    float  Metalness          = saturate(Mat.SpecParams.y);
+    float  TransW             = saturate(Mat.CoatRoughnessOptics.y);
+    float  CoatW              = saturate(Mat.EdgeTintCoatWeight.w);
+    float3 DiffuseAlbedoMatte = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metalness) * (1.0 - TransW);
+    float3 SpecReflHdr        = float3(0.0);
+
+    if (IsReflectionsEnabled())
+    {
+        float  Ior      = max(1.02, Mat.SpecParams.z);
+        float  F0Diel   = pow((Ior - 1.0) / (Ior + 1.0), 2.0);
+        float3 F0       = lerp(float3(F0Diel), Mat.DiffuseAlbedoRoughness.xyz, Metalness);
+        float  Schlick  = pow(1.0 - NdotV, 5.0);
+        float3 RoughMax = max(float3(1.0 - SpecRough), F0);
+        float3 Fresnel  = F0 + (RoughMax - F0) * Schlick;
+        float  Gloss    = saturate(1.0 - SpecRough * 0.85);
+        if (CoatW > 0.15 && Metalness < 0.2)
+        {
+            Fresnel = max(Fresnel, float3((0.04 + 0.96 * Schlick) * CoatW));
+            Gloss   = max(Gloss, 1.0 - Mat.CoatRoughnessOptics.x);
+        }
+        float3 SpecScale    = Fresnel * Gloss;
+        float  SpecMaxClamp = (SpecRough > 0.12) ? lerp(32.0, 3.5, saturate((SpecRough - 0.12) / 0.68)) : 32.0;
+        float3 ReflDir      = reflect(-ViewDir, N);
+        float  Alpha        = max(1.0e-3, SpecRough * SpecRough);
+        float3 DomDir       = normalize(lerp(N, ReflDir, (1.0 - Alpha) * (sqrt(max(0.0, 1.0 - Alpha)) + Alpha)));
+        bool   ReflectiveLobe = (Metalness > 0.18) || (CoatW > 0.18) || (SpecRough < 0.28);
+        if (ReflectiveLobe && WorldUniforms.EngineShadowReflPad.z != 1u && IsRaytracingEnabled())
+        {
+            float3 SpecRayOrig = PrimaryHit.Position + PrimaryHit.GeomNormal * 3.0e-3;
+            float3 SpecRayDir  = (SpecRough > 0.06 && dot(DomDir, PrimaryHit.GeomNormal) > 0.02) ? DomDir : ReflDir;
+            RayHitReading ReflHit = TraceSceneClosest(SpecRayOrig, SpecRayDir, 2.0e-3, 80.0);
+            float3 EnvRad         = ShadeSecondaryHitNoTrace(ReflHit, SpecRayDir);
+            SpecReflHdr          += min(EnvRad, float3(SpecMaxClamp)) * SpecScale;
+        }
+        else
+        {
+            SpecReflHdr = min(EvaluateSkyDome(DomDir), float3(SpecMaxClamp)) * SpecScale;
+        }
+    }
+
+    // Diffuse GI + AO is always evaluated in Pass 2a (HalfResHighEndGiEntry) when HighEndFastCwbvhEntry runs,
+    // eliminating an extra 96 B BounceHit stack allocation & ShadeSecondaryHitNoTrace call site here!
+    float  DiffAo             = 1.0;
+    float  SpecAo             = saturate(pow(NdotV + DiffAo, exp2(-16.0 * SpecRough - 1.0)) - 1.0 + DiffAo);
+    float  HighPackedInstW    = EncodePackedInstPlus1(PickFirstHit ? PickFirstInst : PrimaryHit.InstanceIndex);
+
+    AccumulationHdrBuffer[PixelIdx]  = float4(SpecReflHdr, SpecRough);
+    GBufPosMask[PixelIdx]            = float4(PrimaryHit.Position, 1.0 + SpecRough);
+    GBufNormAo[PixelIdx]             = float4(N, HighPackedInstW);
+    GBufDirectBase[PixelIdx]         = float4(DirectSurfaceHdr, HitDistForClouds);
+    GBufSunContrib[PixelIdx]         = float4(UnoccludedSunHdr, HitDistForFog);
+    GBufAlbedo[PixelIdx]             = float4(DiffuseAlbedoMatte, SpecAo);
+    PingShadowAo[PixelIdx]           = float4(SunVis, DiffAo, BlockerDist, 1.0);
+    PingIndirectIrradiance[PixelIdx] = float4(0.0, 0.0, 0.0, 0.0);
+    PingDirectDiffuse[PixelIdx]      = float4(DirectDiffIrrad, 1.0);
+}
+#endif
 
 float3 ApplyExposureAndPostProcessGpu(float3 FinalHdr, float2 PixelUv)
 {

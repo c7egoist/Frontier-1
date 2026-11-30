@@ -125,7 +125,12 @@ bool TraverseSingleBlasCwbvh8(
     uint   SignMy  = 0u - (asuint(RD.y) >> 31u);
     uint   SignMz  = 0u - (asuint(RD.z) >> 31u);
 
-    uint Stack[24];
+#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+    static const uint kBlasStackMax = 16u;
+#else
+    static const uint kBlasStackMax = 24u;
+#endif
+    uint Stack[kBlasStackMax];
     Stack[0]        = 0u;
     uint StackPtr   = 0u;
     uint2 NGroup    = uint2(0u, 0x80000000u);
@@ -142,7 +147,7 @@ bool TraverseSingleBlasCwbvh8(
             uint ChildBitIdx   = firstbithigh(NGroup.y);
             uint ChildNodeBase = NGroup.x;
             NGroup.y &= ~(1u << ChildBitIdx);
-            if (NGroup.y > 0x00FFFFFFu && StackPtr < 24u)
+            if (NGroup.y > 0x00FFFFFFu && StackPtr < kBlasStackMax)
             {
                 Stack[StackPtr++] = (ParentNode << 8u) | (NGroup.y >> 24u);
             }

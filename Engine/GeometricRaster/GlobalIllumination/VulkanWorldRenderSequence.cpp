@@ -584,51 +584,25 @@ bool VulkanWorldRenderSequence::InitializeSequence(
     }
     PumpEvents();
 
-    const auto SlotTypes = MakeWorldComputeSlotTypes();
-
     const std::filesystem::path ShaderBinaryPath = CompiledShaderDirectory / "WorldViewportRadiometricCompute.comp.spv";
-    RadiometricProgramHandle = DispatchEncoder.RegisterProgram(
-        ShaderBinaryPath,
-        SlotTypes,
-        "ComputeEntry");
-    if (RadiometricProgramHandle == UINT32_MAX)
+    const std::filesystem::path DenoiseShaderPath = CompiledShaderDirectory / "WorldViewportDenoiseCompute.comp.spv";
+    if (!std::filesystem::exists(ShaderBinaryPath) || !std::filesystem::exists(DenoiseShaderPath))
     {
         const std::string PathText = ShaderBinaryPath.generic_string();
         std::fprintf(
             stderr,
-            "[FrontierWorld] WARNING: Failed to load GPU compute shader %s — falling back to CPU renderer.\n",
+            "[FrontierWorld] WARNING: Missing GPU compute shader %s — falling back to CPU renderer.\n",
             PathText.c_str());
         TeardownSequence();
         return false;
     }
-    PumpEvents();
 
-    const std::filesystem::path HalfResShaderPath = CompiledShaderDirectory / "WorldViewportHalfResIndirectCompute.comp.spv";
-    HalfResIndirectProgramHandle = DispatchEncoder.RegisterProgram(
-        HalfResShaderPath,
-        SlotTypes,
-        "HalfResIndirectEntry");
-    PumpEvents();
-
-    const std::filesystem::path DenoiseShaderPath = CompiledShaderDirectory / "WorldViewportDenoiseCompute.comp.spv";
-    DenoiseProgramHandle = DispatchEncoder.RegisterProgram(
-        DenoiseShaderPath,
-        SlotTypes,
-        "DenoiseCompositeEntry");
-    if (DenoiseProgramHandle == UINT32_MAX)
-    {
-        const std::string PathText = DenoiseShaderPath.generic_string();
-        std::fprintf(
-            stderr,
-            "[FrontierWorld] WARNING: Failed to load GPU denoise shader %s — falling back to CPU renderer.\n",
-            PathText.c_str());
-        TeardownSequence();
-        return false;
-    }
-    PumpEvents();
-
-    // Optional feature pipelines compile lazily on first active dispatch and persist to disk pipeline cache
-    // so cold startup memory stays lean and the OS window never stalls before first frame presentation.
+    // Defer ALL heavy viewport compute shaders (Radiometric 400KB, HalfResIndirect 102KB, Denoise 83KB,
+    // ShadowCascade, HighEnd, PathTracer, Clouds, SkyLUTs, InstanceTransform) to lazy first-use compilation
+    // backed by the single device-wide persistent VkPipelineCache so default 3D Surfel GI startup is instant.
+    RadiometricProgramHandle          = UINT32_MAX;
+    HalfResIndirectProgramHandle      = UINT32_MAX;
+    DenoiseProgramHandle              = UINT32_MAX;
     CloudLayerProgramHandle           = UINT32_MAX;
     BackgroundSkyProgramHandle        = UINT32_MAX;
     VolumetricMediaProgramHandle      = UINT32_MAX;
@@ -639,39 +613,12 @@ bool VulkanWorldRenderSequence::InitializeSequence(
     StellarClearProgramHandle         = UINT32_MAX;
     StellarCullProgramHandle          = UINT32_MAX;
     HighEndBvhProgramHandle           = UINT32_MAX;
+    HighEndFastCwbvhProgramHandle     = UINT32_MAX;
     HalfResHighEndGiProgramHandle     = UINT32_MAX;
     ViewportPathTraceProgramHandle    = UINT32_MAX;
-
-    ShadowCascadeProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "WorldViewportShadowCascadeCompute.comp.spv",
-        SlotTypes,
-        "ShadowCascadeComputeEntry");
-    PumpEvents();
+    ShadowCascadeProgramHandle        = UINT32_MAX;
     InstanceTransformBvhProgramHandle = UINT32_MAX;
     InstanceTransformTriProgramHandle = UINT32_MAX;
-    {
-        constexpr std::array<VkDescriptorType, 5u> TransformSlotTypes {{
-            VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, // 0: InstanceTransform
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 1: LocalBvhEntries
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 2: WorldBvhEntries
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 3: LocalTriangles
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 4: WorldTriangles
-        }};
-        const auto XformBvhPath = CompiledShaderDirectory / "WorldInstanceTransformBvh.comp.spv";
-        const auto XformTriPath = CompiledShaderDirectory / "WorldInstanceTransformTri.comp.spv";
-        if (std::filesystem::exists(XformBvhPath) && std::filesystem::exists(XformTriPath))
-        {
-            InstanceTransformBvhProgramHandle = DispatchEncoder.RegisterProgram(
-                XformBvhPath,
-                TransformSlotTypes,
-                "TransformBvhNodesEntry");
-            InstanceTransformTriProgramHandle = DispatchEncoder.RegisterProgram(
-                XformTriPath,
-                TransformSlotTypes,
-                "TransformTrianglesEntry");
-        }
-    }
-    DispatchEncoder.PersistProgramCache();
     PumpEvents();
 
     if (TargetDevice.QueryTimestampValidBits() > 0u)
@@ -894,29 +841,31 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         UploadedPhotometricLamps      = 0u;
     }
     (void)InitializePrimaryVisRasterPipeline();
+    PumpEvents();
     (void)InitializeInstancedClusterPipelines();
+    PumpEvents();
     if (UniformBuffer.BufferHandle != VK_NULL_HANDLE)
     {
+        SequenceInitialized = true;
         std::fprintf(
             stdout,
-            "[FrontierWorld] VulkanWorldRenderSequence active on %.*s (Hardware GPU: %s, GPU ShadowCascade: %s, HW VisBuffer: %s, InstancedClusterVis: %s, HalfRes AO/GI: %s)\n",
+            "[FrontierWorld] VulkanWorldRenderSequence active on %.*s (Hardware GPU: %s, Lazy Compute Shaders: YES, HW VisBuffer: %s, InstancedClusterVis: %s)\n",
             static_cast<int>(TargetDevice.QueryAdapterName().size()),
             TargetDevice.QueryAdapterName().data(),
             TargetDevice.QueryHardwareAccelerated() ? "YES" : "NO (Software ICD)",
-            ShadowCascadeProgramHandle != UINT32_MAX ? "YES" : "NO",
             PrimaryVisPipeline != VK_NULL_HANDLE ? "YES" : "NO",
             InstancedClusterVisReady
                 ? (TargetDevice.QueryDrawIndirectCountSupported() ? "YES (vkCmdDrawIndirectCount)" : "YES (vkCmdDrawIndirect)")
-                : "NO",
-            HalfResIndirectProgramHandle != UINT32_MAX ? "YES" : "NO");
+                : "NO");
         std::fflush(stdout);
 
         HtmlSurfelGiPass = std::make_unique<HtmlSurfelGiRenderPass>();
-        if (!HtmlSurfelGiPass->Initialize(BoundDevice, CompiledShaderDirectory))
+        if (!HtmlSurfelGiPass->Initialize(BoundDevice, CompiledShaderDirectory, ActiveEventPump))
         {
             std::fprintf(stderr, "[VulkanWorldRenderSequence] WARNING: HtmlSurfelGiRenderPass failed to initialize (falling back to legacy SurfelGI path)\n");
             HtmlSurfelGiPass.reset();
         }
+        DispatchEncoder.PersistProgramCache();
         return true;
     }
     return false;
@@ -1040,6 +989,7 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     FinestClusterMaskWords.clear();
     ViewportClusterMaskWords.clear();
     DispatchEncoder.TeardownEncoder();
+    SequenceInitialized               = false;
     RadiometricProgramHandle          = UINT32_MAX;
     CloudLayerProgramHandle           = UINT32_MAX;
     HalfResIndirectProgramHandle      = UINT32_MAX;
@@ -1055,6 +1005,7 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     StellarCullProgramHandle          = UINT32_MAX;
     ShadowCascadeProgramHandle        = UINT32_MAX;
     HighEndBvhProgramHandle           = UINT32_MAX;
+    HighEndFastCwbvhProgramHandle     = UINT32_MAX;
     ViewportPathTraceProgramHandle    = UINT32_MAX;
     InstanceTransformBvhProgramHandle = UINT32_MAX;
     InstanceTransformTriProgramHandle = UINT32_MAX;
@@ -1107,9 +1058,66 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
 
 bool VulkanWorldRenderSequence::QueryReady() const noexcept
 {
-    return BoundDevice != nullptr && BoundDevice->Ready() &&
-           RadiometricProgramHandle != UINT32_MAX &&
-           DenoiseProgramHandle != UINT32_MAX;
+    return BoundDevice != nullptr && BoundDevice->Ready() && SequenceInitialized;
+}
+
+bool VulkanWorldRenderSequence::EnsureShadowCascadeProgram()
+{
+    if (ShadowCascadeProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (!QueryReady())
+    {
+        return false;
+    }
+    const auto SlotTypes = MakeWorldComputeSlotTypes();
+    ShadowCascadeProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldViewportShadowCascadeCompute.comp.spv",
+        SlotTypes,
+        "ShadowCascadeComputeEntry");
+    if (ActiveEventPump) ActiveEventPump();
+    if (ShadowCascadeProgramHandle != UINT32_MAX)
+    {
+        DispatchEncoder.PersistProgramCache();
+        return true;
+    }
+    return false;
+}
+
+bool VulkanWorldRenderSequence::EnsureInstanceTransformPrograms()
+{
+    if (InstanceTransformBvhProgramHandle != UINT32_MAX && InstanceTransformTriProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (!QueryReady())
+    {
+        return false;
+    }
+    constexpr std::array<VkDescriptorType, 5u> TransformSlotTypes {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, // 0: InstanceTransform
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 1: LocalBvhEntries
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 2: WorldBvhEntries
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 3: LocalTriangles
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 4: WorldTriangles
+    }};
+    const auto XformBvhPath = CachedCompiledShaderDir / "WorldInstanceTransformBvh.comp.spv";
+    const auto XformTriPath = CachedCompiledShaderDir / "WorldInstanceTransformTri.comp.spv";
+    if (!std::filesystem::exists(XformBvhPath) || !std::filesystem::exists(XformTriPath))
+    {
+        return false;
+    }
+    InstanceTransformBvhProgramHandle = DispatchEncoder.RegisterProgram(XformBvhPath, TransformSlotTypes, "TransformBvhNodesEntry");
+    if (ActiveEventPump) ActiveEventPump();
+    InstanceTransformTriProgramHandle = DispatchEncoder.RegisterProgram(XformTriPath, TransformSlotTypes, "TransformTrianglesEntry");
+    if (ActiveEventPump) ActiveEventPump();
+    if (InstanceTransformBvhProgramHandle != UINT32_MAX && InstanceTransformTriProgramHandle != UINT32_MAX)
+    {
+        DispatchEncoder.PersistProgramCache();
+        return true;
+    }
+    return false;
 }
 
 bool VulkanWorldRenderSequence::QueryHardwareGpuActive() const noexcept
@@ -1861,7 +1869,7 @@ bool VulkanWorldRenderSequence::InitializePrimaryVisRasterPipeline()
     PipeInfo.renderPass          = PrimaryVisRenderPass;
     PipeInfo.subpass             = 0u;
 
-    const VkResult PipeRes = vkCreateGraphicsPipelines(Dev, VK_NULL_HANDLE, 1u, &PipeInfo, nullptr, &PrimaryVisPipeline);
+    const VkResult PipeRes = vkCreateGraphicsPipelines(Dev, BoundDevice->AccessSharedPipelineCache(), 1u, &PipeInfo, nullptr, &PrimaryVisPipeline);
     vkDestroyShaderModule(Dev, VertMod, nullptr);
     vkDestroyShaderModule(Dev, FragMod, nullptr);
     if (PipeRes != VK_SUCCESS)
@@ -2354,7 +2362,7 @@ bool VulkanWorldRenderSequence::InitializeInstancedClusterPipelines()
     PipeInfo.renderPass          = PrimaryVisRenderPass; // Compatible with PrimaryVisPhase2RenderPass
     PipeInfo.subpass             = 0u;
 
-    const VkResult PipeRes = vkCreateGraphicsPipelines(Dev, VK_NULL_HANDLE, 1u, &PipeInfo, nullptr, &ClusterVisPipeline);
+    const VkResult PipeRes = vkCreateGraphicsPipelines(Dev, BoundDevice->AccessSharedPipelineCache(), 1u, &PipeInfo, nullptr, &ClusterVisPipeline);
     vkDestroyShaderModule(Dev, VertMod, nullptr);
     vkDestroyShaderModule(Dev, FragMod, nullptr);
     if (PipeRes != VK_SUCCESS)
@@ -4149,13 +4157,12 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
         ResidentClusterBvhActive &&
         (TopologySig == CachedResidentTopologySig) &&
         (ReservedTopNodeCount > 0u) &&
-        (InstanceTransformBvhProgramHandle != UINT32_MAX) &&
-        (InstanceTransformTriProgramHandle != UINT32_MAX) &&
         (ResidentLocalBvhBuffer.BufferHandle != VK_NULL_HANDLE) &&
         (ResidentLocalTriBuffer.BufferHandle != VK_NULL_HANDLE) &&
         (BvhEntryBuffer.BufferHandle != VK_NULL_HANDLE) &&
         (ShadedTriangleBuffer.BufferHandle != VK_NULL_HANDLE) &&
-        (ActiveOpaqueInstanceCount == static_cast<uint32_t>(ResidentClusterInstances.size()));
+        (ActiveOpaqueInstanceCount == static_cast<uint32_t>(ResidentClusterInstances.size())) &&
+        EnsureInstanceTransformPrograms();
 
     // Pre-warm per-asset local cluster sub-BVH4 cache (built once per asset across the entire session).
     for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
@@ -5428,8 +5435,11 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     uint32_t                       UpdateMask)
 {
     if (!QueryReady() ||
-        ShadowCascadeProgramHandle == UINT32_MAX ||
         PrecomputeUniformBuffer.HostAddress == nullptr)
+    {
+        return false;
+    }
+    if (!EnsureShadowCascadeProgram())
     {
         return false;
     }
@@ -7058,14 +7068,17 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
     }
     const auto SyncStart = std::chrono::steady_clock::now();
 
-    // Fast zero-stall dynamic sync when native 3D Surfel GI is active:
+    // Fast zero-stall sync when native 3D Surfel GI is active (BOTH initial load & live dynamic edits!):
     // Avoids blocking UploadToDeviceBuffer / AwaitTimelineTick GPU drains (17-43 ms drag spikes on GTX 1650 SUPER)
     // AND skips unused legacy flat BVH4 + legacy Stokes/128-surfel portal rebuilds until another engine is activated!
-    if (DeferDynamicForSurfelGi && !RebuildShadows && SceneUploadedOnce && HtmlSurfelGiPass && HtmlSurfelGiPass->Ready())
+    if (DeferDynamicForSurfelGi && !RebuildShadows && HtmlSurfelGiPass && HtmlSurfelGiPass->Ready() &&
+        !Scene.ClusterInstances.empty() && Scene.Portals.empty())
     {
+        const bool DeferUpload = SceneUploadedOnce;
         (void)SynchronizeMaterialEntriesIfChanged(Scene);
-        SynchronizeCompressedBvh8Accelerator(Scene, true);
-        SynchronizeInstancedClusterPools(Scene, true);
+        SynchronizeCompressedBvh8Accelerator(Scene, DeferUpload);
+        SynchronizeInstancedClusterPools(Scene, DeferUpload);
+        SceneUploadedOnce        = true;
         LegacyFlatSceneNeedsSync = true;
         const auto SyncEnd = std::chrono::steady_clock::now();
         LastSceneSyncMilliseconds = static_cast<float>(
@@ -7960,7 +7973,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     }
     if (LegacyFlatSceneNeedsSync)
     {
-        SynchronizeSceneResources(Scene, false, false);
+        SynchronizeSceneResources(Scene, !CascadeFocusInitialized, false);
         LastViewportTiming.SceneSyncGpuMs += LastSceneSyncMilliseconds;
         LastSceneSyncMilliseconds = 0.0f;
     }
@@ -8143,7 +8156,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         }
     }
 
-    if (ShadowCascadeProgramHandle != UINT32_MAX && PrecomputeMask != 0u)
+    const bool SunHasEnergy =
+        AtmoActive ||
+        (Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f;
+    if (SunHasEnergy && PrecomputeMask != 0u && EnsureShadowCascadeProgram())
     {
         ActiveClipFocusWorld       = DesiredClipFocus;
         ActiveClipFocusInitialized = true;
@@ -8898,38 +8914,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     {
         return MakeWorldComputeSlotTypes();
     };
-    if (EngIdxPre == HighEndBvhOrdinalPre && HalfResHighEndGiProgramHandle == UINT32_MAX)
-    {
-        const auto LazyHalfHighEndSlots = BuildLazyViewportSlots();
-        HalfResHighEndGiProgramHandle = DispatchEncoder.RegisterProgram(
-            CachedCompiledShaderDir / "WorldViewportHalfResHighEndGiCompute.comp.spv",
-            LazyHalfHighEndSlots,
-            "HalfResHighEndGiEntry");
-        DispatchEncoder.PersistProgramCache();
-    }
-    // Pre-register High-End & Path-Tracer compute pipelines BEFORE opening Cmd (never compile SPIR-V inside an open command buffer!)
-    if ((EngIdxPre == 4u || EngIdxPre == 5u) && Config.DebugChannel == 0u && ViewportPathTraceProgramHandle == UINT32_MAX)
-    {
-        const auto LazyPtSlots = BuildLazyViewportSlots();
-        ViewportPathTraceProgramHandle = DispatchEncoder.RegisterProgram(
-            CachedCompiledShaderDir / "WorldViewportPathTraceCompute.comp.spv",
-            LazyPtSlots,
-            "ViewportPathTraceEntry");
-        DispatchEncoder.PersistProgramCache();
-    }
-    if (EngIdxPre == HighEndBvhOrdinalPre && HighEndBvhProgramHandle == UINT32_MAX)
-    {
-        const auto LazyHighEndSlots = BuildLazyViewportSlots();
-        HighEndBvhProgramHandle = DispatchEncoder.RegisterProgram(
-            CachedCompiledShaderDir / "WorldViewportHighEndCompute.comp.spv",
-            LazyHighEndSlots,
-            "HighEndBvhComputeEntry");
-        DispatchEncoder.PersistProgramCache();
-    }
-
     // Keep Hardware Primary Vis active across Direct, Surfel GI, AND HighEnd CWBVH8 (0% visual loss; eliminates ~630k software primary rays/frame!).
     // Fall back to full BVH primary only while a vehicle actively straddles a portal with half-space clip planes.
-    const bool     ActiveClipPlanes      = (UploadedClipRangeCount > 0u);
+    const bool     ActiveClipPlanes       = (UploadedClipRangeCount > 0u);
     const bool     UseInstancedClusterVis =
         InstancedClusterVisReady &&
         !ForceLegacyFlatVisBuffer &&
@@ -8943,8 +8930,105 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             : (PrimaryVisPipeline != VK_NULL_HANDLE && UploadedTriangleCount > 0u)) &&
         EnsurePrimaryVisTargets(WidthPx, HeightPx);
     ClusterVisStats.Active = UseHardwarePrimaryVis && UseInstancedClusterVis;
+
+    const bool CwbvhFastEligible =
+        (UploadedCwbvhTlasNodeCount > 0u) && !ActiveClipPlanes;
+    const bool UseHighEndFastCwbvh =
+        (EngIdxPre == HighEndBvhOrdinalPre) &&
+        CwbvhFastEligible &&
+        UseHardwarePrimaryVis &&
+        UseInstancedClusterVis &&
+        (UploadedPortalPairCount == 0u) &&
+        (GlassCount == 0u) &&
+        (Config.DebugChannel == 0u) &&
+        !Config.NaniteWireframeOverlay;
+
+    // Pre-register active non-SurfelGI compute pipelines lazily BEFORE opening Cmd (never compile SPIR-V inside an open command buffer!)
+    bool CompiledAnyLazyViewportProg = false;
+    const auto LazyViewportSlots = BuildLazyViewportSlots();
+    if (DenoiseProgramHandle == UINT32_MAX)
+    {
+        DenoiseProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportDenoiseCompute.comp.spv",
+            LazyViewportSlots,
+            "DenoiseCompositeEntry");
+        if (ActiveEventPump) ActiveEventPump();
+        CompiledAnyLazyViewportProg = true;
+    }
+    if (EngIdxPre == HighEndBvhOrdinalPre && CwbvhFastEligible && HalfResHighEndGiProgramHandle == UINT32_MAX)
+    {
+        HalfResHighEndGiProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportHalfResHighEndGiCompute.comp.spv",
+            LazyViewportSlots,
+            "HalfResHighEndGiEntry");
+        if (ActiveEventPump) ActiveEventPump();
+        CompiledAnyLazyViewportProg = true;
+    }
+    if ((EngIdxPre == 4u || EngIdxPre == 5u) && Config.DebugChannel == 0u && ViewportPathTraceProgramHandle == UINT32_MAX)
+    {
+        ViewportPathTraceProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportPathTraceCompute.comp.spv",
+            LazyViewportSlots,
+            "ViewportPathTraceEntry");
+        if (ActiveEventPump) ActiveEventPump();
+        CompiledAnyLazyViewportProg = true;
+    }
+    if (UseHighEndFastCwbvh && HighEndFastCwbvhProgramHandle == UINT32_MAX)
+    {
+        const auto FastHighEndPath = CachedCompiledShaderDir / "WorldViewportHighEndFastCompute.comp.spv";
+        if (std::filesystem::exists(FastHighEndPath))
+        {
+            HighEndFastCwbvhProgramHandle = DispatchEncoder.RegisterProgram(
+                FastHighEndPath,
+                LazyViewportSlots,
+                "HighEndFastCwbvhEntry");
+            if (ActiveEventPump) ActiveEventPump();
+            CompiledAnyLazyViewportProg = true;
+        }
+    }
+    if (EngIdxPre == HighEndBvhOrdinalPre &&
+        (!UseHighEndFastCwbvh || HighEndFastCwbvhProgramHandle == UINT32_MAX) &&
+        HighEndBvhProgramHandle == UINT32_MAX)
+    {
+        HighEndBvhProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportHighEndCompute.comp.spv",
+            LazyViewportSlots,
+            "HighEndBvhComputeEntry");
+        if (ActiveEventPump) ActiveEventPump();
+        CompiledAnyLazyViewportProg = true;
+    }
+    const bool NeedsLegacyRadiometric =
+        (EngIdxPre != HighEndBvhOrdinalPre && !PathTracePre) ||
+        (EngIdxPre == HighEndBvhOrdinalPre && HighEndFastCwbvhProgramHandle == UINT32_MAX && HighEndBvhProgramHandle == UINT32_MAX) ||
+        (PathTracePre && ViewportPathTraceProgramHandle == UINT32_MAX);
+    if (NeedsLegacyRadiometric && RadiometricProgramHandle == UINT32_MAX)
+    {
+        RadiometricProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportRadiometricCompute.comp.spv",
+            LazyViewportSlots,
+            "ComputeEntry");
+        if (ActiveEventPump) ActiveEventPump();
+        CompiledAnyLazyViewportProg = true;
+    }
+    const bool NeedsLegacyHalfRes =
+        !PathTracePre &&
+        ((EngIdxPre != HighEndBvhOrdinalPre) || !CwbvhFastEligible);
+    if (NeedsLegacyHalfRes && HalfResIndirectProgramHandle == UINT32_MAX)
+    {
+        HalfResIndirectProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportHalfResIndirectCompute.comp.spv",
+            LazyViewportSlots,
+            "HalfResIndirectEntry");
+        if (ActiveEventPump) ActiveEventPump();
+        CompiledAnyLazyViewportProg = true;
+    }
+    if (CompiledAnyLazyViewportProg)
+    {
+        DispatchEncoder.PersistProgramCache();
+    }
+
     const bool     HalfResProgramReady =
-        (EngIdxPre == HighEndBvhOrdinalPre)
+        (EngIdxPre == HighEndBvhOrdinalPre && CwbvhFastEligible)
             ? (HalfResHighEndGiProgramHandle != UINT32_MAX)
             : (HalfResIndirectProgramHandle != UINT32_MAX);
     const bool     NeedsHalfResGiDebug   =
@@ -9259,14 +9343,18 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         }
 
         const uint32_t PrimaryProgramHandle =
-            (EngIdx == 3u && HighEndBvhProgramHandle != UINT32_MAX)
-                ? HighEndBvhProgramHandle
-                : RadiometricProgramHandle;
-        if (PrimaryProgramHandle == HighEndBvhProgramHandle && HeightPx > 192u)
+            (EngIdx == 3u && UseHighEndFastCwbvh && UseHalfResIndirect && HighEndFastCwbvhProgramHandle != UINT32_MAX)
+                ? HighEndFastCwbvhProgramHandle
+                : ((EngIdx == 3u && HighEndBvhProgramHandle != UINT32_MAX)
+                    ? HighEndBvhProgramHandle
+                    : RadiometricProgramHandle);
+        const bool IsHighEndPrimary =
+            (PrimaryProgramHandle == HighEndFastCwbvhProgramHandle || PrimaryProgramHandle == HighEndBvhProgramHandle);
+        if (IsHighEndPrimary && HeightPx > 384u)
         {
-            // Split High-End CWBVH8 shading into WDDM-preemptible horizontal strip submits (<= 8 strips, 192+ rows each)
+            // Split High-End CWBVH8 shading into WDDM-preemptible horizontal strip submits (<= 4 strips, 384+ rows each)
             // so Windows DWM can preempt smoothly between strips and NEVER triggers a 2s TDR freeze on GTX-class GPUs!
-            const uint32_t RowsPerChunk = std::max(192u, (((HeightPx + 7u) / 8u + 7u) & ~7u));
+            const uint32_t RowsPerChunk = std::max(384u, (((HeightPx + 3u) / 4u + 7u) & ~7u));
             uint32_t       StripIdx     = 0u;
             for (uint32_t StripY = 0u; StripY < HeightPx; StripY += RowsPerChunk, ++StripIdx)
             {
@@ -9324,7 +9412,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         const uint32_t HalfGroupsX = (HalfW + 7u) / 8u;
         const uint32_t HalfGroupsY = (HalfH + 7u) / 8u;
         const uint32_t ActiveHalfResProgram =
-            (EngIdx == 3u && HalfResHighEndGiProgramHandle != UINT32_MAX)
+            (EngIdx == 3u && CwbvhFastEligible && HalfResHighEndGiProgramHandle != UINT32_MAX)
                 ? HalfResHighEndGiProgramHandle
                 : HalfResIndirectProgramHandle;
         auto DispatchHalfResIndirect = [&](bool SwapPingPongForFinalStep) -> bool

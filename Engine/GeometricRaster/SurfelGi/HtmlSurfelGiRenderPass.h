@@ -114,7 +114,10 @@ public:
     HtmlSurfelGiRenderPass(const HtmlSurfelGiRenderPass&)            = delete;
     HtmlSurfelGiRenderPass& operator=(const HtmlSurfelGiRenderPass&) = delete;
 
-    [[nodiscard]] bool Initialize(VulkanInterchange* Device, const std::filesystem::path& ShaderDir);
+    [[nodiscard]] bool Initialize(
+        VulkanInterchange*           Device,
+        const std::filesystem::path& ShaderDir,
+        std::function<void()>        EventPumpCallback = {});
     void               Teardown() noexcept;
     [[nodiscard]] bool Ready() const noexcept { return Initialized; }
 

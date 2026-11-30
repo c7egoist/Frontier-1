@@ -210,18 +210,17 @@ float4 ApplySurfelSelectionOutline(
 groupshared float3 sTileGi[8][8];
 groupshared float  sTileDep[8][8];
 
-// P4: 8x8 Workgroup Tile Classification + Scalarized Shared-Cell LDS Surfel Prefetch (2.1 KB total LDS)
+// P4: 8x8 Workgroup Tile Classification + Scalarized Shared-Cell LDS Surfel Prefetch (2.9 KB total LDS)
 groupshared uint   sTileClassFlags;      // bit 0: any surface lane needing Surfel GI, bit 1: any lane with invalid cell
 groupshared uint   sTileMinCell;         // min clipmap CellIdx across active surface lanes
 groupshared uint   sTileMaxCell;         // max clipmap CellIdx across active surface lanes
 groupshared uint   sTileUniformStart;    // CSR start offset for uniform-cell tile
 groupshared uint   sTileUniformCount;    // CSR surfel count for uniform-cell tile
-groupshared uint   sTileSurfIdx[32];     // Coalesced LDS prefetch of up to 32 surfel IDs
-groupshared float4 sTileSurfG0[32];      // Coalesced LDS prefetch of G0 (Pos.xyz, RawRadius)
-groupshared float4 sTileSurfG1[32];      // Coalesced LDS prefetch of G1 (Norm.xyz, RayBiasError)
+groupshared uint   sTileSurfIdx[48];     // Coalesced LDS prefetch of up to 48 surfel IDs
+groupshared float4 sTileSurfG0[48];      // Coalesced LDS prefetch of G0 (Pos.xyz, RawRadius)
+groupshared float4 sTileSurfG1[48];      // Coalesced LDS prefetch of G1 (Norm.xyz, RayBiasError)
 
 // P4 Scalarized Surfel GI Gather: reads SIdx/G0/G1 from ultra-fast on-chip LDS on uniform 8x8 tiles (up to 64x fewer VRAM loads!)
-// and falls back seamlessly to VRAM for count > 32 or heterogeneous clipmap boundary tiles (100% bit-exact!).
 [noinline]
 SurfelGatherResult EvaluateTileScalarizedSurfelGi(
     SurfelClipmapCellRef CRef,
@@ -284,25 +283,28 @@ SurfelGatherResult EvaluateTileScalarizedSurfelGi(
             float UEllipSq  = (TanDistSq + NormSc * NormSc) / max(1.0e-5, SRad * SRad);
             if (UEllipSq >= 1.0) continue;
 
-            float4 G2    = sSurfelGeometry[GBase + 2u];
-            uint   MetaW = asuint(G2.w);
-            uint   SInst = MetaW >> 16u;
-
             float UEllip = sqrt(UEllipSq);
             float OneMU  = 1.0 - UEllip;
             float WEllip = (OneMU * OneMU) * (1.0 + 2.0 * UEllip);
-            float WInst  = (SInst == ReceiverInst) ? 1.0 : 0.20;
+            float WNorm  = StrictOk ? smoothstep(0.08, 0.55, NAlign) : smoothstep(-0.28, 0.35, NAlign);
+            float WPre   = WEllip * WNorm;
+            if (WPre <= 1.0e-5) continue;
 
+            float4 G2    = sSurfelGeometry[GBase + 2u];
+            uint   MetaW = asuint(G2.w);
+            uint   SInst = MetaW >> 16u;
+            float  WInst = (SInst == ReceiverInst) ? 1.0 : 0.20;
+
+            // Skip 16 MB radial depth-atlas scatter read on coplanar surfels (abs(DNormSrf) <= 0.10*RawRad) where visibility is 1.0!
             float RadialVis = 1.0;
-            if (DistSq > (RawRad * 0.35) * (RawRad * 0.35) && abs(DNormSrf) > RawRad * 0.04)
+            if (DistSq > (RawRad * 0.35) * (RawRad * 0.35) && abs(DNormSrf) > RawRad * 0.10)
             {
                 float Dist  = sqrt(DistSq);
                 uint  Cell4 = SurfelHemiDirToCell4x4(Delta / max(Dist, 1.0e-5), SNorm);
                 RadialVis   = EvaluateSurfelMsm4Visibility(sSurfelDepthAtlas[SIdx * 16u + Cell4], Dist, RawRad);
             }
 
-            float WNorm = StrictOk ? smoothstep(0.08, 0.55, NAlign) : smoothstep(-0.28, 0.35, NAlign);
-            float WBase = WEllip * WNorm * WInst * RadialVis;
+            float WBase = WPre * WInst * RadialVis;
             if (WBase <= 1.0e-5) continue;
 
             uint   IBase = SIdx * 4u;
@@ -627,7 +629,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
         }
         GroupMemoryBarrierWithGroupSync();
 
-        LdsPrefetchCount = min(sTileUniformCount, 32u);
+        LdsPrefetchCount = min(sTileUniformCount, 48u);
         if (FlatLane < LdsPrefetchCount)
         {
             uint HeaderWords = uFrame.GridAndVisMeta.x;
@@ -665,11 +667,19 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
             ResolvedRefl     = FiltRefl4.xyz;
             DidTraceReflRay  = (FiltRefl4.w > 0.01);
         }
+        if (!DidTraceReflRay && EnableRefl && !PureGtaoDebug && !IsThinGlass)
+        {
+            // Zero-cost rough/matte/GI-Fast indirect specular reconstructed from already-evaluated primary Surfel SH1!
+            float3 RoughSpecDir = normalize(lerp(reflect(-ViewDir, ShadeN), ShadeN, 0.55));
+            ResolvedRefl = min(
+                ReconstructSurfelDirectionalIrradiance(
+                    SurfelGather.ShL0, SurfelGather.ShL1x, SurfelGather.ShL1y, SurfelGather.ShL1z, RoughSpecDir) * kSurfelInvPi,
+                float3(16.0));
+        }
 
-        // 3. Optional Full-Res CWBVH8 Contact Crevice Ray + Thin-Glass Cabin Refraction
+        // 3. Optional Full-Res CWBVH8 Contact Crevice Ray (only when Hi-Z GTAO is disabled!) + Thin-Glass Cabin Refraction
         float ContactRange  = uFrame.GiTraceKnobs.w;
-        bool  RunContactRay = EnableContactRay && ContactRange > 0.02 && !IsThinGlass && !PureGtaoDebug &&
-                              (!EnableHiZGtao || QualityTier >= 4u);
+        bool  RunContactRay = EnableContactRay && ContactRange > 0.02 && !IsThinGlass && !PureGtaoDebug && !EnableHiZGtao;
         bool  RunGlassRay   = IsThinGlass && !PureGtaoDebug;
 
         if (RunContactRay || RunGlassRay)

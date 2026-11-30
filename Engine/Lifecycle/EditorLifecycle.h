@@ -84,6 +84,7 @@ struct EditorStartupConfiguration
     GeometricRaster::VulkanInterchange*         VulkanDevice            = nullptr;                        // [-] - Optional hardware Vulkan device for GPU .slang World & Gizmo passes
     GeometricRaster::ImGuiOverlayRasterization* ImGuiPresenter          = nullptr;                        // [-] - Optional ImGui Vulkan presenter for zero-readback GPU viewport
     std::filesystem::path                       CompiledShaderDirectory {};                               // [-] - Optional CompiledShaders/ path for GPU .slang SPIR-V modules
+    std::function<void()>                       EventPumpCallback       {};                               // [-] - Optional OS window message pump invoked between shader compiles
 };
 
 struct EditorLifecycleReading

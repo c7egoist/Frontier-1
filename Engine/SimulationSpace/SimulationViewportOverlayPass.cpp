@@ -409,7 +409,7 @@ bool SimulationViewportOverlayPass::BuildBlitPipeline(const std::filesystem::pat
     gp.pDynamicState       = &dy;
     gp.layout              = BlitPipe_.PipeLayout;
     gp.renderPass          = RenderPass_;
-    return vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1u, &gp, nullptr, &BlitPipe_.Pipeline) == VK_SUCCESS;
+    return vkCreateGraphicsPipelines(dev, Interchange_->AccessSharedPipelineCache(), 1u, &gp, nullptr, &BlitPipe_.Pipeline) == VK_SUCCESS;
 }
 
 bool SimulationViewportOverlayPass::BuildFluidPipeline(const std::filesystem::path& vertSpv, const std::filesystem::path& fragSpv)
@@ -491,7 +491,7 @@ bool SimulationViewportOverlayPass::BuildFluidPipeline(const std::filesystem::pa
     gp.pDynamicState       = &dy;
     gp.layout              = FluidPipe_.PipeLayout;
     gp.renderPass          = RenderPass_;
-    return vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1u, &gp, nullptr, &FluidPipe_.Pipeline) == VK_SUCCESS;
+    return vkCreateGraphicsPipelines(dev, Interchange_->AccessSharedPipelineCache(), 1u, &gp, nullptr, &FluidPipe_.Pipeline) == VK_SUCCESS;
 }
 
 bool SimulationViewportOverlayPass::BuildParticlePipeline(const std::filesystem::path& vertSpv, const std::filesystem::path& fragSpv)
@@ -574,7 +574,7 @@ bool SimulationViewportOverlayPass::BuildParticlePipeline(const std::filesystem:
     gp.pDynamicState       = &dy;
     gp.layout              = ParticlePipe_.PipeLayout;
     gp.renderPass          = RenderPass_;
-    return vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1u, &gp, nullptr, &ParticlePipe_.Pipeline) == VK_SUCCESS;
+    return vkCreateGraphicsPipelines(dev, Interchange_->AccessSharedPipelineCache(), 1u, &gp, nullptr, &ParticlePipe_.Pipeline) == VK_SUCCESS;
 }
 
 bool SimulationViewportOverlayPass::BuildDeformablePipeline(const std::filesystem::path& vertSpv, const std::filesystem::path& fragSpv)
@@ -651,7 +651,7 @@ bool SimulationViewportOverlayPass::BuildDeformablePipeline(const std::filesyste
     gp.pDynamicState       = &dy;
     gp.layout              = DeformablePipe_.PipeLayout;
     gp.renderPass          = RenderPass_;
-    return vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1u, &gp, nullptr, &DeformablePipe_.Pipeline) == VK_SUCCESS;
+    return vkCreateGraphicsPipelines(dev, Interchange_->AccessSharedPipelineCache(), 1u, &gp, nullptr, &DeformablePipe_.Pipeline) == VK_SUCCESS;
 }
 
 bool SimulationViewportOverlayPass::InitializeOverlay(

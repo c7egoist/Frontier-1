@@ -168,6 +168,8 @@ private:
     std::unique_ptr<GeometricRaster::ShowcaseWorldSceneBundle>      PreviewSceneBundle   {};
     std::unique_ptr<GeometricRaster::TieredWorldRenderSequence>     PreviewWorldRenderer {};
     std::unique_ptr<GeometricRaster::VulkanWorldRenderSequence>     GpuPreviewRenderer   {};
+    GeometricRaster::VulkanInterchange*                             AttachedVulkanDevice = nullptr;
+    std::filesystem::path                                           AttachedShaderDir    {};
     std::unique_ptr<ImTextureData>                                  ReaderPreviewTex     {};
     std::vector<std::unique_ptr<ImTextureData>>                  ReaderViewThumbs     {};
     std::vector<uint8_t>                                         ReaderPreviewRgba    {};

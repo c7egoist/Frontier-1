@@ -112,12 +112,8 @@ public:
     }
 
 private:
-    void WriteProgramCacheToDisk() const noexcept;
-
     static constexpr uint32_t           kDescriptorRingSlots     = 4u;
     VulkanInterchange*                  DeviceInterchange        = nullptr;        // [-] - Non-owning Vulkan device interchange
-    VkPipelineCache                     ProgramBinaryCache       = VK_NULL_HANDLE; // [-] - Driver-UUID validated persistent ISA binary cache
-    std::filesystem::path               ProgramCacheFilePath     {};               // [-] - On-disk cache file path in OS temp directory
     std::array<std::vector<VkDescriptorPool>, kDescriptorRingSlots> DescriptorRingAllocators {}; // [-] - Isolated descriptor rings for async timeline slots
     uint32_t                            ActiveDescriptorRingSlot = 0u;             // [idx] - Active descriptor ring slot
     uint32_t                            MaxDispatchesPerAllocator = 128u;          // [-] - Capacity of each retained allocator

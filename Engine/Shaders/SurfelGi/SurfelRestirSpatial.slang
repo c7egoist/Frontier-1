@@ -114,8 +114,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     uint FrameIdx = uFrame.ViewportAndFrame.z;
     uint Rng      = SurfelPcgHash((Tid.x * 7919u) ^ (Tid.y * 4253u) ^ (FrameIdx * 16381u) ^ 0x51F15E51u);
 
-    // P4: 4-Tap Reciprocal-Neighbor Pairwise-MIS Spatial Reuse + Duplication-Map Correlation Attenuation (Lin et al., I3D '26)
-    const uint  kTapCount   = 4u;
+    // P4: 3-Tap Reciprocal-Neighbor Pairwise-MIS Spatial Reuse + Duplication-Map Correlation Attenuation (Lin et al., I3D '26)
+    const uint  kTapCount   = 3u;
     const float InvTaps     = 1.0 / float(kTapCount);
     const bool  TightRadius = (CenterHitFlag < 0.5 && MaxPenumbra < 0.08);
     const int2  MaxCoord    = int2(Dims) - int2(1, 1);

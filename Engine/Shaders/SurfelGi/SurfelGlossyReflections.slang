@@ -158,21 +158,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 
     if (!DoTraceRefl)
     {
-        if (FullResBvhDirect)
+        // Matte pixels skip duplicate EvaluateWorldSurfelGi & specular denoise:
+        // alpha=0 / meta.w=-1 tells Pass 4d to early-out and Pass 5+6 to reuse its primary Surfel SH1 cache for free!
+        outHalfReflRadDist[OutPx] = float4(0.0, 0.0, 0.0, 0.0);
+        if (!FullResBvhDirect)
         {
-            // Direct BVH mode writes directly to FilteredRefl; alpha=0 tells Pass 5+6 to use its primary Surfel SH1 cache!
-            outHalfReflRadDist[OutPx] = float4(0.0, 0.0, 0.0, 0.0);
-            return;
+            outHalfReflMeta[OutPx] = float4(float(SubIdx), EffRough, 0.5, -1.0);
         }
-        // Zero-ray rough specular from primary Surfel SH1 cache (zero BVH traversal on matte surfaces!)
-        SurfelGatherResult LocalGi = EvaluateWorldSurfelGi(
-            uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
-            WorldPos, ShadeN, GeomN, InstIdx, false, false);
-        float3 RoughSpecDir = normalize(lerp(MirrorDir, ShadeN, 0.55));
-        float3 RoughRad     = ReconstructSurfelDirectionalIrradiance(
-            LocalGi.ShL0, LocalGi.ShL1x, LocalGi.ShL1y, LocalGi.ShL1z, RoughSpecDir) * kSurfelInvPi;
-        outHalfReflRadDist[OutPx] = float4(min(RoughRad, float3(16.0)), 0.0);
-        outHalfReflMeta[OutPx]    = float4(float(SubIdx), EffRough, 0.5, float(MatSlot));
         return;
     }
 
@@ -180,12 +172,12 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  BrdfPdf   = 24.0;
     float  RisWeight = 1.0;
 
-    if (FullResBvhDirect)
+    if (FullResBvhDirect || (EffRough <= 0.06 && !IsThinGlass))
     {
-        // Full-res 1-ray direct CWBVH8 mirror/lobe reflection (zero RIS overhead, skips Pass 4d denoiser)
-        if (EffRough > 0.08 && !IsThinGlass)
+        // Crisp 1-ray GGX VNDF reflection (zero duplicate EvaluateWorldSurfelGi on mirror-smooth surfaces!)
+        if (EffRough > 0.05 && !IsThinGlass)
         {
-            float  AlphaGgx = clamp(EffRough * EffRough, 0.015, 0.30);
+            float  AlphaGgx = clamp(EffRough * EffRough, 0.012, 0.30);
             float2 Xi       = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, FrameIdx & 63u);
             float2 TrimXi   = float2(Xi.x, Xi.y * 0.72);
             RayDir          = SampleGgxReflectDir(TrimXi, ShadeN, ViewDir, AlphaGgx, BrdfPdf);
@@ -195,7 +187,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             RayDir = normalize(RayDir - GeomN * (dot(RayDir, GeomN) - 0.03));
         }
     }
-    else if (EffRough > 0.08 && !IsThinGlass)
+    else if (EffRough > 0.06 && !IsThinGlass)
     {
         // P3 RIS Glossy Direction Selection: M=4 GGX candidates scored against local Surfel SH1 radiance!
         // Unbiased estimator: W_ris = (mean_{k=1..4} G_SH1(L_k)) / G_SH1(L_win) with defensive floor -> zero bias!

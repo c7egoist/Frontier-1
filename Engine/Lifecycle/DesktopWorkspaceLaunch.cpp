@@ -719,6 +719,7 @@ int LaunchDesktopWorkspace(
             EditorCfg.VulkanDevice               = &DeviceInterchange;
             EditorCfg.ImGuiPresenter             = &SwapchainPresenter;
             EditorCfg.CompiledShaderDirectory    = CompiledShaderDir;
+            EditorCfg.EventPumpCallback          = [&]() { DesktopWindow.PollOperatingEvents(InputParticipant); };
             if (!EditorLoopPtr->Initialize(EditorCfg))
             {
                 std::fprintf(stderr, "[FrontierHost] EditorLifecycle initialization failed.\n");

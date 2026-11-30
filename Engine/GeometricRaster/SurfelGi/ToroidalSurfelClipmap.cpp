@@ -15,7 +15,7 @@ namespace
 {
 
 constexpr float    kRegistrationInflate     = 1.12f;
-constexpr double   kRecenterHysteresisCells = 3.0; // 1.2m hysteresis at L0 -> 3x fewer full clipmap recenters during orbits!
+constexpr double   kRecenterHysteresisCells = 5.0; // 2.0m hysteresis at L0 (11 cells headroom in 32^3 clipmap) -> far fewer recenter spikes!
 constexpr float    kLodErrorTolerance       = 1.04f;
 constexpr float    kRefineSampleCap         = 6.0f;
 constexpr float    kMergeSampleCap          = 20.0f;
@@ -421,9 +421,11 @@ void AdaptiveSurfelField::FindTransferSources(const ForestState& Fs, int32_t Nod
         A = F.Parent[static_cast<std::size_t>(A)];
     }
 
-    // 2. Coarsening: area-weighted average of previously-resident descendants
-    std::vector<int32_t> Found {};
-    std::vector<int32_t> Queue {};
+    // 2. Coarsening: area-weighted average of previously-resident descendants (zero per-node heap allocs!)
+    ScratchTransferFound.clear();
+    ScratchTransferQueue.clear();
+    auto& Found = ScratchTransferFound;
+    auto& Queue = ScratchTransferQueue;
     const int32_t  Fc0 = F.FirstChild[static_cast<std::size_t>(NodeIdx)];
     const uint16_t Cc0 = F.ChildCount[static_cast<std::size_t>(NodeIdx)];
     for (uint16_t C = 0u; C < Cc0; ++C) Queue.push_back(Fc0 + static_cast<int32_t>(C));
@@ -784,7 +786,7 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
         uint32_t Off = 0u;
         for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
         {
-            LevelCapacity[L]   = static_cast<uint32_t>(std::ceil(static_cast<double>(LevelEntryCount[L]) * 1.5)) + 4096u;
+            LevelCapacity[L]   = static_cast<uint32_t>(std::ceil(static_cast<double>(LevelEntryCount[L]) * 2.0)) + 32768u;
             LevelPoolOffset[L] = Off;
             Off += LevelCapacity[L];
         }

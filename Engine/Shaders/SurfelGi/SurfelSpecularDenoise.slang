@@ -69,8 +69,12 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
         uint   InstIdx    = PackedMeta >> 16u;
 
         SurfelPbrMaterial Mat = UnpackSurfelMaterial(Materials, MatSlot, uFrame.GridAndVisMeta.z);
-        if ((Mat.Flags & kSurfelMatFlagSkyDome) != 0u)
+        IsThinGlass           = ((Mat.Flags & kSurfelMatFlagThinGlass) != 0u);
+        bool IsGlossySurface  = IsThinGlass || Mat.CoatWeight > 0.12 || Mat.Metalness > 0.25 || Mat.Roughness < 0.29;
+        if ((Mat.Flags & kSurfelMatFlagSkyDome) != 0u || !IsGlossySurface)
         {
+            // Matte & sky pixels skip 27-tex spatial gather, temporal reprojection & 5x5 LDS blur completely;
+            // alpha=0 signals Pass 5+6 to reuse its already-computed primary Surfel SH1 cache for rough specular!
             outNextHistRefl[Px] = float4(0.0);
             outFilteredRefl[Px] = float4(0.0);
             ValidPx = false;
@@ -85,12 +89,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
             bool  GeomMoved      = ((FlagsMask & 256u) != 0u);
             bool  AnyMove        = LumTopoChanged || LightsChanged || GeomMoved;
 
-            IsThinGlass          = ((Mat.Flags & kSurfelMatFlagThinGlass) != 0u);
             EffRough             = (Mat.CoatWeight > 0.12) ? min(Mat.Roughness, max(0.04, Mat.CoatRoughness)) : Mat.Roughness;
             float3 ViewDir       = normalize(uFrame.CamOriginTanX.xyz - WorldPos);
             float3 MirrorDir     = reflect(-ViewDir, ShadeN);
 
-            // 1. Blue-Noise BRDF + Material-ID + Hit-Distance Spatial Reconstruction from 3x3 Half-Res RIS Footprint
+            // 1. Blue-Noise BRDF + Material-ID + Hit-Distance Spatial Reconstruction from 3x3 Half-Res RIS Footprint (glossy pixels only!)
             int2   CenterHalf = Px >> 1;
             int2   MaxHalf    = int2(HalfDims) - int2(1, 1);
             int2   MaxFull    = int2(Dims) - int2(1, 1);
@@ -102,13 +105,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
             float  AccDist = 0.0;
             float  AccW    = 0.0;
 
-            [loop]
-            for (int Dy = -1; Dy <= 1; ++Dy)
+            for (int Oy = -1; Oy <= 1; ++Oy)
             {
-                [loop]
-                for (int Dx = -1; Dx <= 1; ++Dx)
+                for (int Ox = -1; Ox <= 1; ++Ox)
                 {
-                    int2 Hq = CenterHalf + int2(Dx, Dy);
+                    int2 Hq = CenterHalf + int2(Ox, Oy);
                     if (Hq.x < 0 || Hq.y < 0 || Hq.x > MaxHalf.x || Hq.y > MaxHalf.y) continue;
 
                     float4 Hmeta = tHalfReflMeta.Load(int3(Hq, 0));

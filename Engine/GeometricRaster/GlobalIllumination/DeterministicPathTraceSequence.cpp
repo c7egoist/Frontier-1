@@ -1115,7 +1115,7 @@ bool DeterministicPathTraceSequence::ConstructShaderPrograms(
         CreateSpec.stage.module       = ShaderMod;
         CreateSpec.stage.pName        = EntryName;
         CreateSpec.layout             = Layout;
-        const VkResult Res      = vkCreateComputePipelines(DeviceHandle, VK_NULL_HANDLE, 1u, &CreateSpec, nullptr, OutPipe);
+        const VkResult Res      = vkCreateComputePipelines(DeviceHandle, Vulkan->AccessSharedPipelineCache(), 1u, &CreateSpec, nullptr, OutPipe);
         vkDestroyShaderModule(DeviceHandle, ShaderMod, nullptr);
         if (Res != VK_SUCCESS && OutDiagnostic != nullptr)
         {
@@ -1247,9 +1247,13 @@ bool DeterministicPathTraceSequence::ConstructShaderPrograms(
     ProgramSpec.renderPass          = VisibilityAttachmentTarget;
     ProgramSpec.subpass             = 0u;
 
-    const VkResult PipeRes = vkCreateGraphicsPipelines(DeviceHandle, VK_NULL_HANDLE, 1u, &ProgramSpec, nullptr, &VisibilityRasterPipe);
+    const VkResult PipeRes = vkCreateGraphicsPipelines(DeviceHandle, Vulkan->AccessSharedPipelineCache(), 1u, &ProgramSpec, nullptr, &VisibilityRasterPipe);
     vkDestroyShaderModule(DeviceHandle, VertMod, nullptr);
     vkDestroyShaderModule(DeviceHandle, FragMod, nullptr);
+    if (PipeRes == VK_SUCCESS)
+    {
+        Vulkan->PersistSharedPipelineCache();
+    }
     return PipeRes == VK_SUCCESS;
 }
 

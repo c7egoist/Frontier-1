@@ -323,19 +323,8 @@ void ProjectBrowser::AttachVulkanWorldRenderer(
     const std::filesystem::path&        CompiledShaderDirectory)
 {
     GpuPreviewRenderer.reset();
-    if (DeviceInterchange == nullptr || !DeviceInterchange->Ready())
-    {
-        return;
-    }
-    auto Candidate = std::make_unique<GeometricRaster::VulkanWorldRenderSequence>();
-    if (Candidate->InitializeSequence(*DeviceInterchange, CompiledShaderDirectory))
-    {
-        GpuPreviewRenderer = std::move(Candidate);
-        if (PreviewSceneBundle != nullptr)
-        {
-            GpuPreviewRenderer->SynchronizeSceneResources(PreviewSceneBundle->Scene, true);
-        }
-    }
+    AttachedVulkanDevice = (DeviceInterchange != nullptr && DeviceInterchange->Ready()) ? DeviceInterchange : nullptr;
+    AttachedShaderDir    = CompiledShaderDirectory;
 }
 
 void ProjectBrowser::AssignLaunchWorkspaceCallback(LaunchWorkspaceCallback Callback)
@@ -350,6 +339,23 @@ void ProjectBrowser::ConfigureThemePreset(ThemePreset Preset) noexcept
 
 void ProjectBrowser::EnsurePreviewRendererReady()
 {
+    if (GpuPreviewRenderer == nullptr && AttachedVulkanDevice != nullptr && AttachedVulkanDevice->Ready())
+    {
+        auto Candidate = std::make_unique<GeometricRaster::VulkanWorldRenderSequence>();
+        if (Candidate->InitializeSequence(*AttachedVulkanDevice, AttachedShaderDir))
+        {
+            GpuPreviewRenderer = std::move(Candidate);
+            if (PreviewSceneBundle != nullptr)
+            {
+                GpuPreviewRenderer->SynchronizeSceneResources(PreviewSceneBundle->Scene, true);
+            }
+        }
+        else
+        {
+            AttachedVulkanDevice = nullptr;
+        }
+    }
+
     if (PreviewSceneBundle == nullptr || PreviewWorldRenderer == nullptr)
     {
         PreviewSceneBundle   = std::make_unique<GeometricRaster::ShowcaseWorldSceneBundle>();

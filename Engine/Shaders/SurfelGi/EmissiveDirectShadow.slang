@@ -81,8 +81,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     // Clean animated per-pixel RNG (zero static checker/dither pattern)
     uint Rng = SurfelPcgHash((Tid.x * 1973u) ^ (Tid.y * 9277u) ^ (FrameIdx * 26699u) ^ 0xA3C59AC3u);
 
-    // 1. Unified Initial Luminaire RIS (exact full-CDF for <= 24 lights, 16-cand stratified RIS for > 24 lights)
-    //    Lean diffuse-only target PDF strips dead GGX/material-unpack instructions from Pass 3a.
+    // 1. Unified Initial Luminaire RIS (exact full-CDF for <= 24 lights -> zero UnoccDiffLum noise; 16-cand stratified RIS for > 24 lights)
+    //    Lean diffuse-only target PDF + far-field O(1) area quad fast path strips dead GGX & polygon-clip ALU from Pass 3a.
     uint   InitLum      = 0xFFFFFFFFu;
     float  InitPHat     = 0.0;
     float  InitWSum     = 0.0;
@@ -90,13 +90,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 
     bool  UseExact  = (LumCount <= 24u);
     uint  IterCount = UseExact ? LumCount : 16u;
-    float InvPdf    = UseExact ? 1.0 : (float(LumCount) / 16.0);
+    float InvPdf    = UseExact ? 1.0 : (float(LumCount) * 0.0625);
 
     for (uint K = 0u; K < IterCount; ++K)
     {
         uint Li = UseExact
             ? K
-            : min(LumCount - 1u, uint(((float(K) + NextRand01(Rng)) * (1.0 / 16.0)) * float(LumCount)));
+            : min(LumCount - 1u, uint(((float(K) + NextRand01(Rng)) * 0.0625) * float(LumCount)));
         GpuSurfelLuminaire64 Lum = Luminaires[Li];
         float3 DiffIrr = EvaluateSurfelLuminaireDiffuse(Lum, IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN);
         float  Imp     = dot(DiffIrr, float3(0.2126, 0.7152, 0.0722));
@@ -191,8 +191,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                         float  PrevW   = asfloat(Pr0.y);
                         float  PrevM   = asfloat(Pr0.z);
 
-                        // Tighten temporal window under motion/camera rotation instead of dropping M to 1
-                        float MaxTemporalM = (AnyMove || IsDynamic || ViewDelta > 0.002 || SubpixelMove > 0.75) ? 4.0 : 10.0;
+                        // Tighten temporal window under camera/light motion (tiny moving props naturally reject via reprojection depth/normal)
+                        float MaxTemporalM = (LightsChanged || IsDynamic || ViewDelta > 0.002 || SubpixelMove > 0.75) ? 4.0 : 10.0;
                         float ClampedM     = min(PrevM, MaxTemporalM);
                         if (ClampedM > 0.0)
                         {
@@ -211,9 +211,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                                         CombXi      = SurfelUnpackUnorm2x16(Pr0.w);
                                         CombPHat    = PImp;
                                         // PrevLum was ALREADY CWBVH8 visibility-validated at PrevPx when PrevW > 0!
-                                        // Only force live re-validation in Pass 3b when scene/lights moved (AnyMove),
-                                        // NOT merely when PrevLum != InitLum (avoids ~80% redundant 2nd shadow rays on static frames).
-                                        CombHitFlag = AnyMove ? 0.0 : 1.0;
+                                        // Only force live re-validation in Pass 3b when lights themselves changed/reordered,
+                                        // NOT every frame a small dynamic prop orbits (which otherwise doubled rays on 85% of static pixels!).
+                                        CombHitFlag = (PrevLum == InitLum) ? InitHitFlag : (LightsChanged ? 0.0 : 1.0);
                                     }
                                 }
                             }

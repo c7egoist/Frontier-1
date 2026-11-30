@@ -152,7 +152,11 @@ public:
     [[nodiscard]] bool            QueryTimelineReached(uint64_t TargetTimelineTick) const noexcept;
     [[nodiscard]] bool            AwaitTimelineTick(uint64_t TargetTimelineTick, uint64_t TimeoutNanoseconds = 5000000000ull) const noexcept;
 
+    [[nodiscard]] VkPipelineCache AccessSharedPipelineCache() const noexcept { return SharedPipelineCache; }
+    void                          PersistSharedPipelineCache() const noexcept;
+
 private:
+    void                          InitializeSharedPipelineCache() noexcept;
     [[nodiscard]] uint32_t SelectMemoryTypeIndex(uint32_t TypeFilterBits, VkMemoryPropertyFlags Properties) const noexcept;
 
     void*            DynamicLoaderLibrary           = nullptr;        // [-]     - dlopen handle when SwiftShader loader is used
@@ -162,6 +166,8 @@ private:
     VkQueue          PrimaryQueue                   = VK_NULL_HANDLE; // [-]     - Unified graphics + compute + transfer queue
     VkCommandPool    PrimaryCommandAllocator        = VK_NULL_HANDLE; // [-]     - Resettable command buffer pool
     VkSemaphore      TimelineSyncHandle             = VK_NULL_HANDLE; // [-]     - Monotonic Vulkan Timeline Semaphore
+    VkPipelineCache  SharedPipelineCache            = VK_NULL_HANDLE; // [-]     - Single device-wide persistent ISA pipeline cache
+    std::filesystem::path SharedPipelineCachePath   {};               // [-]     - Driver-UUID validated cache path in OS temp directory
     uint64_t         NextTimelineTick               = 1ull;           // [count] - Next timeline signal counter
     uint32_t         QueueOrdinal                   = 0u;             // [idx]   - Selected queue family index
     uint32_t         AccelerationScratchAlignment   = 256u;           // [B]     - minAccelerationStructureScratchOffsetAlignment

@@ -178,6 +178,8 @@ private:
     std::vector<uint8_t>                              ScratchNeedsReselect {};
     std::vector<std::vector<int32_t>>                 ScratchSelections    {};
     std::vector<int32_t>                              ScratchSelectStack   {};
+    std::vector<int32_t>                              ScratchTransferFound {};
+    std::vector<int32_t>                              ScratchTransferQueue {};
     std::array<std::vector<uint32_t>, kSurfelClipmapLevels> ScratchCandDynamic {};
     std::array<std::vector<uint32_t>, kSurfelClipmapLevels> ScratchCandStatic  {};
 

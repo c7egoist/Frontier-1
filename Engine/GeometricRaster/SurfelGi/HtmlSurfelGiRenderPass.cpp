@@ -99,20 +99,31 @@ HtmlSurfelGiRenderPass::~HtmlSurfelGiRenderPass()
     Teardown();
 }
 
-bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::filesystem::path& ShaderDir)
+bool HtmlSurfelGiRenderPass::Initialize(
+    VulkanInterchange*           Device,
+    const std::filesystem::path& ShaderDir,
+    std::function<void()>        EventPumpCallback)
 {
     Teardown();
     if (Device == nullptr || !Device->Ready())
     {
         return false;
     }
+    auto PumpEvents = [&]()
+    {
+        if (EventPumpCallback)
+        {
+            EventPumpCallback();
+        }
+    };
     BoundDevice = Device;
     if (!ComputeEncoder.InitializeEncoder(Device, 256u))
     {
         return false;
     }
+    PumpEvents();
 
-    // Register all 6 lean modular Surfel GI SPIR-V pipelines
+    // Register all 11 lean modular Surfel GI SPIR-V pipelines (pumping OS window events between compiles)
     const std::array<VkDescriptorType, 19u> VisBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
@@ -135,6 +146,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 18 OutGBufGeomNorm
     }};
     ProgVisibilityGBuffer = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelVisibilityGBuffer.comp.spv", VisBindings, "ComputeEntry", 0u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 6u> LodXferBindings = {{
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 0 sRecords
@@ -145,6 +157,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 5 sSurfelGuide (P2)
     }};
     ProgLodTransfer = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelLodTransfer.comp.spv", LodXferBindings, "ComputeEntry", 16u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 17u> RadBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -166,6 +179,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 16 sSurfelGuide (P2: 6x6 guided hemisphere)
     }};
     ProgRadiosityIntegrate = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRadiosityIntegrate.comp.spv", RadBindings, "ComputeEntry", 0u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 18u> DirShBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -188,6 +202,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 17 outCurrRes1
     }};
     ProgDirectShadow = ComputeEncoder.RegisterProgram(ShaderDir / "EmissiveDirectShadow.comp.spv", DirShBindings, "ComputeEntry", 0u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 16u> RestirSpatialBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -208,6 +223,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 15 outRawSpec
     }};
     ProgRestirSpatial = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRestirSpatial.comp.spv", RestirSpatialBindings, "ComputeEntry", 0u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 12u> PenumbraBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -224,12 +240,14 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 11 outFilteredSpec
     }};
     ProgPenumbraFilter = ComputeEncoder.RegisterProgram(ShaderDir / "BlockerPenumbraFilter.comp.spv", PenumbraBindings, "ComputeEntry", 0u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 2u> DepthPyrBindings = {{
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 0 tSrcImage (GBufNormDep or SrcMip)
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 1 outDstMip
     }};
     ProgDepthPyramid = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelDepthPyramid.comp.spv", DepthPyrBindings, "ComputeEntry", 32u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 6u> HiZGtaoBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -240,6 +258,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 5 outGtaoBentVis
     }};
     ProgHiZGtao = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelHiZGtao.comp.spv", HiZGtaoBindings, "ComputeEntry", 0u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 18u> GlossyReflBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -262,6 +281,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 17 outHalfReflMeta
     }};
     ProgGlossyReflections = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGlossyReflections.comp.spv", GlossyReflBindings, "ComputeEntry", 0u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 12u> SpecDenoiseBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -278,6 +298,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 11 outFilteredRefl
     }};
     ProgSpecularDenoise = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelSpecularDenoise.comp.spv", SpecDenoiseBindings, "ComputeEntry", 0u);
+    PumpEvents();
 
     const std::array<VkDescriptorType, 25u> ResolveBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -307,6 +328,8 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 24 sSurfelDepthAtlas (P2: 4x4 MSM4 radial depth)
     }};
     ProgSpecularResolve = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGiSpecularResolve.comp.spv", ResolveBindings, "ComputeEntry", 0u);
+    PumpEvents();
+    ComputeEncoder.PersistProgramCache();
 
     if (ProgVisibilityGBuffer  == UINT32_MAX ||
         ProgLodTransfer        == UINT32_MAX ||
@@ -324,10 +347,10 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         return false;
     }
 
-    // Allocate persistent DEVICE_LOCAL VRAM pools + staging rings
+    // Allocate persistent DEVICE_LOCAL VRAM pools + staging rings (pre-size SurfelGridBuffer generously so camera travel never hits vkDeviceWaitIdle resize!)
     const VkBufferUsageFlags SsbUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     if (!EnsureDeviceBuffer(SurfelGeomBuffer,           static_cast<uint64_t>(kSurfelPoolCapacity) * 48ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelGridBuffer,           static_cast<uint64_t>(kSurfelHeaderWordCount + 262144u) * 4ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelGridBuffer,           static_cast<uint64_t>(kSurfelHeaderWordCount + 2097152u) * 4ull, SsbUsage) ||
         !EnsureDeviceBuffer(SurfelIrrBufferA,           static_cast<uint64_t>(kSurfelPoolCapacity) * 64ull, SsbUsage) ||
         !EnsureDeviceBuffer(SurfelIrrBufferB,           static_cast<uint64_t>(kSurfelPoolCapacity) * 64ull, SsbUsage) ||
         !EnsureDeviceBuffer(SurfelMsmeBuffer,           static_cast<uint64_t>(kSurfelPoolCapacity) * 32ull, SsbUsage) ||

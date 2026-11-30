@@ -118,10 +118,39 @@ bool EditorSimulationAdapter::AttachVulkanDevice(
     {
         return false;
     }
+    DeferredDevice_      = boundDevice;
+    DeferredShaderDir_   = compiledShaderDirectory;
     const bool simOk     = worldSession.AttachVulkanInterchange(boundDevice, compiledShaderDirectory);
     const bool overlayOk = OverlayPass_.InitializeOverlay(boundDevice, compiledShaderDirectory);
     HeroSurfaceUploaded_ = false;
-    return simOk && overlayOk;
+    VulkanAttached_      = simOk && overlayOk;
+    if (VulkanAttached_)
+    {
+        boundDevice->PersistSharedPipelineCache();
+    }
+    return VulkanAttached_;
+}
+
+void EditorSimulationAdapter::DeferVulkanAttachment(
+    GeometricRaster::VulkanInterchange* boundDevice,
+    const std::filesystem::path&        compiledShaderDirectory) noexcept
+{
+    DeferredDevice_    = (boundDevice != nullptr && boundDevice->Ready()) ? boundDevice : nullptr;
+    DeferredShaderDir_ = compiledShaderDirectory;
+    VulkanAttached_    = false;
+}
+
+bool EditorSimulationAdapter::EnsureVulkanAttached(WorldSimulationSession& worldSession)
+{
+    if (VulkanAttached_)
+    {
+        return true;
+    }
+    if (DeferredDevice_ == nullptr || !DeferredDevice_->Ready())
+    {
+        return false;
+    }
+    return AttachVulkanDevice(worldSession, DeferredDevice_, DeferredShaderDir_);
 }
 
 VkImageView EditorSimulationAdapter::CompositeOverWorldImage(
@@ -196,6 +225,9 @@ bool EditorSimulationAdapter::SynchronizeToolbarControls(
 
     if (toolbarState.PlayOrSimulateActive)
     {
+#if FRONTIER_SIM_OVERLAY_HAS_VULKAN
+        (void)EnsureVulkanAttached(worldSession);
+#endif
         // Play / Simulate started from Edit mode
         if (!LastToolbarActive_ && worldSession.QueryStatus() == PreviewRunStatus::Idle)
         {
@@ -251,6 +283,9 @@ bool EditorSimulationAdapter::SynchronizeToolbarControls(
 void EditorSimulationAdapter::Teardown() noexcept
 {
     OverlayPass_.TeardownOverlay();
+    DeferredDevice_      = nullptr;
+    DeferredShaderDir_.clear();
+    VulkanAttached_      = false;
     LastToolbarActive_   = false;
     LastToolbarPaused_   = false;
     HeroSurfaceUploaded_ = false;

@@ -54,7 +54,11 @@ public:
 
     [[nodiscard]] bool                       QueryReady() const noexcept;
     [[nodiscard]] bool                       QueryHardwareGpuActive() const noexcept;
-    [[nodiscard]] bool                       QueryGpuShadowCascadeReady() const noexcept { return ShadowCascadeProgramHandle != UINT32_MAX; }
+    [[nodiscard]] bool                       QueryGpuShadowCascadeReady() const noexcept
+    {
+        return ShadowCascadeProgramHandle != UINT32_MAX ||
+               (SequenceInitialized && std::filesystem::exists(CachedCompiledShaderDir / "WorldViewportShadowCascadeCompute.comp.spv"));
+    }
     [[nodiscard]] std::string_view           QueryAdapterTitle() const noexcept;
     [[nodiscard]] float                      QueryLastDispatchMilliseconds() const noexcept { return LastDispatchMilliseconds; }
     [[nodiscard]] float                      QueryLastSceneSyncMilliseconds() const noexcept { return LastSceneSyncMilliseconds; }
@@ -341,6 +345,7 @@ private:
         std::vector<uint8_t>*           OutDisplayRgba8);
 
     VulkanInterchange*     BoundDevice                   = nullptr;
+    bool                   SequenceInitialized           = false;
     std::filesystem::path  CachedCompiledShaderDir       {};
     std::function<void()>  ActiveEventPump               {};
     ComputeDispatchEncoder DispatchEncoder               {};
@@ -355,13 +360,16 @@ private:
     uint32_t               TransmittanceLutProgramHandle = UINT32_MAX;
     uint32_t               MultiScatterLutProgramHandle  = UINT32_MAX;
     uint32_t               SkyViewLutProgramHandle       = UINT32_MAX;
-    uint32_t               StellarClearProgramHandle       = UINT32_MAX;
-    uint32_t               StellarCullProgramHandle        = UINT32_MAX;
+    uint32_t               StellarClearProgramHandle     = UINT32_MAX;
+    uint32_t               StellarCullProgramHandle      = UINT32_MAX;
     uint32_t               ShadowCascadeProgramHandle          = UINT32_MAX;
     uint32_t               HighEndBvhProgramHandle             = UINT32_MAX;
+    uint32_t               HighEndFastCwbvhProgramHandle       = UINT32_MAX;
     uint32_t               ViewportPathTraceProgramHandle      = UINT32_MAX;
     uint32_t               InstanceTransformBvhProgramHandle   = UINT32_MAX;
     uint32_t               InstanceTransformTriProgramHandle   = UINT32_MAX;
+    bool                   EnsureShadowCascadeProgram();
+    bool                   EnsureInstanceTransformPrograms();
     VkQueryPool            TimestampQueryPool                  = VK_NULL_HANDLE;
 
     DeviceBufferResource   UniformBuffer                       {};

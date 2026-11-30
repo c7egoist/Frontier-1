@@ -281,7 +281,7 @@ bool EditorLifecycle::AttachVulkanGizmoOverlay(
     if (GpuWorldRenderer == nullptr || !GpuWorldRenderer->QueryReady())
     {
         auto CandidateWorldGpu = std::make_unique<GeometricRaster::VulkanWorldRenderSequence>();
-        if (CandidateWorldGpu->InitializeSequence(*BoundDevice, CompiledShaderDirectory))
+        if (CandidateWorldGpu->InitializeSequence(*BoundDevice, CompiledShaderDirectory, StartupConfig.EventPumpCallback))
         {
             GpuWorldRenderer = std::move(CandidateWorldGpu);
             if (StartupConfig.ImGuiPresenter != nullptr)
@@ -290,7 +290,16 @@ bool EditorLifecycle::AttachVulkanGizmoOverlay(
             }
             if (ShowcaseBundle != nullptr)
             {
-                GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, true);
+                bool PreferSurfelFastInit = true;
+                if (const WorkspaceSessionPanes* Panes = Workspaces.AccessActivePanes())
+                {
+                    const auto& Disp = Panes->Viewport.QueryDisplaySettings();
+                    PreferSurfelFastInit =
+                        (Disp.RenderEngineIndex == static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::SurfelGi)) &&
+                        !Disp.ClusterWireframeOverlay &&
+                        ShowcaseBundle->Scene.Portals.empty();
+                }
+                GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, !PreferSurfelFastInit, PreferSurfelFastInit);
             }
         }
     }
@@ -306,7 +315,7 @@ bool EditorLifecycle::AttachVulkanGizmoOverlay(
     }
 
 #if FRONTIER_SIM_OVERLAY_HAS_VULKAN
-    (void)SimulationAdapter.AttachVulkanDevice(WorldSimulation, BoundDevice, CompiledShaderDirectory);
+    SimulationAdapter.DeferVulkanAttachment(BoundDevice, CompiledShaderDirectory);
 #endif
 
     WorldTransformGizmo.ConfigureDimensionMode(Editor::GizmoDimensionMode::Spatial3D);
@@ -4305,6 +4314,9 @@ void EditorLifecycle::Finalize() noexcept
 
 bool EditorLifecycle::BeginWorldSimulationPlay(std::string* OutError)
 {
+#if FRONTIER_SIM_OVERLAY_HAS_VULKAN
+    (void)SimulationAdapter.EnsureVulkanAttached(WorldSimulation);
+#endif
     return WorldSimulation.BeginPlayFromWorldPlacements(
         ComponentDefinitions,
         WorldPlacements,

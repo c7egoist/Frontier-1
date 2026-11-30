@@ -10,6 +10,7 @@
 #define VOLK_IMPLEMENTATION
 #include "Engine/GeometricRaster/VulkanInterchange.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -501,7 +502,118 @@ bool VulkanInterchange::InitializeInterchange(
     }
 
     NextTimelineTick = 1ull;
+    InitializeSharedPipelineCache();
     return true;
+}
+
+void VulkanInterchange::InitializeSharedPipelineCache() noexcept
+{
+    if (LogicalDevice == VK_NULL_HANDLE || PhysicalAdapter == VK_NULL_HANDLE || SharedPipelineCache != VK_NULL_HANDLE)
+    {
+        return;
+    }
+
+    VkPhysicalDeviceProperties AdapterProps {};
+    vkGetPhysicalDeviceProperties(PhysicalAdapter, &AdapterProps);
+
+    char FileTag[96] {};
+    std::snprintf(FileTag, sizeof(FileTag), "FrontierVkPipelineCache_%08X_%08X.bin",
+        AdapterProps.vendorID, AdapterProps.deviceID);
+    std::error_code FsErr {};
+    const std::filesystem::path TempDir = std::filesystem::temp_directory_path(FsErr);
+    if (!FsErr && !TempDir.empty())
+    {
+        SharedPipelineCachePath = TempDir / FileTag;
+    }
+
+    std::vector<uint8_t> InitialBlob {};
+    if (!SharedPipelineCachePath.empty())
+    {
+        std::ifstream InStream(SharedPipelineCachePath, std::ios::binary | std::ios::ate);
+        if (InStream.good())
+        {
+            const std::streamsize ByteLen = InStream.tellg();
+            if (ByteLen >= static_cast<std::streamsize>(sizeof(VkPipelineCacheHeaderVersionOne)) &&
+                ByteLen <= static_cast<std::streamsize>(256ull * 1024ull * 1024ull))
+            {
+                InitialBlob.resize(static_cast<std::size_t>(ByteLen));
+                InStream.seekg(0, std::ios::beg);
+                if (InStream.read(reinterpret_cast<char*>(InitialBlob.data()), ByteLen))
+                {
+                    VkPipelineCacheHeaderVersionOne Header {};
+                    std::memcpy(&Header, InitialBlob.data(), sizeof(Header));
+                    const bool ValidHeader =
+                        Header.headerSize == sizeof(VkPipelineCacheHeaderVersionOne) &&
+                        Header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                        Header.vendorID == AdapterProps.vendorID &&
+                        Header.deviceID == AdapterProps.deviceID &&
+                        std::memcmp(Header.pipelineCacheUUID, AdapterProps.pipelineCacheUUID, VK_UUID_SIZE) == 0;
+                    if (!ValidHeader)
+                    {
+                        InitialBlob.clear();
+                    }
+                }
+                else
+                {
+                    InitialBlob.clear();
+                }
+            }
+        }
+    }
+
+    VkPipelineCacheCreateInfo CacheSpec {};
+    CacheSpec.sType           = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    CacheSpec.initialDataSize = InitialBlob.size();
+    CacheSpec.pInitialData    = InitialBlob.empty() ? nullptr : InitialBlob.data();
+    if (vkCreatePipelineCache(LogicalDevice, &CacheSpec, nullptr, &SharedPipelineCache) != VK_SUCCESS)
+    {
+        SharedPipelineCache = VK_NULL_HANDLE;
+    }
+}
+
+void VulkanInterchange::PersistSharedPipelineCache() const noexcept
+{
+    if (LogicalDevice == VK_NULL_HANDLE || SharedPipelineCache == VK_NULL_HANDLE || SharedPipelineCachePath.empty())
+    {
+        return;
+    }
+
+    std::size_t CacheBytes = 0u;
+    if (vkGetPipelineCacheData(LogicalDevice, SharedPipelineCache, &CacheBytes, nullptr) != VK_SUCCESS ||
+        CacheBytes < sizeof(VkPipelineCacheHeaderVersionOne))
+    {
+        return;
+    }
+
+    std::vector<uint8_t> CacheBlob(CacheBytes);
+    if (vkGetPipelineCacheData(LogicalDevice, SharedPipelineCache, &CacheBytes, CacheBlob.data()) != VK_SUCCESS ||
+        CacheBytes < sizeof(VkPipelineCacheHeaderVersionOne))
+    {
+        return;
+    }
+
+    std::error_code FsErr {};
+    const std::filesystem::path TempPath = SharedPipelineCachePath.string() + ".tmp";
+    {
+        std::ofstream OutStream(TempPath, std::ios::binary | std::ios::trunc);
+        if (!OutStream.good())
+        {
+            return;
+        }
+        OutStream.write(reinterpret_cast<const char*>(CacheBlob.data()), static_cast<std::streamsize>(CacheBytes));
+        if (!OutStream.good())
+        {
+            return;
+        }
+    }
+    std::filesystem::rename(TempPath, SharedPipelineCachePath, FsErr);
+    if (FsErr)
+    {
+        // Windows rename fails if destination already exists; fall back to copy-overwrite + remove tmp
+        std::error_code CopyErr {};
+        std::filesystem::copy_file(TempPath, SharedPipelineCachePath, std::filesystem::copy_options::overwrite_existing, CopyErr);
+        std::filesystem::remove(TempPath, FsErr);
+    }
 }
 
 void VulkanInterchange::TeardownInterchange() noexcept
@@ -509,6 +621,13 @@ void VulkanInterchange::TeardownInterchange() noexcept
     if (LogicalDevice != VK_NULL_HANDLE)
     {
         vkDeviceWaitIdle(LogicalDevice);
+        PersistSharedPipelineCache();
+        if (SharedPipelineCache != VK_NULL_HANDLE)
+        {
+            vkDestroyPipelineCache(LogicalDevice, SharedPipelineCache, nullptr);
+            SharedPipelineCache = VK_NULL_HANDLE;
+        }
+        SharedPipelineCachePath.clear();
         if (TimelineSyncHandle != VK_NULL_HANDLE)
         {
             vkDestroySemaphore(LogicalDevice, TimelineSyncHandle, nullptr);
