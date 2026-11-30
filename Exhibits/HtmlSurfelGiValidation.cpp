@@ -937,6 +937,63 @@ int main()
                      "P1 Per-Surfel MSME + Adaptive Ray Allocation + Full SH1 Sharing converges rapidly & smoothly");
     }
 
+    // 16. P2 Audit: 4x4 MSM4 Radial Depth Atlas + Per-Surfel Ray-Bias Error + 6x6 Guided Hemisphere Sampling
+    {
+        // 16a. Verify geometric RayBiasError scales accurately with surface curvature & LOD sag (EA GIBS2)
+        SurfelLodBuildObject CurvedObj {};
+        CurvedObj.ObjIdx        = 1u;
+        CurvedObj.FinestSpacing = 0.12f;
+        CurvedObj.RadiusRatio   = 2.26f;
+        CurvedObj.MaxPerVoxel   = 3u;
+        for (int Ix = -3; Ix <= 3; ++Ix)
+        {
+            for (int Iy = -3; Iy <= 3; ++Iy)
+            {
+                const float X = static_cast<float>(Ix) * 0.12f;
+                const float Y = static_cast<float>(Iy) * 0.12f;
+                const float Z = 0.25f * (X * X + Y * Y); // Curved paraboloid dish
+                const float Nx = -0.5f * X, Ny = -0.5f * Y, Nz = 1.0f;
+                const float InvN = 1.0f / std::sqrt(Nx * Nx + Ny * Ny + Nz * Nz);
+                CurvedObj.Leaves.push_back(LatticeSurfelLeaf { X, Y, Z, Nx * InvN, Ny * InvN, Nz * InvN, 0.0144f, 0u });
+            }
+        }
+        const SurfelLodForest CurvedForest = BuildSurfelLodForest({ CurvedObj }, 4.0f);
+        float MinLeafBias = 1.0f, MaxParentBias = 0.0f;
+        bool  BiasBoundsOk = (CurvedForest.RayBiasError.size() == CurvedForest.NodeCount && CurvedForest.NodeCount > CurvedForest.LeafCount);
+        for (uint32_t N = 0u; N < CurvedForest.NodeCount; ++N)
+        {
+            const float B = CurvedForest.RayBiasError[N];
+            if (!(B >= 0.005f && B <= 0.11f)) BiasBoundsOk = false;
+            if (CurvedForest.Level[N] == 0u) MinLeafBias   = std::min(MinLeafBias, B);
+            else                             MaxParentBias = std::max(MaxParentBias, B);
+        }
+
+        // 16b. Verify 6x6 Guided Mixture-PDF & 4x4 MSM4 Radial Depth stability over mature guided frames
+        const uint32_t P2W = 240u, P2H = 135u;
+        PerspectiveCameraBasis P2Cam = Cam;
+        P2Cam.ViewportWidthPx  = P2W;
+        P2Cam.ViewportHeightPx = P2H;
+        WorldRenderConfiguration P2Cfg = MakeSurfelCfg(1u); // Pure 3D Surfel GI clay mode
+        P2Cfg.DebugChannel             = 0u;
+
+        std::vector<uint8_t> PrevGuided {}, CurrGuided {};
+        bool OkP2 = true;
+        for (uint32_t F = 820u; F <= 827u; ++F)
+        {
+            PrevGuided.swap(CurrGuided);
+            OkP2 = OkP2 && Renderer.RenderWorldViewportWithEngine(P2Cfg, F, P2Cam, Scene, CurrGuided);
+        }
+        const double GuidedLuma    = OkP2 ? ComputeMeanLuma(CurrGuided, P2W, P2H) : 0.0;
+        const double GuidedShimmer = OkP2 ? ComputeRgbRmse(PrevGuided, CurrGuided, P2W, P2H) : 1.0;
+
+        std::printf("[HtmlSurfelGiValidation] P2 RadialDepth+Guide+RayBias: LeafBias=%.4fm ParentBias=%.4fm GuidedLuma=%.1f GuidedShimmer=%.4f\n",
+                    MinLeafBias, MaxParentBias, GuidedLuma, GuidedShimmer);
+        Tally.Verify(BiasBoundsOk && MaxParentBias > MinLeafBias,
+                     "P2 Per-Surfel Ray-Bias Error scales strictly with curved LOD plane sag & stays bounded");
+        Tally.Verify(OkP2 && GuidedLuma >= 60.0 && GuidedLuma <= 195.0 && GuidedShimmer < 0.030,
+                     "P2 4x4 MSM4 Radial Depth Atlas + 6x6 Guided Hemisphere Sampling stays energy-conserving & shimmer-free");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

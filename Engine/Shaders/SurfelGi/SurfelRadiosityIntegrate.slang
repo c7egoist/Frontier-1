@@ -20,7 +20,9 @@
 [[vk::binding(11, 0)]] StructuredBuffer<uint>                     sSurfelGrid;
 [[vk::binding(12, 0)]] StructuredBuffer<float4>                   sSurfelIrrRead;
 [[vk::binding(13, 0)]] RWStructuredBuffer<float4>                 sSurfelIrrWrite;
-[[vk::binding(14, 0)]] RWStructuredBuffer<float4>                 sSurfelMsme; // P1: [0]=(ShortMean.rgb, Variance), [1]=(LongY, LongY2, Inconsistency, BlendDelay)
+[[vk::binding(14, 0)]] RWStructuredBuffer<float4>                 sSurfelMsme;       // P1: [0]=(ShortMean.rgb, Variance), [1]=(LongY, LongY2, Inconsistency, BlendDelay)
+[[vk::binding(15, 0)]] RWStructuredBuffer<float4>                 sSurfelDepthAtlas; // P2: 4x4 MSM4 radial depth atlas (16 x float4 per surfel)
+[[vk::binding(16, 0)]] RWStructuredBuffer<float>                  sSurfelGuide;      // P2: 6x6 guided hemisphere directional luminance weights (36 x float per surfel)
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -105,7 +107,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     uint   StepCounter = IsWarmup ? FrameIdx : (FrameIdx >> StaggerShift);
     uint   SeedBase    = SurfelPcgHash(SurfelIdx * 9781u + 31u);
     float2 Jitter2D    = float2(SurfelHashToUnit(SeedBase), SurfelHashToUnit(SeedBase ^ 0x9E3779B9u));
-    float3 RayOrigin   = SPos + SNorm * max(0.008, SRad * 0.030);
+    // P2: Per-surfel ray-bias error (EA GIBS2) stored in G1.w prevents both self-intersection acne & thin-ceiling leaks
+    float  RayBias     = clamp((G1.w > 1.0e-4) ? G1.w : max(0.008, SRad * 0.030), 0.006, max(0.095, SRad * 0.30));
+    float3 RayOrigin   = SPos + SNorm * RayBias;
 
     // 1. Direct & Emissive Next-Event Estimation (deterministic Top-2 traced + 0.45 residual -> zero light-flip strobe!)
     uint   LumCount = uFrame.SceneMeta.y;
@@ -187,15 +191,85 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 
     if (!ResetCloud)
     {
+        // P2 Age-Ramped 6x6 Guided Hemisphere Sampling (SurfelPlus '25 + Webgiya Jan '26)
+        // Newborn/warmup surfels explore purely via cosine; mature surfels ramp guided exploitation up to 62%
+        // (and automatically relax back to 15% exploration on sudden lighting shifts or high inconsistency!).
+        uint  GBase36 = SurfelIdx * 36u;
+        uint  DBase16 = SurfelIdx * 16u;
+        float PGuide  = IsWarmup ? 0.0 : clamp((PrevSampCount - 3.0) * 0.055, 0.0, 0.62);
+        if (LightsChanged || LumTopoChanged || PrevIncon > 0.45) { PGuide = min(PGuide, 0.15); }
+
+        float TotalG = 0.0;
+        if (PGuide > 0.01)
+        {
+            for (uint K = 0u; K < 36u; ++K) { TotalG += max(1.0e-4, sSurfelGuide[GBase36 + K]); }
+        }
+
+        bool GuidedActive = (PGuide > 0.01 && TotalG > 1.0e-4);
+
+        float3 ST, SB;
+        SurfelBuildOrthonormalBasis(SNorm, ST, SB);
+
+        float ZMax   = max(SRad * 6.0, 2.5);
+        float AlphaD = (PrevSampCount < 2.0) ? 0.55 : ((AnyMove || IsDynamicChange) ? 0.25 : max(0.06, 1.0 / (PrevSampCount * 0.5 + 2.0)));
+        float AlphaG = (PrevSampCount < 3.0) ? 0.45 : ((AnyMove || PrevIncon > 0.40) ? 0.26 : 0.10);
+
+        [loop]
         for (uint R = 0u; R < RayCount; ++R)
         {
-            float2 Xi     = SurfelSampleR2((StepCounter & 63u) * RayCount + R, Jitter2D);
-            float3 RayDir = SurfelSampleCosineHemisphere(Xi, SNorm);
+            uint   SampleIdx = (StepCounter & 63u) * RayCount + R;
+            float2 Xi        = SurfelSampleR2(SampleIdx, Jitter2D);
+            float  UChoice   = frac(Xi.x * 13.0 + Xi.y * 7.0);
+
+            float CosT, Phi;
+            uint  GRow = 0u;
+            uint  GCol = 0u;
+            if (GuidedActive && UChoice < PGuide)
+            {
+                float TargetK = Xi.x * TotalG;
+                float AccK    = 0.0;
+                uint  PickK   = 35u;
+                for (uint K = 0u; K < 36u; ++K)
+                {
+                    AccK += max(1.0e-4, sSurfelGuide[GBase36 + K]);
+                    if (TargetK <= AccK) { PickK = K; break; }
+                }
+                GRow = PickK / 6u;
+                GCol = PickK - GRow * 6u;
+                CosT = saturate((float(GRow) + frac(Xi.x * 6.0)) / 6.0);
+                Phi  = ((float(GCol) + Xi.y) / 6.0) * (2.0 * kSurfelPi);
+            }
+            else
+            {
+                CosT = sqrt(max(0.0, 1.0 - Xi.x));
+                Phi  = 2.0 * kSurfelPi * Xi.y;
+                GRow = min(5u, uint(CosT * 6.0));
+                GCol = min(5u, uint(Xi.y * 6.0));
+            }
+            float  SinT     = sqrt(max(0.0, 1.0 - CosT * CosT));
+            float3 LocalDir = float3(SinT * cos(Phi), SinT * sin(Phi), CosT);
+            float3 RayDir   = normalize(ST * LocalDir.x + SB * LocalDir.y + SNorm * CosT);
+
+            float CosTheta = max(CosT, 1.0e-4);
+            float MisW     = 1.0;
+            if (GuidedActive)
+            {
+                float PdfCos   = CosTheta / kSurfelPi;
+                float PdfGuide = (18.0 * max(1.0e-4, sSurfelGuide[GBase36 + GRow * 6u + GCol])) / (TotalG * kSurfelPi);
+                MisW = clamp(CosTheta / max(((1.0 - PGuide) * PdfCos + PGuide * PdfGuide) * kSurfelPi, 1.0e-3), 0.15, 3.5);
+            }
+
             SurfelRayHit Hit = TraceSurfelClosestHit(
                 CwbvhNodes, CwbvhTris, CwbvhShading,
                 TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
                 Materials, uFrame.GridAndVisMeta.z,
                 RayOrigin, RayDir, 0.012, MaxGiDist, true);
+
+            // P2: Update 4x4 Radial Depth Atlas MSM4 moments (E[z], E[z^2], E[z^3], E[z^4])
+            float HitZ  = Hit.Hit ? saturate(Hit.Distance / ZMax) : 1.0;
+            float HitZ2 = HitZ * HitZ;
+            uint  DIdx  = DBase16 + SurfelLocalToCell4x4(LocalDir);
+            sSurfelDepthAtlas[DIdx] = lerp(sSurfelDepthAtlas[DIdx], float4(HitZ, HitZ2, HitZ2 * HitZ, HitZ2 * HitZ2), AlphaD);
 
             float3 IncomingLi = float3(0.0);
             if (Hit.Hit)
@@ -208,7 +282,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                 else
                 {
                     SurfelGatherResult PrevB = EvaluateWorldSurfelGi(
-                        uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead,
+                        uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
                         Hit.WorldPos, Hit.WorldNormal, Hit.GeomNormal, Hit.InstIdx, false);
                     // Triangle-exact bounded self-emission on genuine line-of-sight emissive hits (never smeared onto 62 cm surfels!)
                     float3 TriEmit = min(HitMat.Emission * 0.035, float3(0.24));
@@ -225,8 +299,14 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             if (LiLuma > 6.0)
             {
                 IncomingLi *= (6.0 + log2(1.0 + (LiLuma - 6.0) * 0.25)) / LiLuma;
+                LiLuma = dot(IncomingLi, float3(0.2126, 0.7152, 0.0722));
             }
-            float3 WeightedIrr = IncomingLi * InvRayW;
+
+            // P2: Online EMA update of 6x6 directional guiding luminance table
+            uint GCellIdx = GBase36 + GRow * 6u + GCol;
+            sSurfelGuide[GCellIdx] = lerp(sSurfelGuide[GCellIdx], max(0.01, LiLuma * CosTheta), AlphaG);
+
+            float3 WeightedIrr = IncomingLi * (InvRayW * MisW);
             IndL0  += WeightedIrr;
             IndL1x += WeightedIrr * RayDir.x;
             IndL1y += WeightedIrr * RayDir.y;
@@ -238,8 +318,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         if (DiffKnob > 0.005 && (!IsWarmup || (FrameIdx >= 2u)))
         {
             SurfelGatherResult Neigh = EvaluateWorldSurfelGi(
-                uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead,
-                SPos, SNorm, SNorm, SInst, false);
+                uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
+                SPos, SNorm, SNorm, SInst, false, false);
             if (Neigh.ActiveCount >= 2u && Neigh.Coverage > 0.35)
             {
                 float Maturity  = saturate(PrevSampCount / 32.0);

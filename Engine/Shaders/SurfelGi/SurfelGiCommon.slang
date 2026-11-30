@@ -658,16 +658,45 @@ SurfelClipmapCellRef LocateSurfelClipmapCell(GpuSurfelGiFrameUniforms U, float3 
     return Ref;
 }
 
+// P2: Hemispherical Octahedral 4x4 Radial Depth Atlas index [0..15] from local (T, B, N) coords
+uint SurfelLocalToCell4x4(float3 L)
+{
+    float  L1  = abs(L.x) + abs(L.y) + max(0.0, L.z);
+    float2 Oct = (L.xy / max(L1, 1.0e-5)) * 0.5 + 0.5;
+    return min(3u, uint(saturate(Oct.y) * 4.0)) * 4u + min(3u, uint(saturate(Oct.x) * 4.0));
+}
+
+uint SurfelHemiDirToCell4x4(float3 Dir, float3 SNorm)
+{
+    float3 T, B;
+    SurfelBuildOrthonormalBasis(SNorm, T, B);
+    return SurfelLocalToCell4x4(float3(dot(Dir, T), dot(Dir, B), max(0.0, dot(Dir, SNorm))));
+}
+
+// P2: 4-Moment Chebyshev/MSM4 Visibility Bound from 4x4 Radial Depth Atlas (eliminates wall/corner light leaks!)
+float EvaluateSurfelMsm4Visibility(float4 M, float Dist, float RawRad)
+{
+    float Z = saturate((Dist - RawRad * 0.14) / max(RawRad * 6.0, 2.5));
+    if (Z <= M.x || M.x <= 1.0e-4) return 1.0;
+    float D2 = Z - M.x;
+    float V2 = max(M.y - M.x * M.x, 3.0e-4);
+    float D4 = max(0.0, Z * Z - M.y);
+    float V4 = max(M.w - M.y * M.y, 1.5e-4);
+    return lerp(0.08, 1.0, smoothstep(0.16, 1.0, min(V2 / (V2 + D2 * D2), V4 / (V4 + D4 * D4))));
+}
+
 SurfelGatherResult EvaluateWorldSurfelGi(
-    GpuSurfelGiFrameUniforms U,
-    StructuredBuffer<float4> SurfelGeometry,
-    StructuredBuffer<uint>   SurfelGrid,
-    StructuredBuffer<float4> SurfelIrrRead,
-    float3                   P,
-    float3                   ShadingN,
-    float3                   GeomN,
-    uint                     ReceiverInst,
-    bool                     ComputeDiscVis)
+    GpuSurfelGiFrameUniforms     U,
+    StructuredBuffer<float4>     SurfelGeometry,
+    StructuredBuffer<uint>       SurfelGrid,
+    StructuredBuffer<float4>     SurfelIrrRead,
+    RWStructuredBuffer<float4>   SurfelDepthAtlas,
+    float3                       P,
+    float3                       ShadingN,
+    float3                       GeomN,
+    uint                         ReceiverInst,
+    bool                         ComputeDiscVis,
+    bool                         CheckRadialDepth = true)
 {
     uint HeaderWords = U.GridAndVisMeta.x;
     float3 QueryP    = P + GeomN * 0.010;
@@ -735,20 +764,29 @@ SurfelGatherResult EvaluateWorldSurfelGi(
             float WEllip = (OneMU * OneMU) * (1.0 + 2.0 * UEllip);
             float WInst  = (SInst == ReceiverInst) ? 1.0 : 0.20;
 
+            // P2 4x4 Radial Depth Atlas visibility test (blocks light leaks across thin walls & 90-deg dividers!)
+            float RadialVis = 1.0;
+            if (CheckRadialDepth && DistSq > (RawRad * 0.35) * (RawRad * 0.35) && abs(DNormSrf) > RawRad * 0.04)
+            {
+                float Dist  = sqrt(DistSq);
+                uint  Cell4 = SurfelHemiDirToCell4x4(Delta / max(Dist, 1.0e-5), SNorm);
+                RadialVis   = EvaluateSurfelMsm4Visibility(SurfelDepthAtlas[SIdx * 16u + Cell4], Dist, RawRad);
+            }
+
+            float WNorm = StrictOk ? smoothstep(0.08, 0.55, NAlign) : smoothstep(-0.28, 0.35, NAlign);
+            float WBase = WEllip * WNorm * WInst * RadialVis;
+            if (WBase <= 1.0e-5) continue;
+
+            uint   IBase = SIdx * 4u;
+            float4 Row0  = SurfelIrrRead[IBase + 0u];
+            float4 Row1  = SurfelIrrRead[IBase + 1u];
+            float4 Row2  = SurfelIrrRead[IBase + 2u];
+            float4 Row3  = SurfelIrrRead[IBase + 3u];
+
             if (StrictOk)
             {
-                float WNorm = smoothstep(0.08, 0.55, NAlign);
-                float WBase = WEllip * WNorm * WInst;
-                if (WBase <= 1.0e-5) continue;
-
-                uint   IBase = SIdx * 4u;
-                float4 Row0  = SurfelIrrRead[IBase + 0u];
-                float4 Row1  = SurfelIrrRead[IBase + 1u];
-                float4 Row2  = SurfelIrrRead[IBase + 2u];
-                float4 Row3  = SurfelIrrRead[IBase + 3u];
                 // P1 Age/Confidence weighting: converged surfels lead smoothly while fresh surfels still cover zero-miss
-                float  W     = WBase * min(1.0, 0.28 + Row0.w * 0.09);
-
+                float W    = WBase * min(1.0, 0.28 + Row0.w * 0.09);
                 AccL0     += Row0.xyz * W;
                 AccL1x    += Row1.xyz * W;
                 AccL1y    += Row2.xyz * W;
@@ -756,53 +794,30 @@ SurfelGatherResult EvaluateWorldSurfelGi(
                 AccTotRad += float3(Row1.w, Row2.w, Row3.w) * W;
                 AccWeight += W;
                 HitCount  += 1u;
-
-                if (ComputeDiscVis)
-                {
-                    bool  LodVis     = (U.ViewportAndFrame.w == 8u) || (U.DebugAndGtaoMeta.x == 37u);
-                    float TanDist    = sqrt(TanDistSq);
-                    float DiscR      = RawRad * 0.52;
-                    float NormMetric = TanDist / max(0.03, DiscR) + NormDist * 5.0;
-                    if (NormMetric < BestDiscDist)
-                    {
-                        BestDiscDist = NormMetric;
-                        float Ring   = smoothstep(0.80, 0.94, TanDist / max(0.03, DiscR)) * (1.0 - smoothstep(0.95, 1.06, TanDist / max(0.03, DiscR)));
-                        uint  LodLvl = (MetaW >> 12u) & 0xFu;
-                        float3 Tint  = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
-                        float3 TotRadS = float3(Row1.w, Row2.w, Row3.w);
-                        float3 RadLv = LodVis ? float3(0.55) : max(float3(0.14), TotRadS * 1.15 + Row0.xyz * 0.38);
-                        float3 LitD  = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
-                        BestDiscCol  = lerp(LitD, Tint * 1.55, Ring * 0.88);
-                    }
-                }
             }
             else
             {
-                float WNorm = smoothstep(-0.28, 0.35, NAlign);
-                float W     = WEllip * WNorm * WInst;
-                if (W <= 1.0e-5) continue;
-
-                uint   IBase = SIdx * 4u;
-                float4 Row0  = SurfelIrrRead[IBase + 0u];
-                float4 Row1  = SurfelIrrRead[IBase + 1u];
-                float4 Row2  = SurfelIrrRead[IBase + 2u];
-                float4 Row3  = SurfelIrrRead[IBase + 3u];
-                FbL0     += Row0.xyz * W;
-                FbTotRad += float3(Row1.w, Row2.w, Row3.w) * W;
-                FbWeight += W;
+                FbL0     += Row0.xyz * WBase;
+                FbTotRad += float3(Row1.w, Row2.w, Row3.w) * WBase;
+                FbWeight += WBase;
                 FbCount  += 1u;
+            }
 
-                if (ComputeDiscVis && BestDiscDist > 1.0e8)
+            if (ComputeDiscVis)
+            {
+                float TanDist    = sqrt(TanDistSq);
+                float DiscR      = max(0.03, RawRad * 0.52);
+                float NormMetric = TanDist / DiscR + NormDist * 5.0 + (StrictOk ? 0.0 : 10.0);
+                if (NormMetric < BestDiscDist)
                 {
-                    bool  LodVis     = (U.ViewportAndFrame.w == 8u) || (U.DebugAndGtaoMeta.x == 37u);
-                    float TanDist    = sqrt(TanDistSq);
-                    float DiscR      = RawRad * 0.52;
-                    uint  LodLvl     = (MetaW >> 12u) & 0xFu;
-                    float3 Tint      = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
-                    float3 TotRadS   = float3(Row1.w, Row2.w, Row3.w);
-                    float3 RadLv     = LodVis ? float3(0.55) : max(float3(0.14), TotRadS * 1.15 + Row0.xyz * 0.38);
-                    BestDiscCol      = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
-                    BestDiscDist     = TanDist / max(0.03, DiscR) + NormDist * 5.0 + 10.0;
+                    BestDiscDist = NormMetric;
+                    bool   LodVis = (U.ViewportAndFrame.w == 8u) || (U.DebugAndGtaoMeta.x == 37u);
+                    float  Ring   = StrictOk ? (smoothstep(0.80, 0.94, TanDist / DiscR) * (1.0 - smoothstep(0.95, 1.06, TanDist / DiscR))) : 0.0;
+                    uint   LodLvl = (MetaW >> 12u) & 0xFu;
+                    float3 Tint   = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
+                    float3 RadLv  = LodVis ? float3(0.55) : max(float3(0.14), float3(Row1.w, Row2.w, Row3.w) * 1.15 + Row0.xyz * 0.38);
+                    float3 LitD   = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
+                    BestDiscCol   = lerp(LitD, Tint * 1.55, Ring * 0.88);
                 }
             }
         }

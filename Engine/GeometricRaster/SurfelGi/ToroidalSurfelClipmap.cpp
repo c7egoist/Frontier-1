@@ -293,14 +293,19 @@ void AdaptiveSurfelField::WriteSlotGeometry(
     const float DiffScale = 1.0f - Metal * 0.92f;
     const std::size_t B   = static_cast<std::size_t>(Slot) * 12u;
 
+    const float WorldRad = F.Radius[N] * MaxScale;
+    const float RawBias  = (N < F.RayBiasError.size()) ? (F.RayBiasError[N] * MaxScale) : (0.008f + WorldRad * 0.030f);
+    const float RayBias  = std::clamp(RawBias, 0.005f, std::min(0.11f, WorldRad * 0.30f + 0.015f));
+    (void)Rough;
+
     GeometryF32[B + 0u]  = WPos[0];
     GeometryF32[B + 1u]  = WPos[1];
     GeometryF32[B + 2u]  = WPos[2];
-    GeometryF32[B + 3u]  = F.Radius[N] * MaxScale;
+    GeometryF32[B + 3u]  = WorldRad;
     GeometryF32[B + 4u]  = WNorm[0];
     GeometryF32[B + 5u]  = WNorm[1];
     GeometryF32[B + 6u]  = WNorm[2];
-    GeometryF32[B + 7u]  = Rough;
+    GeometryF32[B + 7u]  = RayBias; // P2: Per-surfel ray-bias error (EA GIBS2)
     GeometryF32[B + 8u]  = AlbR * DiffScale;
     GeometryF32[B + 9u]  = AlbG * DiffScale;
     GeometryF32[B + 10u] = AlbB * DiffScale;

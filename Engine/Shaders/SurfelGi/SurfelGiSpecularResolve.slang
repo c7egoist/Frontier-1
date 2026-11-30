@@ -32,6 +32,7 @@
 [[vk::binding(22, 0)]] RWTexture2D<float4>                        outNextHistRefl;
 [[vk::binding(23, 0)]] RWTexture2D<float4>                        outDisplayRgba8;
 [[vk::binding(24, 0)]] Texture2D<float4>                          tGtaoBentVis; // (WorldBentNormal.xyz, AoVisibility)
+[[vk::binding(25, 0)]] RWStructuredBuffer<float4>                 sSurfelDepthAtlas; // P2: 4x4 MSM4 radial depth atlas
 
 float3 EvaluateSecondaryLitRadiance(SurfelRayHit Hit, float3 IncomingDir)
 {
@@ -41,8 +42,8 @@ float3 EvaluateSecondaryLitRadiance(SurfelRayHit Hit, float3 IncomingDir)
         return EvaluateSurfelSkyEnvironment(uFrame, IncomingDir);
     }
     SurfelGatherResult Gi = EvaluateWorldSurfelGi(
-        uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead,
-        Hit.WorldPos, Hit.WorldNormal, Hit.GeomNormal, Hit.InstIdx, false);
+        uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
+        Hit.WorldPos, Hit.WorldNormal, Hit.GeomNormal, Hit.InstIdx, false, false);
     return max(HMat.Emission, Gi.TotalRadiosity);
 }
 
@@ -88,6 +89,7 @@ float4 FilterHiZGtao5Tap(int2 Px, uint2 Dims, float CenterZ, float3 ShadeN)
     return float4(FiltN, saturate(AccAo / AccW));
 }
 
+[noinline]
 float4 PresentHdrToDisplay(float3 Hdr, float2 Uv, uint RenderMode, uint2 Dims)
 {
     float3 Exposed = max(float3(0.0), Hdr) * uFrame.SkyTopAndExposure.w;
@@ -401,7 +403,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
         if (!PureGtaoDebug)
         {
             SurfelGather = EvaluateWorldSurfelGi(
-                uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead,
+                uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
                 WorldPos, GiSampleN, GeomN, InstIdx, NeedDiscVis);
             IndirectIrr = SurfelGather.Irradiance * uFrame.QualityKnobs.x;
         }

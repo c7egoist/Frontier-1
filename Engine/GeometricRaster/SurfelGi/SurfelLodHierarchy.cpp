@@ -29,6 +29,7 @@ struct BuildNode
     float                 Spacing  = 0.24f;
     float                 Radius   = 0.54f;
     float                 Err      = 0.24f;
+    float                 RayBias  = 0.012f; // P2: Per-surfel plane-offset + curvature ray-origin bias (meters)
     float                 Bound    = 0.54f;
     int32_t               Parent   = -1;
     std::vector<uint32_t> Children {};
@@ -151,6 +152,7 @@ std::vector<std::vector<BuildNode>> BuildObjectLevels(
         N.Spacing = FinestSpacing;
         N.Radius  = FinestSpacing * RadiusRatio;
         N.Err     = FinestSpacing;
+        N.RayBias = std::clamp(0.005f + FinestSpacing * 0.035f, 0.006f, 0.025f);
         N.Bound   = FinestSpacing * RadiusRatio;
         Current.push_back(N);
     }
@@ -203,13 +205,24 @@ std::vector<std::vector<BuildNode>> BuildObjectLevels(
         }
         for (auto& N : Next)
         {
-            float B = N.Radius;
+            float B           = N.Radius;
+            float MaxPlaneSag = 0.0f;
+            float MaxChildB   = 0.006f;
+            float MinDot      = 1.0f;
             for (uint32_t Ci : N.Children)
             {
                 const auto& C = PrevLevel[Ci];
                 const float Dx = C.X - N.X, Dy = C.Y - N.Y, Dz = C.Z - N.Z;
                 B = std::max(B, std::sqrt(Dx * Dx + Dy * Dy + Dz * Dz) + C.Bound);
+                const float PlaneOff = std::abs(Dx * N.Nx + Dy * N.Ny + Dz * N.Nz);
+                MaxPlaneSag = std::max(MaxPlaneSag, PlaneOff);
+                MaxChildB   = std::max(MaxChildB, C.RayBias);
+                MinDot      = std::min(MinDot, std::max(0.0f, C.Nx * N.Nx + C.Ny * N.Ny + C.Nz * N.Nz));
             }
+            const float CurvSag = N.Radius * 0.04f * (1.0f - MinDot);
+            N.RayBias = std::clamp(MaxChildB + MaxPlaneSag * 0.50f + CurvSag,
+                                   0.006f,
+                                   std::min(0.095f, N.Radius * 0.30f + 0.015f));
             N.Bound = B;
         }
         Levels.push_back(std::move(Next));
@@ -253,6 +266,7 @@ SurfelLodForest BuildSurfelLodForest(
     Forest.Nz.resize(Total);
     Forest.Radius.resize(Total);
     Forest.Error.resize(Total);
+    Forest.RayBiasError.resize(Total);
     Forest.Bound.resize(Total);
     Forest.Area.resize(Total);
     Forest.MatSlot.resize(Total);
@@ -310,9 +324,10 @@ SurfelLodForest BuildSurfelLodForest(
                 Forest.Nx[G]      = N.Nx;
                 Forest.Ny[G]      = N.Ny;
                 Forest.Nz[G]      = N.Nz;
-                Forest.Radius[G]  = N.Radius;
-                Forest.Error[G]   = N.Err;
-                Forest.Bound[G]   = N.Bound;
+                Forest.Radius[G]       = N.Radius;
+                Forest.Error[G]        = N.Err;
+                Forest.RayBiasError[G] = N.RayBias;
+                Forest.Bound[G]        = N.Bound;
                 Forest.Area[G]    = N.Area;
                 Forest.MatSlot[G] = N.Slot;
                 Forest.Level[G]   = static_cast<uint8_t>(Lv);

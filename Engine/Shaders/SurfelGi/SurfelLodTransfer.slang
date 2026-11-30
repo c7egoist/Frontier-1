@@ -20,6 +20,8 @@ ConstantBuffer<SurfelLodTransferPush> uTransfer;
 [[vk::binding(1, 0)]] RWStructuredBuffer<float4> sIrrA;
 [[vk::binding(2, 0)]] RWStructuredBuffer<float4> sIrrB;
 [[vk::binding(3, 0)]] RWStructuredBuffer<float4> sSurfelMsme;
+[[vk::binding(4, 0)]] RWStructuredBuffer<float4> sSurfelDepthAtlas;
+[[vk::binding(5, 0)]] RWStructuredBuffer<float>  sSurfelGuide;
 
 static const uint kRecordWords = 20u;
 static const uint kMaxSources  = 8u;
@@ -90,4 +92,16 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     uint  Mb       = Dst * 2u;
     sSurfelMsme[Mb + 0u] = float4(O0.xyz, 0.03);
     sSurfelMsme[Mb + 1u] = float4(LumaSeed, LumaSeed * LumaSeed, 0.25, 0.0);
+
+    // P2: Inherit 4x4 Radial Depth Atlas + 6x6 Guided Hemisphere weights from primary parent/child source
+    uint DBaseDst = Dst * 16u;
+    uint GBaseDst = Dst * 36u;
+    uint Src0     = (Count > 0u) ? sRecords[Base + 4u] : 0u;
+    uint DBaseSrc = Src0 * 16u;
+    uint GBaseSrc = Src0 * 36u;
+    for (uint I = 0u; I < 36u; ++I)
+    {
+        if (I < 16u) { sSurfelDepthAtlas[DBaseDst + I] = (Count > 0u) ? sSurfelDepthAtlas[DBaseSrc + I] : float4(1.0); }
+        sSurfelGuide[GBaseDst + I] = (Count > 0u) ? sSurfelGuide[GBaseSrc + I] : 0.1;
+    }
 }

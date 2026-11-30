@@ -28,6 +28,7 @@ struct SurfelLodForest
     std::vector<float>     Nz {};
     std::vector<float>     Radius {};
     std::vector<float>     Error {};
+    std::vector<float>     RayBiasError {}; // P2: Per-surfel surface plane-sag + curvature ray-origin bias (EA GIBS2)
     std::vector<float>     Bound {};
     std::vector<float>     Area {};
     std::vector<uint16_t>  MatSlot {};

@@ -189,6 +189,8 @@ private:
     DeviceBufferResource SurfelIrrBufferA           {}; // Capacity * 64 B
     DeviceBufferResource SurfelIrrBufferB           {}; // Capacity * 64 B
     DeviceBufferResource SurfelMsmeBuffer           {}; // Capacity * 32 B (P1: per-surfel MSME state + variance)
+    DeviceBufferResource SurfelDepthAtlasBuffer     {}; // Capacity * 256 B (P2: 4x4 MSM4 radial depth atlas per surfel)
+    DeviceBufferResource SurfelGuideAtlasBuffer     {}; // Capacity * 144 B (P2: 6x6 guided hemisphere sampling weights)
     DeviceBufferResource SurfelTransferBuffer       {}; // Transfer records (20 u32 each)
     DeviceBufferResource SurfelMaterialBuffer       {}; // MatCount * 80 B
     DeviceBufferResource SurfelLuminaireBuffer      {}; // LumCount * 64 B
