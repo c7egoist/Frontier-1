@@ -110,7 +110,7 @@ private:
     [[nodiscard]] bool RebuildSwapchainOrOffscreenTarget(uint32_t WidthPx, uint32_t HeightPx);
     [[nodiscard]] bool InitializeUpstreamImGuiBackend(std::string* OptionalDiagnostic);
     void               TeardownUpstreamImGuiBackend() noexcept;
-    void               DestroyTargetAttachments() noexcept;
+    void               DestroyTargetAttachments(bool PreserveSwapchainForHandoff = false) noexcept;
     [[nodiscard]] VkDescriptorSet EnsureTextureUploaded(ImTextureData* SourceTex, bool FontAtlasTexture);
 
     VulkanInterchange*                                      BoundDevice           = nullptr;

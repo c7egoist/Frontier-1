@@ -804,7 +804,7 @@ bool VulkanWorldRenderSequence::InitializeSequence(
                 sizeof(ZeroDisp),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
             EnsureBufferCapacity(ClusterCullUniformBuffer, 256ull * kLiveFrameSlots, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-            EnsureBufferCapacity(HiZBuildUniformBuffer, 256ull * 16ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            EnsureBufferCapacity(HiZBuildUniformBuffer, 256ull * 16ull * kLiveFrameSlots, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
             InstancedClusterMaxDraws    = 1u;
             CachedClusterPoolAssetSig   = 0ull;
             CachedClusterInstanceSig    = 0ull;
@@ -883,6 +883,7 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         FlushAllAsyncDispatches();
         vkDeviceWaitIdle(BoundDevice->AccessDevice());
         ReapRetiredDisplayImages(true);
+        ReapRetiredPrimaryVisTargets(true);
         ReleasePrimaryVisResources();
         ReleaseSamplerResources();
         if (TimestampQueryPool != VK_NULL_HANDLE)
@@ -1383,6 +1384,117 @@ void VulkanWorldRenderSequence::ReapRetiredDisplayImages(bool ForceDrainAll) noe
     RetiredDisplayImages.resize(WriteIdx);
 }
 
+void VulkanWorldRenderSequence::ReapRetiredPrimaryVisTargets(bool ForceDrainAll) noexcept
+{
+    if (BoundDevice == nullptr || !BoundDevice->Ready() || RetiredPrimaryVisList.empty())
+    {
+        return;
+    }
+    VkDevice Dev = BoundDevice->AccessDevice();
+    std::size_t WriteIdx = 0u;
+    for (std::size_t ReadIdx = 0u; ReadIdx < RetiredPrimaryVisList.size(); ++ReadIdx)
+    {
+        RetiredPrimaryVisTargets& Entry = RetiredPrimaryVisList[ReadIdx];
+        const bool TimelineDone =
+            (Entry.TimelineSignal == 0ull) ||
+            BoundDevice->QueryTimelineReached(Entry.TimelineSignal);
+        const bool GracePassed = (FrameSequenceIndex >= Entry.RetireAfterFrame);
+        if (ForceDrainAll || (TimelineDone && GracePassed))
+        {
+            if (Entry.Framebuffer != VK_NULL_HANDLE)
+            {
+                vkDestroyFramebuffer(Dev, Entry.Framebuffer, nullptr);
+            }
+            for (VkImageView View : Entry.HiZMipViews)
+            {
+                if (View != VK_NULL_HANDLE)
+                {
+                    vkDestroyImageView(Dev, View, nullptr);
+                }
+            }
+            BoundDevice->ReleaseImage2D(Entry.HiZImage);
+            BoundDevice->ReleaseImage2D(Entry.VisImage);
+            BoundDevice->ReleaseImage2D(Entry.DepthImage);
+            BoundDevice->ReleasePooledMemoryPool(Entry.MemoryPool);
+        }
+        else
+        {
+            if (WriteIdx != ReadIdx)
+            {
+                RetiredPrimaryVisList[WriteIdx] = std::move(Entry);
+            }
+            ++WriteIdx;
+        }
+    }
+    RetiredPrimaryVisList.resize(WriteIdx);
+}
+
+void VulkanWorldRenderSequence::RecordPrimaryVisLayoutInitIfNeeded(VkCommandBuffer Cmd) noexcept
+{
+    if (Cmd == VK_NULL_HANDLE || (!PrimaryVisNeedsLayoutInit && !HiZNeedsLayoutInit))
+    {
+        return;
+    }
+    std::array<VkImageMemoryBarrier, 3u> Barriers {};
+    uint32_t BarrierCount = 0u;
+    if (PrimaryVisNeedsLayoutInit)
+    {
+        if (PrimaryVisImage2D.ImageHandle != VK_NULL_HANDLE)
+        {
+            VkImageMemoryBarrier& B = Barriers[BarrierCount++];
+            B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            B.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+            B.newLayout           = VK_IMAGE_LAYOUT_GENERAL;
+            B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.image               = PrimaryVisImage2D.ImageHandle;
+            B.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+            B.srcAccessMask       = 0u;
+            B.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        }
+        if (PrimaryVisDepthImage2D.ImageHandle != VK_NULL_HANDLE)
+        {
+            VkImageMemoryBarrier& B = Barriers[BarrierCount++];
+            B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            B.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+            B.newLayout           = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.image               = PrimaryVisDepthImage2D.ImageHandle;
+            B.subresourceRange    = { VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 1u, 0u, 1u };
+            B.srcAccessMask       = 0u;
+            B.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        }
+        PrimaryVisNeedsLayoutInit = false;
+    }
+    if (HiZNeedsLayoutInit)
+    {
+        if (HiZPyramidImage2D.ImageHandle != VK_NULL_HANDLE && HiZPyramidMipCount > 0u)
+        {
+            VkImageMemoryBarrier& B = Barriers[BarrierCount++];
+            B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            B.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+            B.newLayout           = VK_IMAGE_LAYOUT_GENERAL;
+            B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.image               = HiZPyramidImage2D.ImageHandle;
+            B.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, HiZPyramidMipCount, 0u, 1u };
+            B.srcAccessMask       = 0u;
+            B.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        }
+        HiZNeedsLayoutInit = false;
+    }
+    if (BarrierCount > 0u)
+    {
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+            0u, 0u, nullptr, 0u, nullptr, BarrierCount, Barriers.data());
+    }
+}
+
 void VulkanWorldRenderSequence::ReleaseSamplerResources() noexcept
 {
     if (BoundDevice != nullptr && BoundDevice->Ready())
@@ -1456,6 +1568,7 @@ void VulkanWorldRenderSequence::EnsureDisplayOutputImage(uint32_t WidthPx, uint3
         VK_FORMAT_R8G8B8A8_UNORM,
         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
         VK_IMAGE_ASPECT_COLOR_BIT);
+    ++DisplayOutputGeneration;
 }
 
 void VulkanWorldRenderSequence::ReleasePrimaryVisFramebuffer() noexcept
@@ -1473,6 +1586,8 @@ void VulkanWorldRenderSequence::ReleasePrimaryVisFramebuffer() noexcept
     }
     BoundDevice->ReleaseImage2D(PrimaryVisImage2D);
     BoundDevice->ReleaseImage2D(PrimaryVisDepthImage2D);
+    BoundDevice->ReleasePooledMemoryPool(PrimaryVisMemoryPool);
+    PrimaryVisNeedsLayoutInit = false;
 }
 
 void VulkanWorldRenderSequence::ReleasePrimaryVisResources() noexcept
@@ -1520,10 +1635,15 @@ bool VulkanWorldRenderSequence::EnsurePrimaryVisTargets(uint32_t WidthPx, uint32
 {
     const uint32_t SafeW = std::max(1u, WidthPx);
     const uint32_t SafeH = std::max(1u, HeightPx);
+    ReapRetiredPrimaryVisTargets(false);
     if (PrimaryVisImage2D.ImageHandle != VK_NULL_HANDLE &&
         PrimaryVisImage2D.WidthPx == SafeW &&
         PrimaryVisImage2D.HeightPx == SafeH &&
-        PrimaryVisFramebuffer != VK_NULL_HANDLE)
+        PrimaryVisFramebuffer != VK_NULL_HANDLE &&
+        HiZPyramidImage2D.ImageHandle != VK_NULL_HANDLE &&
+        HiZPyramidImage2D.WidthPx == SafeW &&
+        HiZPyramidImage2D.HeightPx == SafeH &&
+        HiZPyramidMipCount > 0u)
     {
         return true;
     }
@@ -1531,29 +1651,99 @@ bool VulkanWorldRenderSequence::EnsurePrimaryVisTargets(uint32_t WidthPx, uint32
     {
         return false;
     }
-    if (PrimaryVisImage2D.ImageHandle != VK_NULL_HANDLE)
+
+    // Timeline-deferred retirement of previous PrimaryVis + Hi-Z targets (zero FlushAllAsyncDispatches on resize!)
+    if (PrimaryVisImage2D.ImageHandle != VK_NULL_HANDLE ||
+        PrimaryVisDepthImage2D.ImageHandle != VK_NULL_HANDLE ||
+        HiZPyramidImage2D.ImageHandle != VK_NULL_HANDLE ||
+        PrimaryVisFramebuffer != VK_NULL_HANDLE ||
+        !PrimaryVisMemoryPool.MemoryBlocks.empty())
     {
-        FlushAllAsyncDispatches();
-        ReleasePrimaryVisFramebuffer();
+        RetiredPrimaryVisTargets Retired {};
+        Retired.Framebuffer      = PrimaryVisFramebuffer;
+        Retired.VisImage         = PrimaryVisImage2D;
+        Retired.DepthImage       = PrimaryVisDepthImage2D;
+        Retired.HiZImage         = HiZPyramidImage2D;
+        Retired.HiZMipViews      = std::move(HiZPyramidMipViews);
+        Retired.MemoryPool       = std::move(PrimaryVisMemoryPool);
+        Retired.TimelineSignal   = QueryLatestSubmittedTimelineSignal();
+        Retired.RetireAfterFrame = FrameSequenceIndex + 3u;
+        RetiredPrimaryVisList.push_back(std::move(Retired));
+
+        PrimaryVisFramebuffer  = VK_NULL_HANDLE;
+        PrimaryVisImage2D      = {};
+        PrimaryVisDepthImage2D = {};
+        HiZPyramidImage2D      = {};
+        HiZPyramidMipViews.clear();
+        HiZPyramidMipCount     = 0u;
+        PrevHiZValid           = false;
+        PrimaryVisMemoryPool   = {};
     }
 
-    PrimaryVisImage2D = BoundDevice->AllocateImage2D(
-        SafeW,
-        SafeH,
-        VK_FORMAT_R32_UINT,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    PrimaryVisDepthImage2D = BoundDevice->AllocateImage2D(
-        SafeW,
-        SafeH,
-        VK_FORMAT_D32_SFLOAT,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_DEPTH_BIT);
-    if (PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE || PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE)
+    uint32_t Mips = 1u;
+    uint32_t Dim  = std::max(SafeW, SafeH);
+    while (Dim > 1u && Mips < 15u)
+    {
+        Dim >>= 1u;
+        ++Mips;
+    }
+
+    // Pool PrimaryVis + Depth + Hi-Z pyramid into a single DEVICE_LOCAL slab (cuts 3 WDDM vkAllocateMemory calls -> 1!)
+    const std::array<PooledImage2DRequest, 3u> VisReqs {{
+        {
+            &PrimaryVisImage2D,
+            SafeW,
+            SafeH,
+            VK_FORMAT_R32_UINT,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            1u,
+        },
+        {
+            &PrimaryVisDepthImage2D,
+            SafeW,
+            SafeH,
+            VK_FORMAT_D32_SFLOAT,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_IMAGE_ASPECT_DEPTH_BIT,
+            1u,
+        },
+        {
+            &HiZPyramidImage2D,
+            SafeW,
+            SafeH,
+            VK_FORMAT_R32_SFLOAT,
+            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            Mips,
+        },
+    }};
+    if (!BoundDevice->AllocateImage2DGroupPooled(VisReqs, PrimaryVisMemoryPool) ||
+        PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE ||
+        PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE ||
+        HiZPyramidImage2D.ViewHandle == VK_NULL_HANDLE)
     {
         ReleasePrimaryVisFramebuffer();
         return false;
     }
+
+    HiZPyramidMipViews.resize(Mips, VK_NULL_HANDLE);
+    for (uint32_t M = 0u; M < Mips; ++M)
+    {
+        HiZPyramidMipViews[M] = BoundDevice->CreateImageView2DMip(
+            HiZPyramidImage2D.ImageHandle,
+            VK_FORMAT_R32_SFLOAT,
+            M,
+            1u,
+            VK_IMAGE_ASPECT_COLOR_BIT);
+        if (HiZPyramidMipViews[M] == VK_NULL_HANDLE)
+        {
+            ReleasePrimaryVisFramebuffer();
+            return false;
+        }
+    }
+    HiZPyramidMipCount = Mips;
+    PrevHiZValid       = false;
 
     const std::array<VkImageView, 2u> Attachments {{
         PrimaryVisImage2D.ViewHandle,
@@ -1573,53 +1763,9 @@ bool VulkanWorldRenderSequence::EnsurePrimaryVisTargets(uint32_t WidthPx, uint32
         return false;
     }
 
-    // Transition freshly allocated PrimaryVisImage2D (GENERAL) and PrimaryVisDepthImage2D (DEPTH_STENCIL_READ_ONLY_OPTIMAL)
-    // so compute descriptor slots 38 & 55 are valid immediately even before the first VisBuffer render pass.
-    VkCommandBuffer InitCmd = BoundDevice->BeginSingleTimeCommands();
-    if (InitCmd != VK_NULL_HANDLE)
-    {
-        std::array<VkImageMemoryBarrier, 2u> Barriers {};
-        Barriers[0].sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        Barriers[0].oldLayout                       = VK_IMAGE_LAYOUT_UNDEFINED;
-        Barriers[0].newLayout                       = VK_IMAGE_LAYOUT_GENERAL;
-        Barriers[0].srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        Barriers[0].dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        Barriers[0].image                           = PrimaryVisImage2D.ImageHandle;
-        Barriers[0].subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-        Barriers[0].subresourceRange.baseMipLevel   = 0u;
-        Barriers[0].subresourceRange.levelCount     = 1u;
-        Barriers[0].subresourceRange.baseArrayLayer = 0u;
-        Barriers[0].subresourceRange.layerCount     = 1u;
-        Barriers[0].srcAccessMask                   = 0u;
-        Barriers[0].dstAccessMask                   = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-
-        Barriers[1].sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        Barriers[1].oldLayout                       = VK_IMAGE_LAYOUT_UNDEFINED;
-        Barriers[1].newLayout                       = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-        Barriers[1].srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        Barriers[1].dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        Barriers[1].image                           = PrimaryVisDepthImage2D.ImageHandle;
-        Barriers[1].subresourceRange.aspectMask     = VK_IMAGE_ASPECT_DEPTH_BIT;
-        Barriers[1].subresourceRange.baseMipLevel   = 0u;
-        Barriers[1].subresourceRange.levelCount     = 1u;
-        Barriers[1].subresourceRange.baseArrayLayer = 0u;
-        Barriers[1].subresourceRange.layerCount     = 1u;
-        Barriers[1].srcAccessMask                   = 0u;
-        Barriers[1].dstAccessMask                   = VK_ACCESS_SHADER_READ_BIT;
-
-        vkCmdPipelineBarrier(
-            InitCmd,
-            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0u, 0u, nullptr, 0u, nullptr, static_cast<uint32_t>(Barriers.size()), Barriers.data());
-        const uint64_t InitSig = BoundDevice->DispatchCommandBufferAsync(InitCmd);
-        if (InitSig != 0ull)
-        {
-            (void)BoundDevice->AwaitTimelineTick(InitSig);
-        }
-        BoundDevice->FreeCommandBuffer(InitCmd);
-    }
-    (void)EnsureHiZPyramidTargets(SafeW, SafeH);
+    // Inline layout transition recorded at the start of the active frame's Cmd (zero extra submit / zero AwaitTimelineTick!)
+    PrimaryVisNeedsLayoutInit = true;
+    HiZNeedsLayoutInit        = true;
     return true;
 }
 
@@ -2059,38 +2205,7 @@ bool VulkanWorldRenderSequence::EnsureHiZPyramidTargets(uint32_t WidthPx, uint32
     }
     HiZPyramidMipCount = Mips;
     PrevHiZValid       = false;
-
-    // Transition all Hi-Z mips permanently into VK_IMAGE_LAYOUT_GENERAL (supports both storage write & sampled read)
-    VkCommandBuffer InitCmd = BoundDevice->BeginSingleTimeCommands();
-    if (InitCmd != VK_NULL_HANDLE)
-    {
-        VkImageMemoryBarrier Barrier {};
-        Barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        Barrier.oldLayout                       = VK_IMAGE_LAYOUT_UNDEFINED;
-        Barrier.newLayout                       = VK_IMAGE_LAYOUT_GENERAL;
-        Barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        Barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        Barrier.image                           = HiZPyramidImage2D.ImageHandle;
-        Barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-        Barrier.subresourceRange.baseMipLevel   = 0u;
-        Barrier.subresourceRange.levelCount     = Mips;
-        Barrier.subresourceRange.baseArrayLayer = 0u;
-        Barrier.subresourceRange.layerCount     = 1u;
-        Barrier.srcAccessMask                   = 0u;
-        Barrier.dstAccessMask                   = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-
-        vkCmdPipelineBarrier(
-            InitCmd,
-            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0u, 0u, nullptr, 0u, nullptr, 1u, &Barrier);
-        const uint64_t Sig = BoundDevice->DispatchCommandBufferAsync(InitCmd);
-        if (Sig != 0ull)
-        {
-            (void)BoundDevice->AwaitTimelineTick(Sig);
-        }
-        BoundDevice->FreeCommandBuffer(InitCmd);
-    }
+    HiZNeedsLayoutInit = true;
     return true;
 }
 
@@ -2808,6 +2923,7 @@ void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldScen
 
 void VulkanWorldRenderSequence::RecordHiZPyramidBuild(
     VkCommandBuffer Cmd,
+    uint32_t        SlotIdx,
     uint32_t        WidthPx,
     uint32_t        HeightPx)
 {
@@ -2819,7 +2935,8 @@ void VulkanWorldRenderSequence::RecordHiZPyramidBuild(
         return;
     }
 
-    auto* UniBase = static_cast<uint8_t*>(HiZBuildUniformBuffer.HostAddress);
+    const uint64_t SlotBaseOff = static_cast<uint64_t>(SlotIdx % kLiveFrameSlots) * 16ull * 256ull;
+    auto* UniBase = static_cast<uint8_t*>(HiZBuildUniformBuffer.HostAddress) + SlotBaseOff;
 
     // Mip 0: copy PrimaryVisDepthImage2D (D32_SFLOAT) -> HiZPyramidMipViews[0] (R32_SFLOAT)
     {
@@ -2831,7 +2948,7 @@ void VulkanWorldRenderSequence::RecordHiZPyramidBuild(
         std::memcpy(UniBase, &U0, sizeof(U0));
 
         const std::array<ComputeSlotDescriptor, 3u> Mip0Slots {{
-            { 0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         HiZBuildUniformBuffer.BufferHandle, sizeof(GpuHiZBuildUniforms16), 0ull },
+            { 0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         HiZBuildUniformBuffer.BufferHandle, sizeof(GpuHiZBuildUniforms16), SlotBaseOff },
             { 1u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisDepthImage2D.ViewHandle, NearestClampSampler2D, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL },
             { 2u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, HiZPyramidMipViews[0],             VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
         }};
@@ -2861,17 +2978,17 @@ void VulkanWorldRenderSequence::RecordHiZPyramidBuild(
 
         const uint32_t DstW = std::max(1u, SrcW >> 1u);
         const uint32_t DstH = std::max(1u, SrcH >> 1u);
-        const uint64_t UniOff = static_cast<uint64_t>(Mip) * 256ull;
+        const uint64_t LocalOff = static_cast<uint64_t>(Mip) * 256ull;
 
         GpuHiZBuildUniforms16 UM {};
         UM.SrcDstDims[0] = SrcW;
         UM.SrcDstDims[1] = SrcH;
         UM.SrcDstDims[2] = DstW;
         UM.SrcDstDims[3] = DstH;
-        std::memcpy(UniBase + UniOff, &UM, sizeof(UM));
+        std::memcpy(UniBase + LocalOff, &UM, sizeof(UM));
 
         const std::array<ComputeSlotDescriptor, 3u> MipSlots {{
-            { 0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         HiZBuildUniformBuffer.BufferHandle, sizeof(GpuHiZBuildUniforms16), UniOff },
+            { 0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         HiZBuildUniformBuffer.BufferHandle, sizeof(GpuHiZBuildUniforms16), SlotBaseOff + LocalOff },
             { 1u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, HiZPyramidMipViews[Mip - 1u], NearestClampSampler2D, VK_IMAGE_LAYOUT_GENERAL },
             { 2u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, HiZPyramidMipViews[Mip],      VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
         }};
@@ -3114,7 +3231,7 @@ void VulkanWorldRenderSequence::RecordInstancedClusterVisTwoPhasePass(
     if (UsePrevHiZ)
     {
         // Build mid-frame Current-Frame Hi-Z directly from Phase 1 Reversed-Z depth
-        RecordHiZPyramidBuild(Cmd, WidthPx, HeightPx);
+        RecordHiZPyramidBuild(Cmd, SlotIdx, WidthPx, HeightPx);
 
         // Re-test Phase-2 candidate clusters via vkCmdDispatchIndirect against fresh Current-Frame Hi-Z
         (void)DispatchEncoder.EncodeComputeDispatchIndirect(
@@ -3161,7 +3278,7 @@ void VulkanWorldRenderSequence::RecordInstancedClusterVisTwoPhasePass(
     // 6. Refresh End-of-Vis Reversed-Z Hi-Z Pyramid for Next Frame's Phase 1 Occlusion Test
     if (InstancedClusterHiZEnabled && HiZPyramidMipCount > 0u)
     {
-        RecordHiZPyramidBuild(Cmd, WidthPx, HeightPx);
+        RecordHiZPyramidBuild(Cmd, SlotIdx, WidthPx, HeightPx);
         std::memcpy(PrevHiZCamOriginTanX,  CamOriginTanX,  sizeof(float) * 4u);
         std::memcpy(PrevHiZCamRightTanY,   CamRightTanY,   sizeof(float) * 4u);
         std::memcpy(PrevHiZCamUpNearZ,     CamUpNearZ,     sizeof(float) * 4u);
@@ -5769,7 +5886,9 @@ void VulkanWorldRenderSequence::UploadSolarCascadeDepth(const WorldSceneSpecific
     }
 }
 
-void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const WorldSceneSpecification& Scene)
+void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
+    const WorldSceneSpecification& Scene,
+    bool                           UpdateSurfelPool)
 {
     if (!QueryReady())
     {
@@ -6480,7 +6599,7 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(const World
         }
         CachedSurfelLightSignature = SurfelLightSig;
     }
-    if (SurfelGeoSig == CachedSurfelGeometrySignature && UploadedSurfelCount > 0u)
+    if (!UpdateSurfelPool || (SurfelGeoSig == CachedSurfelGeometrySignature && UploadedSurfelCount > 0u))
     {
         return;
     }
@@ -7068,16 +7187,21 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
     }
     const auto SyncStart = std::chrono::steady_clock::now();
 
-    // Fast zero-stall sync when native 3D Surfel GI is active (BOTH initial load & live dynamic edits!):
-    // Avoids blocking UploadToDeviceBuffer / AwaitTimelineTick GPU drains (17-43 ms drag spikes on GTX 1650 SUPER)
-    // AND skips unused legacy flat BVH4 + legacy Stokes/128-surfel portal rebuilds until another engine is activated!
-    if (DeferDynamicForSurfelGi && !RebuildShadows && HtmlSurfelGiPass && HtmlSurfelGiPass->Ready() &&
+    // Fast zero-stall dynamic sync for BOTH native 3D Surfel GI AND High-End CWBVH8:
+    // Avoids blocking UploadToDeviceBuffer / AwaitTimelineTick GPU drains (10-38 ms drag spikes on RX 9060 XT / GTX 1650 SUPER)
+    // AND skips unused legacy flat BVH4 + shadow-cascade rebuilds until an engine that actually requires them is activated!
+    if (DeferDynamicForSurfelGi && !RebuildShadows &&
         !Scene.ClusterInstances.empty() && Scene.Portals.empty())
     {
         const bool DeferUpload = SceneUploadedOnce;
         (void)SynchronizeMaterialEntriesIfChanged(Scene);
         SynchronizeCompressedBvh8Accelerator(Scene, DeferUpload);
         SynchronizeInstancedClusterPools(Scene, DeferUpload);
+        if (DeferUpload && (!LastRenderedUsedSurfelGi || UploadedEmissiveClusterCount > 0u))
+        {
+            // Host-visible memcpy of emissive triangles/clusters + SVGF temporal light-change invalidation (0 GPU waits!)
+            SynchronizeStokesSurfelPortalBuffers(Scene, false);
+        }
         SceneUploadedOnce        = true;
         LegacyFlatSceneNeedsSync = true;
         const auto SyncEnd = std::chrono::steady_clock::now();
@@ -7920,13 +8044,14 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     bool                            CopyToDisplayImage2D,
     std::vector<uint8_t>*           OutDisplayRgba8)
 {
-    if (!QueryReady())
+    if (!QueryReady() || BoundDevice->QueryDeviceLost())
     {
         return false;
     }
 
     const auto StartClock = std::chrono::steady_clock::now();
     ReapRetiredDisplayImages(false);
+    ReapRetiredPrimaryVisTargets(false);
     RetirePendingPrecompute(false);
     RetirePendingTransform(false);
     LastViewportTiming = {};
@@ -7973,9 +8098,68 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     }
     if (LegacyFlatSceneNeedsSync)
     {
-        SynchronizeSceneResources(Scene, !CascadeFocusInitialized, false);
-        LastViewportTiming.SceneSyncGpuMs += LastSceneSyncMilliseconds;
-        LastSceneSyncMilliseconds = 0.0f;
+        bool AnyClipPlaneActive = false;
+        for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+        {
+            if (Inst.VisibilityEnabled && Inst.ClipPlaneEnabled)
+            {
+                AnyClipPlaneActive = true;
+                break;
+            }
+        }
+        const bool TargetUsesCwbvhFastOnly =
+            (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd) &&
+            InstancedClusterVisReady &&
+            !ForceLegacyFlatVisBuffer &&
+            (UploadedCwbvhTlasNodeCount > 0u) &&
+            Scene.Portals.empty() &&
+            !AnyClipPlaneActive &&
+            !Config.NaniteWireframeOverlay &&
+            (Config.DebugChannel == 0u || Config.DebugChannel >= 30u);
+        if (TargetUsesCwbvhFastOnly)
+        {
+            // High-End CWBVH8 uses CWBVH8 TLAS + Phase 7A ClusterVis + host-visible Emissives/Surfels and
+            // never reads legacy flat BVH4. Materialize only lightweight emissives/surfels/shadows here (~0.5 ms vs 178 ms!).
+            const auto FastSwitchStart = std::chrono::steady_clock::now();
+            (void)SynchronizeMaterialEntriesIfChanged(Scene);
+            SynchronizeStokesSurfelPortalBuffers(Scene, true);
+            if (!Scene.PhotometricProfiles.empty() && UploadedPhotometricProfiles != static_cast<uint32_t>(Scene.PhotometricProfiles.size()))
+            {
+                std::vector<float> FlatTables;
+                FlatTables.reserve(Scene.PhotometricProfiles.size() * Codecs::PhotometricGridStride);
+                for (const auto& Profile : Scene.PhotometricProfiles)
+                {
+                    FlatTables.insert(
+                        FlatTables.end(),
+                        Profile.NormalizedCandela.begin(),
+                        Profile.NormalizedCandela.end());
+                }
+                UploadToDeviceBuffer(
+                    PhotometricProfileTableBuffer,
+                    FlatTables.data(),
+                    static_cast<uint64_t>(FlatTables.size()) * sizeof(float),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                UploadedPhotometricProfiles = static_cast<uint32_t>(Scene.PhotometricProfiles.size());
+                CachedPhotometricSignature  = 0ull; // Force live lamp sync on this frame
+            }
+            if (Config.ShadowAlgorithm != SolarShadowAlgorithm::WideTreeRayQuery &&
+                (!CascadeFocusInitialized || SolarShadowDepthBuffer.BufferHandle == VK_NULL_HANDLE))
+            {
+                ActiveClipFocusWorld       = ResolveDynamicClipFocusWorld(nullptr, Scene);
+                ActiveClipFocusInitialized = true;
+                CascadeFocusInitialized    = false;
+                UploadSolarCascadeDepth(Scene);
+            }
+            const auto FastSwitchEnd = std::chrono::steady_clock::now();
+            LastViewportTiming.SceneSyncGpuMs += static_cast<float>(
+                std::chrono::duration<double, std::milli>(FastSwitchEnd - FastSwitchStart).count());
+        }
+        else
+        {
+            SynchronizeSceneResources(Scene, !CascadeFocusInitialized, false);
+            LastViewportTiming.SceneSyncGpuMs += LastSceneSyncMilliseconds;
+            LastSceneSyncMilliseconds = 0.0f;
+        }
     }
 
     const float PriorSceneSyncMs = LastViewportTiming.SceneSyncGpuMs;
@@ -9118,6 +9302,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         return false;
     }
 
+    // Initialize newly resized PrimaryVis + Hi-Z images inline (zero extra submit / zero AwaitTimelineTick!)
+    RecordPrimaryVisLayoutInitIfNeeded(Cmd);
+
     // Flush any deferred CWBVH8 TLAS / cluster instance uploads (e.g., carried over when switching from 3D Surfel GI)
     RecordPendingCwbvhTlasUpload(Cmd, SlotIdx);
     RecordPendingClusterInstanceUpload(Cmd, SlotIdx);
@@ -9943,8 +10130,9 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     RetireLiveFrameSlot(SlotIdx, true);
     AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
 
-    // Ensure CWBVH8 TLAS is live before split warmup traces hemisphere rays
-    if (PendingTlasGpuCopy)
+    // Ensure CWBVH8 TLAS is live ONLY before split warmup traces hemisphere rays;
+    // normal live drags record the TLAS copy inline inside Cmd with ZERO GPU queue drain!
+    if (PendingTlasGpuCopy && HtmlSurfelGiPass->QueryNeedsWarmup())
     {
         VkCommandBuffer TlasCmd = BoundDevice->BeginSingleTimeCommands();
         if (TlasCmd != VK_NULL_HANDLE)
@@ -10030,6 +10218,9 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
                 0u, 1u, &InterFrameBarrier, 0u, nullptr, 0u, nullptr);
         }
     }
+
+    // Initialize newly resized PrimaryVis + Hi-Z images inline (zero extra submit / zero AwaitTimelineTick!)
+    RecordPrimaryVisLayoutInitIfNeeded(Cmd);
 
     // Flush any deferred CWBVH8 TLAS & Phase 7A Cluster Instance transform updates inline (zero queue stall!)
     RecordPendingCwbvhTlasUpload(Cmd, SlotIdx);
@@ -10203,7 +10394,18 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
         vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ActiveQueryPool, 8u);
     }
 
-    // 6. Submit async & await when readback requested (Phase 1: immediate failure on submit error / VK_ERROR_DEVICE_LOST)
+    // 6. Zero-Bubble Low-Latency Frame Pacing:
+    //    Frame N was recorded into SlotIdx in parallel while Frame N-1 (PrevSlotIdx) ran on GPU.
+    //    Retire PrevSlotIdx right before submitting Frame N so AT MOST ONE heavy Surfel GI compute
+    //    frame occupies the WDDM queue at a time (kills Present 6-13 ms sawtooth & 2x WDDM preemption
+    //    spikes while preserving 100% CPU/GPU recording overlap and harvesting 1-frame-fresh timestamps!).
+    if (!SyncReadbackMode && kLiveFrameSlots > 1u)
+    {
+        const uint32_t PrevSlotIdx = (SlotIdx + kLiveFrameSlots - 1u) % kLiveFrameSlots;
+        RetireLiveFrameSlot(PrevSlotIdx, true);
+    }
+
+    // Submit async & await when readback requested (Phase 1: immediate failure on submit error / VK_ERROR_DEVICE_LOST)
     const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd);
     HtmlSurfelGiPass->NotifySubmittedTick(SyncPoint);
     if (SyncPoint == 0ull)

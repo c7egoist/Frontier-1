@@ -290,16 +290,17 @@ bool EditorLifecycle::AttachVulkanGizmoOverlay(
             }
             if (ShowcaseBundle != nullptr)
             {
-                bool PreferSurfelFastInit = true;
+                bool PreferCwbvhFastInit = true;
                 if (const WorkspaceSessionPanes* Panes = Workspaces.AccessActivePanes())
                 {
                     const auto& Disp = Panes->Viewport.QueryDisplaySettings();
-                    PreferSurfelFastInit =
-                        (Disp.RenderEngineIndex == static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::SurfelGi)) &&
+                    PreferCwbvhFastInit =
+                        (Disp.RenderEngineIndex == static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::SurfelGi) ||
+                         Disp.RenderEngineIndex == static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd)) &&
                         !Disp.ClusterWireframeOverlay &&
                         ShowcaseBundle->Scene.Portals.empty();
                 }
-                GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, !PreferSurfelFastInit, PreferSurfelFastInit);
+                GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, !PreferCwbvhFastInit, PreferCwbvhFastInit);
             }
         }
     }
@@ -2804,6 +2805,24 @@ void EditorLifecycle::RefreshGizmoOverlayFromCachedWorld()
         }
 #endif
 
+        if (!LastGizmoSlot.Valid() && ComposedWorldView != VK_NULL_HANDLE)
+        {
+            LatestViewportTiming.GizmoOverlayMs = 0.0f;
+            const uint64_t DirectGen =
+                (1ull << 62u) ^
+                GpuWorldRenderer->QueryDisplayOutputGeneration() ^
+                ((ComposedWorldView != LastWorldImageView) ? (1ull << 61u) : 0ull);
+            const uint64_t NativeTex = StartupConfig.ImGuiPresenter->RegisterOrUpdateExternalImage(
+                0x46525456503031ull,
+                DirectGen,
+                ComposedWorldView);
+            if (NativeTex != 0ull)
+            {
+                Panes->Viewport.AssignCanvasGpuTexture(NativeTex, LastTargetWidthPx, LastTargetHeightPx);
+                return;
+            }
+        }
+
         GeometricRaster::WorldGizmoOverlayRasterization::GpuViewportOverlayRequest CompReq {};
         CompReq.WorldSourceView      = ComposedWorldView;
         CompReq.TargetWidthPx        = LastTargetWidthPx;
@@ -3110,36 +3129,58 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
             }
 #endif
 
-            GeometricRaster::WorldGizmoOverlayRasterization::GpuViewportOverlayRequest CompReq {};
-            CompReq.WorldSourceView         = ComposedWorldView;
-            CompReq.TargetWidthPx           = TargetW;
-            CompReq.TargetHeightPx          = TargetH;
-            CompReq.Camera                  = ShowcaseBundle->EditorCamera;
-            CompReq.Camera.ViewportWidthPx  = TargetW;
-            CompReq.Camera.ViewportHeightPx = TargetH;
-            CompReq.Gizmo3D              = &WorldTransformGizmo;
-            CompReq.DrawGizmo            = LastGizmoSlot.Valid();
-            CompReq.RequestPickPatch     = false;
-            CompReq.PickCursorX          = PickX;
-            CompReq.PickCursorY          = PickY;
-
-            GeometricRaster::WorldGizmoOverlayRasterization::GpuViewportOverlayResult CompOut {};
-            const auto GizmoStart = std::chrono::steady_clock::now();
-            const bool CompOk = WorldGizmoRasterizer->CompositeOntoGpuViewport(CompReq, CompOut);
-            const auto GizmoEnd = std::chrono::steady_clock::now();
-            LatestViewportTiming.GizmoOverlayMs = static_cast<float>(
-                std::chrono::duration<double, std::milli>(GizmoEnd - GizmoStart).count());
-
-            if (CompOk && CompOut.ColorImageView != VK_NULL_HANDLE)
+            if (!LastGizmoSlot.Valid() && ComposedWorldView != VK_NULL_HANDLE)
             {
+                // Zero-copy direct ImGui bypass when no 3D gizmo is visible:
+                // skips an entire fullscreen graphics blit pass, 3 attachment clears, and a 3rd vkQueueSubmit/frame!
+                LatestViewportTiming.GizmoOverlayMs = 0.0f;
+                const uint64_t DirectGen =
+                    (1ull << 62u) ^
+                    GpuWorldRenderer->QueryDisplayOutputGeneration() ^
+                    ((ComposedWorldView != WorldView) ? (1ull << 61u) : 0ull);
                 const uint64_t NativeTex = StartupConfig.ImGuiPresenter->RegisterOrUpdateExternalImage(
                     0x46525456503031ull,
-                    CompOut.ImageGeneration,
-                    CompOut.ColorImageView);
+                    DirectGen,
+                    ComposedWorldView);
                 if (NativeTex != 0ull)
                 {
-                    Panes->Viewport.AssignCanvasGpuTexture(NativeTex, CompOut.WidthPx, CompOut.HeightPx);
+                    Panes->Viewport.AssignCanvasGpuTexture(NativeTex, TracedW, TracedH);
                     GpuCompositeDone = true;
+                }
+            }
+            else
+            {
+                GeometricRaster::WorldGizmoOverlayRasterization::GpuViewportOverlayRequest CompReq {};
+                CompReq.WorldSourceView         = ComposedWorldView;
+                CompReq.TargetWidthPx           = TargetW;
+                CompReq.TargetHeightPx          = TargetH;
+                CompReq.Camera                  = ShowcaseBundle->EditorCamera;
+                CompReq.Camera.ViewportWidthPx  = TargetW;
+                CompReq.Camera.ViewportHeightPx = TargetH;
+                CompReq.Gizmo3D              = &WorldTransformGizmo;
+                CompReq.DrawGizmo            = LastGizmoSlot.Valid();
+                CompReq.RequestPickPatch     = false;
+                CompReq.PickCursorX          = PickX;
+                CompReq.PickCursorY          = PickY;
+
+                GeometricRaster::WorldGizmoOverlayRasterization::GpuViewportOverlayResult CompOut {};
+                const auto GizmoStart = std::chrono::steady_clock::now();
+                const bool CompOk = WorldGizmoRasterizer->CompositeOntoGpuViewport(CompReq, CompOut);
+                const auto GizmoEnd = std::chrono::steady_clock::now();
+                LatestViewportTiming.GizmoOverlayMs = static_cast<float>(
+                    std::chrono::duration<double, std::milli>(GizmoEnd - GizmoStart).count());
+
+                if (CompOk && CompOut.ColorImageView != VK_NULL_HANDLE)
+                {
+                    const uint64_t NativeTex = StartupConfig.ImGuiPresenter->RegisterOrUpdateExternalImage(
+                        0x46525456503031ull,
+                        CompOut.ImageGeneration,
+                        CompOut.ColorImageView);
+                    if (NativeTex != 0ull)
+                    {
+                        Panes->Viewport.AssignCanvasGpuTexture(NativeTex, CompOut.WidthPx, CompOut.HeightPx);
+                        GpuCompositeDone = true;
+                    }
                 }
             }
         }
@@ -3241,18 +3282,20 @@ void EditorLifecycle::RefreshOutlinerFooterTelemetry() noexcept
     const char* EngineShortTag = "OpenPBR";
     switch (DisplayCfg.RenderEngineIndex)
     {
-    case 0u: EngineShortTag = "MatCap";   break;
-    case 1u: EngineShortTag = "OpenPBR";  break;
-    case 2u: EngineShortTag = "GTX GI";   break;
-    case 3u: EngineShortTag = "BVH4 GI";  break;
-    case 4u: EngineShortTag = "PT RT";    break;
-    case 5u: EngineShortTag = "PT Final"; break;
-    default: EngineShortTag = "GTX GI";   break;
+    case 0u: EngineShortTag = "MatCap";    break;
+    case 1u: EngineShortTag = "OpenPBR";   break;
+    case 2u: EngineShortTag = "Surfel GI"; break;
+    case 3u: EngineShortTag = "CWBVH8 GI"; break;
+    case 4u: EngineShortTag = "PT RT";     break;
+    case 5u: EngineShortTag = "PT Final";  break;
+    default: EngineShortTag = "Surfel GI"; break;
     }
 
-    const float LiveIntervalMs = (LatestViewportTiming.TotalFrameMs > 0.01f)
-        ? LatestViewportTiming.TotalFrameMs
-        : static_cast<float>(std::max(0.0001, CurrentStepSeconds) * 1000.0);
+    const float LiveIntervalMs = (LatestViewportTiming.SmoothedFps > 0.01f)
+        ? (1000.0f / LatestViewportTiming.SmoothedFps)
+        : ((LatestViewportTiming.TotalFrameMs > 0.01f)
+            ? LatestViewportTiming.TotalFrameMs
+            : static_cast<float>(std::max(0.0001, CurrentStepSeconds) * 1000.0));
     const int EstFps = std::clamp(static_cast<int>(std::lround(1000.0f / std::max(0.05f, LiveIntervalMs))), 1, 9999);
     char FpsBuf[32]{};
     std::snprintf(FpsBuf, sizeof(FpsBuf), "%d fps", EstFps);
@@ -3805,13 +3848,13 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 {
                     (void)GpuWorldRenderer->SynchronizeMaterialEntriesIfChanged(ShowcaseBundle->Scene);
                 }
-                // Fast dynamic-only GPU sync: when 3D Surfel GI is active, use zero-stall deferred TLAS/cluster updates
-                // (eliminates 17-43 ms blocking GPU drains & unused legacy BVH4/Stokes rebuilds during gizmo drags!).
-                const bool SurfelGiFastSync =
-                    (DisplayCfg.RenderEngineIndex == 2u) &&
+                // Fast zero-stall dynamic GPU sync for BOTH 3D Surfel GI (Engine 2) and High-End CWBVH8 (Engine 3):
+                // uses inline command-buffer TLAS/cluster updates + host-visible emissives (eliminates 10-38 ms drag spikes!).
+                const bool CwbvhFastSync =
+                    (DisplayCfg.RenderEngineIndex == 2u || DisplayCfg.RenderEngineIndex == 3u) &&
                     !DisplayCfg.ClusterWireframeOverlay &&
                     ShowcaseBundle->Scene.Portals.empty();
-                GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, false, SurfelGiFastSync);
+                GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, false, CwbvhFastSync);
             }
             if (InteractionSceneSync && !NeedsPrep && !InteractionFastDrag && !WorldTransformGizmo.QueryDragging())
             {
@@ -3954,16 +3997,41 @@ bool EditorLifecycle::QueryRequiresContinuousRefresh() noexcept
 void EditorLifecycle::RecordFramePresentationTiming(
     float DesktopPollAndUiMs,
     float SwapchainPresentMs,
-    float TotalFrameMs) noexcept
+    float TotalFrameMs,
+    float DesktopEventPollMs) noexcept
 {
     ++TimingFrameCounter;
     LatestViewportTiming.FrameIndex         = TimingFrameCounter;
+    LatestViewportTiming.DesktopEventPollMs = DesktopEventPollMs;
     LatestViewportTiming.DesktopPollAndUiMs = DesktopPollAndUiMs;
     LatestViewportTiming.SwapchainPresentMs = SwapchainPresentMs;
     LatestViewportTiming.TotalFrameMs       = TotalFrameMs;
-    if (LatestViewportTiming.WorldDispatched)
+    if (LatestViewportTiming.WorldDispatched && TotalFrameMs > 0.01f)
     {
         LastActiveWorldTotalMs = TotalFrameMs;
+        // Rolling EMA-smoothed FPS (0.12 alpha = ~8-frame settling, kills 648 <-> 58 fps single-frame readout jitter)
+        EmaWorldFrameMs = (EmaWorldFrameMs > 0.01f)
+            ? (EmaWorldFrameMs * 0.88f + TotalFrameMs * 0.12f)
+            : TotalFrameMs;
+        RecentWorldFrameMs[RecentWorldFrameCursor] = TotalFrameMs;
+        RecentWorldFrameCursor = (RecentWorldFrameCursor + 1u) % static_cast<uint32_t>(RecentWorldFrameMs.size());
+        if (RecentWorldFrameCount < static_cast<uint32_t>(RecentWorldFrameMs.size()))
+        {
+            ++RecentWorldFrameCount;
+        }
+        std::array<float, 120u> SortedMs {};
+        const uint32_t N = RecentWorldFrameCount;
+        std::copy_n(RecentWorldFrameMs.begin(), N, SortedMs.begin());
+        const uint32_t P99Idx = (N > 1u) ? std::min<uint32_t>(N - 1u, static_cast<uint32_t>(std::ceil(static_cast<float>(N) * 0.99f)) - 1u) : 0u;
+        std::nth_element(SortedMs.begin(), SortedMs.begin() + P99Idx, SortedMs.begin() + N);
+        const float P99Ms = std::max(0.05f, SortedMs[P99Idx]);
+        LatestViewportTiming.P99FrameMs       = P99Ms;
+        LatestViewportTiming.OnePercentLowFps = 1000.0f / P99Ms;
+        LatestViewportTiming.SmoothedFps      = 1000.0f / std::max(0.05f, EmaWorldFrameMs);
+    }
+    else if (EmaWorldFrameMs > 0.01f)
+    {
+        LatestViewportTiming.SmoothedFps = 1000.0f / std::max(0.05f, EmaWorldFrameMs);
     }
 
     if (GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady() && LatestViewportTiming.RenderWidthPx == 0u)

@@ -154,6 +154,7 @@ public:
         std::vector<uint8_t>&          OutDisplayRgba8);
 
     [[nodiscard]] const HtmlSurfelGiRenderPass* QueryHtmlSurfelGiPass() const noexcept { return HtmlSurfelGiPass.get(); }
+    [[nodiscard]] uint64_t QueryDisplayOutputGeneration() const noexcept { return DisplayOutputGeneration; }
 
     // Unreal HitProxy / Blender GPU-ID style pixel-exact picking with 5x5 spiral tolerance (0.000 ms steady-state cost)
     [[nodiscard]] bool PickObjectAtPixel(
@@ -218,6 +219,18 @@ private:
         DeviceImageResource Image            {};
         uint64_t            TimelineSignal   = 0ull;
         uint32_t            RetireAfterFrame = 0u;
+    };
+
+    struct RetiredPrimaryVisTargets
+    {
+        VkFramebuffer            Framebuffer      = VK_NULL_HANDLE;
+        DeviceImageResource      VisImage         {};
+        DeviceImageResource      DepthImage       {};
+        DeviceImageResource      HiZImage         {};
+        std::vector<VkImageView> HiZMipViews      {};
+        PooledMemoryPool         MemoryPool       {};
+        uint64_t                 TimelineSignal   = 0ull;
+        uint32_t                 RetireAfterFrame = 0u;
     };
 
     static constexpr uint32_t kLiveFrameSlots = 2u;
@@ -468,14 +481,21 @@ private:
     uint64_t               CachedSurfelLightSignature      = 0ull;
     uint64_t               LastEmissiveInputSignature      = 0ull;
 
-    void SynchronizeStokesSurfelPortalBuffers(const WorldSceneSpecification& Scene);
+    void SynchronizeStokesSurfelPortalBuffers(const WorldSceneSpecification& Scene, bool UpdateSurfelPool = true);
+    void ReapRetiredPrimaryVisTargets(bool ForceDrainAll = false) noexcept;
+    void RecordPrimaryVisLayoutInitIfNeeded(VkCommandBuffer Cmd) noexcept;
 
     DeviceImageResource    DisplayOutputImage2D            {};
+    uint64_t               DisplayOutputGeneration         = 0ull;
     std::vector<RetiredDisplayImageEntry> RetiredDisplayImages {};
 
     // Hardware Vulkan graphics VisBuffer rasterization targets & pipeline (Phase 2B + Phase 7A)
     DeviceImageResource    PrimaryVisImage2D               {};
     DeviceImageResource    PrimaryVisDepthImage2D          {};
+    PooledMemoryPool       PrimaryVisMemoryPool            {};
+    bool                   PrimaryVisNeedsLayoutInit       = false;
+    bool                   HiZNeedsLayoutInit              = false;
+    std::vector<RetiredPrimaryVisTargets> RetiredPrimaryVisList {};
     VkFramebuffer          PrimaryVisFramebuffer           = VK_NULL_HANDLE;
     VkRenderPass           PrimaryVisRenderPass            = VK_NULL_HANDLE;
     VkRenderPass           PrimaryVisPhase2RenderPass      = VK_NULL_HANDLE;
@@ -541,7 +561,7 @@ private:
     [[nodiscard]] bool EnsureHiZPyramidTargets(uint32_t WidthPx, uint32_t HeightPx);
     void               SynchronizeInstancedClusterPools(const WorldSceneSpecification& Scene, bool DeferUpload = false);
     void               RecordPendingClusterInstanceUpload(VkCommandBuffer Cmd, uint32_t SlotIdx);
-    void               RecordHiZPyramidBuild(VkCommandBuffer Cmd, uint32_t WidthPx, uint32_t HeightPx);
+    void               RecordHiZPyramidBuild(VkCommandBuffer Cmd, uint32_t SlotIdx, uint32_t WidthPx, uint32_t HeightPx);
     void               RecordInstancedClusterVisTwoPhasePass(
         VkCommandBuffer Cmd,
         uint32_t        SlotIdx,

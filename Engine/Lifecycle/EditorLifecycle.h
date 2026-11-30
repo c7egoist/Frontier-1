@@ -177,7 +177,11 @@ public:
     void               Finalize() noexcept;
 
     void PresentPrimaryEditorImGui(double Δt);
-    void RecordFramePresentationTiming(float DesktopPollAndUiMs, float SwapchainPresentMs, float TotalFrameMs) noexcept;
+    void RecordFramePresentationTiming(
+        float DesktopPollAndUiMs,
+        float SwapchainPresentMs,
+        float TotalFrameMs,
+        float DesktopEventPollMs = 0.0f) noexcept;
     [[nodiscard]] const ViewportTimingBreakdown& QueryLatestViewportTiming() const noexcept { return LatestViewportTiming; }
     [[nodiscard]] bool                           QueryRequiresContinuousRefresh() noexcept;
 
@@ -372,6 +376,10 @@ private:
     uint32_t                                   RegisteredGpuOverlays = 0u;   // [count] - Registered GPU .slang viewport overlay hooks
     ViewportTimingBreakdown                    LatestViewportTiming      {};     // [ms]    - Latest per-stage GPU/CPU telemetry
     float                                      LastActiveWorldTotalMs = 0.0f; // [ms]    - Last active 3D frame wall-clock time
+    float                                      EmaWorldFrameMs        = 0.0f; // [ms]    - Smoothed EMA frame time for jitter-free FPS display
+    std::array<float, 120u>                    RecentWorldFrameMs     {};     // [ms]    - Rolling 120-frame window for 1% Low / P99 FPS
+    uint32_t                                   RecentWorldFrameCount  = 0u;
+    uint32_t                                   RecentWorldFrameCursor = 0u;
     double                                     FooterCooldownSeconds  = 0.0;  // [s]     - 4 Hz Outliner footer throttle
     mutable float                              LastShadeProgress      = 0.0f; // [0-1]   - Last ControlCentre shade progress
     bool                                       TimingLogInitialized   = false;

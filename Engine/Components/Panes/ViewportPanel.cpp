@@ -1044,8 +1044,10 @@ void ViewportPanel::RenderDiagnosticsPanel(
                 { "GPU Clouds+Sky", FormatMs(LastViewportTiming.GpuCloudsMs + LastViewportTiming.GpuSkyLutMs) },
                 { "GPU Readback",   FormatMs(LastViewportTiming.GpuReadbackCopyMs) },
                 { "GPU Frame Total",FormatMs(LastViewportTiming.GpuTotalPassMs) },
+                { "OS Event Poll",  FormatMs(LastViewportTiming.DesktopEventPollMs) },
                 { "UI + Gizmo",     FormatMs(LastViewportTiming.DesktopPollAndUiMs + LastViewportTiming.GizmoOverlayMs) },
                 { "Present / Swap", FormatMs(LastViewportTiming.SwapchainPresentMs) },
+                { "P99 / 1% Low",   FormatMs(LastViewportTiming.P99FrameMs) },
             }
         },
         DiagnosticsMetricChannel{

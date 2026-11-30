@@ -624,7 +624,7 @@ bool ImGuiOverlayRasterization::ConstructRasterResources(VkFormat TargetFormat, 
     return VertexStreamBuffer.BufferHandle != VK_NULL_HANDLE && FallbackDescriptor != VK_NULL_HANDLE;
 }
 
-void ImGuiOverlayRasterization::DestroyTargetAttachments() noexcept
+void ImGuiOverlayRasterization::DestroyTargetAttachments(bool PreserveSwapchainForHandoff) noexcept
 {
     if (BoundDevice == nullptr || !BoundDevice->Ready())
     {
@@ -645,7 +645,14 @@ void ImGuiOverlayRasterization::DestroyTargetAttachments() noexcept
         }
     }
     ImagesInFlightSignals.clear();
-    vkDeviceWaitIdle(LogicalVk);
+    if (PreserveSwapchainForHandoff)
+    {
+        (void)vkQueueWaitIdle(BoundDevice->AccessQueue());
+    }
+    else
+    {
+        vkDeviceWaitIdle(LogicalVk);
+    }
 
     for (VkSemaphore Sem : RenderDoneSemaphores)
     {
@@ -675,7 +682,7 @@ void ImGuiOverlayRasterization::DestroyTargetAttachments() noexcept
     SwapchainViews.clear();
     SwapchainImages.clear();
 
-    if (SwapchainHandle != VK_NULL_HANDLE && vkDestroySwapchainKHR != nullptr)
+    if (!PreserveSwapchainForHandoff && SwapchainHandle != VK_NULL_HANDLE && vkDestroySwapchainKHR != nullptr)
     {
         vkDestroySwapchainKHR(LogicalVk, SwapchainHandle, nullptr);
         SwapchainHandle = VK_NULL_HANDLE;
@@ -686,7 +693,10 @@ void ImGuiOverlayRasterization::DestroyTargetAttachments() noexcept
 
 bool ImGuiOverlayRasterization::RebuildSwapchainOrOffscreenTarget(uint32_t WidthPx, uint32_t HeightPx)
 {
-    DestroyTargetAttachments();
+    const bool LiveHandoff = Stats.LiveWindowSwapchain && (WindowSurface != VK_NULL_HANDLE) && (SwapchainHandle != VK_NULL_HANDLE);
+    DestroyTargetAttachments(LiveHandoff);
+    VkSwapchainKHR OldSwapchain = LiveHandoff ? SwapchainHandle : VK_NULL_HANDLE;
+    SwapchainHandle = VK_NULL_HANDLE;
     const VkDevice LogicalVk = BoundDevice->AccessDevice();
     WidthPx                  = std::max(16u, WidthPx);
     HeightPx                 = std::max(16u, HeightPx);
@@ -759,8 +769,15 @@ bool ImGuiOverlayRasterization::RebuildSwapchainOrOffscreenTarget(uint32_t Width
         }
         ScSpec.presentMode      = ChosenPresentMode;
         ScSpec.clipped          = VK_TRUE;
+        ScSpec.oldSwapchain     = OldSwapchain;
 
-        if (vkCreateSwapchainKHR(LogicalVk, &ScSpec, nullptr, &SwapchainHandle) != VK_SUCCESS)
+        const VkResult CreateScRes = vkCreateSwapchainKHR(LogicalVk, &ScSpec, nullptr, &SwapchainHandle);
+        if (OldSwapchain != VK_NULL_HANDLE && vkDestroySwapchainKHR != nullptr)
+        {
+            vkDestroySwapchainKHR(LogicalVk, OldSwapchain, nullptr);
+            OldSwapchain = VK_NULL_HANDLE;
+        }
+        if (CreateScRes != VK_SUCCESS)
         {
             return false;
         }

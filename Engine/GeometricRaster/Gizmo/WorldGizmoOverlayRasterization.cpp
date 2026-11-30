@@ -416,12 +416,13 @@ void WorldGizmoOverlayRasterization::ReapRetiredRenderTargets(bool ForceDrainAll
             DeviceInterchange->ReleaseImage2D(Entry.ColorAttachment);
             DeviceInterchange->ReleaseImage2D(Entry.PickAttachment);
             DeviceInterchange->ReleaseImage2D(Entry.DepthAttachment);
+            DeviceInterchange->ReleasePooledMemoryPool(Entry.MemoryPool);
         }
         else
         {
             if (WriteIdx != ReadIdx)
             {
-                RetiredRenderTargets[WriteIdx] = Entry;
+                RetiredRenderTargets[WriteIdx] = std::move(Entry);
             }
             ++WriteIdx;
         }
@@ -528,6 +529,7 @@ void WorldGizmoOverlayRasterization::ReleaseRenderTargets()
     DeviceInterchange->ReleaseImage2D(ColorAttachment);
     DeviceInterchange->ReleaseImage2D(PickAttachment);
     DeviceInterchange->ReleaseImage2D(DepthAttachment);
+    DeviceInterchange->ReleasePooledMemoryPool(RenderTargetPool);
     TargetWidthPx  = 0u;
     TargetHeightPx = 0u;
 }
@@ -555,7 +557,8 @@ bool WorldGizmoOverlayRasterization::EnsureRenderTargets(uint32_t WidthPx, uint3
         GpuCompositeFramebuffer != VK_NULL_HANDLE ||
         ColorAttachment.ImageHandle != VK_NULL_HANDLE ||
         PickAttachment.ImageHandle != VK_NULL_HANDLE ||
-        DepthAttachment.ImageHandle != VK_NULL_HANDLE)
+        DepthAttachment.ImageHandle != VK_NULL_HANDLE ||
+        !RenderTargetPool.MemoryBlocks.empty())
     {
         uint64_t LatestSignal = PreviousCompositeSignal;
         for (const AsyncCompositeSlot& Slot : CompositeSlots)
@@ -571,40 +574,54 @@ bool WorldGizmoOverlayRasterization::EnsureRenderTargets(uint32_t WidthPx, uint3
         Retired.ColorAttachment         = ColorAttachment;
         Retired.PickAttachment          = PickAttachment;
         Retired.DepthAttachment         = DepthAttachment;
+        Retired.MemoryPool              = std::move(RenderTargetPool);
         Retired.TimelineSignal          = LatestSignal;
         Retired.RetireAfterFrame        = CompositeFrameOrdinal + 4ull;
-        RetiredRenderTargets.push_back(Retired);
+        RetiredRenderTargets.push_back(std::move(Retired));
 
         TargetFramebuffer       = VK_NULL_HANDLE;
         GpuCompositeFramebuffer = VK_NULL_HANDLE;
         ColorAttachment         = {};
         PickAttachment          = {};
         DepthAttachment         = {};
+        RenderTargetPool        = {};
         TargetWidthPx           = 0u;
         TargetHeightPx          = 0u;
     }
 
-    ColorAttachment = DeviceInterchange->AllocateImage2D(
-        WidthPx,
-        HeightPx,
-        VK_FORMAT_R8G8B8A8_UNORM,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    PickAttachment = DeviceInterchange->AllocateImage2D(
-        WidthPx,
-        HeightPx,
-        VK_FORMAT_R32G32B32A32_UINT,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    DepthAttachment = DeviceInterchange->AllocateImage2D(
-        WidthPx,
-        HeightPx,
-        VK_FORMAT_D32_SFLOAT,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-        VK_IMAGE_ASPECT_DEPTH_BIT);
-
-    if (ColorAttachment.ViewHandle == VK_NULL_HANDLE ||
+    // Pool Color + Pick + Depth attachments into a single DEVICE_LOCAL slab (cuts 3 WDDM vkAllocateMemory calls -> 1!)
+    const std::array<PooledImage2DRequest, 3u> RtReqs {{
+        {
+            &ColorAttachment,
+            WidthPx,
+            HeightPx,
+            VK_FORMAT_R8G8B8A8_UNORM,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            1u,
+        },
+        {
+            &PickAttachment,
+            WidthPx,
+            HeightPx,
+            VK_FORMAT_R32G32B32A32_UINT,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            1u,
+        },
+        {
+            &DepthAttachment,
+            WidthPx,
+            HeightPx,
+            VK_FORMAT_D32_SFLOAT,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+            VK_IMAGE_ASPECT_DEPTH_BIT,
+            1u,
+        },
+    }};
+    if (!DeviceInterchange->AllocateImage2DGroupPooled(RtReqs, RenderTargetPool) ||
+        ColorAttachment.ViewHandle == VK_NULL_HANDLE ||
         PickAttachment.ViewHandle == VK_NULL_HANDLE ||
         DepthAttachment.ViewHandle == VK_NULL_HANDLE)
     {

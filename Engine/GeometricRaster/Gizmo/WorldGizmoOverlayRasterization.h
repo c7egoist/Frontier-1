@@ -129,6 +129,7 @@ private:
         DeviceImageResource ColorAttachment         {};
         DeviceImageResource PickAttachment          {};
         DeviceImageResource DepthAttachment         {};
+        PooledMemoryPool    MemoryPool              {};
         uint64_t            TimelineSignal          = 0ull;
         uint64_t            RetireAfterFrame        = 0ull;
     };
@@ -149,6 +150,7 @@ private:
     DeviceImageResource   ColorAttachment             {};
     DeviceImageResource   PickAttachment              {};
     DeviceImageResource   DepthAttachment             {};
+    PooledMemoryPool      RenderTargetPool            {};
     VkFramebuffer         TargetFramebuffer           = VK_NULL_HANDLE;
     VkFramebuffer         GpuCompositeFramebuffer     = VK_NULL_HANDLE;
     uint32_t              TargetWidthPx               = 0u;

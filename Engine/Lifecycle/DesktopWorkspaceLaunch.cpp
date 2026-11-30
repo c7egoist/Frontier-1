@@ -1372,16 +1372,20 @@ int LaunchDesktopWorkspace(
         const auto   NowTick = std::chrono::steady_clock::now();
         const double Dt      = std::clamp(std::chrono::duration<double>(NowTick - LastTick).count(), 1.0e-4, 0.050);
         LastTick             = NowTick;
-        float        UiBuildMs = 0.0f;
+        float        EventPollMs = 0.0f;
+        float        UiBuildMs   = 0.0f;
 
         uint32_t SurfaceW = InitialOptions.InitialWidthPx;
         uint32_t SurfaceH = InitialOptions.InitialHeightPx;
 
 #if !defined(__ANDROID__)
+        const auto PollStart = std::chrono::steady_clock::now();
         InputParticipant.BeginTick();
         DesktopWindow.PollOperatingEvents(InputParticipant);
         (void)InputParticipant.TickExchange();
         Input::InputExtension::AssignActiveExtension(&InputParticipant);
+        EventPollMs = static_cast<float>(
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - PollStart).count());
 
         const auto Extent = DesktopWindow.InspectExtent();
         if (Extent.SurfacePixelWidth == 0u || Extent.SurfacePixelHeight == 0u)
@@ -1897,7 +1901,7 @@ int LaunchDesktopWorkspace(
                 std::chrono::duration<double, std::milli>(PresentEnd - PresentStart).count());
             const float TotalFrameMs = static_cast<float>(
                 std::chrono::duration<double, std::milli>(PresentEnd - NowTick).count());
-            EditorLoopPtr->RecordFramePresentationTiming(UiBuildMs, PresentMs, TotalFrameMs);
+            EditorLoopPtr->RecordFramePresentationTiming(UiBuildMs, PresentMs, TotalFrameMs, EventPollMs);
             WorldDispatchedThisTick = EditorLoopPtr->QueryLatestViewportTiming().WorldDispatched;
         }
 #else

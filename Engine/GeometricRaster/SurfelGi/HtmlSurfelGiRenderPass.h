@@ -123,6 +123,7 @@ public:
         std::function<void()>        EventPumpCallback = {});
     void               Teardown() noexcept;
     [[nodiscard]] bool Ready() const noexcept { return Initialized; }
+    [[nodiscard]] bool QueryNeedsWarmup() const noexcept { return NeedsWarmup; }
 
     void ResetTemporalHistory() noexcept;
 
