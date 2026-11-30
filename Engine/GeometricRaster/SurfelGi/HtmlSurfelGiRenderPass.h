@@ -145,6 +145,8 @@ public:
     [[nodiscard]] uint32_t QueryActiveLuminaireCount() const noexcept { return UploadedLumCount; }
     [[nodiscard]] bool     WasPass2bFrozenLastFrame() const noexcept { return LastFrameRadiosityFrozen; }
     [[nodiscard]] bool     QueryHasPendingSettleFrames() const noexcept { return LightBurstFramesRemaining > 0u; }
+    [[nodiscard]] uint32_t QueryBakedLodCacheHits() const noexcept { return BakedLodCacheHits; }
+    [[nodiscard]] uint32_t QueryBakedLodCacheMisses() const noexcept { return BakedLodCacheMisses; }
 
     // On-click 5x5 GPU Object-ID + Linear-Depth readback directly from Pass 1 G-Buffer (0.000 ms steady-state cost)
     [[nodiscard]] bool PickObjectAtPixel(
@@ -285,6 +287,8 @@ private:
     uint32_t LastWrittenNormDepPing   = 0u;
     bool     HasValidPickGBuffer      = false;
     bool     LastFrameHiZGtaoActive   = false;
+    uint32_t BakedLodCacheHits        = 0u;
+    uint32_t BakedLodCacheMisses      = 0u;
     DeviceBufferResource PickReadbackBuffer {}; // Tiny 2 KB host-visible buffer for 5x5 click readback
     std::vector<SurfelInstancePose>       PrevInstancePoses {};
     std::vector<SurfelInstancePose>       ScratchCurrPoses  {};

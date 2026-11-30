@@ -1027,6 +1027,119 @@ int main()
                      "P3 Half-Res RIS Glossy Reflections + BRDF Spatial-Temporal Filter + Bilateral Cleanup converges cleanly");
     }
 
+    // 18. P4 Audit: Baked Multi-LOD Surfel Hierarchy (LOD 0..7) + Reciprocal ReSTIR + 8x8 Scalarized Tile Resolve
+    {
+        // 18a. Verify "FSLH" v1 Baked Multi-LOD Surfel Hierarchy binary round-trip bit-exactness + checksum/hash guards + disk I/O
+        std::vector<LatticeSurfelLeaf> MultiLodLeaves {};
+        MultiLodLeaves.reserve(640u);
+        for (uint32_t R = 0u; R < 20u; ++R)
+        {
+            for (uint32_t C = 0u; C < 32u; ++C)
+            {
+                const float U = (static_cast<float>(C) - 15.5f) * 0.24f;
+                const float V = (static_cast<float>(R) - 9.5f)  * 0.24f;
+                const float Ang = U * 0.35f;
+                MultiLodLeaves.push_back(LatticeSurfelLeaf {
+                    std::sin(Ang) * 2.8f, V, std::cos(Ang) * 2.8f,
+                    std::sin(Ang), 0.0f, std::cos(Ang),
+                    0.0576f, static_cast<uint16_t>((R + C) & 3u)
+                });
+            }
+        }
+        std::vector<SurfelLodBuildObject> BakeObjs {};
+        BakeObjs.push_back(SurfelLodBuildObject { 7u, std::move(MultiLodLeaves), 0.24f, 2.26f, 3u });
+        const SurfelLodForest OrigForest = BuildSurfelLodForest(BakeObjs, 16.0f);
+        uint32_t ActiveLodTiers = 0u;
+        for (uint32_t Lv = 0u; Lv < kMaxSurfelLodLevels; ++Lv)
+        {
+            if (OrigForest.LevelHistogram[Lv] > 0u) ++ActiveLodTiers;
+        }
+
+        const uint64_t TestHash = 0x503446534C483031ull;
+        std::vector<uint8_t> BakedBlob {};
+        const bool SerOk = SerializeSurfelLodForest(OrigForest, TestHash, BakedBlob);
+
+        SurfelLodForest MemLoaded {};
+        const bool DeserOk = SerOk && DeserializeSurfelLodForest(BakedBlob.data(), BakedBlob.size(), TestHash, MemLoaded);
+        const bool BitExact =
+            DeserOk &&
+            MemLoaded.NodeCount      == OrigForest.NodeCount &&
+            MemLoaded.LeafCount      == OrigForest.LeafCount &&
+            MemLoaded.LevelHistogram == OrigForest.LevelHistogram &&
+            MemLoaded.Px             == OrigForest.Px &&
+            MemLoaded.Py             == OrigForest.Py &&
+            MemLoaded.Pz             == OrigForest.Pz &&
+            MemLoaded.Nx             == OrigForest.Nx &&
+            MemLoaded.Ny             == OrigForest.Ny &&
+            MemLoaded.Nz             == OrigForest.Nz &&
+            MemLoaded.Radius         == OrigForest.Radius &&
+            MemLoaded.Error          == OrigForest.Error &&
+            MemLoaded.RayBiasError   == OrigForest.RayBiasError &&
+            MemLoaded.Parent         == OrigForest.Parent &&
+            MemLoaded.FirstChild     == OrigForest.FirstChild &&
+            MemLoaded.ChildCount     == OrigForest.ChildCount &&
+            MemLoaded.Roots          == OrigForest.Roots;
+
+        // Verify tamper detection (flipped payload byte) & stale content-hash rejection
+        std::vector<uint8_t> Corrupted = BakedBlob;
+        if (Corrupted.size() > 64u) Corrupted[64u] ^= 0x5Au;
+        SurfelLodForest DummyReject {};
+        const bool RejectsCorrupt = !DeserializeSurfelLodForest(Corrupted.data(), Corrupted.size(), TestHash, DummyReject);
+        const bool RejectsBadHash = !DeserializeSurfelLodForest(BakedBlob.data(), BakedBlob.size(), TestHash ^ 1ull, DummyReject);
+
+        const std::filesystem::path TestBakedFile = std::filesystem::path(".cache") / "SurfelLodBaked" / "p4_validation_test.fslh";
+        SurfelLodForest DiskLoaded {};
+        const bool DiskOk = SaveSurfelLodForestToFile(TestBakedFile, OrigForest, TestHash) &&
+                            LoadSurfelLodForestFromFile(TestBakedFile, TestHash, DiskLoaded) &&
+                            DiskLoaded.NodeCount == OrigForest.NodeCount &&
+                            DiskLoaded.RayBiasError == OrigForest.RayBiasError;
+        std::error_code CleanupEc {};
+        std::filesystem::remove(TestBakedFile, CleanupEc);
+
+        std::printf("[HtmlSurfelGiValidation] P4 Baked Multi-LOD (LOD 0..7): Nodes=%u Leaves=%u ActiveTiers=%u Blob=%zu B BitExact=%s Guards=%s Disk=%s\n",
+                    OrigForest.NodeCount, OrigForest.LeafCount, ActiveLodTiers, BakedBlob.size(),
+                    BitExact ? "YES" : "NO", (RejectsCorrupt && RejectsBadHash) ? "YES" : "NO", DiskOk ? "YES" : "NO");
+        Tally.Verify(ActiveLodTiers >= 3u && BitExact && RejectsCorrupt && RejectsBadHash && DiskOk,
+                     "P4 Baked Multi-LOD Surfel Hierarchy (FSLH v1) round-trips bit-exact with checksum/hash guards & disk cache");
+
+        // 18b. Verify Reciprocal-Neighbor ReSTIR + Duplication-Map Attenuation + 8x8 Scalarized Tile Resolve stability
+        const uint32_t P4W = 240u, P4H = 135u;
+        PerspectiveCameraBasis P4Cam = Cam;
+        P4Cam.ViewportWidthPx  = P4W;
+        P4Cam.ViewportHeightPx = P4H;
+        WorldRenderConfiguration P4Mode0 = MakeSurfelCfg(0u);
+        P4Mode0.DebugChannel             = 0u;
+
+        std::vector<uint8_t> PrevM0 {}, CurrM0 {}, Mode2Shad {};
+        bool OkP4 = true;
+        for (uint32_t F = 860u; F <= 867u; ++F)
+        {
+            PrevM0.swap(CurrM0);
+            OkP4 = OkP4 && Renderer.RenderWorldViewportWithEngine(P4Mode0, F, P4Cam, Scene, CurrM0);
+        }
+        WorldRenderConfiguration P4Mode2 = MakeSurfelCfg(2u); // Mode 2: Direct Shadows (ReSTIR-DI + Penumbra)
+        P4Mode2.DebugChannel             = 0u;
+        OkP4 = OkP4 && Renderer.RenderWorldViewportWithEngine(P4Mode2, 868u, P4Cam, Scene, Mode2Shad);
+
+        const double M0Luma    = OkP4 ? ComputeMeanLuma(CurrM0, P4W, P4H) : 0.0;
+        const double M0Shimmer = OkP4 ? ComputeRgbRmse(PrevM0, CurrM0, P4W, P4H) : 1.0;
+        const double M2Luma    = OkP4 ? ComputeMeanLuma(Mode2Shad, P4W, P4H) : 0.0;
+        double M2SqSum = 0.0;
+        if (OkP4 && Mode2Shad.size() >= static_cast<std::size_t>(P4W) * P4H * 4u)
+        {
+            for (std::size_t I = 0u; I < static_cast<std::size_t>(P4W) * P4H; ++I)
+            {
+                const double L = 0.2126 * Mode2Shad[I * 4u + 0u] + 0.7152 * Mode2Shad[I * 4u + 1u] + 0.0722 * Mode2Shad[I * 4u + 2u];
+                M2SqSum += L * L;
+            }
+        }
+        const double M2Std = OkP4 ? std::sqrt(std::max(0.0, M2SqSum / static_cast<double>(P4W * P4H) - M2Luma * M2Luma)) : 0.0;
+        std::printf("[HtmlSurfelGiValidation] P4 Reciprocal ReSTIR + 8x8 Scalarized Resolve: Mode0Luma=%.1f ShimmerRMSE=%.4f Mode2Luma=%.1f Mode2Std=%.1f\n",
+                    M0Luma, M0Shimmer, M2Luma, M2Std);
+        Tally.Verify(OkP4 && M0Luma >= 85.0 && M0Luma <= 165.0 && M0Shimmer < 0.020 && M2Luma >= 65.0 && M2Std >= 12.0,
+                     "P4 Reciprocal-Neighbor ReSTIR + Duplication-Map + 8x8 Scalarized Tile Resolve is sharp & shimmer-free");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

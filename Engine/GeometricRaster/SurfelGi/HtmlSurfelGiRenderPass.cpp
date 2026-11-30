@@ -612,19 +612,42 @@ void HtmlSurfelGiRenderPass::RebuildSceneFieldIfNeeded(
         }
         else
         {
-            auto Leaves = GenerateLatticeSurfelsForPyramid(
-                *Inst.PyramidAsset, Scene.MaterialRegister, Inst.MaterialSlot, LocalSpacing, Params.MaxPerVoxel);
-            if (!Leaves.empty())
+            const float    MaxSpacingM = 16.0f / MaxS;
+            const uint64_t ContentHash = ComputeSurfelLodContentHash(
+                *Inst.PyramidAsset, Inst.MaterialSlot, LocalSpacing, Params.RadiusRatio, Params.MaxPerVoxel, MaxSpacingM);
+            char CacheName[40] {};
+            std::snprintf(CacheName, sizeof(CacheName), "%016llx.fslh", static_cast<unsigned long long>(ContentHash));
+            const std::filesystem::path BakedPath = std::filesystem::path(".cache") / "SurfelLodBaked" / CacheName;
+
+            std::shared_ptr<SurfelLodForest> Built {};
+            SurfelLodForest LoadedForest {};
+            if (LoadSurfelLodForestFromFile(BakedPath, ContentHash, LoadedForest) && LoadedForest.NodeCount > 0u)
             {
-                std::vector<SurfelLodBuildObject> BuildObjs {};
-                BuildObjs.push_back(SurfelLodBuildObject {
-                    static_cast<uint16_t>(Idx & 0xFFFFu),
-                    std::move(Leaves),
-                    LocalSpacing,
-                    Params.RadiusRatio,
-                    Params.MaxPerVoxel,
-                });
-                auto Built = std::make_shared<SurfelLodForest>(BuildSurfelLodForest(BuildObjs, 16.0f / MaxS));
+                ++BakedLodCacheHits;
+                Built = std::make_shared<SurfelLodForest>(std::move(LoadedForest));
+            }
+            else
+            {
+                ++BakedLodCacheMisses;
+                auto Leaves = GenerateLatticeSurfelsForPyramid(
+                    *Inst.PyramidAsset, Scene.MaterialRegister, Inst.MaterialSlot, LocalSpacing, Params.MaxPerVoxel);
+                if (!Leaves.empty())
+                {
+                    std::vector<SurfelLodBuildObject> BuildObjs {};
+                    BuildObjs.push_back(SurfelLodBuildObject {
+                        static_cast<uint16_t>(Idx & 0xFFFFu),
+                        std::move(Leaves),
+                        LocalSpacing,
+                        Params.RadiusRatio,
+                        Params.MaxPerVoxel,
+                    });
+                    Built = std::make_shared<SurfelLodForest>(BuildSurfelLodForest(BuildObjs, MaxSpacingM));
+                    (void)SaveSurfelLodForestToFile(BakedPath, *Built, ContentHash);
+                }
+            }
+
+            if (Built && Built->NodeCount > 0u)
+            {
                 CachedPyramidForest EntryCache {};
                 EntryCache.SpacingM   = LocalSpacing;
                 EntryCache.DefaultMat = Inst.MaterialSlot;

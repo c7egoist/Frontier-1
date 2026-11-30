@@ -210,6 +210,190 @@ float4 ApplySurfelSelectionOutline(
 groupshared float3 sTileGi[8][8];
 groupshared float  sTileDep[8][8];
 
+// P4: 8x8 Workgroup Tile Classification + Scalarized Shared-Cell LDS Surfel Prefetch (2.1 KB total LDS)
+groupshared uint   sTileClassFlags;      // bit 0: any surface lane needing Surfel GI, bit 1: any lane with invalid cell
+groupshared uint   sTileMinCell;         // min clipmap CellIdx across active surface lanes
+groupshared uint   sTileMaxCell;         // max clipmap CellIdx across active surface lanes
+groupshared uint   sTileUniformStart;    // CSR start offset for uniform-cell tile
+groupshared uint   sTileUniformCount;    // CSR surfel count for uniform-cell tile
+groupshared uint   sTileSurfIdx[32];     // Coalesced LDS prefetch of up to 32 surfel IDs
+groupshared float4 sTileSurfG0[32];      // Coalesced LDS prefetch of G0 (Pos.xyz, RawRadius)
+groupshared float4 sTileSurfG1[32];      // Coalesced LDS prefetch of G1 (Norm.xyz, RayBiasError)
+
+// P4 Scalarized Surfel GI Gather: reads SIdx/G0/G1 from ultra-fast on-chip LDS on uniform 8x8 tiles (up to 64x fewer VRAM loads!)
+// and falls back seamlessly to VRAM for count > 32 or heterogeneous clipmap boundary tiles (100% bit-exact!).
+[noinline]
+SurfelGatherResult EvaluateTileScalarizedSurfelGi(
+    SurfelClipmapCellRef CRef,
+    bool                 UseTileLds,
+    uint                 LdsPrefetchCount,
+    float3               P,
+    float3               ShadingN,
+    float3               GeomN,
+    uint                 ReceiverInst,
+    bool                 ComputeDiscVis)
+{
+    uint HeaderWords = uFrame.GridAndVisMeta.x;
+    float3 AccL0        = float3(0.0);
+    float3 AccL1x       = float3(0.0);
+    float3 AccL1y       = float3(0.0);
+    float3 AccL1z       = float3(0.0);
+    float3 AccTotRad    = float3(0.0);
+    float  AccWeight    = 0.0;
+    uint   HitCount     = 0u;
+    float3 FbL0         = float3(0.0);
+    float3 FbTotRad     = float3(0.0);
+    float  FbWeight     = 0.0;
+    uint   FbCount      = 0u;
+    float  BestDiscDist = 1.0e9;
+    float3 BestDiscCol  = float3(0.0);
+
+    if (CRef.Level >= 0 && HeaderWords > 0u)
+    {
+        uint Start    = UseTileLds ? sTileUniformStart : sSurfelGrid[CRef.CellIdx * 2u + 0u];
+        uint RawCount = UseTileLds ? sTileUniformCount : sSurfelGrid[CRef.CellIdx * 2u + 1u];
+
+        [loop]
+        for (uint I = 0u; I < RawCount; ++I)
+        {
+            bool   FromLds = UseTileLds && (I < LdsPrefetchCount);
+            uint   SIdx    = FromLds ? sTileSurfIdx[I] : sSurfelGrid[HeaderWords + Start + I];
+            uint   GBase   = SIdx * 3u;
+            float4 G0      = FromLds ? sTileSurfG0[I]  : sSurfelGeometry[GBase + 0u];
+            float  RawRad  = G0.w;
+            if (RawRad <= 0.0) continue;
+
+            float  SRad    = RawRad * 1.10;
+            float3 Delta   = P - G0.xyz;
+            float  DistSq  = dot(Delta, Delta);
+            if (DistSq >= SRad * SRad) continue;
+
+            float4 G1      = FromLds ? sTileSurfG1[I]  : sSurfelGeometry[GBase + 1u];
+            float3 SNorm   = G1.xyz;
+            float  NAlign  = dot(GeomN, SNorm);
+            if (NAlign <= -0.28) continue;
+
+            float DNormRec = dot(Delta, GeomN);
+            float DNormSrf = dot(Delta, SNorm);
+            bool  StrictOk = (NAlign > 0.08) && (DNormSrf >= -0.28 * SRad) && (DNormRec <= 0.30 * SRad);
+            if (!StrictOk && (AccWeight > 1.0e-4 || DNormSrf < -0.36 * SRad || DNormRec > 0.38 * SRad)) continue;
+
+            float NormDist  = max(abs(DNormRec), abs(DNormSrf));
+            float TanDistSq = max(0.0, DistSq - DNormSrf * DNormSrf);
+            float NormSc    = NormDist * (StrictOk ? 2.85 : 2.45);
+            float UEllipSq  = (TanDistSq + NormSc * NormSc) / max(1.0e-5, SRad * SRad);
+            if (UEllipSq >= 1.0) continue;
+
+            float4 G2    = sSurfelGeometry[GBase + 2u];
+            uint   MetaW = asuint(G2.w);
+            uint   SInst = MetaW >> 16u;
+
+            float UEllip = sqrt(UEllipSq);
+            float OneMU  = 1.0 - UEllip;
+            float WEllip = (OneMU * OneMU) * (1.0 + 2.0 * UEllip);
+            float WInst  = (SInst == ReceiverInst) ? 1.0 : 0.20;
+
+            float RadialVis = 1.0;
+            if (DistSq > (RawRad * 0.35) * (RawRad * 0.35) && abs(DNormSrf) > RawRad * 0.04)
+            {
+                float Dist  = sqrt(DistSq);
+                uint  Cell4 = SurfelHemiDirToCell4x4(Delta / max(Dist, 1.0e-5), SNorm);
+                RadialVis   = EvaluateSurfelMsm4Visibility(sSurfelDepthAtlas[SIdx * 16u + Cell4], Dist, RawRad);
+            }
+
+            float WNorm = StrictOk ? smoothstep(0.08, 0.55, NAlign) : smoothstep(-0.28, 0.35, NAlign);
+            float WBase = WEllip * WNorm * WInst * RadialVis;
+            if (WBase <= 1.0e-5) continue;
+
+            uint   IBase = SIdx * 4u;
+            float4 Row0  = sSurfelIrrRead[IBase + 0u];
+            float4 Row1  = sSurfelIrrRead[IBase + 1u];
+            float4 Row2  = sSurfelIrrRead[IBase + 2u];
+            float4 Row3  = sSurfelIrrRead[IBase + 3u];
+
+            if (StrictOk)
+            {
+                float W    = WBase * min(1.0, 0.28 + Row0.w * 0.09);
+                AccL0     += Row0.xyz * W;
+                AccL1x    += Row1.xyz * W;
+                AccL1y    += Row2.xyz * W;
+                AccL1z    += Row3.xyz * W;
+                AccTotRad += float3(Row1.w, Row2.w, Row3.w) * W;
+                AccWeight += W;
+                HitCount  += 1u;
+            }
+            else
+            {
+                FbL0     += Row0.xyz * WBase;
+                FbTotRad += float3(Row1.w, Row2.w, Row3.w) * WBase;
+                FbWeight += WBase;
+                FbCount  += 1u;
+            }
+
+            if (ComputeDiscVis)
+            {
+                float TanDist    = sqrt(TanDistSq);
+                float DiscR      = max(0.03, RawRad * 0.52);
+                float NormMetric = TanDist / DiscR + NormDist * 5.0 + (StrictOk ? 0.0 : 10.0);
+                if (NormMetric < BestDiscDist)
+                {
+                    BestDiscDist = NormMetric;
+                    bool   LodVis = (uFrame.ViewportAndFrame.w == 8u) || (uFrame.DebugAndGtaoMeta.x == 37u);
+                    float  Ring   = StrictOk ? (smoothstep(0.80, 0.94, TanDist / DiscR) * (1.0 - smoothstep(0.95, 1.06, TanDist / DiscR))) : 0.0;
+                    uint   LodLvl = (MetaW >> 12u) & 0xFu;
+                    float3 Tint   = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
+                    float3 RadLv  = LodVis ? float3(0.55) : max(float3(0.14), float3(Row1.w, Row2.w, Row3.w) * 1.15 + Row0.xyz * 0.38);
+                    float3 LitD   = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
+                    BestDiscCol   = lerp(LitD, Tint * 1.55, Ring * 0.88);
+                }
+            }
+        }
+    }
+
+    if (AccWeight <= 1.0e-4 && FbWeight > 1.0e-4)
+    {
+        AccL0     = FbL0;
+        AccTotRad = FbTotRad;
+        AccWeight = FbWeight;
+        HitCount  = FbCount;
+    }
+
+    SurfelGatherResult Res;
+    float3 SkyRad      = EvaluateSurfelSkyEnvironment(uFrame, ShadingN);
+    float3 SkyFallback = SkyRad * kSurfelPi;
+    if (AccWeight > 1.0e-4)
+    {
+        float  InvW    = 1.0 / AccWeight;
+        float3 NormL0  = AccL0  * InvW;
+        float3 NormL1x = AccL1x * InvW;
+        float3 NormL1y = AccL1y * InvW;
+        float3 NormL1z = AccL1z * InvW;
+        float3 SurfIrr = ReconstructSurfelDirectionalIrradiance(NormL0, NormL1x, NormL1y, NormL1z, ShadingN);
+        float3 SurfTot = AccTotRad * InvW;
+        float  Conf    = saturate(AccWeight / 0.03);
+
+        Res.Irradiance     = lerp(SkyFallback, SurfIrr, Conf);
+        Res.TotalRadiosity = lerp(SkyRad,      SurfTot, Conf);
+        Res.ShL0           = lerp(SkyFallback, NormL0,  Conf);
+        Res.ShL1x          = NormL1x * Conf;
+        Res.ShL1y          = NormL1y * Conf;
+        Res.ShL1z          = NormL1z * Conf;
+    }
+    else
+    {
+        Res.Irradiance     = SkyFallback;
+        Res.TotalRadiosity = SkyRad;
+        Res.ShL0           = SkyFallback;
+        Res.ShL1x          = float3(0.0);
+        Res.ShL1y          = float3(0.0);
+        Res.ShL1z          = float3(0.0);
+    }
+    Res.Coverage     = AccWeight;
+    Res.ActiveCount  = HitCount;
+    Res.DiscVisColor = (BestDiscDist < 1.15) ? BestDiscCol : (Res.TotalRadiosity * 0.45);
+    return Res;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID)
@@ -387,16 +571,84 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
     float  EffRough         = 0.5;
     bool   DidTraceReflRay  = false;
 
+    // P4: 8x8 Workgroup Tile Classification (Class 0: Pure Sky/Early-Out | Class 1: Uniform-Cell Scalarized LDS | Class 2: Heterogeneous Boundary)
+    uint FlatLane = Gtid.y * 8u + Gtid.x;
+    if (FlatLane == 0u)
+    {
+        sTileClassFlags   = 0u;
+        sTileMinCell      = 0xFFFFFFFFu;
+        sTileMaxCell      = 0u;
+        sTileUniformStart = 0u;
+        sTileUniformCount = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    SurfelClipmapCellRef PixelCellRef;
+    PixelCellRef.Level   = -1;
+    PixelCellRef.CellIdx = 0u;
     if (!DoneEarly)
     {
-        // 1. Primary 3D World Surfel SH1 Cloud Gather (tilted subtly toward Hi-Z GTAO Bent Normal in crevices!)
+        InterlockedOr(sTileClassFlags, 1u);
+        if (!PureGtaoDebug)
+        {
+            InterlockedOr(sTileClassFlags, 2u);
+            PixelCellRef = LocateSurfelClipmapCell(uFrame, WorldPos + GeomN * 0.010);
+            if (PixelCellRef.Level >= 0)
+            {
+                InterlockedMin(sTileMinCell, PixelCellRef.CellIdx);
+                InterlockedMax(sTileMaxCell, PixelCellRef.CellIdx);
+            }
+            else
+            {
+                InterlockedOr(sTileClassFlags, 4u);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Class 0 Fast Exit: Pure Sky / Backdrop / G-Buffer Debug Tile -> ALL 64 lanes skip gather, trace & temporal resolve!
+    if ((sTileClassFlags & 1u) == 0u)
+    {
+        return;
+    }
+
+    // Class 1 Uniform-Cell Scalarized Surfel Prefetch: 64 lanes share ONE clipmap cell -> 1 coalesced LDS load instead of 64 VRAM walks!
+    bool TileUniformCell  = ((sTileClassFlags & 2u) != 0u) && ((sTileClassFlags & 4u) == 0u) &&
+                            (sTileMinCell == sTileMaxCell) && (sTileMinCell != 0xFFFFFFFFu) &&
+                            (uFrame.GridAndVisMeta.x > 0u);
+    uint LdsPrefetchCount = 0u;
+    if (TileUniformCell)
+    {
+        if (FlatLane == 0u)
+        {
+            sTileUniformStart = sSurfelGrid[sTileMinCell * 2u + 0u];
+            sTileUniformCount = sSurfelGrid[sTileMinCell * 2u + 1u];
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        LdsPrefetchCount = min(sTileUniformCount, 32u);
+        if (FlatLane < LdsPrefetchCount)
+        {
+            uint HeaderWords = uFrame.GridAndVisMeta.x;
+            uint SIdx        = sSurfelGrid[HeaderWords + sTileUniformStart + FlatLane];
+            uint GBase       = SIdx * 3u;
+            sTileSurfIdx[FlatLane] = SIdx;
+            sTileSurfG0[FlatLane]  = sSurfelGeometry[GBase + 0u];
+            sTileSurfG1[FlatLane]  = sSurfelGeometry[GBase + 1u];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (!DoneEarly)
+    {
+        // 1. Primary 3D World Surfel SH1 Cloud Gather (Scalarized LDS on Class 1 tiles, VRAM on Class 2 boundary tiles!)
         float3 GiSampleN = (EnableHiZGtao && !IsThinGlass)
             ? normalize(lerp(ShadeN, BentWorldN, saturate((1.0 - HiZGtaoVis) * 0.45)))
             : ShadeN;
         if (!PureGtaoDebug)
         {
-            SurfelGather = EvaluateWorldSurfelGi(
-                uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
+            SurfelGather = EvaluateTileScalarizedSurfelGi(
+                PixelCellRef, TileUniformCell, LdsPrefetchCount,
                 WorldPos, GiSampleN, GeomN, InstIdx, NeedDiscVis);
             IndirectIrr = SurfelGather.Irradiance * uFrame.QualityKnobs.x;
         }

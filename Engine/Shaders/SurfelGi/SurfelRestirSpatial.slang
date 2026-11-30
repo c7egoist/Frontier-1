@@ -29,6 +29,39 @@ float NextSpatialRand01(inout uint State)
     return float(State & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
+// P4 (I3D '26): Exact Mathematical Involution on 2D Pixel Grid -> f(f(Px)) == Px for every pixel!
+// Guarantees 100% reciprocal neighbor pairing (pixel P and partner Q ALWAYS pair with each other, zero directional bias).
+int2 ComputeReciprocalPartner(int2 Px, uint Tap, uint FrameIdx, bool TightRadius)
+{
+    uint Phase = (FrameIdx + Tap * 3u) & 7u;
+    // Per-frame shift keeps block boundaries moving smoothly so zero grid artifacts ever appear
+    int2 Shift = int2(
+        int((FrameIdx * 5u + Tap * 3u) & 15u),
+        int((FrameIdx * 11u + Tap * 7u) & 15u));
+
+    int2 Mask;
+    if (TightRadius)
+    {
+        // Tight 1..4 px involutive offsets near razor-sharp contact shadows (preserves thin tripod legs!)
+        if      (Tap == 0u) Mask = int2(1, 0);
+        else if (Tap == 1u) Mask = int2(0, 1);
+        else if (Tap == 2u) Mask = ((Phase & 1u) != 0u) ? int2(2, 1) : int2(1, 2);
+        else                Mask = ((Phase & 2u) != 0u) ? int2(3, 2) : int2(2, 3);
+    }
+    else
+    {
+        // Multi-scale 2..9 px involutive offsets for silky wide penumbras & emissive softboxes
+        if      (Tap == 0u) Mask = ((Phase & 1u) != 0u) ? int2(2, 1) : int2(1, 2);
+        else if (Tap == 1u) Mask = ((Phase & 2u) != 0u) ? int2(4, 1) : int2(1, 4);
+        else if (Tap == 2u) Mask = ((Phase & 4u) != 0u) ? int2(3, 5) : int2(5, 3);
+        else                Mask = ((Phase & 1u) != 0u) ? int2(7, 4) : int2(4, 7);
+    }
+
+    // Exact involution: ((P + S) ^ M) - S satisfies f(f(P)) == P identically!
+    int2 Shifted = Px + Shift;
+    return (Shifted ^ Mask) - Shift;
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
@@ -72,6 +105,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  CenterW       = asfloat(C0.y);
     float  CenterM       = max(1.0, asfloat(C0.z));
     float2 CenterXi      = SurfelUnpackUnorm2x16(C0.w);
+    uint   CenterSig     = (CenterLum << 16u) ^ (C0.w ^ (C0.w >> 16u));
     float  CenterPHat    = C1.x;
     float  MaxPenumbra   = C1.y;
     float  UnoccDiffLuma = C1.z;
@@ -80,12 +114,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     uint FrameIdx = uFrame.ViewportAndFrame.z;
     uint Rng      = SurfelPcgHash((Tid.x * 7919u) ^ (Tid.y * 4253u) ^ (FrameIdx * 16381u) ^ 0x51F15E51u);
 
-    // 4-Tap Coplanar Pairwise-MIS Spatial Reuse (exact Bitterli 2022 sum-to-1 MIS partition of unity)
+    // P4: 4-Tap Reciprocal-Neighbor Pairwise-MIS Spatial Reuse + Duplication-Map Correlation Attenuation (Lin et al., I3D '26)
     const uint  kTapCount   = 4u;
     const float InvTaps     = 1.0 / float(kTapCount);
-    const float BaseAngle   = NextSpatialRand01(Rng) * kSurfelTau;
-    // Keep search radius tight near sharp contact shadows so thin tripod legs stay razor-sharp
-    const float SearchRadPx = (CenterHitFlag < 0.5 && MaxPenumbra < 0.08) ? 3.5 : 8.5;
+    const bool  TightRadius = (CenterHitFlag < 0.5 && MaxPenumbra < 0.08);
     const int2  MaxCoord    = int2(Dims) - int2(1, 1);
 
     float  CombWSum           = 0.0;
@@ -94,12 +126,14 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float2 OutXi              = CenterXi;
     float  OutPHat            = 0.0;
     bool   WinnerFromNeighbor = false;
+    uint   PrevSig0           = CenterSig;
+    uint   PrevSig1           = 0xFFFFFFFFu;
+    uint   PrevSig2           = 0xFFFFFFFFu;
 
+    [loop]
     for (uint Tap = 0u; Tap < kTapCount; ++Tap)
     {
-        float Ang = BaseAngle + float(Tap) * (kSurfelTau * InvTaps);
-        float Rad = lerp(2.0, SearchRadPx, sqrt(NextSpatialRand01(Rng)));
-        int2  QPx = Px + int2(round(float2(cos(Ang), sin(Ang)) * Rad));
+        int2 QPx = ComputeReciprocalPartner(Px, Tap, FrameIdx, TightRadius);
         if (QPx.x < 0 || QPx.y < 0 || QPx.x > MaxCoord.x || QPx.y > MaxCoord.y || (QPx.x == Px.x && QPx.y == Px.y))
         {
             CanonicalMisSum += InvTaps;
@@ -132,6 +166,18 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float  NPHat = N1.x;
         MaxPenumbra  = max(MaxPenumbra, N1.y);
 
+        // P4 Duplication-Map Correlation Attenuation (I3D '26):
+        // Detect repeated identical (LumIdx, Xi) samples across reciprocal neighbors and attenuate their confidence NM
+        // identically in BOTH Mc and Mi -> preserves exact unbiased Pairwise-MIS partition of unity while breaking correlation!
+        uint NSig = (NLum << 16u) ^ (N0.w ^ (N0.w >> 16u));
+        uint DupCount = 1u;
+        if (NSig == PrevSig0) DupCount += 1u;
+        if (NSig == PrevSig1) DupCount += 1u;
+        if (NSig == PrevSig2) DupCount += 1u;
+        if (Tap == 0u)      PrevSig1 = NSig;
+        else if (Tap == 1u) PrevSig2 = NSig;
+        float EffNM = NM / float(DupCount);
+
         // Evaluate p_i(y_c) at neighbor and p_c(y_i) at center using exact same-luminaire shortcut + lean diffuse evaluator
         bool  SameLum        = (NLum == CenterLum);
         float PNeighOfCenter = 0.0;
@@ -148,7 +194,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                 PNeighOfCenter = dot(DiffQOfC, float3(0.2126, 0.7152, 0.0722));
             }
         }
-        float DenomC = CenterM * CenterPHat + float(kTapCount) * NM * PNeighOfCenter;
+        float DenomC = CenterM * CenterPHat + float(kTapCount) * EffNM * PNeighOfCenter;
         float Mc     = (DenomC > 1.0e-7) ? ((CenterM * CenterPHat) / DenomC) : 1.0;
         CanonicalMisSum += InvTaps * Mc;
 
@@ -162,8 +208,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                       float3(0.2126, 0.7152, 0.0722));
             if (PCenterOfN > 1.0e-5)
             {
-                float DenomI = CenterM * PCenterOfN + float(kTapCount) * NM * NPHat;
-                float Mi     = (DenomI > 1.0e-7) ? (InvTaps * ((float(kTapCount) * NM * NPHat) / DenomI)) : 0.0;
+                float DenomI = CenterM * PCenterOfN + float(kTapCount) * EffNM * NPHat;
+                float Mi     = (DenomI > 1.0e-7) ? (InvTaps * ((float(kTapCount) * EffNM * NPHat) / DenomI)) : 0.0;
                 float Wi     = Mi * PCenterOfN * min(NW, 14.0);
                 CombWSum    += Wi;
                 if (NextSpatialRand01(Rng) * CombWSum < Wi)

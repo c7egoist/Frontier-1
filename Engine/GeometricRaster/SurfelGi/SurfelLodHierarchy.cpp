@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <fstream>
 #include <unordered_map>
 
 namespace Frontier::GeometricRaster
@@ -364,6 +366,316 @@ SurfelLodForest BuildSurfelLodForest(
     }
 
     return Forest;
+}
+
+//------------------------------------------------------------------------------------------------------------------------
+//                      P4: BAKED MULTI-LOD SURFEL HIERARCHY (LOD 0..7) BINARY CODEC ("FSLH" v1)
+//------------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+struct SurfelLodBakedHeader40
+{
+    uint32_t Magic           = kSurfelLodBakedMagic;
+    uint32_t Version         = kSurfelLodBakedFormatVer;
+    uint32_t NodeCount       = 0u;
+    uint32_t LeafCount       = 0u;
+    uint32_t RootCount       = 0u;
+    uint32_t Reserved        = 0u;
+    uint64_t ContentHash     = 0ull;
+    uint64_t PayloadChecksum = 0ull;
+};
+static_assert(sizeof(SurfelLodBakedHeader40) == 40u);
+
+uint64_t Fnv1aMix64(uint64_t H, uint64_t V)
+{
+    H ^= V;
+    H *= 1099511628211ull;
+    return H;
+}
+
+uint64_t Fnv1aBytes64(const uint8_t* Data, std::size_t Count)
+{
+    uint64_t H = 14695981039346656037ull;
+    for (std::size_t I = 0u; I < Count; ++I)
+    {
+        H ^= static_cast<uint64_t>(Data[I]);
+        H *= 1099511628211ull;
+    }
+    return H;
+}
+
+uint32_t FloatToU32Bits(float V)
+{
+    uint32_t Bits = 0u;
+    std::memcpy(&Bits, &V, sizeof(Bits));
+    return Bits;
+}
+
+template <typename T>
+void AppendPodVector(std::vector<uint8_t>& Dst, const std::vector<T>& Vec)
+{
+    if (Vec.empty()) return;
+    const std::size_t Bytes = Vec.size() * sizeof(T);
+    const std::size_t Off   = Dst.size();
+    Dst.resize(Off + Bytes);
+    std::memcpy(Dst.data() + Off, Vec.data(), Bytes);
+}
+
+template <typename T>
+bool ReadPodVector(const uint8_t* Src, std::size_t TotalBytes, std::size_t& Cursor, std::size_t Count, std::vector<T>& OutVec)
+{
+    const std::size_t Bytes = Count * sizeof(T);
+    if (Count > (TotalBytes - Cursor) / sizeof(T)) return false;
+    OutVec.resize(Count);
+    if (Bytes > 0u)
+    {
+        std::memcpy(OutVec.data(), Src + Cursor, Bytes);
+        Cursor += Bytes;
+    }
+    return true;
+}
+
+} // namespace
+
+uint64_t ComputeSurfelLodContentHash(
+    const SpatialAcceleration::ClusterPyramid& Pyramid,
+    uint32_t                                   DefaultMatSlot,
+    float                                      LocalSpacing,
+    float                                      RadiusRatio,
+    uint32_t                                   MaxPerVoxel,
+    float                                      MaxSpacingM)
+{
+    uint64_t H = 14695981039346656037ull;
+    H = Fnv1aMix64(H, static_cast<uint64_t>(kSurfelLodBakedFormatVer));
+    H = Fnv1aMix64(H, static_cast<uint64_t>(Pyramid.Positions.size()));
+    H = Fnv1aMix64(H, static_cast<uint64_t>(Pyramid.Triangles.size()));
+    H = Fnv1aMix64(H, static_cast<uint64_t>(DefaultMatSlot));
+    H = Fnv1aMix64(H, static_cast<uint64_t>(FloatToU32Bits(std::round(LocalSpacing * 1000.0f))));
+    H = Fnv1aMix64(H, static_cast<uint64_t>(FloatToU32Bits(std::round(RadiusRatio * 1000.0f))));
+    H = Fnv1aMix64(H, static_cast<uint64_t>(MaxPerVoxel));
+    H = Fnv1aMix64(H, static_cast<uint64_t>(FloatToU32Bits(std::round(MaxSpacingM * 100.0f))));
+
+    // Deterministically sample up to 64 evenly-spaced vertices and 64 triangles (O(1) sub-microsecond hash)
+    const std::size_t VCount = Pyramid.Positions.size();
+    const std::size_t VStep  = std::max<std::size_t>(1u, VCount / 64u);
+    for (std::size_t I = 0u; I < VCount; I += VStep)
+    {
+        const auto& P = Pyramid.Positions[I];
+        H = Fnv1aMix64(H, FloatToU32Bits(P.X));
+        H = Fnv1aMix64(H, FloatToU32Bits(P.Y));
+        H = Fnv1aMix64(H, FloatToU32Bits(P.Z));
+    }
+
+    const std::size_t TCount = Pyramid.Triangles.size();
+    const std::size_t TStep  = std::max<std::size_t>(1u, TCount / 64u);
+    for (std::size_t I = 0u; I < TCount; I += TStep)
+    {
+        const auto& T = Pyramid.Triangles[I];
+        H = Fnv1aMix64(H, (static_cast<uint64_t>(T.VertexIndex0) << 32u) | static_cast<uint64_t>(T.VertexIndex1));
+        H = Fnv1aMix64(H, (static_cast<uint64_t>(T.VertexIndex2) << 32u) | static_cast<uint64_t>(T.MaterialOrdinal));
+    }
+    return H;
+}
+
+bool SerializeSurfelLodForest(
+    const SurfelLodForest& Forest,
+    uint64_t               ContentHash,
+    std::vector<uint8_t>&  OutBytes)
+{
+    const std::size_t N = static_cast<std::size_t>(Forest.NodeCount);
+    if (Forest.Px.size() != N || Forest.Py.size() != N || Forest.Pz.size() != N ||
+        Forest.Nx.size() != N || Forest.Ny.size() != N || Forest.Nz.size() != N ||
+        Forest.Radius.size() != N || Forest.Error.size() != N || Forest.RayBiasError.size() != N ||
+        Forest.Bound.size() != N || Forest.Area.size() != N ||
+        Forest.MatSlot.size() != N || Forest.Level.size() != N || Forest.ObjIdx.size() != N ||
+        Forest.Parent.size() != N || Forest.FirstChild.size() != N || Forest.ChildCount.size() != N)
+    {
+        return false;
+    }
+
+    const std::size_t EstimatedBytes =
+        sizeof(SurfelLodBakedHeader40) +
+        sizeof(uint32_t) * kMaxSurfelLodLevels +
+        N * (11u * sizeof(float) + 3u * sizeof(uint16_t) + sizeof(uint8_t) + 2u * sizeof(int32_t)) +
+        Forest.Roots.size() * sizeof(int32_t);
+
+    OutBytes.clear();
+    OutBytes.reserve(EstimatedBytes);
+    OutBytes.resize(sizeof(SurfelLodBakedHeader40), 0u);
+
+    // Payload starts immediately after the 40-byte header
+    const std::size_t PayloadStart = OutBytes.size();
+    OutBytes.resize(PayloadStart + sizeof(uint32_t) * kMaxSurfelLodLevels);
+    std::memcpy(OutBytes.data() + PayloadStart, Forest.LevelHistogram.data(), sizeof(uint32_t) * kMaxSurfelLodLevels);
+
+    AppendPodVector(OutBytes, Forest.Px);
+    AppendPodVector(OutBytes, Forest.Py);
+    AppendPodVector(OutBytes, Forest.Pz);
+    AppendPodVector(OutBytes, Forest.Nx);
+    AppendPodVector(OutBytes, Forest.Ny);
+    AppendPodVector(OutBytes, Forest.Nz);
+    AppendPodVector(OutBytes, Forest.Radius);
+    AppendPodVector(OutBytes, Forest.Error);
+    AppendPodVector(OutBytes, Forest.RayBiasError);
+    AppendPodVector(OutBytes, Forest.Bound);
+    AppendPodVector(OutBytes, Forest.Area);
+    AppendPodVector(OutBytes, Forest.MatSlot);
+    AppendPodVector(OutBytes, Forest.Level);
+    AppendPodVector(OutBytes, Forest.ObjIdx);
+    AppendPodVector(OutBytes, Forest.Parent);
+    AppendPodVector(OutBytes, Forest.FirstChild);
+    AppendPodVector(OutBytes, Forest.ChildCount);
+    AppendPodVector(OutBytes, Forest.Roots);
+
+    SurfelLodBakedHeader40 Header {};
+    Header.Magic           = kSurfelLodBakedMagic;
+    Header.Version         = kSurfelLodBakedFormatVer;
+    Header.NodeCount       = Forest.NodeCount;
+    Header.LeafCount       = Forest.LeafCount;
+    Header.RootCount       = static_cast<uint32_t>(Forest.Roots.size());
+    Header.Reserved        = 0u;
+    Header.ContentHash     = ContentHash;
+    Header.PayloadChecksum = Fnv1aBytes64(OutBytes.data() + PayloadStart, OutBytes.size() - PayloadStart);
+    std::memcpy(OutBytes.data(), &Header, sizeof(Header));
+    return true;
+}
+
+bool DeserializeSurfelLodForest(
+    const uint8_t*   Data,
+    std::size_t      ByteCount,
+    uint64_t         ExpectedContentHash,
+    SurfelLodForest& OutForest)
+{
+    if (Data == nullptr || ByteCount < sizeof(SurfelLodBakedHeader40) + sizeof(uint32_t) * kMaxSurfelLodLevels)
+    {
+        return false;
+    }
+
+    SurfelLodBakedHeader40 Header {};
+    std::memcpy(&Header, Data, sizeof(Header));
+    if (Header.Magic != kSurfelLodBakedMagic ||
+        Header.Version != kSurfelLodBakedFormatVer ||
+        Header.ContentHash != ExpectedContentHash ||
+        Header.NodeCount > 4000000u ||
+        Header.LeafCount > Header.NodeCount ||
+        Header.RootCount > Header.NodeCount)
+    {
+        return false;
+    }
+
+    const std::size_t PayloadStart = sizeof(SurfelLodBakedHeader40);
+    const uint64_t    ActualCsum   = Fnv1aBytes64(Data + PayloadStart, ByteCount - PayloadStart);
+    if (ActualCsum != Header.PayloadChecksum)
+    {
+        return false;
+    }
+
+    SurfelLodForest Parsed {};
+    Parsed.NodeCount = Header.NodeCount;
+    Parsed.LeafCount = Header.LeafCount;
+
+    std::size_t Cursor = PayloadStart;
+    std::memcpy(Parsed.LevelHistogram.data(), Data + Cursor, sizeof(uint32_t) * kMaxSurfelLodLevels);
+    Cursor += sizeof(uint32_t) * kMaxSurfelLodLevels;
+
+    const std::size_t N = static_cast<std::size_t>(Header.NodeCount);
+    const std::size_t R = static_cast<std::size_t>(Header.RootCount);
+
+    if (!ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Px) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Py) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Pz) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Nx) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Ny) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Nz) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Radius) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Error) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.RayBiasError) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Bound) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Area) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.MatSlot) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Level) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.ObjIdx) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.Parent) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.FirstChild) ||
+        !ReadPodVector(Data, ByteCount, Cursor, N, Parsed.ChildCount) ||
+        !ReadPodVector(Data, ByteCount, Cursor, R, Parsed.Roots))
+    {
+        return false;
+    }
+
+    if (Cursor != ByteCount)
+    {
+        return false;
+    }
+
+    OutForest = std::move(Parsed);
+    return true;
+}
+
+bool SaveSurfelLodForestToFile(
+    const std::filesystem::path& FilePath,
+    const SurfelLodForest&       Forest,
+    uint64_t                     ContentHash)
+{
+    std::vector<uint8_t> Bytes {};
+    if (!SerializeSurfelLodForest(Forest, ContentHash, Bytes))
+    {
+        return false;
+    }
+
+    std::error_code Ec {};
+    if (FilePath.has_parent_path())
+    {
+        std::filesystem::create_directories(FilePath.parent_path(), Ec);
+        if (Ec) return false;
+    }
+
+    const std::filesystem::path TmpPath = FilePath.string() + ".tmp";
+    {
+        std::ofstream Out(TmpPath, std::ios::binary | std::ios::trunc);
+        if (!Out.is_open()) return false;
+        Out.write(reinterpret_cast<const char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()));
+        if (!Out.good())
+        {
+            Out.close();
+            std::filesystem::remove(TmpPath, Ec);
+            return false;
+        }
+    }
+    std::filesystem::rename(TmpPath, FilePath, Ec);
+    if (Ec)
+    {
+        std::filesystem::remove(TmpPath, Ec);
+        return false;
+    }
+    return true;
+}
+
+bool LoadSurfelLodForestFromFile(
+    const std::filesystem::path& FilePath,
+    uint64_t                     ExpectedContentHash,
+    SurfelLodForest&             OutForest)
+{
+    std::error_code Ec {};
+    if (!std::filesystem::exists(FilePath, Ec) || Ec)
+    {
+        return false;
+    }
+    const auto FileSize = std::filesystem::file_size(FilePath, Ec);
+    if (Ec || FileSize < sizeof(SurfelLodBakedHeader40) || FileSize > 128ull * 1024ull * 1024ull)
+    {
+        return false;
+    }
+
+    std::ifstream In(FilePath, std::ios::binary);
+    if (!In.is_open()) return false;
+    std::vector<uint8_t> Bytes(static_cast<std::size_t>(FileSize));
+    In.read(reinterpret_cast<char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()));
+    if (!In.good()) return false;
+
+    return DeserializeSurfelLodForest(Bytes.data(), Bytes.size(), ExpectedContentHash, OutForest);
 }
 
 } // namespace Frontier::GeometricRaster

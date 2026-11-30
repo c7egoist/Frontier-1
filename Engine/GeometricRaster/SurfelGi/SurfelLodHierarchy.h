@@ -8,13 +8,17 @@
 #include "Engine/GeometricRaster/SurfelGi/SurfelLatticeSampler.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <vector>
 
 namespace Frontier::GeometricRaster
 {
 
-inline constexpr uint32_t kMaxSurfelLodLevels = 8u;
+inline constexpr uint32_t kMaxSurfelLodLevels        = 8u;
+inline constexpr uint32_t kSurfelLodBakedMagic       = 0x484C5346u; // "FSLH"
+inline constexpr uint32_t kSurfelLodBakedFormatVer   = 1u;
 
 struct SurfelLodForest
 {
@@ -53,5 +57,35 @@ struct SurfelLodBuildObject
 [[nodiscard]] SurfelLodForest BuildSurfelLodForest(
     const std::vector<SurfelLodBuildObject>& Objects,
     float                                    MaxSpacingM = 16.0f);
+
+// P4: Baked Multi-LOD Surfel Hierarchy (LOD 0..7) Deterministic Binary Codec & Streaming Cache ("FSLH" v1)
+[[nodiscard]] uint64_t ComputeSurfelLodContentHash(
+    const SpatialAcceleration::ClusterPyramid& Pyramid,
+    uint32_t                                   DefaultMatSlot,
+    float                                      LocalSpacing,
+    float                                      RadiusRatio,
+    uint32_t                                   MaxPerVoxel,
+    float                                      MaxSpacingM);
+
+[[nodiscard]] bool SerializeSurfelLodForest(
+    const SurfelLodForest& Forest,
+    uint64_t               ContentHash,
+    std::vector<uint8_t>&  OutBytes);
+
+[[nodiscard]] bool DeserializeSurfelLodForest(
+    const uint8_t*   Data,
+    std::size_t      ByteCount,
+    uint64_t         ExpectedContentHash,
+    SurfelLodForest& OutForest);
+
+[[nodiscard]] bool SaveSurfelLodForestToFile(
+    const std::filesystem::path& FilePath,
+    const SurfelLodForest&       Forest,
+    uint64_t                     ContentHash);
+
+[[nodiscard]] bool LoadSurfelLodForestFromFile(
+    const std::filesystem::path& FilePath,
+    uint64_t                     ExpectedContentHash,
+    SurfelLodForest&             OutForest);
 
 } // namespace Frontier::GeometricRaster
