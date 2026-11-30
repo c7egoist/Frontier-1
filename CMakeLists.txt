@@ -1838,6 +1838,17 @@ if(BUILD_TESTING)
     target_link_libraries(HtmlSurfelGiValidation PRIVATE AutoSpaceProject)
     add_test(NAME HtmlSurfelGiValidation COMMAND HtmlSurfelGiValidation)
 
+    if(FRONTIER_PROFILE STREQUAL "Editor")
+        add_executable(ObjectPickingAndOutlineValidation Exhibits/ObjectPickingAndOutlineValidation.cpp)
+        target_include_directories(ObjectPickingAndOutlineValidation PRIVATE
+            "${CMAKE_SOURCE_DIR}"
+            "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
+            "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
+        target_compile_definitions(ObjectPickingAndOutlineValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+        target_link_libraries(ObjectPickingAndOutlineValidation PRIVATE AutoSpaceProject)
+        add_test(NAME ObjectPickingAndOutlineValidation COMMAND ObjectPickingAndOutlineValidation)
+    endif()
+
     add_executable(PortalVehicleVerification Exhibits/PortalVehicleVerification.cpp)
     target_include_directories(PortalVehicleVerification PRIVATE
         "${CMAKE_SOURCE_DIR}"

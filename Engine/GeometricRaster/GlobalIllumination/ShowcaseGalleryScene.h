@@ -207,12 +207,22 @@ OutlinerSlotToken ConstructShowcaseModelInOutliner(
     Mathematics::Axis3D       WorldPosition,
     OutlinerSlotToken         ExplicitEnclosure = {});
 
-// Analytical 3D ray pick against visible Showcase geometry and area lights for NormalizedU/V in [0, 1]
+// Exact triangle-level 3D ray pick against visible Showcase geometry and area lights for NormalizedU/V in [0, 1]
 [[nodiscard]] OutlinerSlotToken PickShowcaseGalleryEntryAtUv(
     const OutlinerPanel&            SourceOutliner,
     const ShowcaseWorldSceneBundle& Bundle,
     float                           NormalizedU,
-    float                           NormalizedV) noexcept;
+    float                           NormalizedV,
+    float*                          OutHitDistanceMeters = nullptr) noexcept;
+
+// Depth-gated analytical pick against visible AreaLight quad handles; wins only if strictly closer than MaxDistanceMeters
+[[nodiscard]] OutlinerSlotToken PickShowcaseAreaLightAtUv(
+    const OutlinerPanel&            SourceOutliner,
+    const ShowcaseWorldSceneBundle& Bundle,
+    float                           NormalizedU,
+    float                           NormalizedV,
+    float                           MaxDistanceMeters,
+    float*                          OutHitDistanceMeters = nullptr) noexcept;
 
 // Raycasts the gallery floor / scene surfaces at NormalizedU/V in [0, 1] for Z-up (+Z) surface placement
 [[nodiscard]] Mathematics::Axis3D RaycastShowcasePlacementAtUv(

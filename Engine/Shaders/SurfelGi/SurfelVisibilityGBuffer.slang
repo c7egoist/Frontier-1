@@ -107,7 +107,7 @@ uint ResolveLegacyInstanceIndex(uint GlobalClusterOrd, uint InstCount)
         }
         else
         {
-            return Mid;
+            return asuint(ClusterInstanceTable[Mid].PrevTranslationPad.w);
         }
     }
     return 0u;
@@ -148,8 +148,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             uint DrawSlot    = Payload >> 7u;
             uint LocalTriIdx = Payload & 0x7Fu;
             uint4 DrawRec    = VisibleClusterDrawTable[DrawSlot];
-            InstIdx          = DrawRec.x;
-            SurfelVisClusterInstance128 Inst = ClusterInstanceTable[InstIdx];
+            SurfelVisClusterInstance128 Inst = ClusterInstanceTable[DrawRec.x];
+            InstIdx          = asuint(Inst.PrevTranslationPad.w);
             SurfelVisClusterHeader128   Cl   = ClusterHeaderPool[DrawRec.y];
             uint GlobalTriIdx = asuint(Cl.BoundsMinTriStart.w) + LocalTriIdx;
             uint V0Idx = Cl.PoolOffsets.x + ClusterIndexPool[GlobalTriIdx * 3u + 0u];

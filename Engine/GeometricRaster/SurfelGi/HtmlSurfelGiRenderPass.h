@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -49,14 +50,17 @@ struct alignas(16) GpuSurfelGiFrameUniforms
     float    ClipmapMeta[4]        {};
     float    PostProcessParams[4]  {};
     int32_t  ClipmapOrigin[6][4]   {};
-    float    HiZGtaoParams[4]      {};
-    uint32_t DebugAndGtaoMeta[4]   {};
+    float    HiZGtaoParams[4]         {};
+    uint32_t DebugAndGtaoMeta[4]      {};
+    uint32_t SelectionOutlineMeta[4]  {};
+    float    SelectionOutlineColor[4] {};
 };
-static_assert(sizeof(GpuSurfelGiFrameUniforms) == 400u, "GpuSurfelGiFrameUniforms must be 400 bytes.");
+static_assert(sizeof(GpuSurfelGiFrameUniforms) == 432u, "GpuSurfelGiFrameUniforms must be 432 bytes.");
 static_assert(offsetof(GpuSurfelGiFrameUniforms, QualityKnobs) == 208u, "QualityKnobs offset mismatch.");
 static_assert(offsetof(GpuSurfelGiFrameUniforms, ClipmapOrigin) == 272u, "ClipmapOrigin offset mismatch.");
 static_assert(offsetof(GpuSurfelGiFrameUniforms, HiZGtaoParams) == 368u, "HiZGtaoParams offset mismatch.");
 static_assert(offsetof(GpuSurfelGiFrameUniforms, DebugAndGtaoMeta) == 384u, "DebugAndGtaoMeta offset mismatch.");
+static_assert(offsetof(GpuSurfelGiFrameUniforms, SelectionOutlineMeta) == 400u, "SelectionOutlineMeta offset mismatch.");
 
 struct alignas(16) GpuSurfelMaterial80
 {
@@ -140,6 +144,13 @@ public:
     [[nodiscard]] uint32_t QueryHighWaterSurfelCount() const noexcept { return Field.QueryHighWater(); }
     [[nodiscard]] uint32_t QueryActiveLuminaireCount() const noexcept { return UploadedLumCount; }
     [[nodiscard]] bool     WasPass2bFrozenLastFrame() const noexcept { return LastFrameRadiosityFrozen; }
+
+    // On-click 5x5 GPU Object-ID + Linear-Depth readback directly from Pass 1 G-Buffer (0.000 ms steady-state cost)
+    [[nodiscard]] bool PickObjectAtPixel(
+        uint32_t                              PixelX,
+        uint32_t                              PixelY,
+        GpuViewportPickResult&                OutResult,
+        const std::function<bool(uint32_t)>&  IsSelectableInstance = {});
 
 private:
     static constexpr uint32_t kUboSliceStrideB     = 512u;
@@ -255,7 +266,11 @@ private:
     bool     LastUsedHistPrev         = false;
     uint32_t LastRenderMode           = 0u;
     uint32_t LastDebugChannel         = 0u;
+    uint32_t LastSelectedInstanceIdx  = UINT32_MAX;
+    uint32_t LastWrittenNormDepPing   = 0u;
+    bool     HasValidPickGBuffer      = false;
     bool     LastFrameHiZGtaoActive   = false;
+    DeviceBufferResource PickReadbackBuffer {}; // Tiny 2 KB host-visible buffer for 5x5 click readback
     std::vector<SurfelInstancePose>       PrevInstancePoses {};
     std::vector<SurfelInstancePose>       ScratchCurrPoses  {};
     std::vector<GpuSurfelInstanceMotion32> ScratchMotionRecs {};

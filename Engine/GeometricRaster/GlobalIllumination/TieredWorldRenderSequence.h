@@ -132,6 +132,22 @@ struct WorldRenderConfiguration
     float                                 SelectionOutlineWidthPx      = 2.0f;                // [px]  - Silhouette outline thickness in pixels [1..3]
 };
 
+// Pixel-exact GPU Object-ID + Linear-Depth pick result (Unreal HitProxy / Blender GPU-ID architecture)
+struct GpuViewportPickResult
+{
+    bool     Valid                = false;       // [-]   - True when GPU ID/depth buffer was read back cleanly
+    bool     Hit                  = false;       // [-]   - True when a scene cluster instance was hit (false = Sky)
+    bool     UsedNeighborhoodPick = false;       // [-]   - True when resolved via 5x5 spiral tolerance around cursor
+    uint32_t ClusterInstanceIndex = UINT32_MAX;  // [idx] - Exact Scene.ClusterInstances[] index
+    float    DepthMeters          = 1.0e6f;      // [m]   - Linear view/ray hit depth in meters
+    float    WorldHitX            = 0.0f;        // [m]   - World-space hit position X (exact when available)
+    float    WorldHitY            = 0.0f;        // [m]   - World-space hit position Y
+    float    WorldHitZ            = 0.0f;        // [m]   - World-space hit position Z
+    uint32_t SampledPixelX        = 0u;          // [px]  - Pixel coordinate that produced the hit
+    uint32_t SampledPixelY        = 0u;          // [px]  - Pixel coordinate that produced the hit
+    float    ReadbackMs           = 0.0f;        // [ms]  - End-to-end GPU readback latency for this click
+};
+
 struct CockpitDisplaySurfaceSpec
 {
     bool                 Enabled          = false;                  // [-]   - Activates display surface sampling / optical composite

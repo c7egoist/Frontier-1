@@ -20,7 +20,7 @@ static const uint  kSurfelCellsPerLevel = 32768u;
 static const uint  kSurfelMatFlagThinGlass = 1u << 0u;
 static const uint  kSurfelMatFlagSkyDome   = 1u << 1u;
 
-// Exact 400-byte UBO (static_assert enforced in HtmlSurfelGiRenderPass.h, 512-byte dynamic ring slice)
+// Exact 432-byte UBO (static_assert enforced in HtmlSurfelGiRenderPass.h, 512-byte dynamic ring slice)
 struct GpuSurfelGiFrameUniforms
 {
     float4 CamOriginTanX;        // [0]   xyz = CameraOrigin,  w = TanHalfFovX
@@ -43,6 +43,8 @@ struct GpuSurfelGiFrameUniforms
     int4   ClipmapOrigin[6];     // [272..367] 6 x int4 toroidal clipmap window cell origins
     float4 HiZGtaoParams;        // [368] x = Strength, y = SearchRadiusM, z = SliceCount, w = StepsPerSide
     uint4  DebugAndGtaoMeta;     // [384] x = DebugChannel (0=Lit,1..22=Modular,28=HiZGtaoVis,29=HiZGtaoBentN,30..37=Surfel1..8), y = GtaoEnabled, z = HiZMipCount, w = QualityTier
+    uint4  SelectionOutlineMeta; // [400] x = SelectedInstanceIndex (0xFFFFFFFF => none), y = asuint(WidthPx), z = Reserved, w = Reserved
+    float4 SelectionOutlineColor;// [416] xyz = Selection outline sRGB/Linear color, w = Reserved
 };
 
 // Exact 80-byte PBR Material record (5 x float4)

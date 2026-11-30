@@ -131,6 +131,75 @@ float4 PresentHdrToDisplay(float3 Hdr, float2 Uv, uint RenderMode, uint2 Dims)
     return float4(saturate(Srgb), 1.0);
 }
 
+// Depth-occluded silhouette selection outline (0.000 ms when no instance is selected).
+// Prevents selecting a large background wall/floor from painting outlines over foreground objects.
+[noinline]
+float4 ApplySurfelSelectionOutline(
+    int2   Px,
+    uint2  Dims,
+    float4 BaseSrgb,
+    uint   DebugChannel,
+    uint   RenderMode,
+    float  CDep,
+    uint   CInst)
+{
+    uint SelInst = uFrame.SelectionOutlineMeta.x;
+    if (SelInst == 0xFFFFFFFFu || DebugChannel != 0u || RenderMode != 0u)
+    {
+        return BaseSrgb;
+    }
+
+    bool  CHit      = (CDep > 0.0 && CDep < 1.0e5);
+    bool  CIsSel    = CHit && (CInst == (SelInst & 0xFFFFu));
+    float WidthPx   = clamp(asfloat(uFrame.SelectionOutlineMeta.y), 1.0, 3.0);
+    int   RadiusPx  = CIsSel ? clamp(int(round(WidthPx)), 1, 3) : 1;
+    float SmallBias = max(0.006, (CHit ? CDep : 1.0) * 0.004);
+    float MinDistSq = 1.0e9;
+
+    [loop]
+    for (int Dy = -RadiusPx; Dy <= RadiusPx; ++Dy)
+    {
+        int Ny = Px.y + Dy;
+        if (Ny < 0 || Ny >= int(Dims.y)) continue;
+        [loop]
+        for (int Dx = -RadiusPx; Dx <= RadiusPx; ++Dx)
+        {
+            int D2 = Dx * Dx + Dy * Dy;
+            if (D2 == 0 || D2 > RadiusPx * RadiusPx) continue;
+            int Nx = Px.x + Dx;
+            if (Nx < 0 || Nx >= int(Dims.x)) continue;
+
+            float NDep   = tGBufNormDep.Load(int3(Nx, Ny, 0)).w;
+            bool  NHit   = (NDep > 0.0 && NDep < 1.0e5);
+            uint  NInst  = NHit ? (asuint(tGBufPosMat.Load(int3(Nx, Ny, 0)).w) >> 16u) : 0xFFFFFFFFu;
+            bool  NIsSel = NHit && (NInst == (SelInst & 0xFFFFu));
+
+            if (CIsSel)
+            {
+                if (!NIsSel && (!NHit || (NDep >= CDep - SmallBias)))
+                {
+                    MinDistSq = min(MinDistSq, float(D2));
+                }
+            }
+            else if (NIsSel && (!CHit || (NDep < CDep - SmallBias)))
+            {
+                MinDistSq = min(MinDistSq, float(D2));
+            }
+        }
+    }
+
+    if (MinDistSq < 1.0e8)
+    {
+        float Dist  = sqrt(MinDistSq);
+        float Alpha = CIsSel
+            ? saturate(1.0 - max(0.0, Dist - max(0.5, WidthPx - 0.5)) * 0.85) * 0.94
+            : saturate((1.45 - Dist) * 0.70);
+        float3 OutlineSrgb = SurfelLinearToSrgb(max(float3(0.0), uFrame.SelectionOutlineColor.xyz));
+        BaseSrgb.rgb = lerp(BaseSrgb.rgb, OutlineSrgb, Alpha);
+    }
+    return BaseSrgb;
+}
+
 groupshared float3 sTileGi[8][8];
 groupshared float3 sTileRefl[8][8];
 groupshared float  sTileDep[8][8];
@@ -179,7 +248,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
         else
         {
             float3 Sky = EvaluateSurfelSkyEnvironment(uFrame, PrimaryDir);
-            outDisplayRgba8[Px] = PresentHdrToDisplay(Sky, Uv, RenderMode, Dims);
+            outDisplayRgba8[Px] = ApplySurfelSelectionOutline(
+                Px, Dims, PresentHdrToDisplay(Sky, Uv, RenderMode, Dims), DebugChannel, RenderMode, 1.0e6, 0xFFFFFFFFu);
         }
         DoneEarly = true;
     }
@@ -212,7 +282,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
             }
             else
             {
-                outDisplayRgba8[Px] = PresentHdrToDisplay(SkyCol, Uv, RenderMode, Dims);
+                outDisplayRgba8[Px] = ApplySurfelSelectionOutline(
+                    Px, Dims, PresentHdrToDisplay(SkyCol, Uv, RenderMode, Dims), DebugChannel, RenderMode, 1.0e6, 0xFFFFFFFFu);
             }
             DoneEarly = true;
         }
@@ -735,5 +806,6 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
         }
     }
 
-    outDisplayRgba8[Px] = PresentHdrToDisplay(OutColor, Uv, RenderMode, Dims);
+    outDisplayRgba8[Px] = ApplySurfelSelectionOutline(
+        Px, Dims, PresentHdrToDisplay(OutColor, Uv, RenderMode, Dims), DebugChannel, RenderMode, NormDep.w, InstIdx);
 }

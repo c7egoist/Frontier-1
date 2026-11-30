@@ -143,6 +143,13 @@ public:
 
     [[nodiscard]] const HtmlSurfelGiRenderPass* QueryHtmlSurfelGiPass() const noexcept { return HtmlSurfelGiPass.get(); }
 
+    // Unreal HitProxy / Blender GPU-ID style pixel-exact picking with 5x5 spiral tolerance (0.000 ms steady-state cost)
+    [[nodiscard]] bool PickObjectAtPixel(
+        uint32_t                             PixelX,
+        uint32_t                             PixelY,
+        GpuViewportPickResult&               OutResult,
+        const std::function<bool(uint32_t)>& IsSelectableInstance = {});
+
 private:
     enum PrecomputeUpdateBits : uint32_t
     {
@@ -591,6 +598,11 @@ private:
 
     // Native HTML 6-Pass Adaptive 3D Surfel GI Pipeline (Engine == SurfelGi)
     std::unique_ptr<HtmlSurfelGiRenderPass> HtmlSurfelGiPass {};
+    DeviceBufferResource                    PickReadbackBuffer {}; // Tiny 2 KB host-visible buffer for 5x5 click readback
+    uint32_t                                LastRenderedPickWidthPx      = 0u;
+    uint32_t                                LastRenderedPickHeightPx     = 0u;
+    bool                                    LastRenderedUsedSurfelGi     = false;
+    bool                                    HasValidRadiometricPickGBuf  = false;
     [[nodiscard]] bool ExecuteHtmlSurfelGiDispatch(
         const WorldRenderConfiguration& Config,
         uint32_t                        FrameIndex,

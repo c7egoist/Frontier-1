@@ -64,7 +64,7 @@ struct WorldViewportUniformBlock
     LensFlareUniformBlock       LensFlareParams;
     uint4                       GiControlParams;                  // x = Reserved, y = ShadowCascadeIdx, z = SurfelGiTier(0..2), w = HiZGtao (bit0 enable, bits 8..15 strength)
     float4                      SurfelGiParams;                   // x = SurfelGiIntensity, y = SurfelMaxTraceDistanceM, z = HiZGtaoSearchRadiusM, w = HiZGtaoSlices|(Steps<<8)
-    uint4                       SelectionOutlineSpan;             // x = FirstClusterOrd, y = ClusterCount, z = EmissiveShadowRayBudget [1..8], w = Reserved
+    uint4                       SelectionOutlineSpan;             // x = FirstClusterOrd, y = ClusterCount, z = EmissiveShadowRayBudget [1..8], w = SelectedInstanceIdPlus1 (0 => none)
     float4                      SelectionOutlineColorWidth;       // xyz = LinearOutlineRGB, w = WidthPx
     float4                      PostProcessParams;                // x = ExposureGain, y = Saturation, z = Contrast, w = Vignette
     float4                      MotionBlurParams0;                // x = Enabled(0/1), y = ShutterScale*Intensity, z = SampleCount, w = MaxBlurRadiusPx
@@ -382,6 +382,7 @@ struct RayHitReading
     uint   LodLevel;        // Nanite pyramid level of the hit triangle
     uint   MaxLodLevel;     // Coarsest pyramid level of the hit asset
     uint   ClusterOrdinal;  // Global cluster ordinal
+    uint   InstanceIndex;   // Exact Scene.ClusterInstances[] ordinal (0xFFFFFFFF => unknown)
     uint   GroupOrdinal;    // Simplification group ordinal
     uint   TriangleOrdinal; // Global triangle ordinal
     uint   SeamEdgeMask;    // 3-bit mask of open/material/UV seam edges
@@ -1162,6 +1163,51 @@ float4 IntersectFourBoxes(float3 Origin, float3 InvDir, float MinT, float MaxT, 
     return select(NearT <= FarT, NearT, float4(1.0e30));
 }
 
+float EncodePackedInstPlus1(uint InstIdx)
+{
+    return (InstIdx != 0xFFFFFFFFu && InstIdx < 0x007FFFFEu)
+        ? asfloat(0x3F800000u | (InstIdx + 1u))
+        : 0.0;
+}
+
+uint DecodePackedInstPlus1(float PackedW)
+{
+    uint Bits = asuint(PackedW);
+    return ((Bits & 0xFF800000u) == 0x3F800000u) ? (Bits & 0x007FFFFFu) : 0u;
+}
+
+uint ResolveClusterInstanceFromOrdinal(uint GlobalClusterOrd)
+{
+    uint InstCount = WorldUniforms.GiPortalCounts.y;
+    if (InstCount == 0u)
+    {
+        return 0xFFFFFFFFu;
+    }
+    uint Lo = 0u;
+    uint Hi = InstCount - 1u;
+    [loop]
+    for (uint Step = 0u; Step < 20u && Lo <= Hi; ++Step)
+    {
+        uint Mid  = (Lo + Hi) >> 1u;
+        uint Base = ClusterInstanceTable[Mid].ClusterSpanMeta.z;
+        uint Span = ClusterInstanceTable[Mid].ClusterSpanMeta.y;
+        if (GlobalClusterOrd < Base)
+        {
+            if (Mid == 0u) break;
+            Hi = Mid - 1u;
+        }
+        else if (GlobalClusterOrd >= Base + Span)
+        {
+            Lo = Mid + 1u;
+        }
+        else
+        {
+            return asuint(ClusterInstanceTable[Mid].PrevTranslationPad.w);
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
 [noinline]
 RayHitReading ReconstructPrimaryHitFromTriangle(float3 Origin, float3 Dir, float MinT, float MaxT, uint TriIdx)
 {
@@ -1175,6 +1221,7 @@ RayHitReading ReconstructPrimaryHitFromTriangle(float3 Origin, float3 Dir, float
     Res.LodLevel        = 0u;
     Res.MaxLodLevel     = 0u;
     Res.ClusterOrdinal  = 0u;
+    Res.InstanceIndex   = 0xFFFFFFFFu;
     Res.GroupOrdinal    = 0u;
     Res.TriangleOrdinal = TriIdx;
     Res.SeamEdgeMask    = 0u;
@@ -1262,6 +1309,7 @@ RayHitReading ReconstructPrimaryHitFromTriangle(float3 Origin, float3 Dir, float
     Res.SeamEdgeMask    = SeamMask;
     Res.GroupOrdinal    = (MetaWord >> 11u) & 0x7FFFFu;
     Res.ClusterOrdinal  = uint(Tri.Edge01Pad.w + 0.5);
+    Res.InstanceIndex   = ResolveClusterInstanceFromOrdinal(Res.ClusterOrdinal);
     Res.TriangleOrdinal = TriIdx;
     Res.SelfErrorMeters = max(0.0, Tri.Edge02Pad.w);
     Res.EdgeDistMeters  = min(DistE01, min(DistE12, DistE20));
@@ -1331,6 +1379,7 @@ RayHitReading ReconstructPrimaryHitFromInstancedVis(float3 Origin, float3 Dir, f
     Res.LodLevel        = 0u;
     Res.MaxLodLevel     = 0u;
     Res.ClusterOrdinal  = 0u;
+    Res.InstanceIndex   = 0xFFFFFFFFu;
     Res.GroupOrdinal    = 0u;
     Res.TriangleOrdinal = 0u;
     Res.SeamEdgeMask    = 0u;
@@ -1469,6 +1518,7 @@ RayHitReading ReconstructPrimaryHitFromInstancedVis(float3 Origin, float3 Dir, f
     Res.SeamEdgeMask    = SeamMask;
     Res.GroupOrdinal    = Inst.ClusterSpanMeta.z + asuint(Cl.ErrorsAndGroups.z);
     Res.ClusterOrdinal  = DrawRec.z;
+    Res.InstanceIndex   = asuint(Inst.PrevTranslationPad.w);
     Res.TriangleOrdinal = GlobalTriIdx;
     Res.SelfErrorMeters = max(0.0, Cl.ErrorsAndGroups.x * max(1.0e-4, Inst.NormalToWorldRow0.w));
     Res.EdgeDistMeters  = min(DistE01, min(DistE12, DistE20));
@@ -1518,6 +1568,7 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
     Res.LodLevel        = 0u;
     Res.MaxLodLevel     = 0u;
     Res.ClusterOrdinal  = 0u;
+    Res.InstanceIndex   = 0xFFFFFFFFu;
     Res.GroupOrdinal    = 0u;
     Res.TriangleOrdinal = 0u;
     Res.SeamEdgeMask    = 0u;
@@ -1694,6 +1745,7 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
     Res.SeamEdgeMask    = (MetaWord >> 8u) & 0x7u;
     Res.GroupOrdinal    = (MetaWord >> 11u) & 0x7FFFFu;
     Res.ClusterOrdinal  = WinInst.BlasOffsets.w + Sh.MaterialClusterPack.y;
+    Res.InstanceIndex   = WinInst.InstanceFlags.z;
     Res.TriangleOrdinal = WinInst.BlasOffsets.z + BestLocalTri;
     Res.SelfErrorMeters = max(0.0, asfloat(Sh.MaterialClusterPack.w));
     Res.SurfaceUv       = Uv0 * W0 + Uv1 * BestUV.x + Uv2 * BestUV.y;
@@ -1826,6 +1878,7 @@ RayHitReading TraceSceneClosest(float3 Origin, float3 Dir, float MinT, float Max
     Res.MaterialSlot  = 0u;
     Res.LodLevel      = 0u;
     Res.ClusterOrdinal = 0u;
+    Res.InstanceIndex  = 0xFFFFFFFFu;
 
     uint EntryCount = uint(WorldUniforms.SkyRadianceBvhCount.w + 0.5);
     if (EntryCount == 0u) return Res;
@@ -1930,6 +1983,7 @@ RayHitReading TraceSceneClosest(float3 Origin, float3 Dir, float MinT, float Max
                             Res.SeamEdgeMask    = SeamMask;
                             Res.GroupOrdinal    = (MetaWord >> 11u) & 0x7FFFFu;
                             Res.ClusterOrdinal  = TriClustOrd;
+                            Res.InstanceIndex   = ResolveClusterInstanceFromOrdinal(TriClustOrd);
                             Res.TriangleOrdinal = TriIdx;
                             Res.SelfErrorMeters = max(0.0, SceneTriangles[TriIdx].Edge02Pad.w);
                             Res.EdgeDistMeters  = min(DistE01, min(DistE12, DistE20));
@@ -4155,12 +4209,17 @@ float3 EvaluateProgressiveViewportPath(float3 CamOrigin, float3 PrimaryDir, uint
     float PrimaryMaxT = max(120.0, WorldUniforms.SolarIrradiancePad.w);
 
     // Primary intersection handled outside bounce loop to avoid duplicating sky/cloud/glass raymarchers
-    RayHitReading CurHit = TraceSceneClosest(CamOrigin, PrimaryDir, 0.08, PrimaryMaxT);
-    float         TriT0  = CurHit.Hit ? CurHit.Distance : PrimaryMaxT;
-    float         GlsT0  = TriT0;
-    int           GlsId0 = FindClosestGlassSphere(CamOrigin, PrimaryDir, 0.08, TriT0, GlsT0);
+    uint          WidthPt  = uint(WorldUniforms.CameraUpWidth.w + 0.5);
+    uint          PixIdxPt = PixelXY.y * WidthPt + PixelXY.x;
+    RayHitReading CurHit   = TraceSceneClosest(CamOrigin, PrimaryDir, 0.08, PrimaryMaxT);
+    float         TriT0    = CurHit.Hit ? CurHit.Distance : PrimaryMaxT;
+    float         GlsT0    = TriT0;
+    int           GlsId0   = FindClosestGlassSphere(CamOrigin, PrimaryDir, 0.08, TriT0, GlsT0);
     if (GlsId0 >= 0)
     {
+        GBufPosMask[PixIdxPt]    = float4(CamOrigin + PrimaryDir * GlsT0, 0.0);
+        GBufNormAo[PixIdxPt]     = float4(0.0, 0.0, 1.0, 0.0);
+        GBufDirectBase[PixIdxPt] = float4(0.0, 0.0, 0.0, GlsT0);
         GpuGlassSphere Glass  = WorldUniforms.GlassSpheres[GlsId0];
         float3         EntryP = CamOrigin + PrimaryDir * GlsT0;
         float3         EntryN = normalize(EntryP - Glass.CenterRadiusPacked.xyz);
@@ -4169,8 +4228,14 @@ float3 EvaluateProgressiveViewportPath(float3 CamOrigin, float3 PrimaryDir, uint
     }
     if (!CurHit.Hit)
     {
+        GBufPosMask[PixIdxPt]    = float4(0.0, 0.0, 0.0, 0.0);
+        GBufNormAo[PixIdxPt]     = float4(0.0, 0.0, 1.0, 0.0);
+        GBufDirectBase[PixIdxPt] = float4(0.0, 0.0, 0.0, 60000.0);
         return min(EvaluateBackgroundSkyCloudsGpu(PrimaryDir, float2(PixelXY)), float3(32.0));
     }
+    GBufPosMask[PixIdxPt]    = float4(CurHit.Position, 0.0);
+    GBufNormAo[PixIdxPt]     = float4(CurHit.ShadingNormal, EncodePackedInstPlus1(CurHit.InstanceIndex));
+    GBufDirectBase[PixIdxPt] = float4(0.0, 0.0, 0.0, CurHit.Distance);
 
     float3 RayO       = CamOrigin;
     float3 RayD       = PrimaryDir;
@@ -4594,6 +4659,12 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         return;
     }
 
+    // Preserve first-surface object ID & depth BEFORE thin-glass pass-through so clicking or selecting
+    // vehicle windshields/windows picks & outlines the vehicle cleanly instead of punching a hole to the wall behind!
+    bool  PickFirstHit  = PrimaryHit.Hit;
+    uint  PickFirstInst = PickFirstHit ? PrimaryHit.InstanceIndex : 0xFFFFFFFFu;
+    float PickFirstDist = PickFirstHit ? PrimaryHit.Distance : 60000.0;
+
     // Transparent thin-glass pass-through (allows clear view into/out of vehicle windshield with subtle Fresnel glint)
     float3 GlassGlintHdr = float3(0.0, 0.0, 0.0);
     if (DebugMode == 0u)
@@ -4620,7 +4691,7 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         BestGlassIdx = FindClosestGlassSphere(CamOrigin, RayDir, 0.08, TriHitT, BestGlassT);
     }
 
-    float HitDistForClouds = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? PrimaryHit.Distance : 60000.0);
+    float HitDistForClouds = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? min(PrimaryHit.Distance, PickFirstDist) : 60000.0);
     float HitDistForFog    = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? PrimaryHit.Distance : 3500.0);
 
     bool UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u;
@@ -4670,8 +4741,10 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                 DbgHdr = EvaluateNaniteDebugChannelHdr(DebugMode, PrimaryHit, RayDir);
             }
         }
-        GBufPosMask[PixelIdx]            = float4(0.0, 0.0, 0.0, 0.0);
-        GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, 0.0);
+        GBufPosMask[PixelIdx]            = PrimaryHit.Hit ? float4(PrimaryHit.Position, 0.0) : float4(0.0, 0.0, 0.0, 0.0);
+        GBufNormAo[PixelIdx]             = PrimaryHit.Hit
+            ? float4(PrimaryHit.ShadingNormal, EncodePackedInstPlus1(PrimaryHit.InstanceIndex))
+            : float4(0.0, 0.0, 1.0, 0.0);
         GBufDirectBase[PixelIdx]         = float4(DbgHdr, HitDistForClouds);
         GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
         GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
@@ -4768,7 +4841,7 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         }
         // Defer sky/cloud/celestial background shading to DenoiseCompositeEntry so ComputeEntry stays VGPR-lean!
         GBufPosMask[PixelIdx]            = float4(RayDir, -1.0);
-        GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, 0.0);
+        GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, PickFirstHit ? EncodePackedInstPlus1(PickFirstInst) : 0.0);
         GBufDirectBase[PixelIdx]         = float4(GlassGlintHdr, HitDistForClouds);
         GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
         GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
@@ -4778,9 +4851,7 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         return;
     }
 
-    uint  SelFirst = WorldUniforms.SelectionOutlineSpan.x;
-    uint  SelCount = WorldUniforms.SelectionOutlineSpan.y;
-    float SelMask  = (SelCount > 0u && PrimaryHit.ClusterOrdinal >= SelFirst && PrimaryHit.ClusterOrdinal < SelFirst + SelCount) ? 1.0 : 0.0;
+    float PackedInstW = EncodePackedInstPlus1(PickFirstHit ? PickFirstInst : PrimaryHit.InstanceIndex);
 
     if (EngineMode == 0u && DebugMode == 0u)
     {
@@ -4794,8 +4865,8 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         {
             MatCapHdr *= (1.0 - 0.72 * EvaluateAnalyticalWireframeAlpha(PrimaryHit, RayDir, PrimaryHit.EdgeDistMeters));
         }
-        GBufPosMask[PixelIdx]            = float4(0.0, 0.0, 0.0, 0.0);
-        GBufNormAo[PixelIdx]             = float4(PrimaryHit.ShadingNormal, SelMask);
+        GBufPosMask[PixelIdx]            = float4(PrimaryHit.Position, 0.0);
+        GBufNormAo[PixelIdx]             = float4(PrimaryHit.ShadingNormal, PackedInstW);
         GBufDirectBase[PixelIdx]         = float4(MatCapHdr, HitDistForClouds);
         GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
         GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
@@ -4842,7 +4913,7 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
     AccumulationHdrBuffer[PixelIdx]  = float4(SpecReflHdr, SpecRough);
     GBufPosMask[PixelIdx]            = float4(PrimaryHit.Position, 1.0 + SpecRough);
-    GBufNormAo[PixelIdx]             = float4(PrimaryHit.ShadingNormal, SelMask);
+    GBufNormAo[PixelIdx]             = float4(PrimaryHit.ShadingNormal, PackedInstW);
     GBufDirectBase[PixelIdx]         = float4(DirectBaseHdr, HitDistForClouds);
     GBufSunContrib[PixelIdx]         = float4(UnoccludedSunHdr, HitDistForFog);
     GBufAlbedo[PixelIdx]             = float4(DiffuseAlbedoMatte, SpecAo);
@@ -4882,6 +4953,9 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
     RayHitReading PrimaryHit;
     PrimaryHit.Hit = false;
+    bool  PickFirstHitRt  = false;
+    uint  PickFirstInstRt = 0xFFFFFFFFu;
+    float PickFirstDistRt = 60000.0;
 
     float3 DirectSurfaceHdr   = float3(0.0);
     float3 DirectDiffIrrad    = float3(0.0);
@@ -4990,7 +5064,10 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             }
         }
 
-        PrimaryHit         = CurHit;
+        PrimaryHit      = CurHit;
+        PickFirstHitRt  = PrimaryHit.Hit;
+        PickFirstInstRt = PickFirstHitRt ? PrimaryHit.InstanceIndex : 0xFFFFFFFFu;
+        PickFirstDistRt = PickFirstHitRt ? PrimaryHit.Distance : 60000.0;
             float3 GlassGlintRt = float3(0.0, 0.0, 0.0);
             if (DebugMode == 0u)
             {
@@ -5010,7 +5087,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             float TriHitT      = PrimaryHit.Hit ? PrimaryHit.Distance : PrimaryMaxT;
             float BestGlassT   = TriHitT;
             int   BestGlassIdx = FindClosestGlassSphere(CamOrigin, RayDir, 0.08, TriHitT, BestGlassT);
-            HitDistForClouds   = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? PrimaryHit.Distance : 60000.0);
+            HitDistForClouds   = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? min(PrimaryHit.Distance, PickFirstDistRt) : 60000.0);
             HitDistForFog      = (BestGlassIdx >= 0) ? BestGlassT : (PrimaryHit.Hit ? PrimaryHit.Distance : 3500.0);
 
             bool UsesShadingDebug = (DebugMode >= 8u && DebugMode <= 11u) || DebugMode == 15u;
@@ -5060,8 +5137,10 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                         DbgHdr = EvaluateNaniteDebugChannelHdr(DebugMode, PrimaryHit, RayDir);
                     }
                 }
-                GBufPosMask[PixelIdx]            = float4(0.0, 0.0, 0.0, 0.0);
-                GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, 0.0);
+                GBufPosMask[PixelIdx]            = PrimaryHit.Hit ? float4(PrimaryHit.Position, 0.0) : float4(0.0, 0.0, 0.0, 0.0);
+                GBufNormAo[PixelIdx]             = PrimaryHit.Hit
+                    ? float4(PrimaryHit.ShadingNormal, EncodePackedInstPlus1(PrimaryHit.InstanceIndex))
+                    : float4(0.0, 0.0, 1.0, 0.0);
                 GBufDirectBase[PixelIdx]         = float4(DbgHdr, HitDistForClouds);
                 GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
                 GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
@@ -5124,7 +5203,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             if (!PrimaryHit.Hit)
             {
                 GBufPosMask[PixelIdx]            = float4(RayDir, -1.0);
-                GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, 0.0);
+                GBufNormAo[PixelIdx]             = float4(0.0, 0.0, 1.0, PickFirstHitRt ? EncodePackedInstPlus1(PickFirstInstRt) : 0.0);
                 GBufDirectBase[PixelIdx]         = float4(GlassGlintRt, HitDistForClouds);
                 GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
                 GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 1.0);
@@ -5305,11 +5384,9 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         SpecReflHdr        *= WireKeep;
     }
 
-    uint  HighSelFirst = WorldUniforms.SelectionOutlineSpan.x;
-    uint  HighSelCount = WorldUniforms.SelectionOutlineSpan.y;
-    float HighSelMask  = (HighSelCount > 0u && PrimaryHit.ClusterOrdinal >= HighSelFirst && PrimaryHit.ClusterOrdinal < HighSelFirst + HighSelCount) ? 1.0 : 0.0;
+    float HighPackedInstW = EncodePackedInstPlus1(PickFirstHitRt ? PickFirstInstRt : PrimaryHit.InstanceIndex);
 
-    GBufNormAo[PixelIdx]             = float4(PrimaryHit.ShadingNormal, HighSelMask);
+    GBufNormAo[PixelIdx]             = float4(PrimaryHit.ShadingNormal, HighPackedInstW);
     GBufDirectBase[PixelIdx]         = float4(DirectSurfaceHdr, HitDistForClouds);
     GBufSunContrib[PixelIdx]         = float4(UnoccludedSunHdr, HitDistForFog);
     GBufAlbedo[PixelIdx]             = float4(DiffuseAlbedoMatte, SpecAo);
@@ -5647,7 +5724,7 @@ void FinalizeDisplayOutputGpu(
     uint   Height,
     uint   PixelIdx,
     uint   DebugMode,
-    float  SelMask,
+    uint   CenterInstPlus1,
     float  HitDistForClouds,
     float3 FinalHdr)
 {
@@ -5672,39 +5749,64 @@ void FinalizeDisplayOutputGpu(
 
     float3 DisplayLinear = (DebugMode != 0u) ? FinalHdr : ApplyExposureAndPostProcessGpu(FinalHdr, PixelUv);
 
-    // Zero-overhead GPU silhouette selection outline (0.000 ms when inactive; works in Editor & Game)
-    if (WorldUniforms.SelectionOutlineSpan.y > 0u && DebugMode == 0u)
+    // Depth-occluded GPU silhouette selection outline (0.000 ms when inactive; works in Editor & Game).
+    // Selecting a large background wall/floor NEVER paints outlines over foreground objects in front of it.
+    uint SelInstPlus1 = WorldUniforms.SelectionOutlineSpan.w;
+    if (SelInstPlus1 > 0u && DebugMode == 0u)
     {
-        if (SelMask < 0.5)
+        bool  CHit      = (HitDistForClouds > 0.0 && HitDistForClouds < 50000.0) && (CenterInstPlus1 > 0u);
+        bool  CIsSel    = CHit && (CenterInstPlus1 == SelInstPlus1);
+        float WidthPx   = clamp(WorldUniforms.SelectionOutlineColorWidth.w, 1.0, 3.0);
+        int   RadiusPx  = CIsSel ? clamp(int(WidthPx + 0.5), 1, 3) : 1;
+        float SmallBias = max(0.006, (CHit ? HitDistForClouds : 1.0) * 0.004);
+        float MinDist2  = 1.0e9;
+        int2  CenterPx  = int2(PixelXY);
+        [loop]
+        for (int OY = -RadiusPx; OY <= RadiusPx; ++OY)
         {
-            int   RadiusPx = clamp(int(WorldUniforms.SelectionOutlineColorWidth.w + 0.5), 1, 3);
-            float MinDist2 = 1.0e6;
-            int2  CenterPx = int2(PixelXY);
+            int NY = CenterPx.y + OY;
+            if (NY < 0 || NY >= int(Height)) continue;
             [loop]
-            for (int OY = -RadiusPx; OY <= RadiusPx; ++OY)
+            for (int OX = -RadiusPx; OX <= RadiusPx; ++OX)
             {
-                int NY = clamp(CenterPx.y + OY, 0, int(Height) - 1);
-                [loop]
-                for (int OX = -RadiusPx; OX <= RadiusPx; ++OX)
+                int D2I = OX * OX + OY * OY;
+                if (D2I == 0 || D2I > RadiusPx * RadiusPx) continue;
+                int NX = CenterPx.x + OX;
+                if (NX < 0 || NX >= int(Width)) continue;
+
+                uint  NIdx      = uint(NY) * Width + uint(NX);
+                uint  NInstP1   = DecodePackedInstPlus1(GBufNormAo[NIdx].w);
+                float NDepth    = GBufDirectBase[NIdx].w;
+                bool  NHit      = (NDepth > 0.0 && NDepth < 50000.0) && (NInstP1 > 0u);
+                bool  NIsSel    = NHit && (NInstP1 == SelInstPlus1);
+
+                if (CIsSel)
                 {
-                    if (OX == 0 && OY == 0) continue;
-                    float D2 = float(OX * OX + OY * OY);
-                    if (D2 > float(RadiusPx * RadiusPx) + 0.5) continue;
-                    int NX = clamp(CenterPx.x + OX, 0, int(Width) - 1);
-                    if (GBufNormAo[uint(NY) * Width + uint(NX)].w > 0.5)
+                    // Outline selected pixel ONLY at true silhouette borders (neighbor is sky or behind/coplanar),
+                    // NEVER where a closer foreground object occludes the selected wall/floor!
+                    if (!NIsSel && (!NHit || (NDepth >= HitDistForClouds - SmallBias)))
                     {
-                        MinDist2 = min(MinDist2, D2);
+                        MinDist2 = min(MinDist2, float(D2I));
+                    }
+                }
+                else
+                {
+                    // Anti-aliased 1 px outer fringe ONLY where the selected neighbor is strictly in front of Px!
+                    if (NIsSel && (!CHit || (NDepth < HitDistForClouds - SmallBias)))
+                    {
+                        MinDist2 = min(MinDist2, float(D2I));
                     }
                 }
             }
-            if (MinDist2 < 1.0e5)
-            {
-                float  DistPx       = sqrt(MinDist2);
-                float  MaxR         = max(1.0, WorldUniforms.SelectionOutlineColorWidth.w);
-                float  OutlineAlpha = saturate(1.0 - max(0.0, DistPx - (MaxR - 0.65)) / 0.85);
-                float3 OutlineCol   = WorldUniforms.SelectionOutlineColorWidth.xyz;
-                DisplayLinear       = lerp(DisplayLinear, OutlineCol, OutlineAlpha * 0.94);
-            }
+        }
+        if (MinDist2 < 1.0e8)
+        {
+            float  DistPx       = sqrt(MinDist2);
+            float  OutlineAlpha = CIsSel
+                ? saturate(1.0 - max(0.0, DistPx - max(0.5, WidthPx - 0.5)) * 0.85) * 0.94
+                : saturate((1.45 - DistPx) * 0.70);
+            float3 OutlineCol   = WorldUniforms.SelectionOutlineColorWidth.xyz;
+            DisplayLinear       = lerp(DisplayLinear, OutlineCol, OutlineAlpha);
         }
     }
 
@@ -5845,7 +5947,7 @@ void VolumetricMediaCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         Height,
         PixelIdx,
         DebugMode,
-        CenterNorm.w,
+        DecodePackedInstPlus1(CenterNorm.w),
         HitDistForClouds,
         FinalHdr);
 }
@@ -6292,7 +6394,7 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         Height,
         PixelIdx,
         DebugMode,
-        CenterNorm.w,
+        DecodePackedInstPlus1(CenterNorm.w),
         DirectBase.w,
         FinalHdr);
 }

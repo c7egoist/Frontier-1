@@ -1203,6 +1203,280 @@ void EditorLifecycle::ProcessShowcaseNavigationDirective(ViewportNavigationDirec
     PendingInteractionWorldRefresh = true;
 }
 
+void EditorLifecycle::ComputeAspectFitViewportUv(
+    float       RawNormU,
+    float       RawNormV,
+    Rectangle2D PaneBounds,
+    float&      OutNormU,
+    float&      OutNormV,
+    uint32_t&   OutSurfaceW,
+    uint32_t&   OutSurfaceH) const noexcept
+{
+    const uint32_t CamW = (ShowcaseBundle != nullptr) ? std::max(1u, ShowcaseBundle->EditorCamera.ViewportWidthPx) : 1u;
+    const uint32_t CamH = (ShowcaseBundle != nullptr) ? std::max(1u, ShowcaseBundle->EditorCamera.ViewportHeightPx) : 1u;
+    OutSurfaceW = (LastTargetWidthPx > 0u)
+        ? LastTargetWidthPx
+        : ((CachedWorldWidthPx > 0u) ? CachedWorldWidthPx : CamW);
+    OutSurfaceH = (LastTargetHeightPx > 0u)
+        ? LastTargetHeightPx
+        : ((CachedWorldHeightPx > 0u) ? CachedWorldHeightPx : CamH);
+
+    // Match ViewportPanel::ConstructSingleViewportPane aspect-fit UV crop so cursor UVs align 1:1 with rendered pixels
+    const float SourceAspect = static_cast<float>(OutSurfaceW) / static_cast<float>(OutSurfaceH);
+    const float TargetAspect = PaneBounds.Width / std::max(1.0f, PaneBounds.Height);
+    Point2D     UvMin{ 0.0f, 0.0f };
+    Point2D     UvMax{ 1.0f, 1.0f };
+    if (TargetAspect > SourceAspect)
+    {
+        const float CropH = SourceAspect / TargetAspect;
+        UvMin.Y           = 0.5f * (1.0f - CropH);
+        UvMax.Y           = 1.0f - UvMin.Y;
+    }
+    else if (SourceAspect > TargetAspect)
+    {
+        const float CropW = TargetAspect / SourceAspect;
+        UvMin.X           = 0.5f * (1.0f - CropW);
+        UvMax.X           = 1.0f - UvMin.X;
+    }
+    OutNormU = std::clamp(UvMin.X + std::clamp(RawNormU, 0.0f, 1.0f) * (UvMax.X - UvMin.X), 0.0f, 1.0f);
+    OutNormV = std::clamp(UvMin.Y + std::clamp(RawNormV, 0.0f, 1.0f) * (UvMax.Y - UvMin.Y), 0.0f, 1.0f);
+}
+
+OutlinerSlotToken EditorLifecycle::ResolveOutlinerSlotForClusterInstance(
+    const OutlinerPanel& Outliner,
+    uint32_t             ClusterInstanceIndex,
+    bool                 AllowGroundPlane) const noexcept
+{
+    if (ShowcaseBundle == nullptr || ClusterInstanceIndex >= ShowcaseBundle->Scene.ClusterInstances.size())
+    {
+        return {};
+    }
+    for (const auto& Obj : ShowcaseBundle->Objects)
+    {
+        if (Obj.ClusterInstanceIndex != ClusterInstanceIndex || !Obj.SlotToken.Valid())
+        {
+            continue;
+        }
+        if (!AllowGroundPlane && Obj.StableIdentifier == "ground-plane")
+        {
+            return {};
+        }
+        if (!Outliner.QueryEffectiveVisibility(Obj.SlotToken))
+        {
+            return {};
+        }
+        return Obj.SlotToken;
+    }
+    return {};
+}
+
+void EditorLifecycle::LogSelectionChangeEvent(
+    const OutlinerPanel& Outliner,
+    OutlinerSlotToken    SelectedSlot,
+    uint32_t             SelectedClusterInstanceIndex,
+    const char*          ReasonTag)
+{
+    std::string Title  = "<none>";
+    std::string Stable = "<none>";
+    if (SelectedSlot.Valid())
+    {
+        if (const OutlinerRecordEntry* Entry = Outliner.FindEntry(SelectedSlot))
+        {
+            Title = Entry->Title;
+        }
+        if (ShowcaseBundle != nullptr)
+        {
+            for (const auto& Obj : ShowcaseBundle->Objects)
+            {
+                if (Obj.SlotToken == SelectedSlot)
+                {
+                    if (Title == "<none>" && !Obj.Title.empty()) Title = Obj.Title;
+                    Stable = Obj.StableIdentifier;
+                    break;
+                }
+            }
+        }
+    }
+    char Msg[512]{};
+    const int Len = std::snprintf(
+        Msg,
+        sizeof(Msg),
+        "Reason=%s | Slot=%u | Inst=%s | Outline=%s | Title=\"%s\" | Id=\"%s\"",
+        (ReasonTag != nullptr) ? ReasonTag : "Sync",
+        SelectedSlot.Valid() ? static_cast<unsigned>(SelectedSlot.Identifier) : 0u,
+        (SelectedClusterInstanceIndex != UINT32_MAX) ? std::to_string(SelectedClusterInstanceIndex).c_str() : "none",
+        (SelectedClusterInstanceIndex != UINT32_MAX) ? "ACTIVE" : "OFF",
+        Title.c_str(),
+        Stable.c_str());
+    if (Len > 0)
+    {
+        const std::string_view View(Msg, static_cast<std::size_t>(std::min<int>(Len, static_cast<int>(sizeof(Msg) - 1))));
+        AppendViewportEventLogLine(LatestViewportTiming.TimingLogPath, TimingFrameCounter, "SELECT", View);
+        std::fprintf(stderr, "[Frontier][Selection] %.*s\n", static_cast<int>(View.size()), View.data());
+    }
+}
+
+OutlinerSlotToken EditorLifecycle::PickViewportEntryAtScreenUv(
+    WorkspaceSessionPanes& Panes,
+    float                  RawNormU,
+    float                  RawNormV,
+    Rectangle2D            PaneBounds,
+    const char*            TriggerTag)
+{
+    FRONTIER_THOUGHT_SCOPE("Editor.ObjectPick");
+    if (ShowcaseBundle == nullptr)
+    {
+        return {};
+    }
+
+    const auto PickStart = std::chrono::steady_clock::now();
+
+    float    NormU    = 0.5f;
+    float    NormV    = 0.5f;
+    uint32_t SurfaceW = 1u;
+    uint32_t SurfaceH = 1u;
+    ComputeAspectFitViewportUv(RawNormU, RawNormV, PaneBounds, NormU, NormV, SurfaceW, SurfaceH);
+
+    const uint32_t PickPx = std::min(SurfaceW - 1u, static_cast<uint32_t>(std::floor(NormU * static_cast<float>(SurfaceW))));
+    const uint32_t PickPy = std::min(SurfaceH - 1u, static_cast<uint32_t>(std::floor(NormV * static_cast<float>(SurfaceH))));
+
+    OutlinerSlotToken  PickedSlot  {};
+    const char*        PickSource  = "MISS";
+    uint32_t           PickedInst  = UINT32_MAX;
+    float              PickedDepth = 1.0e6f;
+    float              ReadbackMs  = 0.0f;
+    float              HitWorld[3] { 0.0f, 0.0f, 0.0f };
+
+    // 1. Primary path: Unreal HitProxy / Blender GPU-ID + Linear-Depth 5x5 readback (0.000 ms steady-state cost)
+    GeometricRaster::GpuViewportPickResult GpuPick {};
+    bool GpuPathAvailable = false;
+    if (GpuWorldRenderer && GpuWorldRenderer->QueryReady())
+    {
+        FRONTIER_THOUGHT_SCOPE("Editor.ObjectPick.GpuReadback");
+        const auto IsSelectable = [this, &Panes](uint32_t InstIdx) -> bool
+        {
+            return ResolveOutlinerSlotForClusterInstance(Panes.Outliner, InstIdx, false).Valid();
+        };
+        GpuPathAvailable = GpuWorldRenderer->PickObjectAtPixel(PickPx, PickPy, GpuPick, IsSelectable);
+        ReadbackMs       = GpuPick.ReadbackMs;
+        if (GpuPathAvailable && GpuPick.Valid && GpuPick.Hit)
+        {
+            const OutlinerSlotToken Candidate =
+                ResolveOutlinerSlotForClusterInstance(Panes.Outliner, GpuPick.ClusterInstanceIndex, false);
+            if (Candidate.Valid())
+            {
+                PickedSlot  = Candidate;
+                PickedInst  = GpuPick.ClusterInstanceIndex;
+                PickedDepth = GpuPick.DepthMeters;
+                HitWorld[0] = GpuPick.WorldHitX;
+                HitWorld[1] = GpuPick.WorldHitY;
+                HitWorld[2] = GpuPick.WorldHitZ;
+                PickSource  = GpuPick.UsedNeighborhoodPick ? "GPU-5x5" : "GPU-ID";
+            }
+        }
+    }
+
+    // 2. Depth-gated analytical area-light handles (win ONLY if strictly closer than frontmost GPU surface hit)
+    if (GpuPathAvailable && GpuPick.Valid)
+    {
+        float LightDist = 1.0e6f;
+        const OutlinerSlotToken LightSlot = GeometricRaster::PickShowcaseAreaLightAtUv(
+            Panes.Outliner,
+            *ShowcaseBundle,
+            NormU,
+            NormV,
+            PickedDepth,
+            &LightDist);
+        if (LightSlot.Valid() && LightDist < PickedDepth)
+        {
+            PickedSlot  = LightSlot;
+            PickedInst  = UINT32_MAX;
+            PickedDepth = LightDist;
+            PickSource  = "LIGHT";
+        }
+    }
+    else
+    {
+        // 3. Fallback when GPU G-buffer is not yet rendered: exact Möller-Trumbore triangle-level CPU raycast
+        FRONTIER_THOUGHT_SCOPE("Editor.ObjectPick.CpuFallback");
+        float CpuDist = 1.0e6f;
+        PickedSlot = GeometricRaster::PickShowcaseGalleryEntryAtUv(
+            Panes.Outliner,
+            *ShowcaseBundle,
+            NormU,
+            NormV,
+            &CpuDist);
+        if (PickedSlot.Valid())
+        {
+            PickedDepth = CpuDist;
+            PickSource  = "CPU-TRI";
+            for (const auto& Obj : ShowcaseBundle->Objects)
+            {
+                if (Obj.SlotToken == PickedSlot)
+                {
+                    PickedInst = Obj.ClusterInstanceIndex;
+                    break;
+                }
+            }
+        }
+    }
+
+    const auto PickEnd = std::chrono::steady_clock::now();
+    const float TotalPickMs = static_cast<float>(
+        std::chrono::duration<double, std::milli>(PickEnd - PickStart).count());
+
+    // Resolve human-readable title & stable identifier for engine diagnostics logging
+    std::string PickTitle  = "<none>";
+    std::string PickStable = "<none>";
+    if (PickedSlot.Valid())
+    {
+        if (const OutlinerRecordEntry* Entry = Panes.Outliner.FindEntry(PickedSlot))
+        {
+            PickTitle = Entry->Title;
+        }
+        for (const auto& Obj : ShowcaseBundle->Objects)
+        {
+            if (Obj.SlotToken == PickedSlot)
+            {
+                if (PickTitle == "<none>" && !Obj.Title.empty()) PickTitle = Obj.Title;
+                PickStable = Obj.StableIdentifier;
+                break;
+            }
+        }
+    }
+
+    char Msg[640]{};
+    const int Len = std::snprintf(
+        Msg,
+        sizeof(Msg),
+        "Trigger=%s | Src=%s | Px=(%u,%u)/(%ux%u) | Uv=(%.4f,%.4f) | Inst=%s | Depth=%.3fm | "
+        "World=(%.2f,%.2f,%.2f) | Slot=%u | Title=\"%s\" | Id=\"%s\" | Readback=%.3fms | Total=%.3fms",
+        (TriggerTag != nullptr) ? TriggerTag : "Click",
+        PickSource,
+        GpuPick.Valid ? GpuPick.SampledPixelX : PickPx,
+        GpuPick.Valid ? GpuPick.SampledPixelY : PickPy,
+        SurfaceW,
+        SurfaceH,
+        NormU,
+        NormV,
+        (PickedInst != UINT32_MAX) ? std::to_string(PickedInst).c_str() : "none",
+        (PickedDepth < 1.0e5f) ? PickedDepth : -1.0f,
+        HitWorld[0], HitWorld[1], HitWorld[2],
+        PickedSlot.Valid() ? static_cast<unsigned>(PickedSlot.Identifier) : 0u,
+        PickTitle.c_str(),
+        PickStable.c_str(),
+        ReadbackMs,
+        TotalPickMs);
+    if (Len > 0)
+    {
+        const std::string_view View(Msg, static_cast<std::size_t>(std::min<int>(Len, static_cast<int>(sizeof(Msg) - 1))));
+        AppendViewportEventLogLine(LatestViewportTiming.TimingLogPath, TimingFrameCounter, "PICK", View);
+        std::fprintf(stderr, "[Frontier][ObjectPick] %.*s\n", static_cast<int>(View.size()), View.data());
+    }
+
+    return PickedSlot;
+}
+
 void EditorLifecycle::ProcessShowcaseViewportInteraction(
     uint32_t                PaneIndex,
     Rectangle2D             PaneBounds,
@@ -1406,11 +1680,12 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
             }
             else
             {
-                const OutlinerSlotToken Picked = GeometricRaster::PickShowcaseGalleryEntryAtUv(
-                    Panes->Outliner,
-                    *ShowcaseBundle,
-                    NormU,
-                    NormV);
+                const OutlinerSlotToken Picked = PickViewportEntryAtScreenUv(
+                    *Panes,
+                    RawNormU,
+                    RawNormV,
+                    PaneBounds,
+                    "Click");
                 if (Picked.Valid())
                 {
                     if (Picked != Panes->Outliner.QueryPrimarySelection())
@@ -2137,7 +2412,7 @@ void EditorLifecycle::HandleContentDropOnViewport(
 
     if (Category == ContentCategory::Materials && Entry.IndexHeader.MatCapPresetMarker == 0u)
     {
-        OutlinerSlotToken Target = GeometricRaster::PickShowcaseGalleryEntryAtUv(Panes->Outliner, *ShowcaseBundle, U, V);
+        OutlinerSlotToken Target = PickViewportEntryAtScreenUv(*Panes, U, V, ViewportDropBounds, "MaterialDrop");
         if (!Target.Valid())
         {
             Target = Panes->Outliner.QueryPrimarySelection();
@@ -2320,7 +2595,7 @@ void EditorLifecycle::SynchronizeContentBrowserColourTargets()
         }
         const float U = std::clamp((DropLogicalPos.X - ViewportDropBounds.X) / std::max(1.0f, ViewportDropBounds.Width), 0.0f, 1.0f);
         const float V = std::clamp((DropLogicalPos.Y - ViewportDropBounds.Y) / std::max(1.0f, ViewportDropBounds.Height), 0.0f, 1.0f);
-        OutlinerSlotToken Target = GeometricRaster::PickShowcaseGalleryEntryAtUv(ActivePanes->Outliner, *ShowcaseBundle, U, V);
+        OutlinerSlotToken Target = PickViewportEntryAtScreenUv(*ActivePanes, U, V, ViewportDropBounds, "ColorDrop");
         if (Target.Valid())
         {
             ActivePanes->Outliner.SelectSingle(Target);
@@ -2692,8 +2967,9 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     RenderConfig.SelectionOutlineColor        = { 1.00f, 0.58f, 0.08f };
     RenderConfig.SelectionOutlineWidthPx      = 2.0f;
     {
-        const OutlinerSlotToken PrimarySel = Panes->Outliner.QueryPrimarySelection();
-        LastOutlinedSlot                   = PrimarySel;
+        const OutlinerSlotToken PrevOutlinedSlot = LastOutlinedSlot;
+        const OutlinerSlotToken PrimarySel       = Panes->Outliner.QueryPrimarySelection();
+        LastOutlinedSlot                         = PrimarySel;
         if (PrimarySel.Valid())
         {
             for (const auto& Obj : ShowcaseBundle->Objects)
@@ -2707,6 +2983,22 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
                     break;
                 }
             }
+            if (RenderConfig.SelectedClusterInstanceIndex == UINT32_MAX)
+            {
+                const World::InstanceToken BoundWorldTok = InstanceEditorBridge.QueryInstanceToken(PrimarySel);
+                if (BoundWorldTok.QueryValid())
+                {
+                    const uint32_t SyncClusterIdx = SceneSyncBridge.QueryBoundClusterIndex(BoundWorldTok);
+                    if (SyncClusterIdx < ShowcaseBundle->Scene.ClusterInstances.size())
+                    {
+                        RenderConfig.SelectedClusterInstanceIndex = SyncClusterIdx;
+                    }
+                }
+            }
+        }
+        if (PrimarySel != PrevOutlinedSlot)
+        {
+            LogSelectionChangeEvent(Panes->Outliner, PrimarySel, RenderConfig.SelectedClusterInstanceIndex, "OutlinerSync");
         }
     }
 

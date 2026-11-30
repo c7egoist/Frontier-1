@@ -332,4 +332,41 @@ inline void AppendTimingLogLine(const std::filesystem::path& LogPath, const View
     }
 }
 
+// Appends a structured diagnostic event line (e.g. PICK, SELECT) to the RAM-buffered FrontierTiming.log channel
+// with zero disk I/O on the interactive hot path (flushed on shutdown / periodic flush).
+inline void AppendViewportEventLogLine(
+    const std::filesystem::path& LogPath,
+    uint64_t                     FrameIndex,
+    const char*                  EventTag,
+    std::string_view             Message)
+{
+    auto& LogChannel = Detail::AccessTimingLogChannel();
+    if (!LogPath.empty() && LogChannel.TargetPath != LogPath)
+    {
+        LogChannel.TargetPath = LogPath;
+    }
+    if (LogChannel.BufferedLines.capacity() < 8192u)
+    {
+        LogChannel.BufferedLines.reserve(8192u);
+    }
+    if (LogChannel.BufferedLines.size() >= 65536u)
+    {
+        return;
+    }
+    char Line[768]{};
+    const int Written = std::snprintf(
+        Line,
+        sizeof(Line),
+        "[%s] F=%llu | %.*s\n",
+        (EventTag != nullptr && EventTag[0] != '\0') ? EventTag : "EVENT",
+        static_cast<unsigned long long>(FrameIndex),
+        static_cast<int>(std::min<std::size_t>(Message.size(), 640u)),
+        Message.data());
+    if (Written > 0)
+    {
+        LogChannel.BufferedLines.emplace_back(Line, static_cast<std::size_t>(std::min<int>(Written, static_cast<int>(sizeof(Line) - 1))));
+        LogChannel.PendingFlush = true;
+    }
+}
+
 } // namespace Frontier

@@ -435,24 +435,26 @@ void BuildCameraRay(
     OutDirection = Mathematics::NormalizeAxis(Fwd + Right * NdcX + Up * NdcY, Fwd);
 }
 
-[[nodiscard]] bool IntersectRayAabb(
-    Mathematics::Axis3D   Origin,
-    Mathematics::Axis3D   Dir,
-    Mathematics::Axis3D   Center,
-    Mathematics::Scalar3D HalfExtents,
-    float&                OutDistance) noexcept
+[[nodiscard]] bool IntersectRayAabbInterval(
+    Mathematics::Axis3D Origin,
+    Mathematics::Axis3D Dir,
+    Mathematics::Axis3D BoxMin,
+    Mathematics::Axis3D BoxMax,
+    float               MaxT,
+    float&              OutTEnter,
+    float&              OutTExit) noexcept
 {
-    float TMin = 0.01f;
-    float TMax = 1.0e6f;
+    float TEnter = -1.0e30f;
+    float TExit  = MaxT;
 
     const float Orig[3] = { Origin.X, Origin.Y, Origin.Z };
     const float RayD[3] = { Dir.X, Dir.Y, Dir.Z };
-    const float BMin[3] = { Center.X - HalfExtents.X, Center.Y - HalfExtents.Y, Center.Z - HalfExtents.Z };
-    const float BMax[3] = { Center.X + HalfExtents.X, Center.Y + HalfExtents.Y, Center.Z + HalfExtents.Z };
+    const float BMin[3] = { BoxMin.X, BoxMin.Y, BoxMin.Z };
+    const float BMax[3] = { BoxMax.X, BoxMax.Y, BoxMax.Z };
 
     for (int Axis = 0; Axis < 3; ++Axis)
     {
-        if (std::fabs(RayD[Axis]) < 1.0e-6f)
+        if (std::fabs(RayD[Axis]) < 1.0e-7f)
         {
             if (Orig[Axis] < BMin[Axis] || Orig[Axis] > BMax[Axis])
             {
@@ -468,45 +470,237 @@ void BuildCameraRay(
             {
                 std::swap(T1, T2);
             }
-            TMin = std::max(TMin, T1);
-            TMax = std::min(TMax, T2);
-            if (TMin > TMax)
+            TEnter = std::max(TEnter, T1);
+            TExit  = std::min(TExit, T2);
+            if (TEnter > TExit)
             {
                 return false;
             }
         }
     }
-    OutDistance = TMin;
+    if (TExit < 0.01f || TEnter > MaxT)
+    {
+        return false;
+    }
+    OutTEnter = TEnter;
+    OutTExit  = TExit;
     return true;
 }
 
-[[nodiscard]] bool IntersectRaySphere(
+[[nodiscard]] bool IntersectRayAabb(
+    Mathematics::Axis3D   Origin,
+    Mathematics::Axis3D   Dir,
+    Mathematics::Axis3D   Center,
+    Mathematics::Scalar3D HalfExtents,
+    float&                OutDistance) noexcept
+{
+    const Mathematics::Axis3D BMin { Center.X - HalfExtents.X, Center.Y - HalfExtents.Y, Center.Z - HalfExtents.Z };
+    const Mathematics::Axis3D BMax { Center.X + HalfExtents.X, Center.Y + HalfExtents.Y, Center.Z + HalfExtents.Z };
+    float TEnter = 0.0f;
+    float TExit  = 0.0f;
+    if (!IntersectRayAabbInterval(Origin, Dir, BMin, BMax, 1.0e6f, TEnter, TExit))
+    {
+        return false;
+    }
+    // Never return a bogus 0.01f distance when the camera is inside an enclosing box: hit its actual surface!
+    const float HitT = (TEnter >= 0.01f) ? TEnter : TExit;
+    if (HitT < 0.01f)
+    {
+        return false;
+    }
+    OutDistance = HitT;
+    return true;
+}
+
+[[nodiscard]] bool IntersectRayTriangleMT(
+    Mathematics::Axis3D Origin,
+    Mathematics::Axis3D Dir,
+    Mathematics::Axis3D V0,
+    Mathematics::Axis3D V1,
+    Mathematics::Axis3D V2,
+    float               MinT,
+    float               MaxT,
+    float&              OutT) noexcept
+{
+    const Mathematics::Axis3D E1   = V1 - V0;
+    const Mathematics::Axis3D E2   = V2 - V0;
+    const Mathematics::Axis3D PVec = Mathematics::EvaluateCross(Dir, E2);
+    const float               Det  = Mathematics::EvaluateDot(E1, PVec);
+    if (std::fabs(Det) < 1.0e-10f)
+    {
+        return false;
+    }
+    const float               InvDet = 1.0f / Det;
+    const Mathematics::Axis3D TVec   = Origin - V0;
+    const float               U      = Mathematics::EvaluateDot(TVec, PVec) * InvDet;
+    if (U < -1.0e-5f || U > 1.0f + 1.0e-5f)
+    {
+        return false;
+    }
+    const Mathematics::Axis3D QVec = Mathematics::EvaluateCross(TVec, E1);
+    const float               V    = Mathematics::EvaluateDot(Dir, QVec) * InvDet;
+    if (V < -1.0e-5f || (U + V) > 1.0f + 1.0e-5f)
+    {
+        return false;
+    }
+    const float T = Mathematics::EvaluateDot(E2, QVec) * InvDet;
+    if (T < MinT || T >= MaxT)
+    {
+        return false;
+    }
+    OutT = T;
+    return true;
+}
+
+[[nodiscard]] bool IntersectRayOrientedQuad(
     Mathematics::Axis3D Origin,
     Mathematics::Axis3D Dir,
     Mathematics::Axis3D Center,
-    float               Radius,
+    Mathematics::Axis3D RightAxis,
+    float               HalfWidth,
+    Mathematics::Axis3D UpAxis,
+    float               HalfHeight,
+    float               MaxT,
     float&              OutDistance) noexcept
 {
-    const Mathematics::Axis3D Oc = Origin - Center;
-    const float               B  = Mathematics::EvaluateDot(Oc, Dir);
-    const float               C  = Mathematics::EvaluateDot(Oc, Oc) - Radius * Radius;
-    const float               Disc = B * B - C;
-    if (Disc < 0.0f)
+    const Mathematics::Axis3D UnitR = Mathematics::NormalizeAxis(RightAxis, { 1.0f, 0.0f, 0.0f });
+    const Mathematics::Axis3D UnitU = Mathematics::NormalizeAxis(UpAxis,    { 0.0f, 1.0f, 0.0f });
+    const Mathematics::Axis3D UnitN = Mathematics::NormalizeAxis(Mathematics::EvaluateCross(UnitR, UnitU), { 0.0f, 0.0f, -1.0f });
+    const float Denom = Mathematics::EvaluateDot(Dir, UnitN);
+    if (std::fabs(Denom) > 1.0e-4f)
+    {
+        const float T = Mathematics::EvaluateDot(Center - Origin, UnitN) / Denom;
+        if (T >= 0.05f && T < MaxT)
+        {
+            const Mathematics::Axis3D Delta = (Origin + Dir * T) - Center;
+            const float ProjR = Mathematics::EvaluateDot(Delta, UnitR);
+            const float ProjU = Mathematics::EvaluateDot(Delta, UnitU);
+            if (std::fabs(ProjR) <= std::max(0.08f, HalfWidth) &&
+                std::fabs(ProjU) <= std::max(0.08f, HalfHeight))
+            {
+                OutDistance = T;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+[[nodiscard]] bool IntersectClusterInstanceExactTriangles(
+    const RigidClusterInstance&  Inst,
+    const ShowcaseWorldAssetEntry* OptionalObj,
+    Mathematics::Axis3D          WorldOrigin,
+    Mathematics::Axis3D          WorldDir,
+    float                        MinT,
+    float                        MaxT,
+    float&                       OutDistance) noexcept
+{
+    if (!Inst.VisibilityEnabled)
     {
         return false;
     }
-    const float SqrtD = std::sqrt(Disc);
-    float       T     = -B - SqrtD;
-    if (T < 0.01f)
-    {
-        T = -B + SqrtD;
-    }
-    if (T < 0.01f)
+    const float ScaleX = Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.X);
+    const float ScaleY = Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Y);
+    const float ScaleZ = Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Z);
+    if (ScaleX <= 1.0e-4f || ScaleY <= 1.0e-4f || ScaleZ <= 1.0e-4f)
     {
         return false;
     }
-    OutDistance = T;
-    return true;
+
+    // Transform world ray into unnormalized local space so parametric T equals exact world-space distance in meters!
+    const float YawRad = Inst.RotationZDegrees * Frontier::Constants::DegToRadFloat;
+    const float CosZ   = std::cos(YawRad);
+    const float SinZ   = std::sin(YawRad);
+    const Mathematics::Axis3D RelO  = WorldOrigin - Inst.WorldTranslation;
+    const Mathematics::Axis3D RotO  = (std::fabs(YawRad) > 1.0e-5f) ? RotateAroundZ(RelO, CosZ, -SinZ) : RelO;
+    const Mathematics::Axis3D RotD  = (std::fabs(YawRad) > 1.0e-5f) ? RotateAroundZ(WorldDir, CosZ, -SinZ) : WorldDir;
+    const Mathematics::Axis3D LocO  { RotO.X / ScaleX, RotO.Y / ScaleY, RotO.Z / ScaleZ };
+    const Mathematics::Axis3D LocD  { RotD.X / ScaleX, RotD.Y / ScaleY, RotD.Z / ScaleZ };
+
+    float BestT = MaxT;
+    bool  Hit   = false;
+
+    // Path 1: Cluster-culled exact Level-0 triangle raycast against ClusterPyramid (handles 100k+ tri meshes fast!)
+    if (Inst.PyramidAsset != nullptr &&
+        !Inst.PyramidAsset->Clusters.empty() &&
+        !Inst.PyramidAsset->Positions.empty())
+    {
+        const auto& Pyr = *Inst.PyramidAsset;
+        for (const auto& Cluster : Pyr.Clusters)
+        {
+            if (Cluster.HierarchyLevel != 0u || Cluster.TriangleCount == 0u)
+            {
+                continue;
+            }
+            float ClEnter = 0.0f;
+            float ClExit  = 0.0f;
+            if (!IntersectRayAabbInterval(LocO, LocD, Cluster.BoundsMinimum, Cluster.BoundsMaximum, BestT, ClEnter, ClExit))
+            {
+                continue;
+            }
+            const uint32_t Start = Cluster.TriangleStartOffset;
+            const uint32_t End   = std::min<uint32_t>(Start + Cluster.TriangleCount, static_cast<uint32_t>(Pyr.Triangles.size()));
+            for (uint32_t TriIdx = Start; TriIdx < End; ++TriIdx)
+            {
+                const auto& Tri = Pyr.Triangles[TriIdx];
+                if (Tri.VertexIndex0 >= Pyr.Positions.size() ||
+                    Tri.VertexIndex1 >= Pyr.Positions.size() ||
+                    Tri.VertexIndex2 >= Pyr.Positions.size())
+                {
+                    continue;
+                }
+                float TriT = 0.0f;
+                if (IntersectRayTriangleMT(
+                        LocO, LocD,
+                        Pyr.Positions[Tri.VertexIndex0],
+                        Pyr.Positions[Tri.VertexIndex1],
+                        Pyr.Positions[Tri.VertexIndex2],
+                        MinT, BestT, TriT))
+                {
+                    BestT = TriT;
+                    Hit   = true;
+                }
+            }
+        }
+        if (Hit)
+        {
+            OutDistance = BestT;
+        }
+        return Hit;
+    }
+
+    // Path 2: Cached local smooth triangles
+    if (OptionalObj != nullptr && !OptionalObj->LocalSmoothTriangles.empty())
+    {
+        for (const auto& Tri : OptionalObj->LocalSmoothTriangles)
+        {
+            float TriT = 0.0f;
+            if (IntersectRayTriangleMT(LocO, LocD, Tri.Corner0, Tri.Corner1, Tri.Corner2, MinT, BestT, TriT))
+            {
+                BestT = TriT;
+                Hit   = true;
+            }
+        }
+        if (Hit)
+        {
+            OutDistance = BestT;
+        }
+        return Hit;
+    }
+
+    // Path 3: Analytical OBB surface fallback ONLY for meshes with zero triangles (never returns 0.01f inside box!)
+    const Mathematics::Scalar3D HalfExt {
+        std::max(0.04f, (Inst.LocalHalfExtents.X > 1.0e-4f) ? Inst.LocalHalfExtents.X : (OptionalObj ? 0.5f * OptionalObj->DimensionsMeters.X : 0.25f)),
+        std::max(0.04f, (Inst.LocalHalfExtents.Y > 1.0e-4f) ? Inst.LocalHalfExtents.Y : (OptionalObj ? 0.5f * OptionalObj->DimensionsMeters.Y : 0.25f)),
+        std::max(0.04f, (Inst.LocalHalfExtents.Z > 1.0e-4f) ? Inst.LocalHalfExtents.Z : (OptionalObj ? 0.5f * OptionalObj->DimensionsMeters.Z : 0.25f)),
+    };
+    float BoxT = 0.0f;
+    if (IntersectRayAabb(RotO, RotD, { 0.0f, 0.0f, 0.0f }, HalfExt, BoxT) && BoxT >= MinT && BoxT < BestT)
+    {
+        OutDistance = BoxT;
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -2842,11 +3036,59 @@ bool AssignShowcaseEntryBaseColor(
     return false;
 }
 
+OutlinerSlotToken PickShowcaseAreaLightAtUv(
+    const OutlinerPanel&            SourceOutliner,
+    const ShowcaseWorldSceneBundle& Bundle,
+    float                           NormalizedU,
+    float                           NormalizedV,
+    float                           MaxDistanceMeters,
+    float*                          OutHitDistanceMeters) noexcept
+{
+    Mathematics::Axis3D RayOrigin {}, RayDir {};
+    BuildCameraRay(Bundle.EditorCamera, NormalizedU, NormalizedV, RayOrigin, RayDir);
+
+    float             ClosestDistance = MaxDistanceMeters;
+    OutlinerSlotToken ClosestToken    {};
+
+    for (const ShowcaseAreaLightLink& LightBind : Bundle.AreaLightBindings)
+    {
+        if (!LightBind.SlotToken.Valid() ||
+            LightBind.AreaLightIndex >= Bundle.Scene.AreaLights.size() ||
+            !SourceOutliner.QueryEffectiveVisibility(LightBind.SlotToken))
+        {
+            continue;
+        }
+        const auto& Quad = Bundle.Scene.AreaLights[LightBind.AreaLightIndex];
+        float HitDist = 0.0f;
+        if (IntersectRayOrientedQuad(
+                RayOrigin,
+                RayDir,
+                Quad.CenterWorld,
+                Quad.RightTangent,
+                Quad.HalfWidthMeters,
+                Quad.UpBitangent,
+                Quad.HalfHeightMeters,
+                ClosestDistance,
+                HitDist))
+        {
+            ClosestDistance = HitDist;
+            ClosestToken    = LightBind.SlotToken;
+        }
+    }
+
+    if (OutHitDistanceMeters != nullptr)
+    {
+        *OutHitDistanceMeters = ClosestToken.Valid() ? ClosestDistance : 1.0e6f;
+    }
+    return ClosestToken;
+}
+
 OutlinerSlotToken PickShowcaseGalleryEntryAtUv(
     const OutlinerPanel&            SourceOutliner,
     const ShowcaseWorldSceneBundle& Bundle,
     float                           NormalizedU,
-    float                           NormalizedV) noexcept
+    float                           NormalizedV,
+    float*                          OutHitDistanceMeters) noexcept
 {
     Mathematics::Axis3D RayOrigin {}, RayDir {};
     BuildCameraRay(Bundle.EditorCamera, NormalizedU, NormalizedV, RayOrigin, RayDir);
@@ -2868,48 +3110,16 @@ OutlinerSlotToken PickShowcaseGalleryEntryAtUv(
         {
             continue;
         }
-        const float Scale = Bundle.Scene.ClusterInstances[Obj.ClusterInstanceIndex].UniformScale;
-        if (Scale <= 1.0e-4f)
-        {
-            continue;
-        }
-
+        const RigidClusterInstance& Inst = Bundle.Scene.ClusterInstances[Obj.ClusterInstanceIndex];
         float HitDist = 0.0f;
-        bool  Hit     = false;
-        if (Obj.PrimitiveShape == ShowcasePrimitiveShape::Sphere)
-        {
-            const float Radius = std::max(0.04f, 0.5f * Obj.DimensionsMeters.X * Scale);
-            Hit                = IntersectRaySphere(RayOrigin, RayDir, Obj.CenterWorld, Radius, HitDist);
-        }
-        else
-        {
-            const Mathematics::Scalar3D HalfExt{
-                std::max(0.04f, 0.5f * Obj.DimensionsMeters.X * Scale),
-                std::max(0.04f, 0.5f * Obj.DimensionsMeters.Y * Scale),
-                std::max(0.04f, 0.5f * Obj.DimensionsMeters.Z * Scale),
-            };
-            const float YawRad = Obj.RotationZDegrees * Frontier::Constants::DegToRadFloat;
-            if (std::fabs(YawRad) > 1.0e-5f)
-            {
-                const float CosZ = std::cos(YawRad);
-                const float SinZ = std::sin(YawRad);
-                const Mathematics::Axis3D LocalOrig = RotateAroundZ(RayOrigin - Obj.CenterWorld, CosZ, -SinZ);
-                const Mathematics::Axis3D LocalDir  = RotateAroundZ(RayDir, CosZ, -SinZ);
-                Hit = IntersectRayAabb(LocalOrig, LocalDir, { 0.0f, 0.0f, 0.0f }, HalfExt, HitDist);
-            }
-            else
-            {
-                Hit = IntersectRayAabb(RayOrigin, RayDir, Obj.CenterWorld, HalfExt, HitDist);
-            }
-        }
-
-        if (Hit && HitDist < ClosestDistance)
+        if (IntersectClusterInstanceExactTriangles(Inst, &Obj, RayOrigin, RayDir, 0.05f, ClosestDistance, HitDist))
         {
             ClosestDistance = HitDist;
             ClosestToken    = Obj.SlotToken;
         }
     }
 
+    // Area light quad handles win ONLY if strictly closer than the frontmost triangle surface hit
     for (const ShowcaseAreaLightLink& LightBind : Bundle.AreaLightBindings)
     {
         if (!LightBind.SlotToken.Valid() ||
@@ -2919,20 +3129,27 @@ OutlinerSlotToken PickShowcaseGalleryEntryAtUv(
             continue;
         }
         const auto& Quad = Bundle.Scene.AreaLights[LightBind.AreaLightIndex];
-        float       HitDist = 0.0f;
-        if (IntersectRayAabb(
+        float HitDist = 0.0f;
+        if (IntersectRayOrientedQuad(
                 RayOrigin,
                 RayDir,
                 Quad.CenterWorld,
-                { std::max(0.10f, Quad.HalfWidthMeters), std::max(0.10f, Quad.HalfHeightMeters), 0.08f },
-                HitDist) &&
-            HitDist < ClosestDistance)
+                Quad.RightTangent,
+                Quad.HalfWidthMeters,
+                Quad.UpBitangent,
+                Quad.HalfHeightMeters,
+                ClosestDistance,
+                HitDist))
         {
             ClosestDistance = HitDist;
             ClosestToken    = LightBind.SlotToken;
         }
     }
 
+    if (OutHitDistanceMeters != nullptr)
+    {
+        *OutHitDistanceMeters = ClosestToken.Valid() ? ClosestDistance : 1.0e6f;
+    }
     return ClosestToken;
 }
 
@@ -2944,6 +3161,25 @@ Mathematics::Axis3D RaycastShowcasePlacementAtUv(
 {
     Mathematics::Axis3D RayOrigin {}, RayDir {};
     BuildCameraRay(Bundle.EditorCamera, NormalizedU, NormalizedV, RayOrigin, RayDir);
+
+    // Prefer exact triangle hit against visible scene geometry (floors, turntables, tables, ground decks)
+    float BestDist = 60.0f;
+    bool  HitSurface = false;
+    for (std::size_t Idx = 0u; Idx < Bundle.Scene.ClusterInstances.size(); ++Idx)
+    {
+        const RigidClusterInstance& Inst = Bundle.Scene.ClusterInstances[Idx];
+        float HitDist = 0.0f;
+        if (IntersectClusterInstanceExactTriangles(Inst, nullptr, RayOrigin, RayDir, 0.15f, BestDist, HitDist))
+        {
+            BestDist   = HitDist;
+            HitSurface = true;
+        }
+    }
+    if (HitSurface)
+    {
+        const Mathematics::Axis3D Hit = RayOrigin + RayDir * BestDist;
+        return { Hit.X, Hit.Y, Hit.Z + std::max(0.05f, HalfHeightMeters) };
+    }
 
     constexpr float GalleryFloorTopZ = -0.64f;
     if (std::fabs(RayDir.Z) > 1.0e-4f)

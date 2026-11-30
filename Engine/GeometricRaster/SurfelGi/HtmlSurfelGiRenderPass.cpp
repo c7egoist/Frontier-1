@@ -10,6 +10,7 @@
 #include "Engine/MaterialSpace/Scattering/BlackbodyEmission.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -349,6 +350,7 @@ void HtmlSurfelGiRenderPass::ReleaseViewportImages() noexcept
     ViewportWidth  = 0u;
     ViewportHeight = 0u;
     ViewportImagesNeedInitTransition = true;
+    HasValidPickGBuffer              = false;
 }
 
 void HtmlSurfelGiRenderPass::Teardown() noexcept
@@ -367,6 +369,7 @@ void HtmlSurfelGiRenderPass::Teardown() noexcept
         BoundDevice->ReleaseBuffer(SurfelBlueNoiseBuffer);
         BoundDevice->ReleaseBuffer(SurfelInstanceMotionBuffer);
         BoundDevice->ReleaseBuffer(DummyZeroBuffer);
+        BoundDevice->ReleaseBuffer(PickReadbackBuffer);
         for (uint32_t S = 0u; S < kStagingRingSlots; ++S)
         {
             BoundDevice->ReleaseBuffer(UboRingBuffers[S]);
@@ -991,6 +994,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
                                         CallerFrameIndex == LastCallerFrameIndex &&
                                         Config.SurfelGiRenderMode == LastRenderMode &&
                                         Config.DebugChannel == LastDebugChannel &&
+                                        Config.SelectedClusterInstanceIndex == LastSelectedInstanceIdx &&
                                         HasPrevFrameHistory);
     if (!HasPrevFrameHistory || Config.SurfelGiRenderMode != LastRenderMode || Config.DebugChannel != LastDebugChannel)
     {
@@ -1105,6 +1109,15 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         U.DebugAndGtaoMeta[1] = RunHiZGtao ? 1u : 0u;
         U.DebugAndGtaoMeta[2] = HiZDepthMipCount;
         U.DebugAndGtaoMeta[3] = std::min<uint32_t>(Config.QualityTier, 4u);
+
+        U.SelectionOutlineMeta[0]  = Config.SelectedClusterInstanceIndex;
+        U.SelectionOutlineMeta[1]  = FloatBits(std::clamp(Config.SelectionOutlineWidthPx, 1.0f, 3.0f));
+        U.SelectionOutlineMeta[2]  = 0u;
+        U.SelectionOutlineMeta[3]  = 0u;
+        U.SelectionOutlineColor[0] = std::max(0.0f, Config.SelectionOutlineColor.X);
+        U.SelectionOutlineColor[1] = std::max(0.0f, Config.SelectionOutlineColor.Y);
+        U.SelectionOutlineColor[2] = std::max(0.0f, Config.SelectionOutlineColor.Z);
+        U.SelectionOutlineColor[3] = 0.0f;
 
         std::memcpy(static_cast<uint8_t*>(UboRingBuffers[RingSlot].HostAddress) + OffsetB, &U, sizeof(U));
         return OffsetB;
@@ -1442,6 +1455,11 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, TimestampPool, TimestampBaseSlot + 7u);
     }
 
+    // Track exact G-buffer ping index written by this frame before advancing ScreenHistPing!
+    LastWrittenNormDepPing  = ScreenHistPing;
+    HasValidPickGBuffer     = true;
+    LastSelectedInstanceIdx = Config.SelectedClusterInstanceIndex;
+
     // Advance temporal state unless this is an exact same-frame parity repeat
     if (!SameFrameParityRepeat)
     {
@@ -1463,6 +1481,245 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         }
     }
 
+    return true;
+}
+
+bool HtmlSurfelGiRenderPass::PickObjectAtPixel(
+    uint32_t                             PixelX,
+    uint32_t                             PixelY,
+    GpuViewportPickResult&               OutResult,
+    const std::function<bool(uint32_t)>& IsSelectableInstance)
+{
+    OutResult = {};
+    if (!Initialized || BoundDevice == nullptr || !HasValidPickGBuffer ||
+        ViewportWidth == 0u || ViewportHeight == 0u ||
+        GBufPosMat.ImageHandle == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    const VkImage NormDepImg = (LastWrittenNormDepPing == 0u)
+        ? GBufNormDepA.ImageHandle
+        : GBufNormDepB.ImageHandle;
+    if (NormDepImg == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    const auto StartClock = std::chrono::steady_clock::now();
+
+    // Persistent 2 KB host-visible readback buffer (25 pixels * 16 B * 2 images = 800 B)
+    constexpr uint64_t kPickBufBytes = 2048ull;
+    if (PickReadbackBuffer.BufferHandle == VK_NULL_HANDLE || PickReadbackBuffer.HostAddress == nullptr)
+    {
+        PickReadbackBuffer = BoundDevice->AllocateBuffer(
+            kPickBufBytes,
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        if (PickReadbackBuffer.BufferHandle == VK_NULL_HANDLE || PickReadbackBuffer.HostAddress == nullptr)
+        {
+            return false;
+        }
+    }
+
+    const uint32_t ClampedX = std::min(PixelX, ViewportWidth - 1u);
+    const uint32_t ClampedY = std::min(PixelY, ViewportHeight - 1u);
+    const int32_t  MinX     = std::max(0, static_cast<int32_t>(ClampedX) - 2);
+    const int32_t  MinY     = std::max(0, static_cast<int32_t>(ClampedY) - 2);
+    const int32_t  MaxX     = std::min(static_cast<int32_t>(ViewportWidth) - 1, static_cast<int32_t>(ClampedX) + 2);
+    const int32_t  MaxY     = std::min(static_cast<int32_t>(ViewportHeight) - 1, static_cast<int32_t>(ClampedY) + 2);
+    const uint32_t PatchW   = static_cast<uint32_t>(MaxX - MinX + 1);
+    const uint32_t PatchH   = static_cast<uint32_t>(MaxY - MinY + 1);
+    const uint64_t PosBytes = static_cast<uint64_t>(PatchW) * PatchH * 16ull;
+
+    VkCommandBuffer Cmd = BoundDevice->BeginSingleTimeCommands();
+    if (Cmd == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    VkImageMemoryBarrier PreBarriers[2] {};
+    const VkImage SrcImgs[2] = { GBufPosMat.ImageHandle, NormDepImg };
+    for (int I = 0; I < 2; ++I)
+    {
+        PreBarriers[I].sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        PreBarriers[I].srcAccessMask       = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+        PreBarriers[I].dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+        PreBarriers[I].oldLayout           = VK_IMAGE_LAYOUT_GENERAL;
+        PreBarriers[I].newLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        PreBarriers[I].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        PreBarriers[I].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        PreBarriers[I].image               = SrcImgs[I];
+        PreBarriers[I].subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+    }
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0u, 0u, nullptr, 0u, nullptr, 2u, PreBarriers);
+
+    VkBufferImageCopy CopyPos {};
+    CopyPos.bufferOffset      = 0ull;
+    CopyPos.imageSubresource  = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
+    CopyPos.imageOffset       = { MinX, MinY, 0 };
+    CopyPos.imageExtent       = { PatchW, PatchH, 1u };
+    vkCmdCopyImageToBuffer(Cmd, GBufPosMat.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           PickReadbackBuffer.BufferHandle, 1u, &CopyPos);
+
+    VkBufferImageCopy CopyNormDep {};
+    CopyNormDep.bufferOffset     = PosBytes;
+    CopyNormDep.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
+    CopyNormDep.imageOffset      = { MinX, MinY, 0 };
+    CopyNormDep.imageExtent      = { PatchW, PatchH, 1u };
+    vkCmdCopyImageToBuffer(Cmd, NormDepImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           PickReadbackBuffer.BufferHandle, 1u, &CopyNormDep);
+
+    VkImageMemoryBarrier PostBarriers[2] {};
+    for (int I = 0; I < 2; ++I)
+    {
+        PostBarriers[I].sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        PostBarriers[I].srcAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+        PostBarriers[I].dstAccessMask       = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+        PostBarriers[I].oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        PostBarriers[I].newLayout           = VK_IMAGE_LAYOUT_GENERAL;
+        PostBarriers[I].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        PostBarriers[I].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        PostBarriers[I].image               = SrcImgs[I];
+        PostBarriers[I].subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+    }
+    VkMemoryBarrier HostBarrier {};
+    HostBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    HostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    HostBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+        0u, 1u, &HostBarrier, 0u, nullptr, 2u, PostBarriers);
+
+    const uint64_t Tick = BoundDevice->DispatchCommandBufferAsync(Cmd);
+    const bool Ok = BoundDevice->AwaitTimelineTick(Tick, 10000000000ull);
+    BoundDevice->FreeCommandBuffer(Cmd);
+    if (!Ok)
+    {
+        return false;
+    }
+
+    const auto* PosSamples     = static_cast<const float*>(PickReadbackBuffer.HostAddress);
+    const auto* NormDepSamples = reinterpret_cast<const float*>(
+        static_cast<const uint8_t*>(PickReadbackBuffer.HostAddress) + PosBytes);
+
+    auto DecodeSample = [&](uint32_t LocalX, uint32_t LocalY, uint32_t& OutInst, float& OutDep, float OutPos[3]) -> bool
+    {
+        const uint32_t Idx = LocalY * PatchW + LocalX;
+        const float Dep = NormDepSamples[Idx * 4u + 3u];
+        if (!(Dep > 0.0f && Dep < 1.0e5f))
+        {
+            return false;
+        }
+        uint32_t PackedMeta = 0u;
+        std::memcpy(&PackedMeta, &PosSamples[Idx * 4u + 3u], sizeof(uint32_t));
+        OutInst   = (PackedMeta >> 16u) & 0xFFFFu;
+        OutDep    = Dep;
+        OutPos[0] = PosSamples[Idx * 4u + 0u];
+        OutPos[1] = PosSamples[Idx * 4u + 1u];
+        OutPos[2] = PosSamples[Idx * 4u + 2u];
+        return true;
+    };
+
+    const uint32_t CenterLX = static_cast<uint32_t>(static_cast<int32_t>(ClampedX) - MinX);
+    const uint32_t CenterLY = static_cast<uint32_t>(static_cast<int32_t>(ClampedY) - MinY);
+
+    const auto IsSelectable = [&](uint32_t InstIdx) -> bool
+    {
+        return !IsSelectableInstance || IsSelectableInstance(InstIdx);
+    };
+
+    OutResult.Valid         = true;
+    OutResult.SampledPixelX = ClampedX;
+    OutResult.SampledPixelY = ClampedY;
+
+    uint32_t CenterInst = UINT32_MAX;
+    float    CenterDep  = 1.0e6f;
+    float    CenterPos[3] {};
+    const bool CenterHit = DecodeSample(CenterLX, CenterLY, CenterInst, CenterDep, CenterPos);
+
+    if (CenterHit && IsSelectable(CenterInst))
+    {
+        OutResult.Hit                  = true;
+        OutResult.UsedNeighborhoodPick = false;
+        OutResult.ClusterInstanceIndex = CenterInst;
+        OutResult.DepthMeters          = CenterDep;
+        OutResult.WorldHitX            = CenterPos[0];
+        OutResult.WorldHitY            = CenterPos[1];
+        OutResult.WorldHitZ            = CenterPos[2];
+    }
+    else
+    {
+        // Unreal/Blender-style 5x5 spiral tolerance for 1-px thin props (only when center pixel missed selectable objects)
+        int32_t  BestDistSq = 1000000;
+        float    BestDepth  = 1.0e9f;
+        uint32_t BestInst   = UINT32_MAX;
+        float    BestPos[3] {};
+        uint32_t BestPxX    = ClampedX;
+        uint32_t BestPxY    = ClampedY;
+
+        for (uint32_t Ly = 0u; Ly < PatchH; ++Ly)
+        {
+            for (uint32_t Lx = 0u; Lx < PatchW; ++Lx)
+            {
+                if (Lx == CenterLX && Ly == CenterLY) continue;
+                uint32_t InstIdx = UINT32_MAX;
+                float    Dep     = 1.0e6f;
+                float    Pos[3] {};
+                if (!DecodeSample(Lx, Ly, InstIdx, Dep, Pos) || !IsSelectable(InstIdx))
+                {
+                    continue;
+                }
+                const int32_t Dx = static_cast<int32_t>(Lx) - static_cast<int32_t>(CenterLX);
+                const int32_t Dy = static_cast<int32_t>(Ly) - static_cast<int32_t>(CenterLY);
+                const int32_t D2 = Dx * Dx + Dy * Dy;
+                if (D2 < BestDistSq || (D2 == BestDistSq && Dep < BestDepth))
+                {
+                    BestDistSq = D2;
+                    BestDepth  = Dep;
+                    BestInst   = InstIdx;
+                    BestPos[0] = Pos[0];
+                    BestPos[1] = Pos[1];
+                    BestPos[2] = Pos[2];
+                    BestPxX    = static_cast<uint32_t>(MinX + static_cast<int32_t>(Lx));
+                    BestPxY    = static_cast<uint32_t>(MinY + static_cast<int32_t>(Ly));
+                }
+            }
+        }
+
+        if (BestInst != UINT32_MAX)
+        {
+            OutResult.Hit                  = true;
+            OutResult.UsedNeighborhoodPick = true;
+            OutResult.ClusterInstanceIndex = BestInst;
+            OutResult.DepthMeters          = BestDepth;
+            OutResult.WorldHitX            = BestPos[0];
+            OutResult.WorldHitY            = BestPos[1];
+            OutResult.WorldHitZ            = BestPos[2];
+            OutResult.SampledPixelX        = BestPxX;
+            OutResult.SampledPixelY        = BestPxY;
+        }
+        else if (CenterHit && !IsSelectableInstance)
+        {
+            OutResult.Hit                  = true;
+            OutResult.ClusterInstanceIndex = CenterInst;
+            OutResult.DepthMeters          = CenterDep;
+            OutResult.WorldHitX            = CenterPos[0];
+            OutResult.WorldHitY            = CenterPos[1];
+            OutResult.WorldHitZ            = CenterPos[2];
+        }
+    }
+
+    const auto EndClock = std::chrono::steady_clock::now();
+    OutResult.ReadbackMs = static_cast<float>(
+        std::chrono::duration<double, std::milli>(EndClock - StartClock).count());
     return true;
 }
 

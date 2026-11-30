@@ -205,6 +205,29 @@ private:
     void RefreshOutlinerFooterTelemetry() noexcept;
     void SynchronizeShowcaseGizmoAnchor() noexcept;
     void RefreshGizmoOverlayFromCachedWorld();
+    void ComputeAspectFitViewportUv(
+        float        RawNormU,
+        float        RawNormV,
+        Rectangle2D  PaneBounds,
+        float&       OutNormU,
+        float&       OutNormV,
+        uint32_t&    OutSurfaceW,
+        uint32_t&    OutSurfaceH) const noexcept;
+    [[nodiscard]] OutlinerSlotToken ResolveOutlinerSlotForClusterInstance(
+        const OutlinerPanel& Outliner,
+        uint32_t             ClusterInstanceIndex,
+        bool                 AllowGroundPlane = false) const noexcept;
+    [[nodiscard]] OutlinerSlotToken PickViewportEntryAtScreenUv(
+        WorkspaceSessionPanes& Panes,
+        float                  RawNormU,
+        float                  RawNormV,
+        Rectangle2D            PaneBounds,
+        const char*            TriggerTag);
+    void LogSelectionChangeEvent(
+        const OutlinerPanel& Outliner,
+        OutlinerSlotToken    SelectedSlot,
+        uint32_t             SelectedClusterInstanceIndex,
+        const char*          ReasonTag);
     void ProcessShowcaseViewportInteraction(uint32_t PaneIndex, Rectangle2D PaneBounds, const PaneInputReading& Input);
     void ProcessShowcaseNavigationDirective(ViewportNavigationDirective Directive);
     void SynchronizeContentBrowserColourTargets();
