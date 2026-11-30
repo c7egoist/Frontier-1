@@ -535,10 +535,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
     bool EnableContactRay = ((FlagsMask & 4u) != 0u);
     bool HasPrevHist      = ((FlagsMask & 8u) != 0u);
     bool IsDynamic        = ((FlagsMask & 16u) != 0u) || (uFrame.ClipmapMeta.w < -0.5);
-    bool LumTopoChanged   = ((FlagsMask & 64u) != 0u);
-    bool LightsChanged    = ((FlagsMask & 128u) != 0u);
-    bool GeomMoved        = ((FlagsMask & 256u) != 0u);
-    bool AnyMove          = LumTopoChanged || LightsChanged || GeomMoved;
+    bool LumTopoChanged      = ((FlagsMask & 64u) != 0u);
+    bool LightsChanged       = ((FlagsMask & 128u) != 0u);
+    bool GeomMoved           = ((FlagsMask & 256u) != 0u);
+    bool UseSurfelCacheRefl  = ((FlagsMask & 1024u) != 0u);
+    bool AnyMove             = LumTopoChanged || LightsChanged || GeomMoved;
     bool EnableHiZGtao    = (uFrame.DebugAndGtaoMeta.y != 0u);
     uint QualityTier      = uFrame.DebugAndGtaoMeta.w;
     bool IsThinGlass      = (!DoneEarly) && ((Mat.Flags & kSurfelMatFlagThinGlass) != 0u);
@@ -653,9 +654,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
             IndirectIrr = SurfelGather.Irradiance * uFrame.QualityKnobs.x;
         }
 
-        // 2. P3 Consume Half-Res RIS + Blue-Noise BRDF Denoised Glossy Reflections from Pass 4c + 4d!
+        // 2. P3 Consume Half-Res RIS + Blue-Noise BRDF Denoised Glossy Reflections (or Direct Full-Res BVH) from Pass 4c + 4d!
+        // When GI Fast (0-Ray) mode is selected (UseSurfelCacheRefl), skip tFilteredRefl and fall through cleanly to Surfel SH1!
         EffRough = (Mat.CoatWeight > 0.25) ? min(Mat.Roughness, Mat.CoatRoughness) : Mat.Roughness;
-        bool NeedReflWork = !PureGtaoDebug && (RenderMode == 0u || RenderMode == 5u || RenderMode == 7u || RenderMode == 4u || DebugChannel == 11u);
+        bool NeedReflWork = !PureGtaoDebug && !UseSurfelCacheRefl &&
+                            (RenderMode == 0u || RenderMode == 5u || RenderMode == 7u || RenderMode == 4u || DebugChannel == 11u);
         if (NeedReflWork)
         {
             float4 FiltRefl4 = tFilteredRefl.Load(int3(Px, 0));

@@ -1140,6 +1140,54 @@ int main()
                      "P4 Reciprocal-Neighbor ReSTIR + Duplication-Map + 8x8 Scalarized Tile Resolve is sharp & shimmer-free");
     }
 
+    // 19. GTX Stability & Reflection Mode Toggle Verification:
+    //   19a: SurfelReflectionMode toggle (GI 1/2 RIS | BVH Full Direct | GI Fast 0-Ray)
+    //   19b: Zero-stall DeferDynamicForSurfelGi sync -> clean switch to RealTimeGiHighEnd WDDM strip split (H=240 > 192)
+    {
+        const uint32_t Rw = 240u, Rh = 135u;
+        PerspectiveCameraBasis ReflCam = Cam;
+        ReflCam.ViewportWidthPx  = Rw;
+        ReflCam.ViewportHeightPx = Rh;
+
+        std::vector<uint8_t> ImgRis {}, ImgBvh {}, ImgFast {};
+        WorldRenderConfiguration CfgRis = MakeSurfelCfg(0u);
+        CfgRis.SurfelReflectionMethod = SurfelReflectionMode::GlossyHalfResRis;
+        WorldRenderConfiguration CfgBvh = MakeSurfelCfg(0u);
+        CfgBvh.SurfelReflectionMethod = SurfelReflectionMode::BvhDirectFullRes;
+        WorldRenderConfiguration CfgFast = MakeSurfelCfg(0u);
+        CfgFast.SurfelReflectionMethod = SurfelReflectionMode::SurfelCacheFast;
+
+        bool OkReflModes =
+            Renderer.RenderWorldViewportWithEngine(CfgRis,  880u, ReflCam, Scene, ImgRis) &&
+            Renderer.RenderWorldViewportWithEngine(CfgBvh,  881u, ReflCam, Scene, ImgBvh) &&
+            Renderer.RenderWorldViewportWithEngine(CfgFast, 882u, ReflCam, Scene, ImgFast);
+        const double LumaRis  = OkReflModes ? ComputeMeanLuma(ImgRis,  Rw, Rh) : 0.0;
+        const double LumaBvh  = OkReflModes ? ComputeMeanLuma(ImgBvh,  Rw, Rh) : 0.0;
+        const double LumaFast = OkReflModes ? ComputeMeanLuma(ImgFast, Rw, Rh) : 0.0;
+        std::printf("[HtmlSurfelGiValidation] Reflection Toggle: GI_1/2=%.1f | BVH_Full=%.1f | GI_Fast=%.1f\n",
+                    LumaRis, LumaBvh, LumaFast);
+        Tally.Verify(OkReflModes && LumaRis >= 85.0 && LumaBvh >= 85.0 && LumaFast >= 80.0,
+                     "All 3 Surfel GI reflection modes (GI 1/2 RIS, BVH Full Direct, GI Fast 0-Ray) render cleanly");
+
+        // 19b: Zero-stall dynamic Surfel GI sync followed by clean switch to High-End WDDM horizontal strip split (H=240 > 192)
+        Renderer.SynchronizeSceneResources(Scene, false, true);
+        std::vector<uint8_t> ImgPostSync {}, ImgHighEndStrips {};
+        const bool OkPostSync = Renderer.RenderWorldViewportWithEngine(CfgRis, 883u, ReflCam, Scene, ImgPostSync);
+
+        PerspectiveCameraBasis StripCam = Cam;
+        StripCam.ViewportWidthPx  = 320u;
+        StripCam.ViewportHeightPx = 240u; // > 192 rows -> triggers WDDM multi-submit horizontal strip splitting!
+        WorldRenderConfiguration HeStripCfg = MakeSurfelCfg(0u);
+        HeStripCfg.Engine       = WorldRenderEngine::RealTimeGiHighEnd;
+        HeStripCfg.DebugChannel = 0u;
+        const bool OkHeStrips = Renderer.RenderWorldViewportWithEngine(HeStripCfg, 884u, StripCam, Scene, ImgHighEndStrips);
+        const double HeStripLuma = OkHeStrips ? ComputeMeanLuma(ImgHighEndStrips, 320u, 240u) : 0.0;
+        std::printf("[HtmlSurfelGiValidation] FastSurfelSync + Surfel->HighEnd WDDM Strip Split (320x240): PostSync=%s HighEndLuma=%.1f\n",
+                    OkPostSync ? "OK" : "FAIL", HeStripLuma);
+        Tally.Verify(OkPostSync && OkHeStrips && HeStripLuma >= 85.0 && HeStripLuma <= 185.0,
+                     "DeferDynamicForSurfelGi fast sync + Surfel->HighEnd WDDM strip split transitions cleanly with valid exposure");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

@@ -2420,8 +2420,10 @@ void EvaluateAreaQuadLightSplit(
     float  CenterDist = length(ToCenter);
     if (CenterDist <= 1.0e-4) return;
 
-    // R2-stratified temporal-jittered CWBVH8 area visibility (2 antipodal rotated taps, denoised by SVGF)
-    uint   TapCount = 2u;
+    // R2-stratified temporal-jittered CWBVH8 area visibility:
+    // Use 1 temporal-jittered ray when temporal SVGF + 5-pass A-Trous is active (cuts GTX High-End area rays 2x while SVGF filters smoothly),
+    // and 2 antipodal rotated taps for non-SVGF single-frame direct shading.
+    uint   TapCount = IsTemporalSvgfActive() ? 1u : 2u;
     uint   TempSeq  = QueryTemporalFrameSeq();
     float  RotAng   = frac(ShadowJitter01 + float(TempSeq) * 0.6180339887) * FrontierTau;
     float  Ca       = cos(RotAng);
@@ -3171,7 +3173,7 @@ float EvaluateExactEmissiveVisibility(
 
     bool UseJitter = !SingleRayMode && (LightRadius > 0.03);
     uint TapCount  = 1u;
-    if (UseJitter && EngineMode >= 2u && EngineMode <= 3u)
+    if (UseJitter && EngineMode >= 2u && EngineMode <= 3u && !IsTemporalSvgfActive())
     {
         TapCount = 2u;
     }
@@ -3283,10 +3285,10 @@ void EvaluateStokesEmissiveDirectLightingSplit(
     float3 DiffAlb  = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metal) * (1.0 - TransW);
 
     // Lossless Top-K irradiance-sorted shadow selection for interactive viewports:
-    // EngineMode <= 2 (GTX GDF GI) shadows the Top-2 brightest emissives (recovering close-up frame rate),
-    // while EngineMode == 3 (HighEnd CWBVH8) shadows the Top-4 brightest emissives.
+    // Interactive temporal-SVGF modes (including HighEnd CWBVH8 on GTX-class GPUs) shadow the Top-2 brightest emissives
+    // (cutting emissive shadow ray explosion 4x to prevent WDDM TDR stalls), while non-temporal HighEnd keeps Top-4.
     uint EngModeCur      = WorldUniforms.EngineShadowReflPad.x;
-    uint ShadowTopLimit  = (EngModeCur <= 2u) ? 2u : 4u;
+    uint ShadowTopLimit  = (EngModeCur <= 2u || IsTemporalSvgfActive()) ? 2u : 4u;
     bool UseTopKShadow   = !DiffuseOnlyMode && (EngModeCur <= 3u) && (ClusterCnt > ShadowTopLimit);
     uint ShadowMaskBits  = 0xFFFFFFFFu;
     if (UseTopKShadow)
@@ -4929,19 +4931,21 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 {
-    uint Width  = uint(WorldUniforms.CameraUpWidth.w + 0.5);
-    uint Height = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
-    if (DispatchThreadID.x >= Width || DispatchThreadID.y >= Height)
+    uint  Width      = uint(WorldUniforms.CameraUpWidth.w + 0.5);
+    uint  Height     = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
+    uint  TileYStart = WorldUniforms.DenoiseStepParams.x;
+    uint2 PixelCoord = uint2(DispatchThreadID.x, DispatchThreadID.y + TileYStart);
+    if (PixelCoord.x >= Width || PixelCoord.y >= Height)
     {
         return;
     }
 
-    uint   PixelIdx     = DispatchThreadID.y * Width + DispatchThreadID.x;
+    uint   PixelIdx     = PixelCoord.y * Width + PixelCoord.x;
     uint   DebugMode    = WorldUniforms.LightGlassMaterialDebug.w;
     uint   PenumbraMode = (WorldUniforms.AtmosphereMaskPad.w >> 16u) & 0x7u;
     float3 CamOrigin    = WorldUniforms.CameraOriginTanX.xyz;
 
-    float2 PixelUv = (float2(DispatchThreadID.xy) + float2(0.5, 0.5)) / float2(float(Width), float(Height));
+    float2 PixelUv = (float2(PixelCoord) + float2(0.5, 0.5)) / float2(float(Width), float(Height));
     float  NdcX    = PixelUv.x * 2.0 - 1.0;
     float  NdcY    = 1.0 - PixelUv.y * 2.0;
     float3 RayDir  = normalize(
@@ -4992,7 +4996,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         bool NeedPortalTraceRt    = !IsPrimaryVisBufferActive();
         if (!NeedPortalTraceRt)
         {
-            uint VisTriPlus1Rt = PrimaryVisImg2D[DispatchThreadID.xy];
+            uint VisTriPlus1Rt = PrimaryVisImg2D[PixelCoord];
             if (VisTriPlus1Rt == 0u)
             {
                 CurHit.Hit             = false;
@@ -5232,20 +5236,20 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             {
                 float EnvSunTrans = EvaluateSolarCloudTransmittanceGpu(PrimaryHit.Position, SunDir);
                 UnoccludedSunHdr  = EvaluateSurfaceBrdf(Mat, N, ViewDir, SunDir) * SunIrr * EnvSunTrans;
-                SunVis            = EvaluateSolarShadow(PrimaryHit, SunDir, DispatchThreadID.xy, BlockerDist);
+                SunVis            = EvaluateSolarShadow(PrimaryHit, SunDir, PixelCoord, BlockerDist);
             }
             else
             {
                 SunVis = 0.0;
             }
 
-            float2 R2P      = PixelR2(DispatchThreadID.xy);
+            float2 R2P      = PixelR2(PixelCoord);
             uint   LightCnt = min(4u, WorldUniforms.LightGlassMaterialDebug.x);
-            uint   PixSalt  = DispatchThreadID.x * 1973u + DispatchThreadID.y * 9277u + 1u;
+            uint   PixSalt  = PixelCoord.x * 1973u + PixelCoord.y * 9277u + 1u;
             [loop]
             for (uint L = 0u; L < LightCnt; ++L)
             {
-                float ShadowJit = EvaluateInterleavedGradientNoise01(uint2(DispatchThreadID.x + L * 17u, DispatchThreadID.y + L * 31u));
+                float ShadowJit = EvaluateInterleavedGradientNoise01(uint2(PixelCoord.x + L * 17u, PixelCoord.y + L * 31u));
                 float3 AreaDiffIrrad, AreaSpecHdr;
                 EvaluateAreaQuadLightSplit(
                     WorldUniforms.AreaLights[L], SafePrimaryPos, PrimaryHit.GeomNormal, N, ViewDir, Mat, PixSalt + L * 7919u, ShadowJit, AreaDiffIrrad, AreaSpecHdr);
@@ -5270,7 +5274,7 @@ void HighEndBvhComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             {
                 float3 EmDiffIrrad, EmSpecHdr;
                 EvaluateStokesEmissiveDirectLightingSplit(
-                    SafePrimaryPos, PrimaryHit.GeomNormal, N, ViewDir, Mat, DispatchThreadID.xy, false, EmDiffIrrad, EmSpecHdr);
+                    SafePrimaryPos, PrimaryHit.GeomNormal, N, ViewDir, Mat, PixelCoord, false, EmDiffIrrad, EmSpecHdr);
                 DirectDiffIrrad   += EmDiffIrrad;
                 DirectSurfaceHdr  += EmSpecHdr;
                 DirectSpecOnlyHdr += EmSpecHdr;
@@ -5733,8 +5737,12 @@ void HalfResHighEndGiEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         float3 SumBounce       = float3(0.0);
         float  SumFallbackAo   = 0.0;
 
+        // Temporal SVGF filters 1 cosine hemisphere ray/half-res pixel smoothly across frames (2x faster High-End GI -> TDR-safe on GTX!)
+        uint   GiSamples       = IsTemporalSvgfActive() ? 1u : 2u;
+        float  InvGiSamples    = 1.0 / float(GiSamples);
+
         [loop]
-        for (uint GiS = 0u; GiS < 2u; ++GiS)
+        for (uint GiS = 0u; GiS < GiSamples; ++GiS)
         {
             float2 R2P = float2(
                 frac(BaseR2.x + float(TempSeq) * 0.7548776662 + float(GiS) * 0.5),
@@ -5757,9 +5765,9 @@ void HalfResHighEndGiEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                 SumBounce     += min(EvaluateSkyDome(SmoothSkyDir), float3(4.5));
             }
         }
-        DiffAo = SumFallbackAo * 0.5;
+        DiffAo = SumFallbackAo * InvGiSamples;
         float3 SurfelGi = EvaluateSurfelGiGatherGpu(PosMask.xyz, SurfN, SurfN);
-        IndirIrrad      = (SumBounce * 0.5) * 0.75 + SurfelGi * 0.45;
+        IndirIrrad      = (SumBounce * InvGiSamples) * 0.75 + SurfelGi * 0.45;
     }
 
     PongIndirectIrradiance[HalfIdx] = float4(IndirIrrad, DiffAo);

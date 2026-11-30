@@ -115,7 +115,14 @@ public:
 
     void SynchronizeSceneResources(
         const WorldSceneSpecification& Scene,
-        bool                           RebuildShadows = true);
+        bool                           RebuildShadows          = true,
+        bool                           DeferDynamicForSurfelGi = false);
+
+    void QueryLastRenderedPickDimensions(uint32_t& OutWidthPx, uint32_t& OutHeightPx) const noexcept
+    {
+        OutWidthPx  = LastRenderedPickWidthPx;
+        OutHeightPx = LastRenderedPickHeightPx;
+    }
 
     bool SynchronizeMaterialEntriesIfChanged(const WorldSceneSpecification& Scene);
 
@@ -212,12 +219,13 @@ private:
     static constexpr uint32_t kLiveFrameSlots = 2u;
     struct AsyncLiveFrameSlot
     {
-        DeviceBufferResource UniformBuffer       {};
-        VkQueryPool          TimestampQueryPool  = VK_NULL_HANDLE;
-        VkCommandBuffer      CommandBuffer       = VK_NULL_HANDLE;
-        uint64_t             TimelineSignal      = 0ull;
-        bool                 HasGpuTimestamps    = false;
-        bool                 UsedHtmlSurfelGi    = false;
+        DeviceBufferResource         UniformBuffer       {};
+        VkQueryPool                  TimestampQueryPool  = VK_NULL_HANDLE;
+        VkCommandBuffer              CommandBuffer       = VK_NULL_HANDLE;
+        std::vector<VkCommandBuffer> ExtraChunkCmds      {}; // WDDM-preemptible strip submits retired with TimelineSignal
+        uint64_t                     TimelineSignal      = 0ull;
+        bool                         HasGpuTimestamps    = false;
+        bool                         UsedHtmlSurfelGi    = false;
     };
 
     struct TopBranchGateRule
@@ -610,6 +618,7 @@ private:
     uint32_t                                LastRenderedPickHeightPx     = 0u;
     bool                                    LastRenderedUsedSurfelGi     = false;
     bool                                    HasValidRadiometricPickGBuf  = false;
+    bool                                    LegacyFlatSceneNeedsSync     = false;
     [[nodiscard]] bool ExecuteHtmlSurfelGiDispatch(
         const WorldRenderConfiguration& Config,
         uint32_t                        FrameIndex,

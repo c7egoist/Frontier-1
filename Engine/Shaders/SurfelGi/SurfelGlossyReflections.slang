@@ -67,47 +67,62 @@ float3 EvaluateReflHitRadiance(SurfelRayHit Hit, float3 IncomingDir)
 [numthreads(8, 8, 1)]
 void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 {
-    uint2 FullDims = uFrame.ViewportAndFrame.xy;
-    uint2 HalfDims = (FullDims + uint2(1u, 1u)) >> 1u;
-    if (Tid.x >= HalfDims.x || Tid.y >= HalfDims.y)
+    uint2 FullDims         = uFrame.ViewportAndFrame.xy;
+    uint2 HalfDims         = (FullDims + uint2(1u, 1u)) >> 1u;
+    uint  FrameIdx         = uFrame.ViewportAndFrame.z;
+    uint  FlagsMask        = uint(uFrame.SkyGroundAndFlags.w + 0.5);
+    bool  EnableRef        = ((FlagsMask & 2u) != 0u);
+    bool  FullResBvhDirect = ((FlagsMask & 512u) != 0u);
+    uint2 DispatchDims     = FullResBvhDirect ? FullDims : HalfDims;
+    if (Tid.x >= DispatchDims.x || Tid.y >= DispatchDims.y)
     {
         return;
     }
 
-    uint  FrameIdx  = uFrame.ViewportAndFrame.z;
-    uint  FlagsMask = uint(uFrame.SkyGroundAndFlags.w + 0.5);
-    bool  EnableRef = ((FlagsMask & 2u) != 0u);
-    int2  HalfPx    = int2(Tid.xy);
+    int2 OutPx  = int2(Tid.xy);
+    uint SubIdx = 0u;
+    int2 FullPx = OutPx;
+    float4 NormDep;
 
-    // Blue-noise 2x2 spatiotemporal source partitioning (SurfelPlus '25)
-    uint  BnWord = sBlueNoise[(Tid.x & 63u) + (Tid.y & 63u) * 64u];
-    uint  SubIdx = (FrameIdx + (Tid.x & 1u) + ((Tid.y & 1u) * 2u) + (BnWord & 3u)) & 3u;
-    int2  MaxPx  = int2(FullDims) - int2(1, 1);
-
-    // Pick valid foreground pixel inside the 2x2 block (if selected subpixel is sky, probe remaining 3 subpixels)
-    int2   FullPx  = clamp(HalfPx * 2 + int2(int(SubIdx & 1u), int(SubIdx >> 1u)), int2(0, 0), MaxPx);
-    float4 NormDep = tGBufNormDep.Load(int3(FullPx, 0));
-    if (NormDep.w <= 0.0 || NormDep.w >= 1.0e5)
+    if (FullResBvhDirect)
     {
-        for (uint K = 1u; K < 4u; ++K)
+        NormDep = tGBufNormDep.Load(int3(FullPx, 0));
+    }
+    else
+    {
+        // Blue-noise 2x2 spatiotemporal source partitioning (SurfelPlus '25)
+        uint BnWord = sBlueNoise[(Tid.x & 63u) + (Tid.y & 63u) * 64u];
+        SubIdx      = (FrameIdx + (Tid.x & 1u) + ((Tid.y & 1u) * 2u) + (BnWord & 3u)) & 3u;
+        int2 MaxPx  = int2(FullDims) - int2(1, 1);
+
+        // Pick valid foreground pixel inside the 2x2 block (if selected subpixel is sky, probe remaining 3 subpixels)
+        FullPx  = clamp(OutPx * 2 + int2(int(SubIdx & 1u), int(SubIdx >> 1u)), int2(0, 0), MaxPx);
+        NormDep = tGBufNormDep.Load(int3(FullPx, 0));
+        if (NormDep.w <= 0.0 || NormDep.w >= 1.0e5)
         {
-            uint   TrySub = (SubIdx + K) & 3u;
-            int2   TryPx  = clamp(HalfPx * 2 + int2(int(TrySub & 1u), int(TrySub >> 1u)), int2(0, 0), MaxPx);
-            float4 TryNd  = tGBufNormDep.Load(int3(TryPx, 0));
-            if (TryNd.w > 0.0 && TryNd.w < 1.0e5)
+            for (uint K = 1u; K < 4u; ++K)
             {
-                SubIdx  = TrySub;
-                FullPx  = TryPx;
-                NormDep = TryNd;
-                break;
+                uint   TrySub = (SubIdx + K) & 3u;
+                int2   TryPx  = clamp(OutPx * 2 + int2(int(TrySub & 1u), int(TrySub >> 1u)), int2(0, 0), MaxPx);
+                float4 TryNd  = tGBufNormDep.Load(int3(TryPx, 0));
+                if (TryNd.w > 0.0 && TryNd.w < 1.0e5)
+                {
+                    SubIdx  = TrySub;
+                    FullPx  = TryPx;
+                    NormDep = TryNd;
+                    break;
+                }
             }
         }
     }
 
     if (NormDep.w <= 0.0 || NormDep.w >= 1.0e5)
     {
-        outHalfReflRadDist[HalfPx] = float4(0.0, 0.0, 0.0, 64.0);
-        outHalfReflMeta[HalfPx]    = float4(float(SubIdx), 1.0, 1.0, -1.0);
+        outHalfReflRadDist[OutPx] = FullResBvhDirect ? float4(0.0, 0.0, 0.0, 0.0) : float4(0.0, 0.0, 0.0, 64.0);
+        if (!FullResBvhDirect)
+        {
+            outHalfReflMeta[OutPx] = float4(float(SubIdx), 1.0, 1.0, -1.0);
+        }
         return;
     }
 
@@ -123,8 +138,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     SurfelPbrMaterial Mat = UnpackSurfelMaterial(Materials, MatSlot, uFrame.GridAndVisMeta.z);
     if ((Mat.Flags & kSurfelMatFlagSkyDome) != 0u)
     {
-        outHalfReflRadDist[HalfPx] = float4(0.0, 0.0, 0.0, 64.0);
-        outHalfReflMeta[HalfPx]    = float4(float(SubIdx), 1.0, 1.0, -1.0);
+        outHalfReflRadDist[OutPx] = FullResBvhDirect ? float4(0.0, 0.0, 0.0, 0.0) : float4(0.0, 0.0, 0.0, 64.0);
+        if (!FullResBvhDirect)
+        {
+            outHalfReflMeta[OutPx] = float4(float(SubIdx), 1.0, 1.0, -1.0);
+        }
         return;
     }
 
@@ -140,6 +158,12 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 
     if (!DoTraceRefl)
     {
+        if (FullResBvhDirect)
+        {
+            // Direct BVH mode writes directly to FilteredRefl; alpha=0 tells Pass 5+6 to use its primary Surfel SH1 cache!
+            outHalfReflRadDist[OutPx] = float4(0.0, 0.0, 0.0, 0.0);
+            return;
+        }
         // Zero-ray rough specular from primary Surfel SH1 cache (zero BVH traversal on matte surfaces!)
         SurfelGatherResult LocalGi = EvaluateWorldSurfelGi(
             uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
@@ -147,8 +171,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float3 RoughSpecDir = normalize(lerp(MirrorDir, ShadeN, 0.55));
         float3 RoughRad     = ReconstructSurfelDirectionalIrradiance(
             LocalGi.ShL0, LocalGi.ShL1x, LocalGi.ShL1y, LocalGi.ShL1z, RoughSpecDir) * kSurfelInvPi;
-        outHalfReflRadDist[HalfPx] = float4(min(RoughRad, float3(16.0)), 0.0);
-        outHalfReflMeta[HalfPx]    = float4(float(SubIdx), EffRough, 0.5, float(MatSlot));
+        outHalfReflRadDist[OutPx] = float4(min(RoughRad, float3(16.0)), 0.0);
+        outHalfReflMeta[OutPx]    = float4(float(SubIdx), EffRough, 0.5, float(MatSlot));
         return;
     }
 
@@ -156,7 +180,22 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  BrdfPdf   = 24.0;
     float  RisWeight = 1.0;
 
-    if (EffRough > 0.08 && !IsThinGlass)
+    if (FullResBvhDirect)
+    {
+        // Full-res 1-ray direct CWBVH8 mirror/lobe reflection (zero RIS overhead, skips Pass 4d denoiser)
+        if (EffRough > 0.08 && !IsThinGlass)
+        {
+            float  AlphaGgx = clamp(EffRough * EffRough, 0.015, 0.30);
+            float2 Xi       = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, FrameIdx & 63u);
+            float2 TrimXi   = float2(Xi.x, Xi.y * 0.72);
+            RayDir          = SampleGgxReflectDir(TrimXi, ShadeN, ViewDir, AlphaGgx, BrdfPdf);
+        }
+        if (dot(RayDir, GeomN) < 0.02)
+        {
+            RayDir = normalize(RayDir - GeomN * (dot(RayDir, GeomN) - 0.03));
+        }
+    }
+    else if (EffRough > 0.08 && !IsThinGlass)
     {
         // P3 RIS Glossy Direction Selection: M=4 GGX candidates scored against local Surfel SH1 radiance!
         // Unbiased estimator: W_ris = (mean_{k=1..4} G_SH1(L_k)) / G_SH1(L_win) with defensive floor -> zero bias!
@@ -222,6 +261,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 HitRad  = Hit.Hit ? EvaluateReflHitRadiance(Hit, RayDir) : EvaluateSurfelSkyEnvironment(uFrame, RayDir);
     float  HitDist = Hit.Hit ? clamp(Hit.Distance, 0.05, 64.0) : 64.0;
 
-    outHalfReflRadDist[HalfPx] = float4(min(HitRad * RisWeight, float3(16.0)), HitDist);
-    outHalfReflMeta[HalfPx]    = float4(float(SubIdx), EffRough, BrdfPdf, float(MatSlot));
+    if (FullResBvhDirect)
+    {
+        outHalfReflRadDist[OutPx] = float4(min(HitRad, float3(16.0)), 1.0);
+    }
+    else
+    {
+        outHalfReflRadDist[OutPx] = float4(min(HitRad * RisWeight, float3(16.0)), HitDist);
+        outHalfReflMeta[OutPx]    = float4(float(SubIdx), EffRough, BrdfPdf, float(MatSlot));
+    }
 }

@@ -62,6 +62,13 @@ enum class RealTimeGiCandidate : uint8_t
     SurfelRadiosity = 1u, // [-] - Candidate 2: Adaptive 3D Surfel Radiosity GI
 };
 
+enum class SurfelReflectionMode : uint8_t
+{
+    GlossyHalfResRis = 0u, // [-] - Half-res 2x2 blue-noise M=4 GGX RIS + full-res BRDF denoiser (P3 default)
+    BvhDirectFullRes = 1u, // [-] - Full-res 1-ray direct CWBVH8 mirror/lobe reflection (zero Pass 4d denoise overhead)
+    SurfelCacheFast  = 2u, // [-] - 0-ray 3D Surfel SH1 directional specular cache (fastest low-end mode)
+};
+
 //------------------------------------------------------------------------------------------------------------------------
 //                                                       STRUCTURES
 //------------------------------------------------------------------------------------------------------------------------
@@ -71,6 +78,7 @@ struct WorldRenderConfiguration
     WorldRenderEngine                     Engine              = WorldRenderEngine::OpenPbrDirect;
     SolarShadowAlgorithm                  ShadowAlgorithm     = SolarShadowAlgorithm::WideTreeRayQuery;
     SpecularReflectionSource              ReflectionSource    = SpecularReflectionSource::WideTreeRaytrace;
+    SurfelReflectionMode                  SurfelReflectionMethod = SurfelReflectionMode::GlossyHalfResRis;
     RealTimeGiCandidate                   GiCandidate         = RealTimeGiCandidate::SurfelRadiosity;
     SurfelGiQualityTier                   SurfelGiTier        = SurfelGiQualityTier::MidDynamicHiZ;
     uint32_t                              DebugChannel           = 0u;   // [0..37] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23..27=UnifiedLight, 28=HiZGtaoVis, 29=HiZGtaoBentN, 30..37=SurfelGI Modes 1..8

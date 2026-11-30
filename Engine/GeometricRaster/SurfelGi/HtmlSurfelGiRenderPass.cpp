@@ -1261,6 +1261,14 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         U.SkyTopAndExposure[2] = Scene.SkyRadiance.B;
         U.SkyTopAndExposure[3] = std::clamp(Config.ExposureGain, 0.0625f, 16.0f) * 1.38f;
 
+        const bool UseSurfelCacheOnlyRefl =
+            !Config.ReflectionsEnabled ||
+            (Config.SurfelReflectionMethod == SurfelReflectionMode::SurfelCacheFast) ||
+            (Config.ReflectionSource == SpecularReflectionSource::SkyEnvironment);
+        const bool UseFullResBvhDirectRefl =
+            !UseSurfelCacheOnlyRefl &&
+            (Config.SurfelReflectionMethod == SurfelReflectionMode::BvhDirectFullRes);
+
         uint32_t FlagsMask = 0u;
         if (Config.ReflectionsEnabled)       FlagsMask |= 2u;
         if (Config.SurfelContactRayEnabled)  FlagsMask |= 4u;
@@ -1270,6 +1278,8 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         if (LumTopologyChanged)              FlagsMask |= 64u;
         if (LightsChanged)                   FlagsMask |= 128u;
         if (AnyInstanceMoved)                FlagsMask |= 256u;
+        if (UseFullResBvhDirectRefl)         FlagsMask |= 512u;
+        if (UseSurfelCacheOnlyRefl)          FlagsMask |= 1024u;
 
         U.SkyGroundAndFlags[0] = Scene.SkyRadiance.R * 0.35f;
         U.SkyGroundAndFlags[1] = Scene.SkyRadiance.G * 0.35f;
@@ -1640,14 +1650,21 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 4c + 4d (P3): Half-Res Blue-Noise RIS Glossy Reflections + Full-Res BRDF Spatial-Temporal Filter + Bilateral Cleanup
+    // PASS 4c + 4d (P3): Reflections (Mode 0: Half-Res RIS + Denoise | Mode 1: Full-Res Direct BVH | Mode 2: 0-Ray GI Fast)
     //--------------------------------------------------------------------------------------------------------------------
     const uint32_t EffModeForRefl = (Config.DebugChannel >= 30u && Config.DebugChannel <= 37u)
         ? (Config.DebugChannel - 29u)
         : std::min<uint32_t>(Config.SurfelGiRenderMode, 8u);
     const bool PureNonReflDbg = (Config.DebugChannel >= 1u && Config.DebugChannel <= 10u) ||
                                 (Config.DebugChannel == 28u || Config.DebugChannel == 29u);
-    const bool NeedGlossyRefl = !PureNonReflDbg &&
+    const bool UseSurfelCacheOnlyRefl =
+        !Config.ReflectionsEnabled ||
+        (Config.SurfelReflectionMethod == SurfelReflectionMode::SurfelCacheFast) ||
+        (Config.ReflectionSource == SpecularReflectionSource::SkyEnvironment);
+    const bool UseFullResBvhDirectRefl =
+        !UseSurfelCacheOnlyRefl &&
+        (Config.SurfelReflectionMethod == SurfelReflectionMode::BvhDirectFullRes);
+    const bool NeedGlossyRefl = !PureNonReflDbg && !UseSurfelCacheOnlyRefl &&
                                 (EffModeForRefl == 0u || EffModeForRefl == 4u || EffModeForRefl == 5u || EffModeForRefl == 7u ||
                                  Config.DebugChannel == 11u);
     const VkBuffer LatestIrrForRefl = (SurfelIrrLatestIsB == 0u) ? SurfelIrrBufferA.BufferHandle : SurfelIrrBufferB.BufferHandle;
@@ -1659,8 +1676,11 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         const uint32_t HalfGx8 = (HalfW + 7u) / 8u;
         const uint32_t HalfGy8 = (HalfH + 7u) / 8u;
 
-        // Pass 4c: Half-Res Blue-Noise 2x2 Partitioned RIS Glossy Reflections (4x fewer glossy rays!)
+        // Pass 4c: Half-Res RIS (Mode 0 -> HalfReflRadDist) OR Full-Res Direct BVH (Mode 1 -> FilteredRefl directly!)
         {
+            const VkImageView ReflOutView = UseFullResBvhDirectRefl ? FilteredRefl.ViewHandle : HalfReflRadDist.ViewHandle;
+            const uint32_t    ReflGx8     = UseFullResBvhDirectRefl ? Gx8 : HalfGx8;
+            const uint32_t    ReflGy8     = UseFullResBvhDirectRefl ? Gy8 : HalfGy8;
             const std::array<ComputeSlotDescriptor, 18u> Slots = {{
                 { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
                 { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
@@ -1678,14 +1698,15 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
                 { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
                 { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
                 { 15u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflRadDist.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, ReflOutView,                VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
                 { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflMeta.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             }};
-            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgGlossyReflections, Slots, HalfGx8, HalfGy8, 1u)) return false;
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgGlossyReflections, Slots, ReflGx8, ReflGy8, 1u)) return false;
             RecordComputeToComputeBarrier(Cmd);
         }
 
-        // Pass 4d: Full-Res Blue-Noise BRDF Spatial-Temporal Filter + Variance-Adaptive Hit-Distance Bilateral Cleanup
+        // Pass 4d: Full-Res Blue-Noise BRDF Spatial-Temporal Filter + Bilateral Cleanup (only for Half-Res RIS Mode 0!)
+        if (!UseFullResBvhDirectRefl)
         {
             const std::array<ComputeSlotDescriptor, 12u> Slots = {{
                 { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },

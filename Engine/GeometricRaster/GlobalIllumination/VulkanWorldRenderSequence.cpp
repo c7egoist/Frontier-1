@@ -1282,6 +1282,14 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
         }
     }
 
+    for (VkCommandBuffer ExtraCmd : Slot.ExtraChunkCmds)
+    {
+        if (ExtraCmd != VK_NULL_HANDLE)
+        {
+            BoundDevice->FreeCommandBuffer(ExtraCmd);
+        }
+    }
+    Slot.ExtraChunkCmds.clear();
     BoundDevice->FreeCommandBuffer(Slot.CommandBuffer);
     Slot.CommandBuffer    = VK_NULL_HANDLE;
     Slot.TimelineSignal   = 0ull;
@@ -7041,13 +7049,31 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
 
 void VulkanWorldRenderSequence::SynchronizeSceneResources(
     const WorldSceneSpecification& Scene,
-    bool                           RebuildShadows)
+    bool                           RebuildShadows,
+    bool                           DeferDynamicForSurfelGi)
 {
     if (!QueryReady())
     {
         return;
     }
     const auto SyncStart = std::chrono::steady_clock::now();
+
+    // Fast zero-stall dynamic sync when native 3D Surfel GI is active:
+    // Avoids blocking UploadToDeviceBuffer / AwaitTimelineTick GPU drains (17-43 ms drag spikes on GTX 1650 SUPER)
+    // AND skips unused legacy flat BVH4 + legacy Stokes/128-surfel portal rebuilds until another engine is activated!
+    if (DeferDynamicForSurfelGi && !RebuildShadows && SceneUploadedOnce && HtmlSurfelGiPass && HtmlSurfelGiPass->Ready())
+    {
+        (void)SynchronizeMaterialEntriesIfChanged(Scene);
+        SynchronizeCompressedBvh8Accelerator(Scene, true);
+        SynchronizeInstancedClusterPools(Scene, true);
+        LegacyFlatSceneNeedsSync = true;
+        const auto SyncEnd = std::chrono::steady_clock::now();
+        LastSceneSyncMilliseconds = static_cast<float>(
+            std::chrono::duration<double, std::milli>(SyncEnd - SyncStart).count());
+        return;
+    }
+
+    LegacyFlatSceneNeedsSync = false;
 
     // 0. Synchronize shared two-level tinybvh BVH8_CWBVH + SBVH + split 48 B / 64 B triangle streams (1 BLAS per unique asset!)
     SynchronizeCompressedBvh8Accelerator(Scene);
@@ -7924,6 +7950,23 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             CopyToReadbackStaging, CopyToDisplayImage2D, OutDisplayRgba8);
     }
 
+    // Safe engine-switch transition from 3D Surfel GI -> High-End / OpenPBR / PathTracer:
+    // Drain any in-flight Surfel GI frames BEFORE resizing shared GPU buffers/images, and materialize
+    // deferred legacy BVH4 / Stokes portal tables if Surfel GI fast-sync skipped them during edits!
+    if (LastRenderedUsedSurfelGi)
+    {
+        FlushAllAsyncDispatches();
+        LastRenderedUsedSurfelGi = false;
+    }
+    if (LegacyFlatSceneNeedsSync)
+    {
+        SynchronizeSceneResources(Scene, false, false);
+        LastViewportTiming.SceneSyncGpuMs += LastSceneSyncMilliseconds;
+        LastSceneSyncMilliseconds = 0.0f;
+    }
+
+    const float PriorSceneSyncMs = LastViewportTiming.SceneSyncGpuMs;
+
     const auto LodSyncStart = std::chrono::steady_clock::now();
     RefreshNaniteLodGeometry(Config, Camera, Scene, !CopyToReadbackStaging);
     const auto LodSyncEnd = std::chrono::steady_clock::now();
@@ -8693,15 +8736,24 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         }
     }
 
-    const bool     SyncReadbackMode = CopyToReadbackStaging || (OutDisplayRgba8 != nullptr);
-    const uint32_t SlotIdx          = SyncReadbackMode ? 0u : LiveFrameCursor;
-    if (!SyncReadbackMode)
+    const bool     SyncReadbackMode      = CopyToReadbackStaging || (OutDisplayRgba8 != nullptr);
+    const bool     HighEndSingleInFlight = (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd);
+    const uint32_t SlotIdx               = (SyncReadbackMode || HighEndSingleInFlight) ? 0u : LiveFrameCursor;
+    if (!SyncReadbackMode && !HighEndSingleInFlight)
     {
         LiveFrameCursor = (LiveFrameCursor + 1u) % kLiveFrameSlots;
     }
-    RetireLiveFrameSlot(SlotIdx, true);
+    if (HighEndSingleInFlight)
+    {
+        // High-End CWBVH8 GI runs 1 frame in-flight max so two heavy dispatches never stack back-to-back and starve Windows DWM!
+        FlushAllAsyncDispatches();
+    }
+    else
+    {
+        RetireLiveFrameSlot(SlotIdx, true);
+    }
     AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
-    EnsureBufferCapacity(ActiveSlot.UniformBuffer, UniformStrideBytes * 14ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    EnsureBufferCapacity(ActiveSlot.UniformBuffer, UniformStrideBytes * 22ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (ActiveSlot.UniformBuffer.HostAddress == nullptr)
     {
         return false;
@@ -8855,6 +8907,25 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             "HalfResHighEndGiEntry");
         DispatchEncoder.PersistProgramCache();
     }
+    // Pre-register High-End & Path-Tracer compute pipelines BEFORE opening Cmd (never compile SPIR-V inside an open command buffer!)
+    if ((EngIdxPre == 4u || EngIdxPre == 5u) && Config.DebugChannel == 0u && ViewportPathTraceProgramHandle == UINT32_MAX)
+    {
+        const auto LazyPtSlots = BuildLazyViewportSlots();
+        ViewportPathTraceProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportPathTraceCompute.comp.spv",
+            LazyPtSlots,
+            "ViewportPathTraceEntry");
+        DispatchEncoder.PersistProgramCache();
+    }
+    if (EngIdxPre == HighEndBvhOrdinalPre && HighEndBvhProgramHandle == UINT32_MAX)
+    {
+        const auto LazyHighEndSlots = BuildLazyViewportSlots();
+        HighEndBvhProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportHighEndCompute.comp.spv",
+            LazyHighEndSlots,
+            "HighEndBvhComputeEntry");
+        DispatchEncoder.PersistProgramCache();
+    }
 
     // Keep Hardware Primary Vis active across Direct, Surfel GI, AND HighEnd CWBVH8 (0% visual loss; eliminates ~630k software primary rays/frame!).
     // Fall back to full BVH primary only while a vehicle actively straddles a portal with half-space clip planes.
@@ -8962,6 +9033,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     {
         return false;
     }
+
+    // Flush any deferred CWBVH8 TLAS / cluster instance uploads (e.g., carried over when switching from 3D Surfel GI)
+    RecordPendingCwbvhTlasUpload(Cmd, SlotIdx);
+    RecordPendingClusterInstanceUpload(Cmd, SlotIdx);
 
     const VkQueryPool ActiveQueryPool = ActiveSlot.TimestampQueryPool;
     const bool UseGpuTimers = (ActiveQueryPool != VK_NULL_HANDLE && BoundDevice->QueryTimestampValidBits() > 0u);
@@ -9103,25 +9178,6 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     }
     WriteStamp(3u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
-    if ((EngIdx == 4u || EngIdx == 5u) && Config.DebugChannel == 0u && ViewportPathTraceProgramHandle == UINT32_MAX)
-    {
-        const auto LazyPtSlots = BuildLazyViewportSlots();
-        ViewportPathTraceProgramHandle = DispatchEncoder.RegisterProgram(
-            CachedCompiledShaderDir / "WorldViewportPathTraceCompute.comp.spv",
-            LazyPtSlots,
-            "ViewportPathTraceEntry");
-        DispatchEncoder.PersistProgramCache();
-    }
-    if (EngIdx == 3u && HighEndBvhProgramHandle == UINT32_MAX)
-    {
-        const auto LazyHighEndSlots = BuildLazyViewportSlots();
-        HighEndBvhProgramHandle = DispatchEncoder.RegisterProgram(
-            CachedCompiledShaderDir / "WorldViewportHighEndCompute.comp.spv",
-            LazyHighEndSlots,
-            "HighEndBvhComputeEntry");
-        DispatchEncoder.PersistProgramCache();
-    }
-
     const bool UseDedicatedPathTracer =
         (EngIdx == 4u || EngIdx == 5u) &&
         (Config.DebugChannel == 0u) &&
@@ -9206,10 +9262,49 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             (EngIdx == 3u && HighEndBvhProgramHandle != UINT32_MAX)
                 ? HighEndBvhProgramHandle
                 : RadiometricProgramHandle;
-        if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, InitialSlots, GroupsX, GroupsY, 1u))
+        if (PrimaryProgramHandle == HighEndBvhProgramHandle && HeightPx > 192u)
         {
-            BoundDevice->FreeCommandBuffer(Cmd);
-            return false;
+            // Split High-End CWBVH8 shading into WDDM-preemptible horizontal strip submits (<= 8 strips, 192+ rows each)
+            // so Windows DWM can preempt smoothly between strips and NEVER triggers a 2s TDR freeze on GTX-class GPUs!
+            const uint32_t RowsPerChunk = std::max(192u, (((HeightPx + 7u) / 8u + 7u) & ~7u));
+            uint32_t       StripIdx     = 0u;
+            for (uint32_t StripY = 0u; StripY < HeightPx; StripY += RowsPerChunk, ++StripIdx)
+            {
+                const uint32_t ChunkRows    = std::min(RowsPerChunk, HeightPx - StripY);
+                const uint32_t ChunkGroupsY = (ChunkRows + 7u) / 8u;
+                auto           StripSlots   = InitialSlots;
+                if (StripIdx > 0u)
+                {
+                    const uint64_t StripUniOffs = static_cast<uint64_t>(14u + std::min(StripIdx, 7u)) * UniformStrideBytes;
+                    WorldViewportUniformBlockStd140 StripUni = Uniforms;
+                    StripUni.DenoiseStepParams[0] = StripY;
+                    std::memcpy(UniformBytes + StripUniOffs, &StripUni, sizeof(StripUni));
+                    StripSlots = ConstructStepSlots(StripUniOffs, false);
+                }
+                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, StripSlots, GroupsX, ChunkGroupsY, 1u))
+                {
+                    BoundDevice->FreeCommandBuffer(Cmd);
+                    return false;
+                }
+                if (StripY + ChunkRows < HeightPx)
+                {
+                    (void)BoundDevice->DispatchCommandBufferAsync(Cmd);
+                    ActiveSlot.ExtraChunkCmds.push_back(Cmd);
+                    Cmd = BoundDevice->BeginSingleTimeCommands();
+                    if (Cmd == VK_NULL_HANDLE)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, InitialSlots, GroupsX, GroupsY, 1u))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
         }
         InsertComputeSyncBarrier();
 
@@ -9536,9 +9631,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     LastViewportTiming.HardwareGpuActive   = QueryHardwareGpuActive();
     LastViewportTiming.WorldDispatched     = true;
     LastViewportTiming.AdapterName         = std::string(QueryAdapterTitle());
+    const float LocalSyncMs = std::max(0.0f, LastViewportTiming.SceneSyncGpuMs - PriorSceneSyncMs);
     LastViewportTiming.GpuHostSubmitWaitMs = SyncReadbackMode
-        ? std::max(0.0f, TotalDispatchMs - LastViewportTiming.GpuTotalPassMs - LastViewportTiming.SceneSyncGpuMs) + CpuUniformMs * 0.0f + CopyMs * 0.0f
-        : std::max(0.0f, TotalDispatchMs - LastViewportTiming.SceneSyncGpuMs) + CpuUniformMs * 0.0f + CopyMs * 0.0f;
+        ? std::max(0.0f, TotalDispatchMs - LastViewportTiming.GpuTotalPassMs - LocalSyncMs) + CpuUniformMs * 0.0f + CopyMs * 0.0f
+        : std::max(0.0f, TotalDispatchMs - LocalSyncMs) + CpuUniformMs * 0.0f + CopyMs * 0.0f;
     if (LastViewportTiming.SceneSyncGpuMs <= 0.0f && LastSceneSyncMilliseconds > 0.0f)
     {
         LastViewportTiming.SceneSyncGpuMs = LastSceneSyncMilliseconds;
@@ -9687,6 +9783,7 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     std::vector<uint8_t>*           OutDisplayRgba8)
 {
     const auto StartClock = std::chrono::steady_clock::now();
+    const float PriorSceneSyncMs = LastViewportTiming.SceneSyncGpuMs;
     const uint32_t WidthPx  = std::max(1u, Camera.ViewportWidthPx);
     const uint32_t HeightPx = std::max(1u, Camera.ViewportHeightPx);
     const uint64_t OutBytes = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
@@ -10005,9 +10102,10 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     LastViewportTiming.HardwareGpuActive   = QueryHardwareGpuActive();
     LastViewportTiming.WorldDispatched     = true;
     LastViewportTiming.AdapterName         = std::string(QueryAdapterTitle());
+    const float LocalSyncMs = std::max(0.0f, LastViewportTiming.SceneSyncGpuMs - PriorSceneSyncMs);
     LastViewportTiming.GpuHostSubmitWaitMs = SyncReadbackMode
-        ? std::max(0.0f, TotalDispatchMs - LastViewportTiming.GpuTotalPassMs - LastViewportTiming.SceneSyncGpuMs)
-        : std::max(0.0f, TotalDispatchMs - LastViewportTiming.SceneSyncGpuMs);
+        ? std::max(0.0f, TotalDispatchMs - LastViewportTiming.GpuTotalPassMs - LocalSyncMs)
+        : std::max(0.0f, TotalDispatchMs - LocalSyncMs);
     LastRenderedPickWidthPx  = WidthPx;
     LastRenderedPickHeightPx = HeightPx;
     LastRenderedUsedSurfelGi = true;

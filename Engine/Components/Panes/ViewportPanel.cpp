@@ -1974,7 +1974,45 @@ void ViewportPanel::RenderSettingsSheet(
         RowY += 32.0f;
     }
 
-    // BVH4 Reflection Raytrace vs Sky Environment toggle
+    // Reflection method toggle:
+    // - 3D Surfel GI (Engine 2): 3-way selector (GI 1/2 RIS | BVH Full | GI Fast 0-ray)
+    // - Other engines: CWBVH8 Specular Trace vs Sky Environment switch
+    if (DisplaySettings.RenderEngineIndex == 2u)
+    {
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay,
+            FontWeightClass::Regular,
+            { Sheet.X + 16.0f, RowY + 5.0f },
+            11.5f,
+            WorkspaceSurfaceColors::SecondaryInk,
+            "Refl Method");
+
+        constexpr std::array<const char*, 3> ReflLabels = {{ "GI 1/2", "BVH Full", "GI Fast" }};
+        const float GroupW   = 156.0f;
+        const float CapsuleW = (GroupW - 8.0f) / 3.0f;
+        const float GroupX   = Sheet.Right() - 16.0f - GroupW;
+        for (uint32_t ModeIdx = 0u; ModeIdx < 3u; ++ModeIdx)
+        {
+            const Rectangle2D Capsule{ GroupX + static_cast<float>(ModeIdx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
+            const bool        Active = ((DisplaySettings.SurfelReflectionMethodIndex % 3u) == ModeIdx);
+            Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+            Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+            const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, ReflLabels[ModeIdx]);
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay,
+                FontWeightClass::Regular,
+                { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.5f },
+                9.0f,
+                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 },
+                ReflLabels[ModeIdx]);
+            if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+            {
+                DisplaySettings.SurfelReflectionMethodIndex = ModeIdx;
+            }
+        }
+        RowY += 32.0f;
+    }
+    else
     {
         bool BvhRefl = (DisplaySettings.ReflectionSourceIndex == 0u);
         WorkspaceAppearance::ConstructWeightedText(

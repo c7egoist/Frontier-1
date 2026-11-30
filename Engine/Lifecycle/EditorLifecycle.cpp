@@ -1337,8 +1337,21 @@ OutlinerSlotToken EditorLifecycle::PickViewportEntryAtScreenUv(
     uint32_t SurfaceH = 1u;
     ComputeAspectFitViewportUv(RawNormU, RawNormV, PaneBounds, NormU, NormV, SurfaceW, SurfaceH);
 
-    const uint32_t PickPx = std::min(SurfaceW - 1u, static_cast<uint32_t>(std::floor(NormU * static_cast<float>(SurfaceW))));
-    const uint32_t PickPy = std::min(SurfaceH - 1u, static_cast<uint32_t>(std::floor(NormV * static_cast<float>(SurfaceH))));
+    uint32_t PickSurfW = SurfaceW;
+    uint32_t PickSurfH = SurfaceH;
+    if (GpuWorldRenderer && GpuWorldRenderer->QueryReady())
+    {
+        uint32_t GpuPickW = 0u;
+        uint32_t GpuPickH = 0u;
+        GpuWorldRenderer->QueryLastRenderedPickDimensions(GpuPickW, GpuPickH);
+        if (GpuPickW > 0u && GpuPickH > 0u)
+        {
+            PickSurfW = GpuPickW;
+            PickSurfH = GpuPickH;
+        }
+    }
+    const uint32_t PickPx = std::min(PickSurfW - 1u, static_cast<uint32_t>(std::floor(NormU * static_cast<float>(PickSurfW))));
+    const uint32_t PickPy = std::min(PickSurfH - 1u, static_cast<uint32_t>(std::floor(NormV * static_cast<float>(PickSurfH))));
 
     OutlinerSlotToken  PickedSlot  {};
     const char*        PickSource  = "MISS";
@@ -2889,6 +2902,7 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     const uint32_t TraceW = std::max(96u, (TargetW + TraceDiv - 1u) / TraceDiv);
     const uint32_t TraceH = std::max(70u, (TargetH + TraceDiv - 1u) / TraceDiv);
 
+    // Keep EditorCamera at full canvas resolution on GPU for crisp gizmos; TraceCam below passes TraceW x TraceH!
     ShowcaseBundle->EditorCamera.ViewportWidthPx  = UseGpuViewport ? TargetW : TraceW;
     ShowcaseBundle->EditorCamera.ViewportHeightPx = UseGpuViewport ? TargetH : TraceH;
     // Live Camera Inspector optics binding (zero CPU overhead — pure focal/sensor FOV evaluation)
@@ -2910,6 +2924,8 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     RenderConfig.ReflectionSource = (DisplayCfg.ReflectionsEnabled && DisplayCfg.RaytracingEnabled && DisplayCfg.ReflectionSourceIndex == 0u)
         ? GeometricRaster::SpecularReflectionSource::WideTreeRaytrace
         : GeometricRaster::SpecularReflectionSource::SkyEnvironment;
+    RenderConfig.SurfelReflectionMethod =
+        static_cast<GeometricRaster::SurfelReflectionMode>(DisplayCfg.SurfelReflectionMethodIndex % 3u);
     RenderConfig.DebugChannel           = std::min(37u, DisplayCfg.DebugChannelIndex);
     RenderConfig.GiCandidate            = (DisplayCfg.GiCandidateIndex == 0u)
         ? GeometricRaster::RealTimeGiCandidate::StokesContour
@@ -3079,15 +3095,17 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
                 SimCam.NearPlaneMeters = Cam.NearClipMeters;
                 SimCam.FarPlaneMeters  = Cam.FarClipMeters;
                 ComposedWorldView = SimulationAdapter.CompositeOverWorldImage(
-                    WorldSimulation, WorldView, TargetW, TargetH, SimCam);
+                    WorldSimulation, WorldView, TracedW, TracedH, SimCam);
             }
 #endif
 
             GeometricRaster::WorldGizmoOverlayRasterization::GpuViewportOverlayRequest CompReq {};
-            CompReq.WorldSourceView      = ComposedWorldView;
-            CompReq.TargetWidthPx        = TargetW;
-            CompReq.TargetHeightPx       = TargetH;
-            CompReq.Camera               = ShowcaseBundle->EditorCamera;
+            CompReq.WorldSourceView         = ComposedWorldView;
+            CompReq.TargetWidthPx           = TargetW;
+            CompReq.TargetHeightPx          = TargetH;
+            CompReq.Camera                  = ShowcaseBundle->EditorCamera;
+            CompReq.Camera.ViewportWidthPx  = TargetW;
+            CompReq.Camera.ViewportHeightPx = TargetH;
             CompReq.Gizmo3D              = &WorldTransformGizmo;
             CompReq.DrawGizmo            = LastGizmoSlot.Valid();
             CompReq.RequestPickPatch     = false;
@@ -3562,6 +3580,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 DisplayCfg.ShadowAlgorithmIndex != LastShadowAlgorithm ||
                 DisplayCfg.SurfelGiTierIndex != LastSurfelGiTier ||
                 DisplayCfg.ReflectionSourceIndex != LastReflectionSource ||
+                DisplayCfg.SurfelReflectionMethodIndex != LastSurfelReflectionMethodIdx ||
                 DisplayCfg.TraceResolutionIndex != LastTraceResolutionIdx ||
                 DisplayCfg.ClusterLodEnabled != LastClusterLodEnabled ||
                 DisplayCfg.ClusterLodPixelError != LastClusterLodPixelError ||
@@ -3626,6 +3645,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             LastShadowAlgorithm    = DisplayCfg.ShadowAlgorithmIndex;
             LastSurfelGiTier       = DisplayCfg.SurfelGiTierIndex;
             LastReflectionSource   = DisplayCfg.ReflectionSourceIndex;
+            LastSurfelReflectionMethodIdx = DisplayCfg.SurfelReflectionMethodIndex;
             LastTraceResolutionIdx = DisplayCfg.TraceResolutionIndex;
             LastClusterLodEnabled  = DisplayCfg.ClusterLodEnabled;
             LastClusterLodPixelError = DisplayCfg.ClusterLodPixelError;
@@ -3772,9 +3792,13 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 {
                     (void)GpuWorldRenderer->SynchronizeMaterialEntriesIfChanged(ShowcaseBundle->Scene);
                 }
-                // Fast dynamic-only GPU sync: immediately updates TLAS/VisBuffer visibility (e.g. hiding a light's
-                // coupled diffuser mesh or moving a dynamic prop) without rebuilding static baked BVH/GDF/shadows!
-                GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, false);
+                // Fast dynamic-only GPU sync: when 3D Surfel GI is active, use zero-stall deferred TLAS/cluster updates
+                // (eliminates 17-43 ms blocking GPU drains & unused legacy BVH4/Stokes rebuilds during gizmo drags!).
+                const bool SurfelGiFastSync =
+                    (DisplayCfg.RenderEngineIndex == 2u) &&
+                    !DisplayCfg.ClusterWireframeOverlay &&
+                    ShowcaseBundle->Scene.Portals.empty();
+                GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, false, SurfelGiFastSync);
             }
             if (InteractionSceneSync && !NeedsPrep && !InteractionFastDrag && !WorldTransformGizmo.QueryDragging())
             {

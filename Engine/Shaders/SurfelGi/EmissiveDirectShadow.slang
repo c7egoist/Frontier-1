@@ -210,8 +210,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                                         CombLum     = PrevLum;
                                         CombXi      = SurfelUnpackUnorm2x16(Pr0.w);
                                         CombPHat    = PImp;
-                                        // Force live CWBVH8 validation in Pass 3b whenever scene/lights moved or PrevLum != InitLum!
-                                        CombHitFlag = (AnyMove || (PrevLum != InitLum)) ? 0.0 : 1.0;
+                                        // PrevLum was ALREADY CWBVH8 visibility-validated at PrevPx when PrevW > 0!
+                                        // Only force live re-validation in Pass 3b when scene/lights moved (AnyMove),
+                                        // NOT merely when PrevLum != InitLum (avoids ~80% redundant 2nd shadow rays on static frames).
+                                        CombHitFlag = AnyMove ? 0.0 : 1.0;
                                     }
                                 }
                             }
