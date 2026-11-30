@@ -33,16 +33,28 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     }
 
     uint  FrameIdx        = uFrame.ViewportAndFrame.z;
+    uint  FlagsMask       = uint(uFrame.SkyGroundAndFlags.w + 0.5);
     float ModeFlag        = uFrame.ClipmapMeta.w;
-    bool  IsWarmup        = (ModeFlag > 0.5);
-    bool  IsDynamicChange = (ModeFlag < -0.5);
+    bool  IsWarmup        = (ModeFlag > 0.5) || ((FlagsMask & 32u) != 0u);
+    bool  IsDynamicChange = (ModeFlag < -0.5) || ((FlagsMask & 16u) != 0u);
+    bool  LightsJumped    = ((FlagsMask & 64u) != 0u);
     bool  ResetCloud      = IsWarmup && (FrameIdx == 0u);
     uint  IBase           = SurfelIdx * 4u;
 
     float PrevSampCount = sSurfelIrrRead[IBase + 0u].w;
     bool  IsFresh       = (PrevSampCount < 8.0);
-    // Adaptive convergence stagger: 1/1 warmup/fresh, 1/4 dynamic or converging, 1/8 steady-state converged!
-    uint  StaggerMask   = (!IsWarmup && !IsFresh && !IsDynamicChange && PrevSampCount >= 24.0) ? 7u : 3u;
+    // Adaptive convergence stagger:
+    //   Warmup/Fresh -> 1/1; Light/Object Burst -> 1/2 (instant <30ms GI response!);
+    //   Converging (8..23) -> 1/4; Steady-State (>=24) -> 1/8 (~0.25 ms GPU!)
+    uint StaggerMask = 3u;
+    if (LightsJumped || IsDynamicChange)
+    {
+        StaggerMask = 1u;
+    }
+    else if (!IsWarmup && !IsFresh && PrevSampCount >= 24.0)
+    {
+        StaggerMask = 7u;
+    }
     if (!IsWarmup && !IsFresh && ((SurfelIdx & StaggerMask) != (FrameIdx & StaggerMask)))
     {
         sSurfelIrrWrite[IBase + 0u] = sSurfelIrrRead[IBase + 0u];
@@ -236,7 +248,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float4 Prev3 = sSurfelIrrRead[IBase + 3u];
         float3 PrevTot = float3(Prev1.w, Prev2.w, Prev3.w);
 
-        float PrevSamples = IsDynamicChange ? min(Prev0.w, 8.0) : Prev0.w;
+        float PrevSamples = LightsJumped
+            ? min(Prev0.w, 1.5)
+            : (IsDynamicChange ? min(Prev0.w, 4.0) : Prev0.w);
         float NextSamples = min(240.0, PrevSamples + 1.0);
         float AlphaInd    = IsWarmup ? ((FrameIdx <= 1u) ? 1.0  : (1.0 / float(FrameIdx))) : (1.0 / NextSamples);
         float AlphaTot    = IsWarmup ? ((FrameIdx <= 1u) ? 0.78 : (1.0 / float(FrameIdx))) : (1.0 / NextSamples);

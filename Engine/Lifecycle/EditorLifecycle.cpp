@@ -2724,9 +2724,11 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
         VkImageView WorldView = VK_NULL_HANDLE;
         uint32_t    TracedW   = 0u;
         uint32_t    TracedH   = 0u;
+        const uint32_t LiveFrameNum = WorldViewportFrameCounter;
+        if (++WorldViewportFrameCounter == 0u) WorldViewportFrameCounter = 1u;
         if (GpuWorldRenderer->RenderWorldViewportToGpuImage(
                 RenderConfig,
-                0u,
+                LiveFrameNum,
                 TraceCam,
                 ShowcaseBundle->Scene,
                 WorldView,
@@ -2823,9 +2825,11 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     }
     else if (GpuReady)
     {
+        const uint32_t LiveFrameNum = WorldViewportFrameCounter;
+        if (++WorldViewportFrameCounter == 0u) WorldViewportFrameCounter = 1u;
         RenderedOnGpu = GpuWorldRenderer->RenderWorldViewportWithEngine(
             RenderConfig,
-            0u,
+            LiveFrameNum,
             ShowcaseBundle->EditorCamera,
             ShowcaseBundle->Scene,
             CleanWorldRgba);

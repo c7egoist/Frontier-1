@@ -158,11 +158,12 @@ private:
     ComputeDispatchEncoder ComputeEncoder   {};
     bool                   Initialized      = false;
 
-    // 8 lean standalone compute pipelines (6 Surfel GI + 2 Hi-Z GTAO)
+    // 9 lean standalone compute pipelines (7 Surfel GI w/ 2-pass ReSTIR-DI + 2 Hi-Z GTAO)
     uint32_t ProgVisibilityGBuffer  = UINT32_MAX;
     uint32_t ProgLodTransfer        = UINT32_MAX;
     uint32_t ProgRadiosityIntegrate = UINT32_MAX;
     uint32_t ProgDirectShadow       = UINT32_MAX;
+    uint32_t ProgRestirSpatial      = UINT32_MAX;
     uint32_t ProgPenumbraFilter     = UINT32_MAX;
     uint32_t ProgDepthPyramid       = UINT32_MAX;
     uint32_t ProgHiZGtao            = UINT32_MAX;
@@ -195,6 +196,10 @@ private:
     DeviceImageResource GBufNormDepA  {}; // RGBA32_SFLOAT
     DeviceImageResource GBufNormDepB  {}; // RGBA32_SFLOAT
     DeviceImageResource GBufGeomNorm  {}; // RGBA16_SFLOAT
+    DeviceImageResource RestirResA0   {}; // RGBA32_UINT (LumIdx, W, M, Xi)
+    DeviceImageResource RestirResB0   {}; // RGBA32_UINT
+    DeviceImageResource RestirResA1   {}; // RGBA16_SFLOAT (TargetPdf, PenumbraW, UnoccLuma, HitFlag)
+    DeviceImageResource RestirResB1   {}; // RGBA16_SFLOAT
     DeviceImageResource RawDiff       {}; // RGBA16_SFLOAT
     DeviceImageResource RawSpec       {}; // RGBA16_SFLOAT
     DeviceImageResource HistDiffA     {}; // RGBA16_SFLOAT
@@ -233,12 +238,13 @@ private:
     uint32_t UploadedInstCount        = 1u;
     std::array<int32_t, kSurfelClipmapLevels * 4u> ActiveClipmapOrigins {};
 
-    uint32_t SurfelIrrLatestIsB       = 0u;
-    uint32_t ScreenHistPing           = 0u;
-    uint32_t InternalFrameCounter     = 0u;
-    bool     NeedsWarmup              = true;
-    bool     HasPrevFrameHistory      = false;
-    bool     LastFrameRadiosityFrozen = false;
+    uint32_t SurfelIrrLatestIsB        = 0u;
+    uint32_t ScreenHistPing            = 0u;
+    uint32_t InternalFrameCounter      = 0u;
+    uint32_t LightBurstFramesRemaining = 0u;
+    bool     NeedsWarmup               = true;
+    bool     HasPrevFrameHistory       = false;
+    bool     LastFrameRadiosityFrozen  = false;
 
     float    PrevCamOriginTanX[4]     {};
     float    PrevCamRightTanY[4]      {};

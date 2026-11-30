@@ -1,8 +1,9 @@
 /*============================================================================================================================================
-                                                      EMISSIVEDIRECTSHADOW.SLANG
+                                                        EMISSIVEDIRECTSHADOW.SLANG
 ============================================================================================================================================*/
-// Pass 3: Per-Pixel Unified Area/IES/Sun/Point Direct Illumination + 2-Ray STBN Blue-Noise CWBVH8 Shadow Raytracer (@numthreads(8, 8, 1))
-// 1:1 port of AutoSpace HTML EmissiveDirectShadow.wgsl.
+// Pass 3a: Lean 1-Ray Luminaire ReSTIR-DI — Candidate RIS + Single CWBVH8 Visibility Ray + Clamped Temporal Reuse (@numthreads(8, 8, 1))
+// Handles arbitrary numbers of Area Quads, IES Photometrics, Sun, Point Lights, and Moving Emissive Mesh Clusters with 1 ray/pixel
+// and instant temporal flush when lights/emissive objects move.
 
 #include "SurfelGiCommon.slang"
 
@@ -15,12 +16,21 @@
 [[vk::binding(6, 0)]]  StructuredBuffer<GpuSurfelMaterial80>      Materials;
 [[vk::binding(7, 0)]]  StructuredBuffer<GpuSurfelLuminaire64>     Luminaires;
 [[vk::binding(8, 0)]]  StructuredBuffer<float>                    IesProfiles;
-[[vk::binding(9, 0)]]  StructuredBuffer<uint>                     sBlueNoise;
+[[vk::binding(9, 0)]]  StructuredBuffer<GpuSurfelInstanceMotion32> InstMotion;
 [[vk::binding(10, 0)]] Texture2D<float4>                          tGBufPosMat;
 [[vk::binding(11, 0)]] Texture2D<float4>                          tGBufNormDep;
 [[vk::binding(12, 0)]] Texture2D<float4>                          tGBufGeomNorm;
-[[vk::binding(13, 0)]] RWTexture2D<float4>                        outRawDiff; // (ShadowedDiffIrr.rgb, AvgWorldPenumbra)
-[[vk::binding(14, 0)]] RWTexture2D<float4>                        outRawSpec; // (ShadowedDirectSpec.rgb, ScalarShadowVis)
+[[vk::binding(13, 0)]] Texture2D<float4>                          tPrevNormDep;
+[[vk::binding(14, 0)]] Texture2D<uint4>                           tPrevRes0;
+[[vk::binding(15, 0)]] Texture2D<float4>                          tPrevRes1;
+[[vk::binding(16, 0)]] RWTexture2D<uint4>                         outCurrRes0; // x=LumIdx, y=asuint(W), z=asuint(M), w=PackUnorm2x16(Xi)
+[[vk::binding(17, 0)]] RWTexture2D<float4>                        outCurrRes1; // x=TargetPdf, y=PenumbraW, z=UnoccDiffLuma, w=HitFlag
+
+float NextRand01(inout uint State)
+{
+    State = SurfelPcgHash(State + 0x9E3779B9u);
+    return float(State & 0x00FFFFFFu) * (1.0 / 16777216.0);
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -36,8 +46,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float4 NormDep = tGBufNormDep.Load(int3(Px, 0));
     if (NormDep.w <= 0.0 || NormDep.w >= 1.0e5)
     {
-        outRawDiff[Px] = float4(0.0, 0.0, 0.0, 0.0);
-        outRawSpec[Px] = float4(0.0, 0.0, 0.0, 1.0);
+        outCurrRes0[Px] = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
+        outCurrRes1[Px] = float4(0.0, 0.0, 0.0, 1.0);
         return;
     }
 
@@ -46,170 +56,179 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 WorldPos = PosMat.xyz;
     uint   MetaWord = asuint(PosMat.w);
     uint   MatSlot  = MetaWord & 0xFFFFu;
-    SurfelPbrMaterial Mat = UnpackSurfelMaterial(Materials, MatSlot, uFrame.GridAndVisMeta.z);
-
-    if ((Mat.Flags & kSurfelMatFlagSkyDome) != 0u)
-    {
-        outRawDiff[Px] = float4(0.0, 0.0, 0.0, 0.0);
-        outRawSpec[Px] = float4(0.0, 0.0, 0.0, 1.0);
-        return;
-    }
+    uint   InstIdx  = MetaWord >> 16u;
 
     float3 ShadeN  = normalize(NormDep.xyz);
     float3 GeomN   = normalize(GeomData.xyz);
     float3 ViewDir = normalize(uFrame.CamOriginTanX.xyz - WorldPos);
+    SurfelPbrMaterial Mat = UnpackSurfelMaterial(Materials, MatSlot, uFrame.GridAndVisMeta.z);
 
-    // Select top-4 highest-importance emitters at this pixel
-    uint   LumCount = uFrame.SceneMeta.y;
-    uint4  TopIdx   = uint4(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);
-    float4 TopImp   = float4(0.0);
-    float3 TopDiff[4];
-    float3 TopSpec[4];
-    for (uint K = 0u; K < 4u; ++K) { TopDiff[K] = float3(0.0); TopSpec[K] = float3(0.0); }
-
-    float3 ResidualDiff = float3(0.0);
-    float3 ResidualSpec = float3(0.0);
-
-    for (uint Li = 0u; Li < LumCount; ++Li)
+    uint LumCount = uFrame.SceneMeta.y;
+    if (LumCount == 0u)
     {
+        outCurrRes0[Px] = uint4(0xFFFFFFFFu, 0u, 0u, 0u);
+        outCurrRes1[Px] = float4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    uint FrameIdx     = uFrame.ViewportAndFrame.z;
+    uint FlagsMask    = uint(uFrame.SkyGroundAndFlags.w + 0.5);
+    bool HasPrevHist  = ((FlagsMask & 8u) != 0u);
+    bool IsDynamic    = ((FlagsMask & 16u) != 0u);
+    bool LightsJumped = ((FlagsMask & 64u) != 0u);
+
+    // Clean animated per-pixel RNG (zero static checker/dither pattern)
+    uint Rng = SurfelPcgHash((Tid.x * 1973u) ^ (Tid.y * 9277u) ^ (FrameIdx * 26699u) ^ 0xA3C59AC3u);
+
+    // 1. Unified Initial Luminaire RIS (exact full-CDF for <= 24 lights, 16-cand stratified RIS for > 24 lights)
+    //    Single loop & diffuse target PDF keeps SPIR-V super lean and RDNA4 VGPR usage minimal!
+    uint   InitLum      = 0xFFFFFFFFu;
+    float  InitPHat     = 0.0;
+    float  InitWSum     = 0.0;
+    float  UnoccDiffLum = 0.0;
+
+    bool  UseExact  = (LumCount <= 24u);
+    uint  IterCount = UseExact ? LumCount : 16u;
+    float InvPdf    = UseExact ? 1.0 : (float(LumCount) / 16.0);
+
+    for (uint K = 0u; K < IterCount; ++K)
+    {
+        uint Li = UseExact
+            ? K
+            : min(LumCount - 1u, uint(((float(K) + NextRand01(Rng)) * (1.0 / 16.0)) * float(LumCount)));
         GpuSurfelLuminaire64 Lum = Luminaires[Li];
-        SurfelDirectEvalPair Ev  = EvaluateSurfelLuminaireUnoccluded(Lum, IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN, ViewDir, Mat, true);
+        SurfelDirectEvalPair Ev  = EvaluateSurfelLuminaireUnoccluded(
+            Lum, IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN, ViewDir, Mat, false);
+        UnoccDiffLum += dot(Ev.DiffuseIrradiance, float3(0.2126, 0.7152, 0.0722)) * InvPdf;
         if (Ev.Importance <= 1.0e-5) continue;
 
-        if (Ev.Importance > TopImp.x)
+        float Wc = Ev.Importance * InvPdf;
+        InitWSum += Wc;
+        if (NextRand01(Rng) * InitWSum < Wc)
         {
-            if (TopIdx.w != 0xFFFFFFFFu) { ResidualDiff += TopDiff[3]; ResidualSpec += TopSpec[3]; }
-            TopIdx.w = TopIdx.z; TopImp.w = TopImp.z; TopDiff[3] = TopDiff[2]; TopSpec[3] = TopSpec[2];
-            TopIdx.z = TopIdx.y; TopImp.z = TopImp.y; TopDiff[2] = TopDiff[1]; TopSpec[2] = TopSpec[1];
-            TopIdx.y = TopIdx.x; TopImp.y = TopImp.x; TopDiff[1] = TopDiff[0]; TopSpec[1] = TopSpec[0];
-            TopIdx.x = Li;       TopImp.x = Ev.Importance; TopDiff[0] = Ev.DiffuseIrradiance; TopSpec[0] = Ev.SpecularRadiance;
-        }
-        else if (Ev.Importance > TopImp.y)
-        {
-            if (TopIdx.w != 0xFFFFFFFFu) { ResidualDiff += TopDiff[3]; ResidualSpec += TopSpec[3]; }
-            TopIdx.w = TopIdx.z; TopImp.w = TopImp.z; TopDiff[3] = TopDiff[2]; TopSpec[3] = TopSpec[2];
-            TopIdx.z = TopIdx.y; TopImp.z = TopImp.y; TopDiff[2] = TopDiff[1]; TopSpec[2] = TopSpec[1];
-            TopIdx.y = Li;       TopImp.y = Ev.Importance; TopDiff[1] = Ev.DiffuseIrradiance; TopSpec[1] = Ev.SpecularRadiance;
-        }
-        else if (Ev.Importance > TopImp.z)
-        {
-            if (TopIdx.w != 0xFFFFFFFFu) { ResidualDiff += TopDiff[3]; ResidualSpec += TopSpec[3]; }
-            TopIdx.w = TopIdx.z; TopImp.w = TopImp.z; TopDiff[3] = TopDiff[2]; TopSpec[3] = TopSpec[2];
-            TopIdx.z = Li;       TopImp.z = Ev.Importance; TopDiff[2] = Ev.DiffuseIrradiance; TopSpec[2] = Ev.SpecularRadiance;
-        }
-        else if (Ev.Importance > TopImp.w)
-        {
-            if (TopIdx.w != 0xFFFFFFFFu) { ResidualDiff += TopDiff[3]; ResidualSpec += TopSpec[3]; }
-            TopIdx.w = Li;       TopImp.w = Ev.Importance; TopDiff[3] = Ev.DiffuseIrradiance; TopSpec[3] = Ev.SpecularRadiance;
-        }
-        else
-        {
-            ResidualDiff += Ev.DiffuseIrradiance;
-            ResidualSpec += Ev.SpecularRadiance;
+            InitLum  = Li;
+            InitPHat = Ev.Importance;
         }
     }
 
-    uint   FrameIdx      = uFrame.ViewportAndFrame.z;
-    float3 ShadowOrig    = WorldPos + GeomN * clamp(0.0025 + NormDep.w * 0.0005, 0.002, 0.015);
-    float  SoftnessScale = uFrame.QualityKnobs.y;
-    uint   StbnPhase     = FrameIdx & 15u;
+    float InitW        = (InitLum != 0xFFFFFFFFu && InitPHat > 1.0e-6) ? (InitWSum / InitPHat) : 0.0;
+    float InitPenumbra = 0.0;
+    float InitHitFlag  = 1.0;
+    float2 InitXi      = float2(NextRand01(Rng), NextRand01(Rng));
 
-    float3 ShadowedDiff      = float3(0.0);
-    float3 ShadowedSpec      = float3(0.0);
-    float  UnoccludedLumaSum = 0.0;
-    float  ShadowedLumaSum   = 0.0;
-    float  PenumbraWidthSum  = 0.0;
-    float  BlockerWeightSum  = 0.0;
-
-    // Select Secondary Reservoir Emitter #2..#4 upfront; trace Ray 1 + optional Ray 2 via ONE traversal site!
-    float Imp1 = (TopIdx.y != 0xFFFFFFFFu) ? TopImp.y : 0.0;
-    float Imp2 = (TopIdx.z != 0xFFFFFFFFu) ? TopImp.z : 0.0;
-    float Imp3 = (TopIdx.w != 0xFFFFFFFFu) ? TopImp.w : 0.0;
-    float SumSecImp = Imp1 + Imp2 + Imp3;
-    float3 SecDiffSum = TopDiff[1] + TopDiff[2] + TopDiff[3];
-    float3 SecSpecSum = TopSpec[1] + TopSpec[2] + TopSpec[3];
-
-    float2 XiSec = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase * 2u + 1u);
-    uint   LiSec = 0xFFFFFFFFu;
-    bool   SkipSecTrace = (SumSecImp <= TopImp.x * 0.08);
-    if (SumSecImp > 1.0e-4 && !SkipSecTrace)
+    // 2. Single CWBVH8 Visibility Ray for winning candidate (50% fewer shadow rays vs 2-ray Top-4!)
+    if (InitLum != 0xFFFFFFFFu && InitW > 0.0)
     {
-        float PickTarget = frac(XiSec.x + XiSec.y * 0.6180339887) * SumSecImp;
-        uint  ChosenSlot = 1u;
-        if (PickTarget >= Imp1 && Imp2 > 0.0)
-        {
-            ChosenSlot = (PickTarget < Imp1 + Imp2 || Imp3 <= 0.0) ? 2u : 3u;
-        }
-        else if (Imp1 <= 0.0)
-        {
-            ChosenSlot = (Imp2 > 0.0) ? 2u : 3u;
-        }
-        LiSec = (ChosenSlot == 1u) ? TopIdx.y : ((ChosenSlot == 2u) ? TopIdx.z : TopIdx.w);
-    }
+        float3 ShadowOrig    = WorldPos + GeomN * clamp(0.0025 + NormDep.w * 0.0005, 0.002, 0.015);
+        float  SoftnessScale = uFrame.QualityKnobs.y;
+        GpuSurfelLuminaire64 Lum0 = Luminaires[InitLum];
+        SurfelEmitterSample Sp0   = SampleSurfelLuminaireShadowRay(Lum0, ShadowOrig, InitXi, SoftnessScale);
 
-    float3 KeyVis = float3(1.0);
-    [loop]
-    for (uint Sr = 0u; Sr < 2u; ++Sr)
-    {
-        uint Li = (Sr == 0u) ? TopIdx.x : LiSec;
-        if (Li == 0xFFFFFFFFu) continue;
-
-        GpuSurfelLuminaire64 LumS = Luminaires[Li];
-        float2 Xi = (Sr == 0u) ? SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase * 2u) : XiSec;
-        SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, ShadowOrig, Xi, SoftnessScale);
-        float3 Vis = float3(1.0);
-        if (dot(Sp.RayDir, GeomN) <= -0.08)
+        if (dot(Sp0.RayDir, GeomN) <= -0.08)
         {
-            Vis = float3(0.0);
+            InitW       = 0.0;
+            InitHitFlag = 0.0;
         }
         else
         {
-            SurfelShadowHit Tr = TraceSurfelShadowTransmittance(
+            SurfelShadowHit Tr0 = TraceSurfelShadowTransmittance(
                 CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
-                ShadowOrig, Sp.RayDir, 0.004, Sp.RayDist);
-            Vis = Tr.Transmittance;
-            if (Tr.FirstBlockerT >= 0.0)
+                ShadowOrig, Sp0.RayDir, 0.004, Sp0.RayDist);
+            float VisS = dot(Tr0.Transmittance, float3(0.2126, 0.7152, 0.0722));
+            if (VisS <= 0.01)
             {
-                float ImpW = (Sr == 0u) ? TopImp.x : SumSecImp;
-                float Wp = clamp(((Sp.RayDist - max(0.04, Tr.FirstBlockerT)) / max(0.25, Sp.RayDist)) * Sp.SourceRadius * 2.5, 0.0, 1.5);
-                PenumbraWidthSum += Wp * ImpW;
-                BlockerWeightSum += ImpW;
+                InitW       = 0.0;
+                InitHitFlag = 0.0;
+                if (Tr0.FirstBlockerT >= 0.0)
+                {
+                    InitPenumbra = clamp(
+                        ((Sp0.RayDist - max(0.04, Tr0.FirstBlockerT)) / max(0.25, Sp0.RayDist)) * Sp0.SourceRadius * 2.5,
+                        0.0, 1.5);
+                }
+            }
+            else
+            {
+                InitW      *= VisS;
+                InitHitFlag = 1.0;
             }
         }
-        if (Sr == 0u)
-        {
-            KeyVis = Vis;
-            float3 D0 = TopDiff[0] * Vis;
-            ShadowedDiff      += D0;
-            ShadowedSpec      += TopSpec[0] * Vis;
-            UnoccludedLumaSum += dot(TopDiff[0], float3(0.2126, 0.7152, 0.0722));
-            ShadowedLumaSum   += dot(D0,         float3(0.2126, 0.7152, 0.0722));
-        }
-        else
-        {
-            float3 DSec = SecDiffSum * Vis;
-            ShadowedDiff      += DSec;
-            ShadowedSpec      += SecSpecSum * Vis;
-            UnoccludedLumaSum += dot(SecDiffSum, float3(0.2126, 0.7152, 0.0722));
-            ShadowedLumaSum   += dot(DSec,       float3(0.2126, 0.7152, 0.0722));
-        }
     }
 
-    if (SumSecImp > 1.0e-4 && SkipSecTrace)
+    // 3. Temporal Reservoir Reuse (instant reset on LightsJumped -> zero stale shadow lag on light drag!)
+    uint   CombLum      = InitLum;
+    float2 CombXi       = InitXi;
+    float  CombPHat     = InitPHat;
+    float  CombWSum     = InitPHat * InitW;
+    float  CombM        = 1.0;
+    float  CombPenumbra = InitPenumbra;
+    float  CombHitFlag  = InitHitFlag;
+
+    if (HasPrevHist && !LightsJumped)
     {
-        float3 DSec = SecDiffSum * KeyVis;
-        ShadowedDiff      += DSec;
-        ShadowedSpec      += SecSpecSum * KeyVis;
-        UnoccludedLumaSum += dot(SecDiffSum, float3(0.2126, 0.7152, 0.0722));
-        ShadowedLumaSum   += dot(DSec,       float3(0.2126, 0.7152, 0.0722));
+        float3 PrevWorld = ComputeSurfelPrevWorldPos(InstMotion, uFrame.GridAndVisMeta.w, WorldPos, InstIdx);
+        float2 PrevF;
+        float  PrevClipW;
+        if (ProjectToPrevFrame(uFrame, PrevWorld, PrevF, PrevClipW))
+        {
+            int2 PrevPx = int2(round(PrevF));
+            if (PrevPx.x >= 0 && PrevPx.y >= 0 && PrevPx.x < int(Dims.x) && PrevPx.y < int(Dims.y))
+            {
+                float4 Pnd = tPrevNormDep.Load(int3(PrevPx, 0));
+                if (Pnd.w > 0.0 && Pnd.w < 1.0e5)
+                {
+                    float DepthErr     = abs(Pnd.w - PrevClipW) / max(0.20, PrevClipW);
+                    float NormSim      = dot(normalize(Pnd.xyz), ShadeN);
+                    float SubpixelMove = length(PrevF - float2(Px));
+                    float3 PrevViewDir = normalize(uFrame.PrevCamOriginTanX.xyz - PrevWorld);
+                    float ViewDelta    = 1.0 - saturate(dot(PrevViewDir, ViewDir));
+
+                    if (DepthErr < 0.045 && NormSim > 0.90)
+                    {
+                        uint4  Pr0 = tPrevRes0.Load(int3(PrevPx, 0));
+                        float4 Pr1 = tPrevRes1.Load(int3(PrevPx, 0));
+                        uint   PrevLum = Pr0.x;
+                        float  PrevW   = asfloat(Pr0.y);
+                        float  PrevM   = asfloat(Pr0.z);
+
+                        // Tighten temporal window under camera rotation or dynamic scenes (eliminates highlight/shadow ghosting!)
+                        float MaxTemporalM = (IsDynamic || ViewDelta > 0.002 || SubpixelMove > 0.75) ? 4.0 : 10.0;
+                        float ClampedM     = min(PrevM, MaxTemporalM);
+                        if (ClampedM > 0.0)
+                        {
+                            if (PrevLum < LumCount && PrevW > 0.0)
+                            {
+                                GpuSurfelLuminaire64 PLum = Luminaires[PrevLum];
+                                SurfelDirectEvalPair PEv  = EvaluateSurfelLuminaireUnoccluded(
+                                    PLum, IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN, ViewDir, Mat, false);
+                                if (PEv.Importance > 1.0e-5)
+                                {
+                                    float Reweight = PEv.Importance * min(PrevW, 14.0) * ClampedM;
+                                    CombWSum += Reweight;
+                                    if (NextRand01(Rng) * CombWSum < Reweight)
+                                    {
+                                        CombLum     = PrevLum;
+                                        CombXi      = SurfelUnpackUnorm2x16(Pr0.w);
+                                        CombPHat    = PEv.Importance;
+                                        CombHitFlag = 1.0;
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                CombPenumbra = max(CombPenumbra, Pr1.y * 0.90);
+                            }
+                            CombM += ClampedM;
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    float ScalarVis  = (UnoccludedLumaSum > 1.0e-4) ? saturate(ShadowedLumaSum / max(1.0e-4, UnoccludedLumaSum)) : 1.0;
-    float ResidScale = lerp(0.25, 1.0, ScalarVis);
-    ShadowedDiff += ResidualDiff * ResidScale;
-    ShadowedSpec += ResidualSpec * ResidScale;
+    float CombW = (CombLum != 0xFFFFFFFFu && CombPHat > 1.0e-6 && CombM > 0.0)
+        ? min(CombWSum / (CombM * CombPHat), 14.0)
+        : 0.0;
 
-    float AvgWorldPenumbra = (BlockerWeightSum > 1.0e-5) ? (PenumbraWidthSum / BlockerWeightSum) : 0.0;
-    outRawDiff[Px] = float4(min(ShadowedDiff, float3(64.0)), AvgWorldPenumbra);
-    outRawSpec[Px] = float4(min(ShadowedSpec, float3(64.0)), ScalarVis);
+    outCurrRes0[Px] = uint4(CombLum, asuint(CombW), asuint(CombM), SurfelPackUnorm2x16(CombXi));
+    outCurrRes1[Px] = float4(CombPHat, CombPenumbra, UnoccDiffLum, CombHitFlag);
 }

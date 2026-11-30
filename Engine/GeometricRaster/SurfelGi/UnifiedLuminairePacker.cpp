@@ -293,12 +293,12 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         }
     }
 
-    if (EmissiveCands.size() > 10u)
+    if (EmissiveCands.size() > 32u)
     {
         std::partial_sort(
-            EmissiveCands.begin(), EmissiveCands.begin() + 10u, EmissiveCands.end(),
+            EmissiveCands.begin(), EmissiveCands.begin() + 32u, EmissiveCands.end(),
             [](const LumRecordInternal& A, const LumRecordInternal& B) { return A.FluxPower > B.FluxPower; });
-        EmissiveCands.resize(10u);
+        EmissiveCands.resize(32u);
     }
     Out.EmissiveAdded = static_cast<uint32_t>(EmissiveCands.size());
     for (const auto& E : EmissiveCands) Records.push_back(E);

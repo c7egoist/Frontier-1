@@ -160,7 +160,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
     }};
     ProgRadiosityIntegrate = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRadiosityIntegrate.comp.spv", RadBindings, "ComputeEntry", 0u);
 
-    const std::array<VkDescriptorType, 15u> DirShBindings = {{
+    const std::array<VkDescriptorType, 18u> DirShBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
@@ -170,14 +170,37 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 6 Materials
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 7 Luminaires
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 8 IesProfiles
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 9 sBlueNoise
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 9 InstMotion
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 10 tGBufPosMat
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 11 tGBufNormDep
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 12 tGBufGeomNorm
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 13 outRawDiff
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 14 outRawSpec
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 13 tPrevNormDep
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 14 tPrevRes0
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 15 tPrevRes1
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 16 outCurrRes0
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 17 outCurrRes1
     }};
     ProgDirectShadow = ComputeEncoder.RegisterProgram(ShaderDir / "EmissiveDirectShadow.comp.spv", DirShBindings, "ComputeEntry", 0u);
+
+    const std::array<VkDescriptorType, 16u> RestirSpatialBindings = {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 3 TlasNodes
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 4 TlasInstances
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 5 TlasPrimIndices
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 6 Materials
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 7 Luminaires
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 8 IesProfiles
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 9 tGBufPosMat
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 10 tGBufNormDep
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 11 tGBufGeomNorm
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 12 tCurrRes0
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 13 tCurrRes1
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 14 outRawDiff
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 15 outRawSpec
+    }};
+    ProgRestirSpatial = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRestirSpatial.comp.spv", RestirSpatialBindings, "ComputeEntry", 0u);
 
     const std::array<VkDescriptorType, 12u> PenumbraBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
@@ -244,6 +267,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         ProgLodTransfer        == UINT32_MAX ||
         ProgRadiosityIntegrate == UINT32_MAX ||
         ProgDirectShadow       == UINT32_MAX ||
+        ProgRestirSpatial      == UINT32_MAX ||
         ProgPenumbraFilter     == UINT32_MAX ||
         ProgDepthPyramid       == UINT32_MAX ||
         ProgHiZGtao            == UINT32_MAX ||
@@ -306,6 +330,10 @@ void HtmlSurfelGiRenderPass::ReleaseViewportImages() noexcept
     BoundDevice->ReleaseImage2D(GBufNormDepA);
     BoundDevice->ReleaseImage2D(GBufNormDepB);
     BoundDevice->ReleaseImage2D(GBufGeomNorm);
+    BoundDevice->ReleaseImage2D(RestirResA0);
+    BoundDevice->ReleaseImage2D(RestirResB0);
+    BoundDevice->ReleaseImage2D(RestirResA1);
+    BoundDevice->ReleaseImage2D(RestirResB1);
     BoundDevice->ReleaseImage2D(RawDiff);
     BoundDevice->ReleaseImage2D(RawSpec);
     BoundDevice->ReleaseImage2D(HistDiffA);
@@ -357,8 +385,9 @@ void HtmlSurfelGiRenderPass::Teardown() noexcept
 
 void HtmlSurfelGiRenderPass::ResetTemporalHistory() noexcept
 {
-    HasPrevFrameHistory  = false;
-    LastCallerFrameIndex = UINT32_MAX;
+    HasPrevFrameHistory       = false;
+    LastCallerFrameIndex      = UINT32_MAX;
+    LightBurstFramesRemaining = 0u;
 }
 
 bool HtmlSurfelGiRenderPass::EnsureDeviceBuffer(DeviceBufferResource& Buf, uint64_t MinBytes, VkBufferUsageFlags Usage)
@@ -391,6 +420,10 @@ bool HtmlSurfelGiRenderPass::EnsureViewportImages(uint32_t WidthPx, uint32_t Hei
     GBufNormDepA = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     GBufNormDepB = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     GBufGeomNorm = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    RestirResA0  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_UINT,   ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    RestirResB0  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_UINT,   ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    RestirResA1  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    RestirResB1  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     RawDiff      = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     RawSpec      = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     HistDiffA    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -429,6 +462,7 @@ bool HtmlSurfelGiRenderPass::EnsureViewportImages(uint32_t WidthPx, uint32_t Hei
     }
 
     if (DisplayRgba8.ImageHandle == VK_NULL_HANDLE || GBufPosMat.ImageHandle == VK_NULL_HANDLE ||
+        RestirResA0.ImageHandle  == VK_NULL_HANDLE || RestirResB1.ImageHandle == VK_NULL_HANDLE ||
         DummyVisUint.ImageHandle == VK_NULL_HANDLE || GtaoBentVis.ImageHandle == VK_NULL_HANDLE ||
         HiZDepthPyramid.ImageHandle == VK_NULL_HANDLE)
     {
@@ -616,19 +650,134 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         }
     }
 
-    // 2. Luminaires + IES profiles signature & upload
+    // 2. Luminaires + IES profiles signature & upload (complete hash incl. all light params & emissive mesh transforms!)
+    std::vector<uint8_t> EmissiveMatMask(MatSlotCount, 0u);
+    bool AnyEmissiveMat = false;
+    for (uint32_t I = 0u; I < MatSlotCount; ++I)
+    {
+        const auto& M = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(I));
+        const auto Emit = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(M.PorosityLight);
+        if (Emit.R * 0.2126f + Emit.G * 0.7152f + Emit.B * 0.0722f > 0.15f)
+        {
+            EmissiveMatMask[I] = 1u;
+            AnyEmissiveMat     = true;
+        }
+    }
+
     uint64_t LumSig = MixHash64(0x9E3779B97F4A7C15ull, Scene.AreaLights.size());
     LumSig = MixHash64(LumSig, Scene.PhotometricRadiators.size());
     LumSig = MixHash64(LumSig, Scene.PointLights.size());
     LumSig = MixHash64(LumSig, Scene.PhotometricProfiles.size());
     LumSig = MixHash64(LumSig, Scene.StaticLightGeneration);
     LumSig = MixHash64(LumSig, Scene.DynamicLightGeneration);
+    LumSig = MixHash64(LumSig, CachedMaterialSig);
+
+    // Hash full directional sun parameters
     LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.SolarIrradiance.R));
+    LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.SolarIrradiance.G));
+    LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.SolarIrradiance.B));
     LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.DirectionToSun.X));
+    LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.DirectionToSun.Y));
+    LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.DirectionToSun.Z));
+    LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.SunAngularRadiusRadians));
+
+    // Hash full AreaQuad parameters
     for (const auto& Q : Scene.AreaLights)
     {
         LumSig = MixHash64(LumSig, FloatBits(Q.CenterWorld.X));
+        LumSig = MixHash64(LumSig, FloatBits(Q.CenterWorld.Y));
+        LumSig = MixHash64(LumSig, FloatBits(Q.CenterWorld.Z));
+        LumSig = MixHash64(LumSig, FloatBits(Q.RightTangent.X));
+        LumSig = MixHash64(LumSig, FloatBits(Q.RightTangent.Y));
+        LumSig = MixHash64(LumSig, FloatBits(Q.RightTangent.Z));
+        LumSig = MixHash64(LumSig, FloatBits(Q.UpBitangent.X));
+        LumSig = MixHash64(LumSig, FloatBits(Q.UpBitangent.Y));
+        LumSig = MixHash64(LumSig, FloatBits(Q.UpBitangent.Z));
+        LumSig = MixHash64(LumSig, FloatBits(Q.HalfWidthMeters));
+        LumSig = MixHash64(LumSig, FloatBits(Q.HalfHeightMeters));
         LumSig = MixHash64(LumSig, FloatBits(Q.EmittedRadiance.R));
+        LumSig = MixHash64(LumSig, FloatBits(Q.EmittedRadiance.G));
+        LumSig = MixHash64(LumSig, FloatBits(Q.EmittedRadiance.B));
+        LumSig = MixHash64(LumSig, Q.TwoSidedEmission ? 1ull : 0ull);
+    }
+
+    // Hash full Photometric IES parameters
+    for (const auto& Ies : Scene.PhotometricRadiators)
+    {
+        LumSig = MixHash64(LumSig, FloatBits(Ies.PositionWorld.X));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.PositionWorld.Y));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.PositionWorld.Z));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.BeamAxis.X));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.BeamAxis.Y));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.BeamAxis.Z));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.ZeroAzimuthAxis.X));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.ZeroAzimuthAxis.Y));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.ZeroAzimuthAxis.Z));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.PeakIntensityRgb.R));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.PeakIntensityRgb.G));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.PeakIntensityRgb.B));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.RadiusMeters));
+        LumSig = MixHash64(LumSig, FloatBits(Ies.RangeMeters));
+        LumSig = MixHash64(LumSig, Ies.ProfileOrdinal);
+    }
+
+    // Hash full PointLight parameters
+    for (const auto& Pt : Scene.PointLights)
+    {
+        LumSig = MixHash64(LumSig, FloatBits(Pt.PositionWorld.X));
+        LumSig = MixHash64(LumSig, FloatBits(Pt.PositionWorld.Y));
+        LumSig = MixHash64(LumSig, FloatBits(Pt.PositionWorld.Z));
+        LumSig = MixHash64(LumSig, FloatBits(Pt.Color.R));
+        LumSig = MixHash64(LumSig, FloatBits(Pt.Color.G));
+        LumSig = MixHash64(LumSig, FloatBits(Pt.Color.B));
+        LumSig = MixHash64(LumSig, FloatBits(Pt.Intensity));
+        LumSig = MixHash64(LumSig, FloatBits(Pt.RadiusMeters));
+        LumSig = MixHash64(LumSig, FloatBits(Pt.RangeMeters));
+    }
+
+    // Hash all emissive ClusterInstances transforms so gizmo-dragging emissive meshes/orbs updates lighting immediately!
+    if (AnyEmissiveMat)
+    {
+        for (uint32_t Idx = 0u; Idx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++Idx)
+        {
+            const auto& Inst = Scene.ClusterInstances[Idx];
+            if (Inst.PyramidAsset == nullptr) continue;
+            bool IsEmissiveInst = (Inst.MaterialSlot < MatSlotCount && EmissiveMatMask[Inst.MaterialSlot] != 0u);
+            if (!IsEmissiveInst)
+            {
+                const auto& Pyr = *Inst.PyramidAsset;
+                const uint32_t FinestCount = (Pyr.FinestClusterCount > 0u)
+                    ? std::min<uint32_t>(Pyr.FinestClusterCount, static_cast<uint32_t>(Pyr.Clusters.size()))
+                    : static_cast<uint32_t>(Pyr.Clusters.size());
+                for (uint32_t C = 0u; C < FinestCount; ++C)
+                {
+                    const auto& Cl = Pyr.Clusters[C];
+                    if (Cl.HierarchyLevel != 0u || Cl.TriangleCount == 0u || Cl.TriangleStartOffset >= Pyr.Triangles.size()) continue;
+                    const uint16_t MatSlot = (Pyr.Triangles[Cl.TriangleStartOffset].MaterialOrdinal != 0u)
+                        ? Pyr.Triangles[Cl.TriangleStartOffset].MaterialOrdinal
+                        : Inst.MaterialSlot;
+                    if (MatSlot < MatSlotCount && EmissiveMatMask[MatSlot] != 0u)
+                    {
+                        IsEmissiveInst = true;
+                        break;
+                    }
+                }
+            }
+            if (IsEmissiveInst)
+            {
+                LumSig = MixHash64(LumSig, Idx);
+                LumSig = MixHash64(LumSig, Inst.VisibilityEnabled ? 1ull : 0ull);
+                LumSig = MixHash64(LumSig, Inst.MaterialSlot);
+                LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.X));
+                LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.Y));
+                LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.Z));
+                LumSig = MixHash64(LumSig, FloatBits(Inst.RotationZDegrees));
+                LumSig = MixHash64(LumSig, FloatBits(Inst.UniformScale));
+                LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.X));
+                LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.Y));
+                LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.Z));
+            }
+        }
     }
 
     if (Force || LumSig != CachedLuminaireSig)
@@ -690,11 +839,12 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         BlueNoiseUploaded = true;
     }
 
-    // 2. Initial viewport image layout transition to GENERAL (including all 5 Hi-Z Depth Pyramid mips!)
+    // 2. Initial viewport image layout transition to GENERAL (including ReSTIR reservoirs & all 5 Hi-Z Depth Pyramid mips!)
     if (ViewportImagesNeedInitTransition)
     {
-        const std::array<VkImage, 17u> AllImgs = {{
+        const std::array<VkImage, 21u> AllImgs = {{
             GBufPosMat.ImageHandle, GBufNormDepA.ImageHandle, GBufNormDepB.ImageHandle, GBufGeomNorm.ImageHandle,
+            RestirResA0.ImageHandle, RestirResB0.ImageHandle, RestirResA1.ImageHandle, RestirResB1.ImageHandle,
             RawDiff.ImageHandle, RawSpec.ImageHandle, HistDiffA.ImageHandle, HistDiffB.ImageHandle,
             HistSpecA.ImageHandle, HistSpecB.ImageHandle, HistGiA.ImageHandle, HistGiB.ImageHandle,
             HistReflA.ImageHandle, HistReflB.ImageHandle, DisplayRgba8.ImageHandle, DummyVisUint.ImageHandle,
@@ -831,7 +981,13 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const float CamUpNearZ[4]     = { Basis.UpAxis.X,        Basis.UpAxis.Y,        Basis.UpAxis.Z,        Camera.NearClipMeters };
     const float CamForwardFarZ[4] = { Basis.ForwardAxis.X,   Basis.ForwardAxis.Y,   Basis.ForwardAxis.Z,   Camera.FarClipMeters };
 
+    const bool ExactSameCamera =
+        (std::memcmp(CamOriginTanX,  PrevCamOriginTanX,  sizeof(CamOriginTanX))  == 0) &&
+        (std::memcmp(CamRightTanY,   PrevCamRightTanY,   sizeof(CamRightTanY))   == 0) &&
+        (std::memcmp(CamUpNearZ,     PrevCamUpNearZ,     sizeof(CamUpNearZ))     == 0) &&
+        (std::memcmp(CamForwardFarZ, PrevCamForwardFarZ, sizeof(CamForwardFarZ)) == 0);
     const bool SameFrameParityRepeat = (!NeedsWarmup && !FieldRebuilt && !AnyInstanceMoved && !LightsChanged &&
+                                        ExactSameCamera &&
                                         CallerFrameIndex == LastCallerFrameIndex &&
                                         Config.SurfelGiRenderMode == LastRenderMode &&
                                         Config.DebugChannel == LastDebugChannel &&
@@ -844,6 +1000,12 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         std::memcpy(PrevCamForwardFarZ, CamForwardFarZ, sizeof(CamForwardFarZ));
     }
 
+    const bool LightsJumped = LightsChanged || AnyInstanceMoved;
+    if (LightsJumped)
+    {
+        LightBurstFramesRemaining = 14u;
+    }
+
     const bool IsHardwareGpu = BoundDevice->QueryHardwareAccelerated();
     const uint32_t WarmupPasses = NeedsWarmup
         ? (IsHardwareGpu ? std::clamp(Config.SurfelWarmupBounces, 2u, 12u) : 4u)
@@ -851,7 +1013,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const float RaysPerSurfel = IsHardwareGpu
         ? ((Config.SurfelGiTier == SurfelGiQualityTier::HighFullDynamic) ? 3.0f : 2.0f)
         : 2.0f;
-    const bool DynamicActive = Config.SurfelDynamicSceneMode || AnyInstanceMoved || LightsChanged;
+    const bool DynamicActive = Config.SurfelDynamicSceneMode || LightsJumped || (LightBurstFramesRemaining > 0u);
     const bool RunHiZGtao    = Config.HiZGtaoEnabled || Config.DebugChannel == 28u || Config.DebugChannel == 29u || Config.DebugChannel == 9u;
     LastFrameHiZGtaoActive   = RunHiZGtao;
 
@@ -899,6 +1061,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         if (EnablePrevHist)                  FlagsMask |= 8u;
         if (DynamicActive)                   FlagsMask |= 16u;
         if (WarmupFlagVal > 0.5f)            FlagsMask |= 32u;
+        if (LightsJumped)                    FlagsMask |= 64u;
 
         U.SkyGroundAndFlags[0] = Scene.SkyRadiance.R * 0.35f;
         U.SkyGroundAndFlags[1] = Scene.SkyRadiance.G * 0.35f;
@@ -968,8 +1131,12 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const VkImageView PrevHistSpecView = (ScreenHistPing == 0u) ? HistSpecB.ViewHandle    : HistSpecA.ViewHandle;
     const VkImageView CurrHistGiView   = (ScreenHistPing == 0u) ? HistGiA.ViewHandle      : HistGiB.ViewHandle;
     const VkImageView PrevHistGiView   = (ScreenHistPing == 0u) ? HistGiB.ViewHandle      : HistGiA.ViewHandle;
-    const VkImageView CurrHistReflView = (ScreenHistPing == 0u) ? HistReflA.ViewHandle    : HistReflB.ViewHandle;
-    const VkImageView PrevHistReflView = (ScreenHistPing == 0u) ? HistReflB.ViewHandle    : HistReflA.ViewHandle;
+    const VkImageView CurrHistReflView   = (ScreenHistPing == 0u) ? HistReflA.ViewHandle    : HistReflB.ViewHandle;
+    const VkImageView PrevHistReflView   = (ScreenHistPing == 0u) ? HistReflB.ViewHandle    : HistReflA.ViewHandle;
+    const VkImageView CurrRestirRes0View = (ScreenHistPing == 0u) ? RestirResA0.ViewHandle  : RestirResB0.ViewHandle;
+    const VkImageView PrevRestirRes0View = (ScreenHistPing == 0u) ? RestirResB0.ViewHandle  : RestirResA0.ViewHandle;
+    const VkImageView CurrRestirRes1View = (ScreenHistPing == 0u) ? RestirResA1.ViewHandle  : RestirResB1.ViewHandle;
+    const VkImageView PrevRestirRes1View = (ScreenHistPing == 0u) ? RestirResB1.ViewHandle  : RestirResA1.ViewHandle;
 
     //--------------------------------------------------------------------------------------------------------------------
     // PASS 1: Primary Visibility & G-Buffer Synthesis (CWBVH8 / Phase7A / LegacyFlat)
@@ -1086,10 +1253,38 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 3: Unified Direct & Emissive Shadow Raytrace (2-ray STBN blue-noise + Karis GGX)
+    // PASS 3a: Lean 1-Ray Luminaire ReSTIR-DI Initial RIS + Clamped Temporal Reuse (with LightsJumped Flush)
     //--------------------------------------------------------------------------------------------------------------------
     {
-        const std::array<ComputeSlotDescriptor, 15u> Slots = {{
+        const std::array<ComputeSlotDescriptor, 18u> Slots = {{
+            { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
+            { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
+            { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
+            { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),          VK_WHOLE_SIZE },
+            { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasInstances),      VK_WHOLE_SIZE },
+            { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasPrimIndices),    VK_WHOLE_SIZE },
+            { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
+            { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelLuminaireBuffer.BufferHandle,      VK_WHOLE_SIZE },
+            { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIesBuffer.BufferHandle,            VK_WHOLE_SIZE },
+            { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelInstanceMotionBuffer.BufferHandle, VK_WHOLE_SIZE },
+            { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 15u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+        }};
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDirectShadow, Slots, Gx8, Gy8, 1u)) return false;
+        RecordComputeToComputeBarrier(Cmd);
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------
+    // PASS 3b: Luminaire ReSTIR-DI 3-Tap Coplanar Pairwise-MIS Spatial Reuse + Conditional Edge Visibility + Direct Shade
+    //--------------------------------------------------------------------------------------------------------------------
+    {
+        const std::array<ComputeSlotDescriptor, 16u> Slots = {{
             { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
             { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),           VK_WHOLE_SIZE },
             { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),            VK_WHOLE_SIZE },
@@ -1099,14 +1294,15 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,    VK_WHOLE_SIZE },
             { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelLuminaireBuffer.BufferHandle,   VK_WHOLE_SIZE },
             { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIesBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelBlueNoiseBuffer.BufferHandle,   VK_WHOLE_SIZE },
-            { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 13u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawDiff.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawSpec.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 9u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawDiff.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 15u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawSpec.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDirectShadow, Slots, Gx8, Gy8, 1u)) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgRestirSpatial, Slots, Gx8, Gy8, 1u)) return false;
         RecordComputeToComputeBarrier(Cmd);
     }
     if (TimestampPool != VK_NULL_HANDLE)
@@ -1261,6 +1457,10 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         LastRenderMode       = Config.SurfelGiRenderMode;
         LastDebugChannel     = Config.DebugChannel;
         ++InternalFrameCounter;
+        if (LightBurstFramesRemaining > 0u)
+        {
+            --LightBurstFramesRemaining;
+        }
     }
 
     return true;

@@ -179,12 +179,13 @@ int main()
     std::printf("[HtmlSurfelGiValidation] RepoRoot=%s | ShaderDir=%s\n",
                 RepoRoot.string().c_str(), ShaderDir.string().c_str());
 
-    // 1. SPIR-V Size Audit across all 8 lean modular Surfel GI + Hi-Z GTAO shaders
-    const std::array<const char*, 8u> ShaderNames = {{
+    // 1. SPIR-V Size Audit across all 9 lean modular Surfel GI (w/ 2-pass ReSTIR-DI) + Hi-Z GTAO shaders
+    const std::array<const char*, 9u> ShaderNames = {{
         "SurfelVisibilityGBuffer.comp.spv",
         "SurfelLodTransfer.comp.spv",
         "SurfelRadiosityIntegrate.comp.spv",
         "EmissiveDirectShadow.comp.spv",
+        "SurfelRestirSpatial.comp.spv",
         "BlockerPenumbraFilter.comp.spv",
         "SurfelDepthPyramid.comp.spv",
         "SurfelHiZGtao.comp.spv",
@@ -204,8 +205,8 @@ int main()
             AllLeanOk = false;
         }
     }
-    Tally.Verify(AllLeanOk, "All 8 modular Surfel GI + Hi-Z GTAO SPIR-V shaders compiled & lean (< 120 KB each)");
-    Tally.Verify(TotalSpvBytes < 340ull * 1024ull, "Combined 8-shader SPIR-V footprint < 340 KB (no megakernel bloat)");
+    Tally.Verify(AllLeanOk, "All 9 modular Surfel GI + ReSTIR-DI + Hi-Z GTAO SPIR-V shaders compiled & lean (< 120 KB each)");
+    Tally.Verify(TotalSpvBytes < 420ull * 1024ull, "Combined 9-shader SPIR-V footprint < 420 KB (no megakernel bloat)");
 
     // 2. Initialize AutoSpace Lobby 1 Cyclorama + VulkanWorldRenderSequence
     constexpr uint32_t TileW = 480u;
@@ -433,6 +434,53 @@ int main()
     BlitTile(AoSheet, AoSheetW, DbgSurfelDiscsFrame, TileW, TileH, TileW, TileH);
     stbi_write_png((OutDir / "HtmlSurfelGi_HiZGtao_DebugViews.png").string().c_str(),
                    static_cast<int>(AoSheetW), static_cast<int>(AoSheetH), 4, AoSheet.data(), static_cast<int>(AoSheetW * 4u));
+
+    // 7. Regression Check: Zero Pitch-Black 8x8 Voxel Tiles in Mode 1 (Pure 3D Surfel GI)
+    uint32_t BlackGiTiles = 0u;
+    for (uint32_t Ty = TileH / 2u; Ty + 8u <= TileH - 8u; Ty += 8u)
+    {
+        for (uint32_t Tx = 8u; Tx + 8u <= TileW - 8u; Tx += 8u)
+        {
+            double TileLuma = 0.0;
+            for (uint32_t Dy = 0u; Dy < 8u; ++Dy)
+            {
+                for (uint32_t Dx = 0u; Dx < 8u; ++Dx)
+                {
+                    const std::size_t Base = (static_cast<std::size_t>(Ty + Dy) * TileW + (Tx + Dx)) * 4u;
+                    TileLuma += 0.2126 * ModeFrames[1u][Base + 0u] + 0.7152 * ModeFrames[1u][Base + 1u] + 0.0722 * ModeFrames[1u][Base + 2u];
+                }
+            }
+            if ((TileLuma / 64.0) < 2.0)
+            {
+                ++BlackGiTiles;
+            }
+        }
+    }
+    std::printf("[HtmlSurfelGiValidation] Mode 1 Pure GI Black 8x8 Floor/Vehicle Tiles: %u\n", BlackGiTiles);
+    Tally.Verify(BlackGiTiles == 0u, "Zero pitch-black 8x8 surfel-miss voxel tiles across Mode 1 Pure GI lower viewport");
+
+    // 8. Regression Check: Instant 1-Frame Live Shadow & Lighting Response when Moving a Colored Point Light
+    WorldSceneSpecification DynLightScene = Scene;
+    DirectPointLightSpec MovingLight {};
+    MovingLight.PositionWorld = { -4.40f, -2.40f, 1.35f };
+    MovingLight.Color         = { 0.15f, 1.0f, 0.95f };
+    MovingLight.Intensity     = 38.0f;
+    MovingLight.RadiusMeters  = 0.18f;
+    MovingLight.RangeMeters   = 12.0f;
+    DynLightScene.PointLights.push_back(MovingLight);
+
+    std::vector<uint8_t> LightPosAFrame {}, LightPosBFrame {};
+    WorldRenderConfiguration LiveLightCfg = MakeSurfelCfg(0u);
+    LiveLightCfg.HiZGtaoEnabled = true;
+    const bool LightAOk = Renderer.RenderWorldViewportWithEngine(LiveLightCfg, FrameIdx++, Cam, DynLightScene, LightPosAFrame);
+    // Move the light sharply to the opposite side and verify immediate 1-frame snap!
+    DynLightScene.PointLights.back().PositionWorld = { -2.20f, -0.35f, 1.45f };
+    DynLightScene.PointLights.back().Color         = { 1.0f, 0.22f, 0.08f };
+    const bool LightBOk = Renderer.RenderWorldViewportWithEngine(LiveLightCfg, FrameIdx++, Cam, DynLightScene, LightPosBFrame);
+    const double InstantLightMoveRmse = ComputeRgbRmse(LightPosAFrame, LightPosBFrame, TileW, TileH);
+    std::printf("[HtmlSurfelGiValidation] Instant 1-Frame Live Light Move RMSE=%.4f\n", InstantLightMoveRmse);
+    Tally.Verify(LightAOk && LightBOk && InstantLightMoveRmse >= 0.015,
+                 "LumSig + LightsJumped + 1-ray ReSTIR-DI respond immediately on Frame +1 when a light moves/changes color");
 
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();

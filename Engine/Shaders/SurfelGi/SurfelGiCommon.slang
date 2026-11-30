@@ -118,15 +118,25 @@ float2 SurfelSampleR2(uint Index, float2 Seed)
     return frac(Seed + float2(0.7548776662, 0.5698402910) * float(Index + 1u));
 }
 
+float2 SurfelUnpackUnorm2x16(uint Packed)
+{
+    return float2(float(Packed & 0xFFFFu), float(Packed >> 16u)) * (1.0 / 65535.0);
+}
+
+uint SurfelPackUnorm2x16(float2 V)
+{
+    uint X = uint(clamp(V.x, 0.0, 1.0) * 65535.0 + 0.5);
+    uint Y = uint(clamp(V.y, 0.0, 1.0) * 65535.0 + 0.5);
+    return (X & 0xFFFFu) | ((Y & 0xFFFFu) << 16u);
+}
+
 float2 SurfelSampleBlueNoise2D(StructuredBuffer<uint> BlueNoise, uint2 Px, uint SampleOrdinal)
 {
-    uint Bx       = Px.x & 127u;
-    uint By       = Px.y & 127u;
-    uint Idx      = ((By * 128u + Bx) >> 1u) & 4095u;
-    uint Word     = BlueNoise[Idx];
-    uint ByteBase = ((Px.x & 1u) != 0u) ? 16u : 0u;
-    float B0      = float((Word >> ByteBase) & 0xFFu) * (1.0 / 255.0);
-    float B1      = float((Word >> (ByteBase + 8u)) & 0xFFu) * (1.0 / 255.0);
+    // kSurfelBlueNoiseRanks stores 64x64 pixels (4096 uint32 words), each packing two 12-bit [0..4095] Void-and-Cluster ranks
+    uint  Idx  = ((Px.y & 63u) << 6u) | (Px.x & 63u);
+    uint  Word = BlueNoise[Idx];
+    float B0   = (float(Word & 0xFFFFu) + 0.5) * (1.0 / 4096.0);
+    float B1   = (float(Word >> 16u)    + 0.5) * (1.0 / 4096.0);
     return SurfelSampleR2(SampleOrdinal, float2(B0, B1));
 }
 
@@ -676,9 +686,8 @@ SurfelGatherResult EvaluateWorldSurfelGi(
     {
         uint Start    = SurfelGrid[CRef.CellIdx * 2u + 0u];
         uint RawCount = SurfelGrid[CRef.CellIdx * 2u + 1u];
-        uint MaxScan  = ComputeDiscVis ? min(RawCount, 256u) : min(RawCount, 96u);
 
-        for (uint I = 0u; I < MaxScan; ++I)
+        for (uint I = 0u; I < RawCount; ++I)
         {
             uint   SIdx  = SurfelGrid[HeaderWords + Start + I];
             uint   GBase = SIdx * 3u;
@@ -752,10 +761,6 @@ SurfelGatherResult EvaluateWorldSurfelGi(
                     float3 LitD  = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
                     BestDiscCol  = lerp(LitD, Tint * 1.55, Ring * 0.88);
                 }
-            }
-            else if (HitCount >= 16u && AccWeight >= 2.5)
-            {
-                break;
             }
         }
     }

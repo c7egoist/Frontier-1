@@ -234,8 +234,9 @@ private:
     uint32_t                                                         CachedWorldWidthPx   = 0u;
     uint32_t                                                         CachedWorldHeightPx  = 0u;
     VkImageView                                                      LastWorldImageView   = VK_NULL_HANDLE;
-    uint32_t                                                         LastTargetWidthPx    = 0u;
-    uint32_t                                                         LastTargetHeightPx   = 0u;
+    uint32_t                                                         LastTargetWidthPx        = 0u;
+    uint32_t                                                         LastTargetHeightPx       = 0u;
+    uint32_t                                                         WorldViewportFrameCounter = 1u;
     uint32_t                                                         LastCanvasPaneWidth  = 0u;
     uint32_t                                                         LastCanvasPaneHeight = 0u;
     uint32_t                                                         LastViewportTier     = UINT32_MAX;
