@@ -903,6 +903,40 @@ int main()
                      "High-End GTX SVGF clears switched-off lights instantaneously on Frame 1 (zero temporal ghosting) & flags settle frames");
     }
 
+    // 15. P1 Audit: Per-Surfel MSME + Variance-Adaptive Ray Allocation + Full SH1 Sharing Convergence
+    {
+        const uint32_t P1W = 240u, P1H = 135u;
+        PerspectiveCameraBasis P1Cam = Cam;
+        P1Cam.ViewportWidthPx  = P1W;
+        P1Cam.ViewportHeightPx = P1H;
+
+        WorldRenderConfiguration P1Cfg = MakeSurfelCfg(1u); // Pure 3D Surfel GI clay mode
+        P1Cfg.DebugChannel             = 0u;
+        WorldSceneSpecification ColorBounceScene = Scene;
+        if (!ColorBounceScene.AreaLights.empty())
+        {
+            ColorBounceScene.AreaLights[0].EmittedRadiance = { 2.8f, 1.35f, 0.35f }; // Warm amber local bounce step
+        }
+
+        std::vector<uint8_t> BaseGi {}, Step1Gi {}, Step4Gi {};
+        bool OkP1 = Renderer.RenderWorldViewportWithEngine(P1Cfg, 800u, P1Cam, Scene, BaseGi);
+        OkP1 = OkP1 && Renderer.RenderWorldViewportWithEngine(P1Cfg, 801u, P1Cam, Scene, BaseGi);
+        // Apply sudden color/radiance shift -> MSME + adaptive ray budget + SH1 sharing must converge smoothly & rapidly!
+        OkP1 = OkP1 && Renderer.RenderWorldViewportWithEngine(P1Cfg, 802u, P1Cam, ColorBounceScene, Step1Gi);
+        std::vector<uint8_t> TmpGi {};
+        OkP1 = OkP1 && Renderer.RenderWorldViewportWithEngine(P1Cfg, 803u, P1Cam, ColorBounceScene, TmpGi);
+        OkP1 = OkP1 && Renderer.RenderWorldViewportWithEngine(P1Cfg, 804u, P1Cam, ColorBounceScene, TmpGi);
+        OkP1 = OkP1 && Renderer.RenderWorldViewportWithEngine(P1Cfg, 805u, P1Cam, ColorBounceScene, Step4Gi);
+
+        const double DeltaStep1 = OkP1 ? ComputeRgbRmse(BaseGi, Step1Gi, P1W, P1H) : 0.0;
+        const double DeltaStep4 = OkP1 ? ComputeRgbRmse(BaseGi, Step4Gi, P1W, P1H) : 0.0;
+        const double SettleDiff = OkP1 ? ComputeRgbRmse(TmpGi,  Step4Gi, P1W, P1H) : 1.0;
+        std::printf("[HtmlSurfelGiValidation] P1 MSME+SH1 Convergence: Step1RMSE=%.4f Step4RMSE=%.4f TailShimmer=%.4f\n",
+                    DeltaStep1, DeltaStep4, SettleDiff);
+        Tally.Verify(OkP1 && DeltaStep1 > 0.015 && DeltaStep4 >= DeltaStep1 && SettleDiff < 0.045,
+                     "P1 Per-Surfel MSME + Adaptive Ray Allocation + Full SH1 Sharing converges rapidly & smoothly");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

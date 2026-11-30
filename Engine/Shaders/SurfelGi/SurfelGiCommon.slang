@@ -738,14 +738,16 @@ SurfelGatherResult EvaluateWorldSurfelGi(
             if (StrictOk)
             {
                 float WNorm = smoothstep(0.08, 0.55, NAlign);
-                float W     = WEllip * WNorm * WInst;
-                if (W <= 1.0e-5) continue;
+                float WBase = WEllip * WNorm * WInst;
+                if (WBase <= 1.0e-5) continue;
 
                 uint   IBase = SIdx * 4u;
                 float4 Row0  = SurfelIrrRead[IBase + 0u];
                 float4 Row1  = SurfelIrrRead[IBase + 1u];
                 float4 Row2  = SurfelIrrRead[IBase + 2u];
                 float4 Row3  = SurfelIrrRead[IBase + 3u];
+                // P1 Age/Confidence weighting: converged surfels lead smoothly while fresh surfels still cover zero-miss
+                float  W     = WBase * min(1.0, 0.28 + Row0.w * 0.09);
 
                 AccL0     += Row0.xyz * W;
                 AccL1x    += Row1.xyz * W;

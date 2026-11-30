@@ -188,6 +188,7 @@ private:
     DeviceBufferResource SurfelGridBuffer           {}; // Header + CSR segments
     DeviceBufferResource SurfelIrrBufferA           {}; // Capacity * 64 B
     DeviceBufferResource SurfelIrrBufferB           {}; // Capacity * 64 B
+    DeviceBufferResource SurfelMsmeBuffer           {}; // Capacity * 32 B (P1: per-surfel MSME state + variance)
     DeviceBufferResource SurfelTransferBuffer       {}; // Transfer records (20 u32 each)
     DeviceBufferResource SurfelMaterialBuffer       {}; // MatCount * 80 B
     DeviceBufferResource SurfelLuminaireBuffer      {}; // LumCount * 64 B

@@ -136,14 +136,15 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
     }};
     ProgVisibilityGBuffer = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelVisibilityGBuffer.comp.spv", VisBindings, "ComputeEntry", 0u);
 
-    const std::array<VkDescriptorType, 3u> LodXferBindings = {{
+    const std::array<VkDescriptorType, 4u> LodXferBindings = {{
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 0 sRecords
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 sIrrA
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 sIrrB
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 3 sSurfelMsme (P1)
     }};
     ProgLodTransfer = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelLodTransfer.comp.spv", LodXferBindings, "ComputeEntry", 16u);
 
-    const std::array<VkDescriptorType, 14u> RadBindings = {{
+    const std::array<VkDescriptorType, 15u> RadBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
@@ -158,6 +159,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 11 sSurfelGrid
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 12 sSurfelIrrRead
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 13 sSurfelIrrWrite
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 14 sSurfelMsme (P1)
     }};
     ProgRadiosityIntegrate = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRadiosityIntegrate.comp.spv", RadBindings, "ComputeEntry", 0u);
 
@@ -284,6 +286,7 @@ bool HtmlSurfelGiRenderPass::Initialize(VulkanInterchange* Device, const std::fi
         !EnsureDeviceBuffer(SurfelGridBuffer,           static_cast<uint64_t>(kSurfelHeaderWordCount + 262144u) * 4ull, SsbUsage) ||
         !EnsureDeviceBuffer(SurfelIrrBufferA,           static_cast<uint64_t>(kSurfelPoolCapacity) * 64ull, SsbUsage) ||
         !EnsureDeviceBuffer(SurfelIrrBufferB,           static_cast<uint64_t>(kSurfelPoolCapacity) * 64ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelMsmeBuffer,           static_cast<uint64_t>(kSurfelPoolCapacity) * 32ull, SsbUsage) ||
         !EnsureDeviceBuffer(SurfelTransferBuffer,       static_cast<uint64_t>(kSurfelPoolCapacity) * kSurfelTransferRecordWords * 4ull, SsbUsage) ||
         !EnsureDeviceBuffer(SurfelMaterialBuffer,       256ull * sizeof(GpuSurfelMaterial80), SsbUsage) ||
         !EnsureDeviceBuffer(SurfelLuminaireBuffer,      256ull * sizeof(GpuSurfelLuminaire64), SsbUsage) ||
@@ -362,6 +365,7 @@ void HtmlSurfelGiRenderPass::Teardown() noexcept
         BoundDevice->ReleaseBuffer(SurfelGridBuffer);
         BoundDevice->ReleaseBuffer(SurfelIrrBufferA);
         BoundDevice->ReleaseBuffer(SurfelIrrBufferB);
+        BoundDevice->ReleaseBuffer(SurfelMsmeBuffer);
         BoundDevice->ReleaseBuffer(SurfelTransferBuffer);
         BoundDevice->ReleaseBuffer(SurfelMaterialBuffer);
         BoundDevice->ReleaseBuffer(SurfelLuminaireBuffer);
@@ -1312,10 +1316,11 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     if (HasDelta && Delta.TransferCount > 0u && !NeedsWarmup)
     {
         const struct { uint32_t Count; uint32_t LatestIsB; uint32_t P0; uint32_t P1; } Push { Delta.TransferCount, SurfelIrrLatestIsB, 0u, 0u };
-        const std::array<ComputeSlotDescriptor, 3u> Slots = {{
+        const std::array<ComputeSlotDescriptor, 4u> Slots = {{
             { 0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelTransferBuffer.BufferHandle, VK_WHOLE_SIZE },
             { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferA.BufferHandle,     VK_WHOLE_SIZE },
             { 2u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferB.BufferHandle,     VK_WHOLE_SIZE },
+            { 3u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMsmeBuffer.BufferHandle,     VK_WHOLE_SIZE },
         }};
         if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgLodTransfer, Slots, (Delta.TransferCount + 63u) / 64u, 1u, 1u, &Push, sizeof(Push))) return false;
         RecordComputeToComputeBarrier(Cmd);
@@ -1338,7 +1343,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     {
         const VkBuffer ReadIrr  = (SurfelIrrLatestIsB == 0u) ? SurfelIrrBufferA.BufferHandle : SurfelIrrBufferB.BufferHandle;
         const VkBuffer WriteIrr = (SurfelIrrLatestIsB == 0u) ? SurfelIrrBufferB.BufferHandle : SurfelIrrBufferA.BufferHandle;
-        const std::array<ComputeSlotDescriptor, 14u> Slots = {{
+        const std::array<ComputeSlotDescriptor, 15u> Slots = {{
             { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), UboOff },
             { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),           VK_WHOLE_SIZE },
             { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),            VK_WHOLE_SIZE },
@@ -1353,6 +1358,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGridBuffer.BufferHandle,        VK_WHOLE_SIZE },
             { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ReadIrr,                              VK_WHOLE_SIZE },
             { 13u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, WriteIrr,                             VK_WHOLE_SIZE },
+            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMsmeBuffer.BufferHandle,        VK_WHOLE_SIZE },
         }};
         if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgRadiosityIntegrate, Slots, (HighWater + 63u) / 64u, 1u, 1u)) return false;
         SurfelIrrLatestIsB ^= 1u;
@@ -1364,6 +1370,8 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     {
         if (NeedsWarmup)
         {
+            vkCmdFillBuffer(Cmd, SurfelMsmeBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0u);
+            RecordComputeToComputeBarrier(Cmd);
             for (uint32_t B = 0u; B < WarmupPasses; ++B)
             {
                 const uint64_t WarmUboOff = WriteUboSlice(B, 1.0f, false);

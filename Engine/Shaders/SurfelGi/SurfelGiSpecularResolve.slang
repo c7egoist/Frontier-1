@@ -49,10 +49,7 @@ float3 EvaluateSecondaryLitRadiance(SurfelRayHit Hit, float3 IncomingDir)
 float3 SurfelHeatmapTurbo(float TIn)
 {
     float T = saturate(TIn);
-    return saturate(float3(
-        0.13572 + T * (4.61539 + T * (-42.6603 + T * (132.131 - T * 152.942 + T * T * 59.286))),
-        0.09140 + T * (2.19418 + T * (4.84296 + T * (-14.1850 + T * (4.27729 + T * 2.82956)))),
-        0.10667 + T * (12.6419 + T * (-60.5820 + T * (110.362 - T * 89.9031 + T * T * 27.3482)))));
+    return saturate(float3(1.5 - abs(4.0 * T - 3.0), 1.5 - abs(4.0 * T - 2.0), 1.5 - abs(4.0 * T - 1.0)));
 }
 
 // Fast 5-tap edge-aware cross-bilateral filter on Hi-Z GTAO (WorldBentNormal.xyz, AoVisibility)

@@ -19,6 +19,7 @@ ConstantBuffer<SurfelLodTransferPush> uTransfer;
 [[vk::binding(0, 0)]] StructuredBuffer<uint>     sRecords;
 [[vk::binding(1, 0)]] RWStructuredBuffer<float4> sIrrA;
 [[vk::binding(2, 0)]] RWStructuredBuffer<float4> sIrrB;
+[[vk::binding(3, 0)]] RWStructuredBuffer<float4> sSurfelMsme;
 
 static const uint kRecordWords = 20u;
 static const uint kMaxSources  = 8u;
@@ -83,4 +84,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     sIrrB[Db + 1u] = O1;
     sIrrB[Db + 2u] = O2;
     sIrrB[Db + 3u] = O3;
+
+    // Seed P1 Per-Surfel MSME statistics from inherited LOD irradiance (pop-free transition, modest initial variance)
+    float LumaSeed = dot(O0.xyz, float3(0.2126, 0.7152, 0.0722));
+    uint  Mb       = Dst * 2u;
+    sSurfelMsme[Mb + 0u] = float4(O0.xyz, 0.03);
+    sSurfelMsme[Mb + 1u] = float4(LumaSeed, LumaSeed * LumaSeed, 0.25, 0.0);
 }
