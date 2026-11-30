@@ -685,12 +685,18 @@ float EvaluateSurfelMsm4Visibility(float4 M, float Dist, float RawRad)
     return lerp(0.08, 1.0, smoothstep(0.16, 1.0, min(V2 / (V2 + D2 * D2), V4 / (V4 + D4 * D4))));
 }
 
+#ifdef SURFEL_DEPTH_ATLAS_RW
+typedef RWStructuredBuffer<float4> SurfelDepthAtlasBufferType;
+#else
+typedef StructuredBuffer<float4>   SurfelDepthAtlasBufferType;
+#endif
+
 SurfelGatherResult EvaluateWorldSurfelGi(
     GpuSurfelGiFrameUniforms     U,
     StructuredBuffer<float4>     SurfelGeometry,
     StructuredBuffer<uint>       SurfelGrid,
     StructuredBuffer<float4>     SurfelIrrRead,
-    RWStructuredBuffer<float4>   SurfelDepthAtlas,
+    SurfelDepthAtlasBufferType   SurfelDepthAtlas,
     float3                       P,
     float3                       ShadingN,
     float3                       GeomN,
@@ -767,9 +773,9 @@ SurfelGatherResult EvaluateWorldSurfelGi(
             uint   SInst = MetaW >> 16u;
             float  WInst = (SInst == ReceiverInst) ? 1.0 : 0.20;
 
-            // P2 4x4 Radial Depth Atlas visibility test (skip coplanar surfels where radial visibility is 1.0!)
+            // P2 4x4 Radial Depth Atlas visibility test (blocks light leaks across thin walls & 90-deg dividers!)
             float RadialVis = 1.0;
-            if (CheckRadialDepth && DistSq > (RawRad * 0.35) * (RawRad * 0.35) && abs(DNormSrf) > RawRad * 0.10)
+            if (CheckRadialDepth && DistSq > (RawRad * 0.35) * (RawRad * 0.35) && abs(DNormSrf) > RawRad * 0.04)
             {
                 float Dist  = sqrt(DistSq);
                 uint  Cell4 = SurfelHemiDirToCell4x4(Delta / max(Dist, 1.0e-5), SNorm);
@@ -911,27 +917,9 @@ float3 EvaluateSurfelAreaQuadIrradianceFast(float3 P, float3 N, GpuSurfelLuminai
     float3 AxisV    = Lum.AxisVAndParamV.xyz;
     float3 Center   = Lum.CenterAndCategory.xyz;
     float3 ToCenter = Center - P;
-    float  EmitSide = dot(-ToCenter, EmitN);
-    if (Lum.RadianceAndExtra.w < 0.5 && EmitSide <= 0.0)
+    if (Lum.RadianceAndExtra.w < 0.5 && dot(-ToCenter, EmitN) <= 0.0)
     {
         return float3(0.0);
-    }
-
-    // Far-field O(1) oriented-area solid-angle fast path (exact to <0.5% when Dist > 4 * MaxHalf and wholly above horizon):
-    // skips Sutherland-Hodgman polygon clipping & 4x acos() on all small emissive clusters and distant studio quads!
-    float HalfW    = Lum.AxisUAndParamU.w;
-    float HalfH    = Lum.AxisVAndParamV.w;
-    float MaxHalf  = max(HalfW, HalfH);
-    float DistSq   = dot(ToCenter, ToCenter);
-    float CenterND = dot(ToCenter, N);
-    if (DistSq > max(0.04, 16.0 * MaxHalf * MaxHalf) && CenterND > (HalfW + HalfH))
-    {
-        float InvD       = rsqrt(DistSq);
-        float NDotL      = CenterND * InvD;
-        float CosEmit    = (Lum.RadianceAndExtra.w >= 0.5) ? abs(EmitSide * InvD) : (EmitSide * InvD);
-        float Area       = 4.0 * HalfW * HalfH;
-        float SolidAngle = (Area * CosEmit) / (DistSq + Area * kSurfelInvPi);
-        return Lum.RadianceAndExtra.xyz * (SolidAngle * NDotL);
     }
 
     float3 Poly[4];

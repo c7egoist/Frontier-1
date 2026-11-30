@@ -1906,6 +1906,7 @@ void ViewportPanel::RenderSettingsSheet(
     const uint32_t ActiveEngine = DisplaySettings.RenderEngineIndex;
     const float RenderSecH = (ActiveEngine == 0u) ? 356.0f
                            : (ActiveEngine >= 4u) ? 344.0f
+                           : (ActiveEngine == 2u) ? 592.0f
                            : 560.0f;
     const float LightsSecH = (ActiveEngine == 2u) ? 236.0f
                            : (ActiveEngine == 1u || ActiveEngine == 3u) ? 168.0f
@@ -2060,6 +2061,27 @@ void ViewportPanel::RenderSettingsSheet(
             if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
             {
                 DisplaySettings.SurfelReflectionMethodIndex = ModeIdx;
+            }
+        }
+        RowY += 32.0f;
+
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+            WorkspaceSurfaceColors::SecondaryInk, "Direct Light");
+        constexpr std::array<const char*, 3> DirectLabels = {{ "Auto", "ReSTIR", "Exact" }};
+        for (uint32_t ModeIdx = 0u; ModeIdx < 3u; ++ModeIdx)
+        {
+            const Rectangle2D Capsule{ GroupX + static_cast<float>(ModeIdx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
+            const bool        Active = ((DisplaySettings.SurfelDirectLightingIndex % 3u) == ModeIdx);
+            Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+            Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+            const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, DirectLabels[ModeIdx]);
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.5f }, 9.0f,
+                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, DirectLabels[ModeIdx]);
+            if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+            {
+                DisplaySettings.SurfelDirectLightingIndex = ModeIdx;
             }
         }
         RowY += 32.0f;

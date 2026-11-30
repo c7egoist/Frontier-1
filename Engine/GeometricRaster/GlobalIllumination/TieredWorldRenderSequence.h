@@ -69,16 +69,24 @@ enum class SurfelReflectionMode : uint8_t
     SurfelCacheFast  = 2u, // [-] - 0-ray 3D Surfel SH1 directional specular cache (fastest low-end mode)
 };
 
+enum class SurfelDirectLightingMode : uint8_t
+{
+    AutoExactOrRestir   = 0u, // [-] - Exact single-pass Top-4 on <= 6 lights, 2-pass LDS ReSTIR-DI on > 6 lights (default)
+    TwoPassRestirDi     = 1u, // [-] - Always 2-pass temporal + 16x16 LDS reciprocal spatial ReSTIR-DI (many-light scenes)
+    SinglePassExactTopN = 2u, // [-] - Always single-pass exact Top-4 + 1..2 STBN shadow rays (zero reservoir overhead)
+};
+
 //------------------------------------------------------------------------------------------------------------------------
 //                                                       STRUCTURES
 //------------------------------------------------------------------------------------------------------------------------
 
 struct WorldRenderConfiguration
 {
-    WorldRenderEngine                     Engine              = WorldRenderEngine::OpenPbrDirect;
-    SolarShadowAlgorithm                  ShadowAlgorithm     = SolarShadowAlgorithm::WideTreeRayQuery;
-    SpecularReflectionSource              ReflectionSource    = SpecularReflectionSource::WideTreeRaytrace;
+    WorldRenderEngine                     Engine                 = WorldRenderEngine::OpenPbrDirect;
+    SolarShadowAlgorithm                  ShadowAlgorithm        = SolarShadowAlgorithm::WideTreeRayQuery;
+    SpecularReflectionSource              ReflectionSource       = SpecularReflectionSource::WideTreeRaytrace;
     SurfelReflectionMode                  SurfelReflectionMethod = SurfelReflectionMode::GlossyHalfResRis;
+    SurfelDirectLightingMode              SurfelDirectLighting   = SurfelDirectLightingMode::AutoExactOrRestir;
     RealTimeGiCandidate                   GiCandidate         = RealTimeGiCandidate::SurfelRadiosity;
     SurfelGiQualityTier                   SurfelGiTier        = SurfelGiQualityTier::MidDynamicHiZ;
     uint32_t                              DebugChannel           = 0u;   // [0..37] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23..27=UnifiedLight, 28=HiZGtaoVis, 29=HiZGtaoBentN, 30..37=SurfelGI Modes 1..8

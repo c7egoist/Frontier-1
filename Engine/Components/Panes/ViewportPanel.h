@@ -96,6 +96,7 @@ struct ViewportDisplaySettings
     uint32_t SurfelGiTierIndex     = 1u;     // [idx] - 0=LowStaticBaked, 1=MidDynamicHiZ, 2=HighFullDynamic
     uint32_t ReflectionSourceIndex = 0u;     // [idx] - 0=WideTreeRaytrace, 1=SkyEnvironment
     uint32_t SurfelReflectionMethodIndex = 0u; // [idx] - 0=GI 1/2 RIS, 1=BVH Full Direct, 2=GI Cache Fast (0-Ray)
+    uint32_t SurfelDirectLightingIndex   = 0u; // [idx] - 0=Auto (<=6 Exact / >6 ReSTIR), 1=2-Pass ReSTIR-DI, 2=Exact Top-4
     uint32_t TraceResolutionIndex  = 0u;     // [idx] - 0=Full Trace, 1=1/2 Trace, 2=1/4 Trace
     float    RenderScalePercent    = 100.0f; // [%]   - Internal resolution percentage [50..200]
     bool     ReflectionsEnabled    = true;   // [-]   - Specular reflections toggle

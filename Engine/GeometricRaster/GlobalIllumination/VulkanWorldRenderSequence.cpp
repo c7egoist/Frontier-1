@@ -9673,6 +9673,16 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     WriteStamp(9u, VK_PIPELINE_STAGE_TRANSFER_BIT);
 
     const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd);
+    if (SyncPoint == 0ull)
+    {
+        std::fprintf(stderr, "[VulkanWorldRenderSequence] DispatchCommandBufferAsync failed (Engine=%u, %ux%u, DeviceLost=%d)\n",
+                     static_cast<unsigned>(Config.Engine), WidthPx, HeightPx, BoundDevice->QueryDeviceLost() ? 1 : 0);
+        BoundDevice->FreeCommandBuffer(Cmd);
+        ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
+        ActiveSlot.TimelineSignal   = 0ull;
+        ActiveSlot.HasGpuTimestamps = false;
+        return false;
+    }
     ActiveSlot.CommandBuffer    = Cmd;
     ActiveSlot.TimelineSignal   = SyncPoint;
     ActiveSlot.HasGpuTimestamps = UseGpuTimers;
@@ -9922,7 +9932,8 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
         }
     }
 
-    // 2. Acquire async frame slot + command buffer
+    // 2. Acquire async frame slot + run Phase 1 split warmup BEFORE starting the main frame command buffer
+    //    (prevents monolithic 8-bounce GPU submits from hitting Windows 2s WDDM TDR!)
     const bool     SyncReadbackMode = CopyToReadbackStaging || (OutDisplayRgba8 != nullptr);
     const uint32_t SlotIdx          = SyncReadbackMode ? 0u : LiveFrameCursor;
     if (!SyncReadbackMode)
@@ -9931,6 +9942,36 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     }
     RetireLiveFrameSlot(SlotIdx, true);
     AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
+
+    // Ensure CWBVH8 TLAS is live before split warmup traces hemisphere rays
+    if (PendingTlasGpuCopy)
+    {
+        VkCommandBuffer TlasCmd = BoundDevice->BeginSingleTimeCommands();
+        if (TlasCmd != VK_NULL_HANDLE)
+        {
+            RecordPendingCwbvhTlasUpload(TlasCmd, SlotIdx);
+            const uint64_t TlasTick = BoundDevice->DispatchCommandBufferAsync(TlasCmd);
+            if (TlasTick != 0ull)
+            {
+                (void)BoundDevice->AwaitTimelineTick(TlasTick, 10000000000ull);
+            }
+            BoundDevice->FreeCommandBuffer(TlasCmd);
+        }
+    }
+
+    SurfelGiExternalBindings WarmupExt {};
+    WarmupExt.CwbvhNodes           = CwbvhNodeBuffer.BufferHandle;
+    WarmupExt.CwbvhTris            = CwbvhTriBuffer.BufferHandle;
+    WarmupExt.CwbvhTriShading      = CwbvhTriShadingBuffer.BufferHandle;
+    WarmupExt.CwbvhTlasNodes       = CwbvhTlasNodeBuffer.BufferHandle;
+    WarmupExt.CwbvhTlasInstances   = CwbvhTlasInstanceBuffer.BufferHandle;
+    WarmupExt.CwbvhTlasPrimIndices = CwbvhTlasPrimIndexBuffer.BufferHandle;
+    WarmupExt.CwbvhTlasNodeCount   = UploadedCwbvhTlasNodeCount;
+
+    if (!HtmlSurfelGiPass->PrepareSceneAndRunSplitWarmupIfNeeded(SlotIdx, Config, Camera, Scene, WarmupExt))
+    {
+        return false;
+    }
 
     DispatchEncoder.SelectDescriptorRingSlot(SlotIdx);
     DispatchEncoder.ResetTransientDescriptors();
@@ -9947,30 +9988,47 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
         vkCmdResetQueryPool(Cmd, ActiveQueryPool, 0u, 10u);
     }
 
-    // Serialize GPU execution against any prior in-flight frame reading/writing shared TLAS,
-    // ClusterVis, Surfel, G-Buffer, or History buffers/images (0.00 ms CPU stall, zero RDNA4 cross-submit hazard!).
+    // Phase 1 Tightened InterFrameBarrier: only synchronize graphics stages when hardware primary VisBuffer raster is active!
     {
         VkMemoryBarrier InterFrameBarrier {};
-        InterFrameBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        InterFrameBarrier.srcAccessMask =
-            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-        InterFrameBarrier.dstAccessMask =
-            VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
-            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-            VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
-            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        vkCmdPipelineBarrier(
-            Cmd,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-            0u, 1u, &InterFrameBarrier, 0u, nullptr, 0u, nullptr);
+        InterFrameBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        if (UseHardwarePrimaryVis)
+        {
+            InterFrameBarrier.srcAccessMask =
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            InterFrameBarrier.dstAccessMask =
+                VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(
+                Cmd,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                0u, 1u, &InterFrameBarrier, 0u, nullptr, 0u, nullptr);
+        }
+        else
+        {
+            InterFrameBarrier.srcAccessMask =
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            InterFrameBarrier.dstAccessMask =
+                VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+            vkCmdPipelineBarrier(
+                Cmd,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                0u, 1u, &InterFrameBarrier, 0u, nullptr, 0u, nullptr);
+        }
     }
 
     // Flush any deferred CWBVH8 TLAS & Phase 7A Cluster Instance transform updates inline (zero queue stall!)
@@ -10145,8 +10203,20 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
         vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ActiveQueryPool, 8u);
     }
 
-    // 6. Submit async & await when readback requested
+    // 6. Submit async & await when readback requested (Phase 1: immediate failure on submit error / VK_ERROR_DEVICE_LOST)
     const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd);
+    HtmlSurfelGiPass->NotifySubmittedTick(SyncPoint);
+    if (SyncPoint == 0ull)
+    {
+        std::fprintf(stderr, "[VulkanWorldRenderSequence] HtmlSurfelGi DispatchCommandBufferAsync failed (%ux%u, DeviceLost=%d)\n",
+                     WidthPx, HeightPx, BoundDevice->QueryDeviceLost() ? 1 : 0);
+        BoundDevice->FreeCommandBuffer(Cmd);
+        ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
+        ActiveSlot.TimelineSignal   = 0ull;
+        ActiveSlot.HasGpuTimestamps = false;
+        ActiveSlot.UsedHtmlSurfelGi = false;
+        return false;
+    }
     ActiveSlot.CommandBuffer    = Cmd;
     ActiveSlot.TimelineSignal   = SyncPoint;
     ActiveSlot.HasGpuTimestamps = UseGpuTimers;
@@ -10311,7 +10381,7 @@ bool VulkanWorldRenderSequence::PickObjectAtPixel(
         0u, 1u, &HostBarrier, 0u, nullptr, 0u, nullptr);
 
     const uint64_t Tick = BoundDevice->DispatchCommandBufferAsync(Cmd);
-    const bool Ok = BoundDevice->AwaitTimelineTick(Tick, 10000000000ull);
+    const bool Ok = (Tick != 0ull) && BoundDevice->AwaitTimelineTick(Tick, 10000000000ull);
     BoundDevice->FreeCommandBuffer(Cmd);
     if (!Ok)
     {

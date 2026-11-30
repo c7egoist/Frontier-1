@@ -22,22 +22,34 @@
 [[vk::binding(9, 0)]]  Texture2D<float4>                          tHistRefl;
 [[vk::binding(10, 0)]] RWTexture2D<float4>                        outNextHistRefl;
 [[vk::binding(11, 0)]] RWTexture2D<float4>                        outFilteredRefl;
+[[vk::binding(12, 0)]] StructuredBuffer<uint>                     sTileLists;
+
+struct SurfelTileDispatchPush
+{
+    uint TileListOffset;
+    uint Pad0;
+};
+
+[[vk::push_constant]] SurfelTileDispatchPush uTilePush;
 
 groupshared float4 sDenRefl[8][8]; // (TempRefl.rgb, Variance)
 groupshared float4 sDenGeom[8][8]; // (ShadeN.xyz, LinearDepth)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID)
+void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
 {
+    uint  PackedTile = sTileLists[uTilePush.TileListOffset + Gid.x];
+    uint2 Pix        = uint2(PackedTile & 0xFFFFu, PackedTile >> 16u) * 8u + Gtid.xy;
+
     uint2 Dims     = uFrame.ViewportAndFrame.xy;
     uint2 HalfDims = (Dims + uint2(1u, 1u)) >> 1u;
-    int2  Px       = int2(Tid.xy);
+    int2  Px       = int2(Pix);
 
     sDenRefl[Gtid.y][Gtid.x] = float4(0.0);
     sDenGeom[Gtid.y][Gtid.x] = float4(0.0, 0.0, 1.0, 0.0);
 
-    bool   ValidPx     = (Tid.x < Dims.x && Tid.y < Dims.y);
+    bool   ValidPx     = (Pix.x < Dims.x && Pix.y < Dims.y);
     float4 NormDep     = float4(0.0, 0.0, 1.0, 0.0);
     float3 ShadeN      = float3(0.0, 0.0, 1.0);
     float  EffRough    = 1.0;
@@ -194,9 +206,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
                                     float NormSim  = dot(normalize(Pnd.xyz), ShadeN);
                                     if (DepthErr < 0.05 && NormSim > 0.86)
                                     {
-                                        float Bw = ((Ox == 1) ? FracUv.x : (1.0 - FracUv.x)) * ((Oy == 1) ? FracUv.y : (1.0 - FracUv.y));
-                                        AccRefl += tHistRefl.Load(int3(Hp, 0)) * Bw;
-                                        HAccW   += Bw;
+                                        float4 HVal = tHistRefl.Load(int3(Hp, 0));
+                                        if (HVal.w > 0.5)
+                                        {
+                                            float Bw = ((Ox == 1) ? FracUv.x : (1.0 - FracUv.x)) * ((Oy == 1) ? FracUv.y : (1.0 - FracUv.y));
+                                            AccRefl += HVal * Bw;
+                                            HAccW   += Bw;
+                                        }
                                     }
                                 }
                             }
@@ -231,9 +247,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint3 Gtid : SV_GroupThreadID
                                                 float VNormSim  = dot(normalize(VPnd.xyz), ShadeN);
                                                 if (VDepthErr < 0.14 && VNormSim > 0.92)
                                                 {
-                                                    float Bw = ((Ox == 1) ? VFrac.x : (1.0 - VFrac.x)) * ((Oy == 1) ? VFrac.y : (1.0 - VFrac.y));
-                                                    VAcc += tHistRefl.Load(int3(VHp, 0)).xyz * Bw;
-                                                    VW   += Bw;
+                                                    float4 VHVal = tHistRefl.Load(int3(VHp, 0));
+                                                    if (VHVal.w > 0.5)
+                                                    {
+                                                        float Bw = ((Ox == 1) ? VFrac.x : (1.0 - VFrac.x)) * ((Oy == 1) ? VFrac.y : (1.0 - VFrac.y));
+                                                        VAcc += VHVal.xyz * Bw;
+                                                        VW   += Bw;
+                                                    }
                                                 }
                                             }
                                         }

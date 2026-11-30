@@ -626,7 +626,7 @@ float CameraInspector::Construct(
         const bool     IsHigh   = (EngIdx == 3u);
         const bool     IsPt     = (EngIdx >= 4u);
 
-        const uint32_t RowCount = IsPt ? 4u : (IsMatCap ? 5u : 6u);
+        const uint32_t RowCount = IsPt ? 4u : (IsMatCap ? 5u : (IsSurfel ? 7u : 6u));
         const Rectangle2D RenCard { LeftX, CursorY, InnerWidth, 92.0f + static_cast<float>(RowCount) * 68.0f };
         InspectorPrimitives::ConstructSectionSurface(Surface, RenCard, "Render settings");
         float RY = RenCard.Y + 68.0f;
@@ -643,6 +643,7 @@ float CameraInspector::Construct(
         static constexpr std::array<const char*, 5u> ShadowLabels      = {{ "Contact PCSS", "Plane PCSS", "SMRT Raymarch", "PCF Filter", "BVH RayQuery" }};
         static constexpr std::array<const char*, 3u> SurfelTiers       = {{ "Low (Baked)", "Mid (Dynamic + GTAO)", "High (Full Dynamic)" }};
         static constexpr std::array<const char*, 3u> SurfelReflLabels  = {{ "GI 1/2 RIS", "BVH Full Direct", "GI Fast (0-Ray)" }};
+        static constexpr std::array<const char*, 3u> SurfelDirectLabels = {{ "Auto (<=6 Exact)", "2-Pass ReSTIR-DI", "Exact Top-4" }};
         static constexpr std::array<const char*, 4u> MatcapLabels      = {{ "Clay", "Ceramic", "Metallic", "Normal" }};
         static constexpr std::array<const char*, 2u> ReflLabels        = {{ "WideTree", "Sky Environment" }};
         static constexpr std::array<const char*, 3u> TraceLabels       = {{ "Full", "Half (1/2)", "Quarter (1/4)" }};
@@ -652,6 +653,7 @@ float CameraInspector::Construct(
         const uint32_t ShadIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->ShadowAlgorithmIndex, 4u) : 0u;
         const uint32_t SurfIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->SurfelGiTierIndex, 2u) : 1u;
         const uint32_t SReflIdx = DisplaySettings ? std::min<uint32_t>(DisplaySettings->SurfelReflectionMethodIndex, 2u) : 0u;
+        const uint32_t SDirIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->SurfelDirectLightingIndex, 2u) : 0u;
         const uint32_t McIdx    = DisplaySettings ? std::min<uint32_t>(DisplaySettings->MatcapChannelIndex, 3u) : 0u;
         const uint32_t ReflIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->ReflectionSourceIndex, 1u) : 0u;
         const uint32_t TraceIdx = DisplaySettings ? std::min<uint32_t>(DisplaySettings->TraceResolutionIndex, 2u) : 0u;
@@ -691,6 +693,9 @@ float CameraInspector::Construct(
 
             RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Reflection method", SurfelReflLabels[SReflIdx], Input, Clicked);
             if (Clicked && DisplaySettings) { DisplaySettings->SurfelReflectionMethodIndex = (SReflIdx + 1u) % 3u; OutMutated = true; }
+
+            RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Direct lighting", SurfelDirectLabels[SDirIdx], Input, Clicked);
+            if (Clicked && DisplaySettings) { DisplaySettings->SurfelDirectLightingIndex = (SDirIdx + 1u) % 3u; OutMutated = true; }
         }
 
         RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Trace resolution", TraceLabels[TraceIdx], Input, Clicked);

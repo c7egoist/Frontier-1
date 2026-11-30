@@ -929,7 +929,7 @@ float CameraSettingsInspector::Construct(
     {
         if (ActivePage == 1u)
         {
-            const Rectangle2D S { LeftX, CursorY, InnerWidth, 580.0f };
+            const Rectangle2D S { LeftX, CursorY, InnerWidth, 636.0f };
             InspectorPrimitives::ConstructSectionSurface(Surface, S, "CWBVH8 & ReSTIR shadows");
             float Y = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
             static constexpr std::array<const char*, 3u> TierTitles = {{
@@ -970,8 +970,14 @@ float CameraSettingsInspector::Construct(
             {
                 static constexpr std::array<const char*, 3u> SurfelRefl = {{ "GI 1/2", "BVH Full", "GI Fast" }};
                 int32_t PickRefl = -1;
-                (void)InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "GLOSSY REFLECTION METHOD", SurfelRefl, std::min(DisplaySettings->SurfelReflectionMethodIndex, 2u), Input, PickRefl);
+                Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "GLOSSY REFLECTION METHOD", SurfelRefl, std::min(DisplaySettings->SurfelReflectionMethodIndex, 2u), Input, PickRefl);
                 if (PickRefl >= 0) { DisplaySettings->SurfelReflectionMethodIndex = static_cast<uint32_t>(PickRefl); Local = true; }
+                Y += 6.0f;
+
+                static constexpr std::array<const char*, 3u> SurfelDirect = {{ "Auto", "ReSTIR", "Exact" }};
+                int32_t PickDirect = -1;
+                (void)InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "DIRECT LIGHTING PATH", SurfelDirect, std::min(DisplaySettings->SurfelDirectLightingIndex, 2u), Input, PickDirect);
+                if (PickDirect >= 0) { DisplaySettings->SurfelDirectLightingIndex = static_cast<uint32_t>(PickDirect); Local = true; }
             }
             if (Local) { OutMutated = true; SyncLiveNow(); }
             CursorY = S.Bottom() + InspectorMetrics::SectionGap;

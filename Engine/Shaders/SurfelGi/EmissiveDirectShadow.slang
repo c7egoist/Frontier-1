@@ -191,8 +191,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                         float  PrevW   = asfloat(Pr0.y);
                         float  PrevM   = asfloat(Pr0.z);
 
-                        // Tighten temporal window under camera/light motion (tiny moving props naturally reject via reprojection depth/normal)
-                        float MaxTemporalM = (LightsChanged || IsDynamic || ViewDelta > 0.002 || SubpixelMove > 0.75) ? 4.0 : 10.0;
+                        // Tighten temporal window under motion/camera rotation instead of dropping M to 1
+                        float MaxTemporalM = (AnyMove || IsDynamic || ViewDelta > 0.002 || SubpixelMove > 0.75) ? 4.0 : 10.0;
                         float ClampedM     = min(PrevM, MaxTemporalM);
                         if (ClampedM > 0.0)
                         {
@@ -211,9 +211,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                                         CombXi      = SurfelUnpackUnorm2x16(Pr0.w);
                                         CombPHat    = PImp;
                                         // PrevLum was ALREADY CWBVH8 visibility-validated at PrevPx when PrevW > 0!
-                                        // Only force live re-validation in Pass 3b when lights themselves changed/reordered,
-                                        // NOT every frame a small dynamic prop orbits (which otherwise doubled rays on 85% of static pixels!).
-                                        CombHitFlag = (PrevLum == InitLum) ? InitHitFlag : (LightsChanged ? 0.0 : 1.0);
+                                        // Force live re-validation in Pass 3b whenever lights or scene geometry moved (AnyMove),
+                                        // while avoiding redundant 2nd shadow rays on static frames.
+                                        CombHitFlag = (PrevLum == InitLum) ? InitHitFlag : (AnyMove ? 0.0 : 1.0);
                                     }
                                 }
                             }

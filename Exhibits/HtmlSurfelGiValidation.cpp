@@ -1169,6 +1169,18 @@ int main()
         Tally.Verify(OkReflModes && LumaRis >= 85.0 && LumaBvh >= 85.0 && LumaFast >= 80.0,
                      "All 3 Surfel GI reflection modes (GI 1/2 RIS, BVH Full Direct, GI Fast 0-Ray) render cleanly");
 
+        // 19c: Phase 2.2 Direct Lighting Mode Toggle (SinglePassExactTopN vs 2-Pass LDS ReSTIR-DI)
+        std::vector<uint8_t> ImgExact {};
+        WorldRenderConfiguration CfgExact = MakeSurfelCfg(0u);
+        CfgExact.SurfelDirectLighting = SurfelDirectLightingMode::SinglePassExactTopN;
+        const bool   OkExact   = Renderer.RenderWorldViewportWithEngine(CfgExact, 885u, ReflCam, Scene, ImgExact);
+        const double LumaExact = OkExact ? ComputeMeanLuma(ImgExact, Rw, Rh) : 0.0;
+        const double ExactVsRestirRmse = (OkExact && OkReflModes) ? ComputeRgbRmse(ImgRis, ImgExact, Rw, Rh) : 1.0;
+        std::printf("[HtmlSurfelGiValidation] Direct Mode Toggle: SinglePassExactLuma=%.1f | ExactVsRestirRMSE=%.4f\n",
+                    LumaExact, ExactVsRestirRmse);
+        Tally.Verify(OkExact && LumaExact >= 80.0 && LumaExact <= 185.0 && ExactVsRestirRmse < 0.25,
+                     "Phase 2.2 SinglePassExactTopN direct lighting renders cleanly & matches 2-Pass LDS ReSTIR-DI");
+
         // 19b: Zero-stall dynamic Surfel GI sync followed by clean switch to High-End WDDM horizontal strip split (H=240 > 192)
         Renderer.SynchronizeSceneResources(Scene, false, true);
         std::vector<uint8_t> ImgPostSync {}, ImgHighEndStrips {};

@@ -125,11 +125,7 @@ bool TraverseSingleBlasCwbvh8(
     uint   SignMy  = 0u - (asuint(RD.y) >> 31u);
     uint   SignMz  = 0u - (asuint(RD.z) >> 31u);
 
-#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
-    static const uint kBlasStackMax = 16u;
-#else
     static const uint kBlasStackMax = 24u;
-#endif
     uint Stack[kBlasStackMax];
     Stack[0]        = 0u;
     uint StackPtr   = 0u;

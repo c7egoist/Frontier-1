@@ -1,13 +1,16 @@
 /*============================================================================================================================================
                                                         HTMLSURFELGIRENDERPASS.H
 ============================================================================================================================================*/
-// 6-Pass Native Vulkan 3D Surfel GI Pipeline (1:1 port of AutoSpace HTML/WebGPU WebGpuSurfelGiEngine.js):
+// Modular Native Vulkan 3D Surfel GI Pipeline (Phase 1 WDDM/VRAM Hardened + Phase 2 GPU-Driven Indirect Execution):
 //   Pass 1  : SurfelVisibilityGBuffer  (CWBVH8 / Phase 7A ClusterVis / LegacyFlat GpuShadedTriangle96)
 //   Pass 2a : SurfelLodTransfer        (LOD split/merge SH1 radiance inheritance)
-//   Pass 2b : SurfelRadiosityIntegrate (1/4 staggered multi-bounce SH1 + coplanar diffusion; skipped when Frozen -> 0 ms!)
-//   Pass 3  : EmissiveDirectShadow     (AreaQuad/IES/Sun/Point Karis GGX + 2-ray STBN blue-noise CWBVH8 shadow trace)
+//   Pass 2b : SurfelActiveCompact -> SurfelActiveFinalize -> Indirect Coherent Std/Hi SurfelRadiosityIntegrate -> SurfelRadiosityCommit
+//   Pass 3  : Single-Pass Exact Top-4 (<=6 lights / Exact mode) OR 2-Pass ReSTIR-DI (16x16 LDS Tile-Coherent 4-Tap Reciprocal Spatial)
 //   Pass 4  : BlockerPenumbraFilter    (5x5 coplanar edge-stopping penumbra filter + clip-W temporal reprojection)
-//   Pass 5+6: SurfelGiSpecularResolve  (3D Surfel SH1 gather + CWBVH8 contact AO + CWBVH8 reflections + 9 modes + AgX)
+//   Pass 4a : SurfelDepthPyramid + SurfelHiZGtao (5-mip view-Z pyramid + horizon AO & world bent normals)
+//   Pass 4b : SurfelTileClassify + SurfelTileFinalize (8x8 tile classifier, sky fast-write, indirect matte/complex/glossy queues)
+//   Pass 4c/d: Indirect Glossy-Only SurfelGlossyReflections + SurfelSpecularDenoise (with lazy half-res VRAM allocation)
+//   Pass 5+6: Indirect Lean BVH-Free SurfelGiMatteResolve + Complex-Only SurfelGiSpecularResolve -> AgX Studio Neutral RGBA8
 
 #pragma once
 
@@ -123,7 +126,16 @@ public:
 
     void ResetTemporalHistory() noexcept;
 
-    // Records all 6 Surfel GI passes (+ staging copies & timestamps) into Cmd.
+    // Phase 1 WDDM TDR Protection: executes scene sync + split 1-sweep-per-submit radiosity warmup
+    // BEFORE the main frame command buffer begins, eliminating monolithic 8-sweep >2s GPU submits!
+    [[nodiscard]] bool PrepareSceneAndRunSplitWarmupIfNeeded(
+        uint32_t                        FrameSlot,
+        const WorldRenderConfiguration& Config,
+        const PerspectiveCameraBasis&   Camera,
+        const WorldSceneSpecification&  Scene,
+        const SurfelGiExternalBindings& Ext);
+
+    // Records all Surfel GI passes (+ staging copies & timestamps) into Cmd.
     // Returns false on allocation/dispatch error.
     [[nodiscard]] bool RecordSurfelGiFrame(
         VkCommandBuffer                 Cmd,
@@ -136,6 +148,9 @@ public:
         VkQueryPool                     TimestampPool,
         uint32_t                        TimestampBaseSlot);
 
+    // Stamps any transient overflow staging buffers referenced by the just-submitted frame Cmd with its timeline tick
+    void NotifySubmittedTick(uint64_t SubmittedTimelineTick) noexcept;
+
     void PopulateTimingFromTimestamps(
         const uint64_t*          Timestamps,
         uint32_t                 SlotCount,
@@ -147,6 +162,7 @@ public:
     [[nodiscard]] uint32_t QueryHighWaterSurfelCount() const noexcept { return Field.QueryHighWater(); }
     [[nodiscard]] uint32_t QueryActiveLuminaireCount() const noexcept { return UploadedLumCount; }
     [[nodiscard]] bool     WasPass2bFrozenLastFrame() const noexcept { return LastFrameRadiosityFrozen; }
+    [[nodiscard]] bool     WasSinglePassExactDirectLastFrame() const noexcept { return LastFrameUsedExactDirect; }
     [[nodiscard]] bool     QueryHasPendingSettleFrames() const noexcept { return LightBurstFramesRemaining > 0u; }
     [[nodiscard]] uint32_t QueryBakedLodCacheHits() const noexcept { return BakedLodCacheHits; }
     [[nodiscard]] uint32_t QueryBakedLodCacheMisses() const noexcept { return BakedLodCacheMisses; }
@@ -164,10 +180,38 @@ private:
     static constexpr uint32_t kStagingRingSlots    = 2u;
     static constexpr uint64_t kStagingRingBytes    = 24ull * 1024ull * 1024ull;
 
-    void ReleaseViewportImages() noexcept;
-    [[nodiscard]] bool EnsureViewportImages(uint32_t WidthPx, uint32_t HeightPx);
+    struct RetiredBufferEntry
+    {
+        DeviceBufferResource Buffer           {};
+        uint64_t             SafeTimelineTick = 0ull;
+    };
+
+    struct RetiredImagePoolEntry
+    {
+        std::vector<VkImageView>            ExtraViews       {};
+        std::vector<DeviceImageResource>    Images           {};
+        PooledMemoryPool                    MemoryPool       {};
+        uint64_t                            SafeTimelineTick = 0ull;
+    };
+
+    void RetireViewportImagesDeferred(uint64_t SafeTick) noexcept;
+    void RetireLazyHalfReflPoolDeferred(uint64_t SafeTick) noexcept;
+    void RetireLazyRestirPoolDeferred(uint64_t SafeTick) noexcept;
+    void ReapRetiredResources(bool ForceWaitAll) noexcept;
+
+    [[nodiscard]] bool EnsureViewportImages(uint32_t WidthPx, uint32_t HeightPx, bool NeedHalfReflPool, bool NeedRestirPool);
+    [[nodiscard]] bool EnsureLazyHalfReflPool(uint32_t WidthPx, uint32_t HeightPx);
+    [[nodiscard]] bool EnsureLazyRestirPool(uint32_t WidthPx, uint32_t HeightPx);
     [[nodiscard]] bool EnsureDeviceBuffer(DeviceBufferResource& Buf, uint64_t MinBytes, VkBufferUsageFlags Usage);
     void StageCopyToDevice(VkCommandBuffer Cmd, uint32_t RingSlot, VkBuffer Dst, uint64_t DstOffset, const void* Src, uint64_t Bytes);
+    void ClearPersistentSurfelStateIfNeeded(VkCommandBuffer Cmd) noexcept;
+    [[nodiscard]] bool RecordRadiositySweepIndirect(
+        VkCommandBuffer                 Cmd,
+        VkBuffer                        UboBuf,
+        uint64_t                        UboOff,
+        uint32_t                        HighWater,
+        const SurfelGiExternalBindings& Ext);
+
     void RebuildSceneFieldIfNeeded(const WorldSceneSpecification& Scene, float BaseSpacingM, bool& OutRebuilt);
     void UploadMaterialsAndLuminairesIfNeeded(
         VkCommandBuffer Cmd, uint32_t RingSlot, const WorldSceneSpecification& Scene, bool Force,
@@ -177,72 +221,109 @@ private:
     ComputeDispatchEncoder ComputeEncoder   {};
     bool                   Initialized      = false;
 
-    // 9 lean standalone compute pipelines (7 Surfel GI w/ 2-pass ReSTIR-DI + 2 Hi-Z GTAO)
+    // Modular standalone compute pipelines (core + Phase 2 indirect compaction / tile classification / exact direct)
     uint32_t ProgVisibilityGBuffer  = UINT32_MAX;
     uint32_t ProgLodTransfer        = UINT32_MAX;
-    uint32_t ProgRadiosityIntegrate = UINT32_MAX;
-    uint32_t ProgDirectShadow       = UINT32_MAX;
-    uint32_t ProgRestirSpatial      = UINT32_MAX;
+    uint32_t ProgActiveCompact      = UINT32_MAX; // Phase 2.1: Active surfel compaction + Std/Hi ray bucketing
+    uint32_t ProgActiveFinalize     = UINT32_MAX; // Phase 2.1: Indirect dispatch arg builder (Std/Hi/Commit)
+    uint32_t ProgRadiosityIntegrate = UINT32_MAX; // Phase 2.1: Coherent indirect multi-bounce SH1 integration
+    uint32_t ProgRadiosityCommit    = UINT32_MAX; // Phase 2.1: Active-only IrrB -> canonical IrrA commit
+    uint32_t ProgDirectShadow       = UINT32_MAX; // Phase 2.2: ReSTIR-DI Pass 3a (temporal)
+    uint32_t ProgDirectShadowExact  = UINT32_MAX; // Phase 2.2: Single-pass exact Top-4 direct lighting
+    uint32_t ProgRestirSpatial      = UINT32_MAX; // Phase 2.2: 16x16 LDS tile-coherent 4-tap reciprocal spatial reuse
     uint32_t ProgPenumbraFilter     = UINT32_MAX;
     uint32_t ProgDepthPyramid       = UINT32_MAX;
     uint32_t ProgHiZGtao            = UINT32_MAX;
-    uint32_t ProgGlossyReflections  = UINT32_MAX; // P3: Half-Res RIS Glossy Reflections
-    uint32_t ProgSpecularDenoise    = UINT32_MAX; // P3: Full-Res Blue-Noise BRDF Filter + Bilateral Cleanup
-    uint32_t ProgSpecularResolve    = UINT32_MAX;
+    uint32_t ProgTileClassify       = UINT32_MAX; // Phase 2.3: 8x8 tile classifier + sky fast-write
+    uint32_t ProgTileFinalize       = UINT32_MAX; // Phase 2.3: Indirect tile-queue arg builder
+    uint32_t ProgGlossyReflections  = UINT32_MAX; // Phase 2.3: Indirect glossy-only reflection trace
+    uint32_t ProgSpecularDenoise    = UINT32_MAX; // Phase 2.3: Indirect glossy-only BRDF denoiser
+    uint32_t ProgMatteResolve       = UINT32_MAX; // Phase 2.3: Lean BVH-free indirect matte resolve
+    uint32_t ProgSpecularResolve    = UINT32_MAX; // Phase 2.3: Complex-only indirect specular/glass/debug resolve
 
     // Persistent DEVICE_LOCAL Surfel GI VRAM pools
-    DeviceBufferResource SurfelGeomBuffer           {}; // Capacity * 48 B
-    DeviceBufferResource SurfelGridBuffer           {}; // Header + CSR segments
-    DeviceBufferResource SurfelIrrBufferA           {}; // Capacity * 64 B
-    DeviceBufferResource SurfelIrrBufferB           {}; // Capacity * 64 B
-    DeviceBufferResource SurfelMsmeBuffer           {}; // Capacity * 32 B (P1: per-surfel MSME state + variance)
-    DeviceBufferResource SurfelDepthAtlasBuffer     {}; // Capacity * 256 B (P2: 4x4 MSM4 radial depth atlas per surfel)
-    DeviceBufferResource SurfelGuideAtlasBuffer     {}; // Capacity * 144 B (P2: 6x6 guided hemisphere sampling weights)
-    DeviceBufferResource SurfelTransferBuffer       {}; // Transfer records (20 u32 each)
-    DeviceBufferResource SurfelMaterialBuffer       {}; // MatCount * 80 B
-    DeviceBufferResource SurfelLuminaireBuffer      {}; // LumCount * 64 B
-    DeviceBufferResource SurfelIesBuffer            {}; // IesCount * 4096 * 4 B
-    DeviceBufferResource SurfelBlueNoiseBuffer      {}; // 16 KB STBN
-    DeviceBufferResource SurfelInstanceMotionBuffer {}; // InstCount * 32 B
-    DeviceBufferResource DummyZeroBuffer            {}; // 256 B fallback for unbound optional slots
+    DeviceBufferResource SurfelGeomBuffer               {}; // Capacity * 48 B
+    DeviceBufferResource SurfelGridBuffer               {}; // Header + CSR segments
+    DeviceBufferResource SurfelIrrBufferA               {}; // Capacity * 64 B (ALWAYS canonical!)
+    DeviceBufferResource SurfelIrrBufferB               {}; // Capacity * 64 B (active scratch target)
+    DeviceBufferResource SurfelMsmeBuffer               {}; // Capacity * 32 B (P1: per-surfel MSME state + variance)
+    DeviceBufferResource SurfelDepthAtlasBuffer         {}; // Capacity * 256 B (P2: 4x4 MSM4 radial depth atlas)
+    DeviceBufferResource SurfelGuideAtlasBuffer         {}; // Capacity * 144 B (P2: 6x6 guided hemisphere weights)
+    DeviceBufferResource SurfelTransferBuffer           {}; // Transfer records (20 u32 each)
+    DeviceBufferResource SurfelMaterialBuffer           {}; // MatCount * 80 B
+    DeviceBufferResource SurfelLuminaireBuffer          {}; // LumCount * 64 B
+    DeviceBufferResource SurfelIesBuffer                {}; // IesCount * 4096 * 4 B
+    DeviceBufferResource SurfelBlueNoiseBuffer          {}; // 16 KB STBN
+    DeviceBufferResource SurfelInstanceMotionBuffer     {}; // InstCount * 32 B
+    DeviceBufferResource DummyZeroBuffer                {}; // 256 B fallback for unbound optional slots
+
+    // Phase 2.1 Active-Surfel Compaction & Indirect Dispatch buffers
+    DeviceBufferResource ActiveSurfelCountersBuffer     {}; // 16 B ([0]=Std, [1]=Hi, [2]=All)
+    DeviceBufferResource ActiveSurfelQueueBuffer        {}; // 3 * Capacity * 4 B
+    DeviceBufferResource ActiveSurfelIndirectArgsBuffer {}; // 36 B (3 VkDispatchIndirectCommand)
+
+    // Phase 2.3 8x8 Screen-Tile Classification & Indirect Dispatch buffers (resized with viewport)
+    DeviceBufferResource TileCountersBuffer             {}; // 16 B ([0]=Matte, [1]=Complex, [2]=GlossyFull, [3]=HalfGlossy)
+    DeviceBufferResource TileListsBuffer                {}; // 4 * MaxFullTiles * 4 B
+    DeviceBufferResource HalfTileDirtyBuffer            {}; // MaxHalfTiles * 4 B
+    DeviceBufferResource TileIndirectArgsBuffer         {}; // 48 B (4 VkDispatchIndirectCommand)
 
     // Per-slot UBO ring + 24 MB staging ring
     std::array<DeviceBufferResource, kStagingRingSlots> UboRingBuffers     {};
     std::array<DeviceBufferResource, kStagingRingSlots> StagingRingBuffers {};
     std::array<uint64_t,             kStagingRingSlots> StagingCursor      {};
-    bool BlueNoiseUploaded = false;
+    bool BlueNoiseUploaded                 = false;
+    bool NeedsInitialPersistentBufferClear = true;
 
-    // 15 Viewport DEVICE_LOCAL 2D Images
-    uint32_t ViewportWidth  = 0u;
-    uint32_t ViewportHeight = 0u;
-    bool     ViewportImagesNeedInitTransition = true;
-    DeviceImageResource GBufPosMat    {}; // RGBA32_SFLOAT
-    DeviceImageResource GBufNormDepA  {}; // RGBA32_SFLOAT
-    DeviceImageResource GBufNormDepB  {}; // RGBA32_SFLOAT
-    DeviceImageResource GBufGeomNorm  {}; // RGBA16_SFLOAT
-    DeviceImageResource RestirResA0   {}; // RGBA32_UINT (LumIdx, W, M, Xi)
-    DeviceImageResource RestirResB0   {}; // RGBA32_UINT
-    DeviceImageResource RestirResA1   {}; // RGBA16_SFLOAT (TargetPdf, PenumbraW, UnoccLuma, HitFlag)
-    DeviceImageResource RestirResB1   {}; // RGBA16_SFLOAT
-    DeviceImageResource RawDiff       {}; // RGBA16_SFLOAT
-    DeviceImageResource RawSpec       {}; // RGBA16_SFLOAT
-    DeviceImageResource HistDiffA     {}; // RGBA16_SFLOAT
-    DeviceImageResource HistDiffB     {}; // RGBA16_SFLOAT
-    DeviceImageResource HistSpecA     {}; // RGBA16_SFLOAT
-    DeviceImageResource HistSpecB     {}; // RGBA16_SFLOAT
-    DeviceImageResource HistGiA       {}; // RGBA16_SFLOAT
-    DeviceImageResource HistGiB       {}; // RGBA16_SFLOAT
-    DeviceImageResource HistReflA     {}; // RGBA16_SFLOAT
-    DeviceImageResource HistReflB     {}; // RGBA16_SFLOAT
-    DeviceImageResource DisplayRgba8  {}; // RGBA8_UNORM
-    DeviceImageResource DummyVisUint  {}; // 1x1 R32_UINT fallback for VisBufferMode == 0
-    DeviceImageResource HiZDepthPyramid {}; // R32_SFLOAT linear view-Z pyramid (up to 5 mips)
+    // Pooled Viewport DEVICE_LOCAL 2D Images (1-2 VkDeviceMemory slabs instead of 25 raw vkAllocateMemory calls!)
+    uint32_t ViewportWidth                      = 0u;
+    uint32_t ViewportHeight                     = 0u;
+    bool     ViewportImagesNeedInitTransition   = true;
+    bool     HalfReflImagesNeedInitTransition   = false;
+    bool     RestirImagesNeedInitTransition     = false;
+
+    PooledMemoryPool CoreViewportPool {};
+    PooledMemoryPool HalfReflPool     {}; // Lazy: allocated ONLY when Half-Res RIS mode is used!
+    PooledMemoryPool RestirPool       {}; // Lazy: allocated ONLY when 2-Pass ReSTIR-DI is used!
+
+    // Core pooled viewport images
+    DeviceImageResource GBufPosMat        {}; // RGBA32_SFLOAT
+    DeviceImageResource GBufNormDepA      {}; // RGBA32_SFLOAT
+    DeviceImageResource GBufNormDepB      {}; // RGBA32_SFLOAT
+    DeviceImageResource GBufGeomNorm      {}; // RGBA16_SFLOAT
+    DeviceImageResource RawDiff           {}; // RGBA16_SFLOAT
+    DeviceImageResource RawSpec           {}; // RGBA16_SFLOAT
+    DeviceImageResource HistDiffA         {}; // RGBA16_SFLOAT
+    DeviceImageResource HistDiffB         {}; // RGBA16_SFLOAT
+    DeviceImageResource HistSpecA         {}; // RGBA16_SFLOAT
+    DeviceImageResource HistSpecB         {}; // RGBA16_SFLOAT
+    DeviceImageResource HistGiA           {}; // RGBA16_SFLOAT
+    DeviceImageResource HistGiB           {}; // RGBA16_SFLOAT
+    DeviceImageResource DisplayRgba8      {}; // RGBA8_UNORM
+    DeviceImageResource DummyVisUint      {}; // 1x1 R32_UINT fallback for VisBufferMode == 0
+    DeviceImageResource DummyReflRgba16f  {}; // 1x1 RGBA16_SFLOAT fallback when lazy reflection pool is unallocated
+    DeviceImageResource GtaoBentVis       {}; // RGBA16_SFLOAT (WorldBentNormal.xyz, AoVisibility)
+    DeviceImageResource FilteredRefl      {}; // RGBA16_SFLOAT (Full-Res Glossy Reflection output)
+    DeviceImageResource HiZDepthPyramid   {}; // R32_SFLOAT linear view-Z pyramid (up to 5 mips)
     std::array<VkImageView, 5u> HiZDepthMipViews {};
     uint32_t            HiZDepthMipCount = 0u;
-    DeviceImageResource GtaoBentVis     {}; // RGBA16_SFLOAT (WorldBentNormal.xyz, AoVisibility)
-    DeviceImageResource HalfReflRadDist {}; // P3: Half-Res RGBA16_SFLOAT (RIS ReflRadiance.rgb, HitDistance)
-    DeviceImageResource HalfReflMeta    {}; // P3: Half-Res RGBA16_SFLOAT (SubIdx, EffRough, BrdfPdf, MatSlot)
-    DeviceImageResource FilteredRefl    {}; // P3: Full-Res RGBA16_SFLOAT (Bilateral-Cleaned Refl.rgb, HitDistance)
+
+    // Lazy Half-Res RIS Reflection images (allocated ONLY when SurfelReflectionMode::GlossyHalfResRis is active!)
+    DeviceImageResource HalfReflRadDist   {}; // Half-Res RGBA16_SFLOAT
+    DeviceImageResource HalfReflMeta      {}; // Half-Res RGBA16_SFLOAT
+    DeviceImageResource HistReflA         {}; // Full-Res RGBA16_SFLOAT
+    DeviceImageResource HistReflB         {}; // Full-Res RGBA16_SFLOAT
+
+    // Lazy ReSTIR-DI Reservoir images (allocated ONLY when 2-Pass ReSTIR-DI is active!)
+    DeviceImageResource RestirResA0       {}; // RGBA32_UINT
+    DeviceImageResource RestirResB0       {}; // RGBA32_UINT
+    DeviceImageResource RestirResA1       {}; // RGBA16_SFLOAT
+    DeviceImageResource RestirResB1       {}; // RGBA16_SFLOAT
+
+    // Phase 1 Timeline-Deferred Retirement Queues (zero mid-frame vkDeviceWaitIdle!)
+    std::vector<RetiredBufferEntry>    RetiredBuffers              {};
+    std::vector<DeviceBufferResource>  PendingCurrentCmdStaging    {};
+    std::vector<RetiredImagePoolEntry> RetiredImagePools           {};
 
     // CPU Surfel Forest Cache & Toroidal Clipmap Field
     struct CachedPyramidForest
@@ -269,13 +350,13 @@ private:
     uint32_t UploadedInstCount        = 1u;
     std::array<int32_t, kSurfelClipmapLevels * 4u> ActiveClipmapOrigins {};
 
-    uint32_t SurfelIrrLatestIsB        = 0u;
     uint32_t ScreenHistPing            = 0u;
     uint32_t InternalFrameCounter      = 0u;
     uint32_t LightBurstFramesRemaining = 0u;
     bool     NeedsWarmup               = true;
     bool     HasPrevFrameHistory       = false;
     bool     LastFrameRadiosityFrozen  = false;
+    bool     LastFrameUsedExactDirect  = false;
 
     float    PrevCamOriginTanX[4]     {};
     float    PrevCamRightTanY[4]      {};
@@ -293,8 +374,8 @@ private:
     uint32_t BakedLodCacheHits        = 0u;
     uint32_t BakedLodCacheMisses      = 0u;
     DeviceBufferResource PickReadbackBuffer {}; // Tiny 2 KB host-visible buffer for 5x5 click readback
-    std::vector<SurfelInstancePose>       PrevInstancePoses {};
-    std::vector<SurfelInstancePose>       ScratchCurrPoses  {};
+    std::vector<SurfelInstancePose>        PrevInstancePoses {};
+    std::vector<SurfelInstancePose>        ScratchCurrPoses  {};
     std::vector<GpuSurfelInstanceMotion32> ScratchMotionRecs {};
 };
 

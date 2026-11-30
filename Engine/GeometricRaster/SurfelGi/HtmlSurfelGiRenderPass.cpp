@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                         HTMLSURFELGIRENDERPASS.CPP
 ============================================================================================================================================*/
-// 6-Pass Native Vulkan 3D Surfel GI Render Pass (1:1 AutoSpace HTML/WebGPU architecture).
+// Modular Native Vulkan 3D Surfel GI Render Pass (Phase 1 WDDM/VRAM Hardened + Phase 2 GPU-Driven Indirect Execution).
 
 #include "Engine/GeometricRaster/SurfelGi/HtmlSurfelGiRenderPass.h"
 #include "Engine/GeometricRaster/SurfelGi/SurfelBlueNoiseData.h"
@@ -53,6 +53,19 @@ void RecordComputeToComputeBarrier(VkCommandBuffer Cmd) noexcept
         Cmd,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0u, 1u, &Mem, 0u, nullptr, 0u, nullptr);
+}
+
+void RecordComputeToIndirectAndComputeBarrier(VkCommandBuffer Cmd) noexcept
+{
+    VkMemoryBarrier Mem {};
+    Mem.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    Mem.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    Mem.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         0u, 1u, &Mem, 0u, nullptr, 0u, nullptr);
 }
 
@@ -117,13 +130,13 @@ bool HtmlSurfelGiRenderPass::Initialize(
         }
     };
     BoundDevice = Device;
-    if (!ComputeEncoder.InitializeEncoder(Device, 256u))
+    if (!ComputeEncoder.InitializeEncoder(Device, 512u))
     {
         return false;
     }
     PumpEvents();
 
-    // Register all 11 lean modular Surfel GI SPIR-V pipelines (pumping OS window events between compiles)
+    // Register all modular Surfel GI SPIR-V pipelines (pumping OS window events between compiles)
     const std::array<VkDescriptorType, 19u> VisBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
@@ -159,7 +172,25 @@ bool HtmlSurfelGiRenderPass::Initialize(
     ProgLodTransfer = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelLodTransfer.comp.spv", LodXferBindings, "ComputeEntry", 16u);
     PumpEvents();
 
-    const std::array<VkDescriptorType, 17u> RadBindings = {{
+    const std::array<VkDescriptorType, 6u> ActiveCompactBindings = {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 sSurfelGeometry
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 sSurfelMsme
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 3 sSurfelIrrRead (canonical IrrA)
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 4 sActiveCounters
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 5 sActiveQueue
+    }};
+    ProgActiveCompact = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelActiveCompact.comp.spv", ActiveCompactBindings, "ComputeEntry", 4u);
+    PumpEvents();
+
+    const std::array<VkDescriptorType, 2u> ActiveFinalizeBindings = {{
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 0 sActiveCounters
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 sIndirectArgs
+    }};
+    ProgActiveFinalize = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelActiveFinalize.comp.spv", ActiveFinalizeBindings, "ComputeEntry", 0u);
+    PumpEvents();
+
+    const std::array<VkDescriptorType, 19u> RadBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
@@ -172,13 +203,24 @@ bool HtmlSurfelGiRenderPass::Initialize(
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 9 IesProfiles
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 10 sSurfelGeometry
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 11 sSurfelGrid
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 12 sSurfelIrrRead
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 13 sSurfelIrrWrite
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 12 sSurfelIrrRead (IrrA)
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 13 sSurfelIrrWrite (IrrB)
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 14 sSurfelMsme (P1)
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 15 sSurfelDepthAtlas (P2: 4x4 MSM4 radial depth)
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 16 sSurfelGuide (P2: 6x6 guided hemisphere)
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 15 sSurfelDepthAtlas (P2)
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 16 sSurfelGuide (P2)
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 17 sActiveCounters
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 18 sActiveQueue
     }};
-    ProgRadiosityIntegrate = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRadiosityIntegrate.comp.spv", RadBindings, "ComputeEntry", 0u);
+    ProgRadiosityIntegrate = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRadiosityIntegrate.comp.spv", RadBindings, "ComputeEntry", 8u);
+    PumpEvents();
+
+    const std::array<VkDescriptorType, 4u> RadCommitBindings = {{
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 0 sActiveCounters
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 sActiveQueue
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 sSurfelIrrScratch (IrrB)
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 3 sSurfelIrrCanonical (IrrA)
+    }};
+    ProgRadiosityCommit = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRadiosityCommit.comp.spv", RadCommitBindings, "ComputeEntry", 4u);
     PumpEvents();
 
     const std::array<VkDescriptorType, 18u> DirShBindings = {{
@@ -202,6 +244,26 @@ bool HtmlSurfelGiRenderPass::Initialize(
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 17 outCurrRes1
     }};
     ProgDirectShadow = ComputeEncoder.RegisterProgram(ShaderDir / "EmissiveDirectShadow.comp.spv", DirShBindings, "ComputeEntry", 0u);
+    PumpEvents();
+
+    const std::array<VkDescriptorType, 15u> DirShExactBindings = {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 3 TlasNodes
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 4 TlasInstances
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 5 TlasPrimIndices
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 6 Materials
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 7 Luminaires
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 8 IesProfiles
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 9 sBlueNoise
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 10 tGBufPosMat
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 11 tGBufNormDep
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 12 tGBufGeomNorm
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 13 outRawDiff
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 14 outRawSpec
+    }};
+    ProgDirectShadowExact = ComputeEncoder.RegisterProgram(ShaderDir / "EmissiveDirectShadowExact.comp.spv", DirShExactBindings, "ComputeEntry", 0u);
     PumpEvents();
 
     const std::array<VkDescriptorType, 16u> RestirSpatialBindings = {{
@@ -243,7 +305,7 @@ bool HtmlSurfelGiRenderPass::Initialize(
     PumpEvents();
 
     const std::array<VkDescriptorType, 2u> DepthPyrBindings = {{
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 0 tSrcImage (GBufNormDep or SrcMip)
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 0 tSrcImage
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 1 outDstMip
     }};
     ProgDepthPyramid = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelDepthPyramid.comp.spv", DepthPyrBindings, "ComputeEntry", 32u);
@@ -254,13 +316,37 @@ bool HtmlSurfelGiRenderPass::Initialize(
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 sBlueNoise
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 2 tGBufNormDep
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 3 tGBufGeomNorm
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 4 tHiZDepth (5-mip linear view-Z pyramid)
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 4 tHiZDepth
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 5 outGtaoBentVis
     }};
     ProgHiZGtao = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelHiZGtao.comp.spv", HiZGtaoBindings, "ComputeEntry", 0u);
     PumpEvents();
 
-    const std::array<VkDescriptorType, 18u> GlossyReflBindings = {{
+    const std::array<VkDescriptorType, 12u> TileClassifyBindings = {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 Materials
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 2 tGBufPosMat
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 3 tGBufNormDep
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 4 sTileCounters
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 5 sTileLists
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 6 sHalfTileDirty
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 7 outNextHistGi
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 8 outDisplayRgba8
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 9 outHalfReflRadDist
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 10 outHalfReflMeta
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 11 outNextHistRefl
+    }};
+    ProgTileClassify = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelTileClassify.comp.spv", TileClassifyBindings, "ClassifyEntry", 16u);
+    PumpEvents();
+
+    const std::array<VkDescriptorType, 2u> TileFinalizeBindings = {{
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 0 sTileCounters
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 sTileIndirectArgs
+    }};
+    ProgTileFinalize = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelTileFinalize.comp.spv", TileFinalizeBindings, "ComputeEntry", 0u);
+    PumpEvents();
+
+    const std::array<VkDescriptorType, 19u> GlossyReflBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
@@ -279,11 +365,12 @@ bool HtmlSurfelGiRenderPass::Initialize(
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 15 tGBufGeomNorm
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 16 outHalfReflRadDist
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 17 outHalfReflMeta
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 18 sTileLists
     }};
-    ProgGlossyReflections = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGlossyReflections.comp.spv", GlossyReflBindings, "ComputeEntry", 0u);
+    ProgGlossyReflections = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGlossyReflections.comp.spv", GlossyReflBindings, "ComputeEntry", 8u);
     PumpEvents();
 
-    const std::array<VkDescriptorType, 12u> SpecDenoiseBindings = {{
+    const std::array<VkDescriptorType, 13u> SpecDenoiseBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 Materials
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 InstMotion
@@ -296,11 +383,35 @@ bool HtmlSurfelGiRenderPass::Initialize(
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 9 tHistRefl
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 10 outNextHistRefl
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 11 outFilteredRefl
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 12 sTileLists
     }};
-    ProgSpecularDenoise = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelSpecularDenoise.comp.spv", SpecDenoiseBindings, "ComputeEntry", 0u);
+    ProgSpecularDenoise = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelSpecularDenoise.comp.spv", SpecDenoiseBindings, "ComputeEntry", 8u);
     PumpEvents();
 
-    const std::array<VkDescriptorType, 25u> ResolveBindings = {{
+    const std::array<VkDescriptorType, 18u> MatteResolveBindings = {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 Materials
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 InstMotion
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 3 sSurfelGeometry
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 4 sSurfelGrid
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 5 sSurfelIrrRead
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 6 sSurfelDepthAtlas
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 7 sTileLists
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 8 tGBufPosMat
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 9 tGBufNormDep
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 10 tGBufGeomNorm
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 11 tPrevNormDep
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 12 tFilteredDiff
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 13 tFilteredSpec
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 14 tHistGi
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 15 tGtaoBentVis
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 16 outNextHistGi
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 17 outDisplayRgba8
+    }};
+    ProgMatteResolve = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGiMatteResolve.comp.spv", MatteResolveBindings, "ComputeEntry", 0u);
+    PumpEvents();
+
+    const std::array<VkDescriptorType, 26u> ResolveBindings = {{
         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  // 0 uFrame
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 1 CwbvhNodes
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 2 CwbvhTris
@@ -321,48 +432,62 @@ bool HtmlSurfelGiRenderPass::Initialize(
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 17 tFilteredDiff
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 18 tFilteredSpec
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 19 tHistGi
-        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 20 tFilteredRefl (P3)
+        VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 20 tFilteredRefl
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 21 outNextHistGi
         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,   // 22 outDisplayRgba8
         VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,   // 23 tGtaoBentVis
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 24 sSurfelDepthAtlas (P2: 4x4 MSM4 radial depth)
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 24 sSurfelDepthAtlas
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  // 25 sTileLists
     }};
-    ProgSpecularResolve = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGiSpecularResolve.comp.spv", ResolveBindings, "ComputeEntry", 0u);
+    ProgSpecularResolve = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGiSpecularResolve.comp.spv", ResolveBindings, "ComputeEntry", 8u);
     PumpEvents();
     ComputeEncoder.PersistProgramCache();
 
     if (ProgVisibilityGBuffer  == UINT32_MAX ||
         ProgLodTransfer        == UINT32_MAX ||
+        ProgActiveCompact      == UINT32_MAX ||
+        ProgActiveFinalize     == UINT32_MAX ||
         ProgRadiosityIntegrate == UINT32_MAX ||
+        ProgRadiosityCommit    == UINT32_MAX ||
         ProgDirectShadow       == UINT32_MAX ||
+        ProgDirectShadowExact  == UINT32_MAX ||
         ProgRestirSpatial      == UINT32_MAX ||
         ProgPenumbraFilter     == UINT32_MAX ||
         ProgDepthPyramid       == UINT32_MAX ||
         ProgHiZGtao            == UINT32_MAX ||
+        ProgTileClassify       == UINT32_MAX ||
+        ProgTileFinalize       == UINT32_MAX ||
         ProgGlossyReflections  == UINT32_MAX ||
         ProgSpecularDenoise    == UINT32_MAX ||
+        ProgMatteResolve       == UINT32_MAX ||
         ProgSpecularResolve    == UINT32_MAX)
     {
         Teardown();
         return false;
     }
 
-    // Allocate persistent DEVICE_LOCAL VRAM pools + staging rings (pre-size SurfelGridBuffer generously so camera travel never hits vkDeviceWaitIdle resize!)
-    const VkBufferUsageFlags SsbUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    if (!EnsureDeviceBuffer(SurfelGeomBuffer,           static_cast<uint64_t>(kSurfelPoolCapacity) * 48ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelGridBuffer,           static_cast<uint64_t>(kSurfelHeaderWordCount + 2097152u) * 4ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelIrrBufferA,           static_cast<uint64_t>(kSurfelPoolCapacity) * 64ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelIrrBufferB,           static_cast<uint64_t>(kSurfelPoolCapacity) * 64ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelMsmeBuffer,           static_cast<uint64_t>(kSurfelPoolCapacity) * 32ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelDepthAtlasBuffer,     static_cast<uint64_t>(kSurfelPoolCapacity) * 256ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelGuideAtlasBuffer,     static_cast<uint64_t>(kSurfelPoolCapacity) * 144ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelTransferBuffer,       static_cast<uint64_t>(kSurfelPoolCapacity) * kSurfelTransferRecordWords * 4ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelMaterialBuffer,       256ull * sizeof(GpuSurfelMaterial80), SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelLuminaireBuffer,      256ull * sizeof(GpuSurfelLuminaire64), SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelIesBuffer,            16ull * 4096ull * 4ull, SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelBlueNoiseBuffer,      kSurfelBlueNoiseRanks.size() * sizeof(uint32_t), SsbUsage) ||
-        !EnsureDeviceBuffer(SurfelInstanceMotionBuffer, 512ull * sizeof(GpuSurfelInstanceMotion32), SsbUsage) ||
-        !EnsureDeviceBuffer(DummyZeroBuffer,            256ull, SsbUsage))
+    // Allocate persistent DEVICE_LOCAL VRAM pools + staging rings (pre-size SurfelGridBuffer generously so camera travel never resizes!)
+    const VkBufferUsageFlags SsbUsage      = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    const VkBufferUsageFlags IndirectUsage = SsbUsage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+    if (!EnsureDeviceBuffer(SurfelGeomBuffer,               static_cast<uint64_t>(kSurfelPoolCapacity) * 48ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelGridBuffer,               static_cast<uint64_t>(kSurfelHeaderWordCount + 2097152u) * 4ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelIrrBufferA,               static_cast<uint64_t>(kSurfelPoolCapacity) * 64ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelIrrBufferB,               static_cast<uint64_t>(kSurfelPoolCapacity) * 64ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelMsmeBuffer,               static_cast<uint64_t>(kSurfelPoolCapacity) * 32ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelDepthAtlasBuffer,         static_cast<uint64_t>(kSurfelPoolCapacity) * 256ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelGuideAtlasBuffer,         static_cast<uint64_t>(kSurfelPoolCapacity) * 144ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelTransferBuffer,           static_cast<uint64_t>(kSurfelPoolCapacity) * kSurfelTransferRecordWords * 4ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelMaterialBuffer,           256ull * sizeof(GpuSurfelMaterial80), SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelLuminaireBuffer,          256ull * sizeof(GpuSurfelLuminaire64), SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelIesBuffer,                16ull * 4096ull * 4ull, SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelBlueNoiseBuffer,          kSurfelBlueNoiseRanks.size() * sizeof(uint32_t), SsbUsage) ||
+        !EnsureDeviceBuffer(SurfelInstanceMotionBuffer,     512ull * sizeof(GpuSurfelInstanceMotion32), SsbUsage) ||
+        !EnsureDeviceBuffer(DummyZeroBuffer,                256ull, SsbUsage) ||
+        !EnsureDeviceBuffer(ActiveSurfelCountersBuffer,     256ull, SsbUsage) ||
+        !EnsureDeviceBuffer(ActiveSurfelQueueBuffer,        static_cast<uint64_t>(kSurfelPoolCapacity) * 3ull * sizeof(uint32_t), SsbUsage) ||
+        !EnsureDeviceBuffer(ActiveSurfelIndirectArgsBuffer, 256ull, IndirectUsage) ||
+        !EnsureDeviceBuffer(TileCountersBuffer,             256ull, SsbUsage) ||
+        !EnsureDeviceBuffer(TileIndirectArgsBuffer,         256ull, IndirectUsage))
     {
         Teardown();
         return false;
@@ -379,60 +504,214 @@ bool HtmlSurfelGiRenderPass::Initialize(
         }
     }
 
-    BlueNoiseUploaded = false;
-    Initialized       = true;
+    BlueNoiseUploaded                 = false;
+    NeedsInitialPersistentBufferClear = true;
+    Initialized                       = true;
     return true;
 }
 
-void HtmlSurfelGiRenderPass::ReleaseViewportImages() noexcept
+void HtmlSurfelGiRenderPass::RetireLazyHalfReflPoolDeferred(uint64_t SafeTick) noexcept
 {
-    if (BoundDevice == nullptr) return;
-    VkDevice Dev = BoundDevice->AccessDevice();
+    if (HalfReflRadDist.ImageHandle == VK_NULL_HANDLE &&
+        HalfReflMeta.ImageHandle    == VK_NULL_HANDLE &&
+        HistReflA.ImageHandle       == VK_NULL_HANDLE &&
+        HistReflB.ImageHandle       == VK_NULL_HANDLE &&
+        HalfReflPool.MemoryBlocks.empty())
+    {
+        return;
+    }
+    RetiredImagePoolEntry Entry {};
+    Entry.SafeTimelineTick = SafeTick;
+    Entry.Images           = { HalfReflRadDist, HalfReflMeta, HistReflA, HistReflB };
+    Entry.MemoryPool       = std::move(HalfReflPool);
+    HalfReflRadDist        = {};
+    HalfReflMeta           = {};
+    HistReflA              = {};
+    HistReflB              = {};
+    HalfReflPool           = {};
+    HalfReflImagesNeedInitTransition = false;
+    RetiredImagePools.push_back(std::move(Entry));
+}
+
+void HtmlSurfelGiRenderPass::RetireLazyRestirPoolDeferred(uint64_t SafeTick) noexcept
+{
+    if (RestirResA0.ImageHandle == VK_NULL_HANDLE &&
+        RestirResB0.ImageHandle == VK_NULL_HANDLE &&
+        RestirResA1.ImageHandle == VK_NULL_HANDLE &&
+        RestirResB1.ImageHandle == VK_NULL_HANDLE &&
+        RestirPool.MemoryBlocks.empty())
+    {
+        return;
+    }
+    RetiredImagePoolEntry Entry {};
+    Entry.SafeTimelineTick = SafeTick;
+    Entry.Images           = { RestirResA0, RestirResB0, RestirResA1, RestirResB1 };
+    Entry.MemoryPool       = std::move(RestirPool);
+    RestirResA0            = {};
+    RestirResB0            = {};
+    RestirResA1            = {};
+    RestirResB1            = {};
+    RestirPool             = {};
+    RestirImagesNeedInitTransition = false;
+    RetiredImagePools.push_back(std::move(Entry));
+}
+
+void HtmlSurfelGiRenderPass::RetireViewportImagesDeferred(uint64_t SafeTick) noexcept
+{
+    RetireLazyHalfReflPoolDeferred(SafeTick);
+    RetireLazyRestirPoolDeferred(SafeTick);
+
+    if (DisplayRgba8.ImageHandle == VK_NULL_HANDLE && CoreViewportPool.MemoryBlocks.empty() && HiZDepthMipCount == 0u)
+    {
+        ViewportWidth  = 0u;
+        ViewportHeight = 0u;
+        ViewportImagesNeedInitTransition = true;
+        HasValidPickGBuffer              = false;
+        return;
+    }
+
+    RetiredImagePoolEntry Entry {};
+    Entry.SafeTimelineTick = SafeTick;
     for (VkImageView& MipView : HiZDepthMipViews)
     {
-        if (MipView != VK_NULL_HANDLE && Dev != VK_NULL_HANDLE)
+        if (MipView != VK_NULL_HANDLE)
         {
-            vkDestroyImageView(Dev, MipView, nullptr);
+            Entry.ExtraViews.push_back(MipView);
+            MipView = VK_NULL_HANDLE;
         }
-        MipView = VK_NULL_HANDLE;
     }
     HiZDepthMipCount = 0u;
-    BoundDevice->ReleaseImage2D(HiZDepthPyramid);
-    BoundDevice->ReleaseImage2D(GtaoBentVis);
-    BoundDevice->ReleaseImage2D(HalfReflRadDist);
-    BoundDevice->ReleaseImage2D(HalfReflMeta);
-    BoundDevice->ReleaseImage2D(FilteredRefl);
-    BoundDevice->ReleaseImage2D(GBufPosMat);
-    BoundDevice->ReleaseImage2D(GBufNormDepA);
-    BoundDevice->ReleaseImage2D(GBufNormDepB);
-    BoundDevice->ReleaseImage2D(GBufGeomNorm);
-    BoundDevice->ReleaseImage2D(RestirResA0);
-    BoundDevice->ReleaseImage2D(RestirResB0);
-    BoundDevice->ReleaseImage2D(RestirResA1);
-    BoundDevice->ReleaseImage2D(RestirResB1);
-    BoundDevice->ReleaseImage2D(RawDiff);
-    BoundDevice->ReleaseImage2D(RawSpec);
-    BoundDevice->ReleaseImage2D(HistDiffA);
-    BoundDevice->ReleaseImage2D(HistDiffB);
-    BoundDevice->ReleaseImage2D(HistSpecA);
-    BoundDevice->ReleaseImage2D(HistSpecB);
-    BoundDevice->ReleaseImage2D(HistGiA);
-    BoundDevice->ReleaseImage2D(HistGiB);
-    BoundDevice->ReleaseImage2D(HistReflA);
-    BoundDevice->ReleaseImage2D(HistReflB);
-    BoundDevice->ReleaseImage2D(DisplayRgba8);
-    BoundDevice->ReleaseImage2D(DummyVisUint);
+
+    Entry.Images = {
+        HiZDepthPyramid, GtaoBentVis, FilteredRefl, GBufPosMat, GBufNormDepA, GBufNormDepB, GBufGeomNorm,
+        RawDiff, RawSpec, HistDiffA, HistDiffB, HistSpecA, HistSpecB, HistGiA, HistGiB,
+        DisplayRgba8, DummyVisUint, DummyReflRgba16f,
+    };
+    Entry.MemoryPool = std::move(CoreViewportPool);
+
+    HiZDepthPyramid  = {};
+    GtaoBentVis      = {};
+    FilteredRefl     = {};
+    GBufPosMat       = {};
+    GBufNormDepA     = {};
+    GBufNormDepB     = {};
+    GBufGeomNorm     = {};
+    RawDiff          = {};
+    RawSpec          = {};
+    HistDiffA        = {};
+    HistDiffB        = {};
+    HistSpecA        = {};
+    HistSpecB        = {};
+    HistGiA          = {};
+    HistGiB          = {};
+    DisplayRgba8     = {};
+    DummyVisUint     = {};
+    DummyReflRgba16f = {};
+    CoreViewportPool = {};
+
+    RetiredImagePools.push_back(std::move(Entry));
     ViewportWidth  = 0u;
     ViewportHeight = 0u;
     ViewportImagesNeedInitTransition = true;
     HasValidPickGBuffer              = false;
 }
 
+void HtmlSurfelGiRenderPass::ReapRetiredResources(bool ForceWaitAll) noexcept
+{
+    if (BoundDevice == nullptr)
+    {
+        return;
+    }
+
+    if (ForceWaitAll)
+    {
+        if (!BoundDevice->QueryDeviceLost())
+        {
+            const uint64_t LatestTick = BoundDevice->QueryCurrentTimelineTick();
+            if (LatestTick > 0ull)
+            {
+                (void)BoundDevice->AwaitTimelineTick(LatestTick, 5000000000ull);
+            }
+        }
+        for (DeviceBufferResource& PendingBuf : PendingCurrentCmdStaging)
+        {
+            BoundDevice->ReleaseBuffer(PendingBuf);
+        }
+        PendingCurrentCmdStaging.clear();
+    }
+
+    // Reap retired buffers whose GPU timeline tick has completed
+    for (std::size_t I = 0u; I < RetiredBuffers.size();)
+    {
+        const bool ReadyToFree = ForceWaitAll ||
+                                 (RetiredBuffers[I].SafeTimelineTick == 0ull) ||
+                                 BoundDevice->QueryTimelineReached(RetiredBuffers[I].SafeTimelineTick);
+        if (ReadyToFree)
+        {
+            BoundDevice->ReleaseBuffer(RetiredBuffers[I].Buffer);
+            RetiredBuffers[I] = RetiredBuffers.back();
+            RetiredBuffers.pop_back();
+        }
+        else
+        {
+            ++I;
+        }
+    }
+
+    // Reap retired pooled image bundles (destroy extra mip views & images BEFORE freeing pooled VkDeviceMemory slabs!)
+    VkDevice Dev = BoundDevice->AccessDevice();
+    for (std::size_t I = 0u; I < RetiredImagePools.size();)
+    {
+        const bool ReadyToFree = ForceWaitAll ||
+                                 (RetiredImagePools[I].SafeTimelineTick == 0ull) ||
+                                 BoundDevice->QueryTimelineReached(RetiredImagePools[I].SafeTimelineTick);
+        if (ReadyToFree)
+        {
+            for (VkImageView View : RetiredImagePools[I].ExtraViews)
+            {
+                if (View != VK_NULL_HANDLE && Dev != VK_NULL_HANDLE)
+                {
+                    vkDestroyImageView(Dev, View, nullptr);
+                }
+            }
+            for (DeviceImageResource& Img : RetiredImagePools[I].Images)
+            {
+                BoundDevice->ReleaseImage2D(Img);
+            }
+            BoundDevice->ReleasePooledMemoryPool(RetiredImagePools[I].MemoryPool);
+            RetiredImagePools[I] = std::move(RetiredImagePools.back());
+            RetiredImagePools.pop_back();
+        }
+        else
+        {
+            ++I;
+        }
+    }
+}
+
+void HtmlSurfelGiRenderPass::NotifySubmittedTick(uint64_t SubmittedTimelineTick) noexcept
+{
+    if (PendingCurrentCmdStaging.empty())
+    {
+        return;
+    }
+    const uint64_t TagTick = (SubmittedTimelineTick > 0ull)
+        ? SubmittedTimelineTick
+        : ((BoundDevice != nullptr) ? BoundDevice->QueryCurrentTimelineTick() : 0ull);
+    for (DeviceBufferResource& Buf : PendingCurrentCmdStaging)
+    {
+        RetiredBuffers.push_back(RetiredBufferEntry { Buf, TagTick });
+    }
+    PendingCurrentCmdStaging.clear();
+}
+
 void HtmlSurfelGiRenderPass::Teardown() noexcept
 {
     if (BoundDevice != nullptr)
     {
-        ReleaseViewportImages();
+        RetireViewportImagesDeferred(BoundDevice->QueryCurrentTimelineTick());
+        ReapRetiredResources(true);
+
         BoundDevice->ReleaseBuffer(SurfelGeomBuffer);
         BoundDevice->ReleaseBuffer(SurfelGridBuffer);
         BoundDevice->ReleaseBuffer(SurfelIrrBufferA);
@@ -447,6 +726,13 @@ void HtmlSurfelGiRenderPass::Teardown() noexcept
         BoundDevice->ReleaseBuffer(SurfelBlueNoiseBuffer);
         BoundDevice->ReleaseBuffer(SurfelInstanceMotionBuffer);
         BoundDevice->ReleaseBuffer(DummyZeroBuffer);
+        BoundDevice->ReleaseBuffer(ActiveSurfelCountersBuffer);
+        BoundDevice->ReleaseBuffer(ActiveSurfelQueueBuffer);
+        BoundDevice->ReleaseBuffer(ActiveSurfelIndirectArgsBuffer);
+        BoundDevice->ReleaseBuffer(TileCountersBuffer);
+        BoundDevice->ReleaseBuffer(TileListsBuffer);
+        BoundDevice->ReleaseBuffer(HalfTileDirtyBuffer);
+        BoundDevice->ReleaseBuffer(TileIndirectArgsBuffer);
         BoundDevice->ReleaseBuffer(PickReadbackBuffer);
         for (uint32_t S = 0u; S < kStagingRingSlots; ++S)
         {
@@ -457,11 +743,12 @@ void HtmlSurfelGiRenderPass::Teardown() noexcept
     ComputeEncoder.TeardownEncoder();
     PyramidForestCache.clear();
     PrevInstancePoses.clear();
-    BoundDevice       = nullptr;
-    Initialized       = false;
-    BlueNoiseUploaded = false;
-    NeedsWarmup       = true;
-    HasPrevFrameHistory = false;
+    BoundDevice                       = nullptr;
+    Initialized                       = false;
+    BlueNoiseUploaded                 = false;
+    NeedsInitialPersistentBufferClear = true;
+    NeedsWarmup                       = true;
+    HasPrevFrameHistory               = false;
 }
 
 void HtmlSurfelGiRenderPass::ResetTemporalHistory() noexcept
@@ -480,87 +767,166 @@ bool HtmlSurfelGiRenderPass::EnsureDeviceBuffer(DeviceBufferResource& Buf, uint6
     }
     if (Buf.BufferHandle != VK_NULL_HANDLE)
     {
-        vkDeviceWaitIdle(BoundDevice->AccessDevice());
-        BoundDevice->ReleaseBuffer(Buf);
+        // Phase 1: Zero mid-frame vkDeviceWaitIdle — retire old buffer lazily after current in-flight timeline tick!
+        RetiredBuffers.push_back(RetiredBufferEntry { Buf, BoundDevice->QueryCurrentTimelineTick() });
+        Buf = {};
     }
     const uint64_t AllocBytes = std::max<uint64_t>(AlignedBytes, ((AlignedBytes * 3ull) / 2ull + 255ull) & ~255ull);
     Buf = ComputeEncoder.AllocateDeviceLocalBuffer(AllocBytes, Usage);
     return Buf.BufferHandle != VK_NULL_HANDLE;
 }
 
-bool HtmlSurfelGiRenderPass::EnsureViewportImages(uint32_t WidthPx, uint32_t HeightPx)
+bool HtmlSurfelGiRenderPass::EnsureLazyHalfReflPool(uint32_t WidthPx, uint32_t HeightPx)
 {
-    if (WidthPx == ViewportWidth && HeightPx == ViewportHeight && DisplayRgba8.ImageHandle != VK_NULL_HANDLE)
+    if (HalfReflRadDist.ImageHandle != VK_NULL_HANDLE &&
+        HalfReflMeta.ImageHandle    != VK_NULL_HANDLE &&
+        HistReflA.ImageHandle       != VK_NULL_HANDLE &&
+        HistReflB.ImageHandle       != VK_NULL_HANDLE)
     {
         return true;
     }
-    vkDeviceWaitIdle(BoundDevice->AccessDevice());
-    ReleaseViewportImages();
+    RetireLazyHalfReflPoolDeferred(BoundDevice->QueryCurrentTimelineTick());
 
-    const VkImageUsageFlags ImgUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    GBufPosMat   = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    GBufNormDepA = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    GBufNormDepB = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    GBufGeomNorm = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    RestirResA0  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_UINT,   ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    RestirResB0  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_UINT,   ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    RestirResA1  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    RestirResB1  = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    RawDiff      = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    RawSpec      = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HistDiffA    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HistDiffB    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HistSpecA    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HistSpecB    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HistGiA      = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HistGiB      = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HistReflA    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HistReflB    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    DisplayRgba8    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R8G8B8A8_UNORM,      ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    DummyVisUint    = BoundDevice->AllocateImage2D(1u,      1u,       VK_FORMAT_R32_UINT,            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
-    GtaoBentVis     = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     const uint32_t HalfW = std::max(1u, (WidthPx  + 1u) >> 1u);
     const uint32_t HalfH = std::max(1u, (HeightPx + 1u) >> 1u);
-    HalfReflRadDist = BoundDevice->AllocateImage2D(HalfW,   HalfH,    VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    HalfReflMeta    = BoundDevice->AllocateImage2D(HalfW,   HalfH,    VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-    FilteredRefl    = BoundDevice->AllocateImage2D(WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    const VkImageUsageFlags ImgUsage =
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
-    uint32_t MipCount = 1u;
-    uint32_t Dim = std::max(WidthPx, HeightPx);
-    while (Dim > 1u && MipCount < 5u)
+    const std::array<PooledImage2DRequest, 4u> Reqs = {{
+        { &HalfReflRadDist, HalfW,   HalfH,    VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+        { &HalfReflMeta,    HalfW,   HalfH,    VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+        { &HistReflA,       WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+        { &HistReflB,       WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+    }};
+    if (!BoundDevice->AllocateImage2DGroupPooled(Reqs, HalfReflPool))
     {
-        Dim >>= 1u;
-        ++MipCount;
-    }
-    HiZDepthPyramid = BoundDevice->AllocateImage2D(
-        WidthPx, HeightPx, VK_FORMAT_R32_SFLOAT,
-        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT, MipCount);
-    HiZDepthMipCount = MipCount;
-    for (uint32_t M = 0u; M < MipCount; ++M)
-    {
-        HiZDepthMipViews[M] = BoundDevice->CreateImageView2DMip(
-            HiZDepthPyramid.ImageHandle, VK_FORMAT_R32_SFLOAT, M, 1u, VK_IMAGE_ASPECT_COLOR_BIT);
-        if (HiZDepthMipViews[M] == VK_NULL_HANDLE)
-        {
-            ReleaseViewportImages();
-            return false;
-        }
-    }
-
-    if (DisplayRgba8.ImageHandle == VK_NULL_HANDLE || GBufPosMat.ImageHandle == VK_NULL_HANDLE ||
-        RestirResA0.ImageHandle  == VK_NULL_HANDLE || RestirResB1.ImageHandle == VK_NULL_HANDLE ||
-        DummyVisUint.ImageHandle == VK_NULL_HANDLE || GtaoBentVis.ImageHandle == VK_NULL_HANDLE ||
-        HalfReflRadDist.ImageHandle == VK_NULL_HANDLE || HalfReflMeta.ImageHandle == VK_NULL_HANDLE ||
-        FilteredRefl.ImageHandle == VK_NULL_HANDLE || HiZDepthPyramid.ImageHandle == VK_NULL_HANDLE)
-    {
-        ReleaseViewportImages();
+        RetireLazyHalfReflPoolDeferred(0ull);
         return false;
     }
-    ViewportWidth  = WidthPx;
-    ViewportHeight = HeightPx;
-    ViewportImagesNeedInitTransition = true;
-    HasPrevFrameHistory = false;
+    HalfReflImagesNeedInitTransition = true;
+    return true;
+}
+
+bool HtmlSurfelGiRenderPass::EnsureLazyRestirPool(uint32_t WidthPx, uint32_t HeightPx)
+{
+    if (RestirResA0.ImageHandle != VK_NULL_HANDLE &&
+        RestirResB0.ImageHandle != VK_NULL_HANDLE &&
+        RestirResA1.ImageHandle != VK_NULL_HANDLE &&
+        RestirResB1.ImageHandle != VK_NULL_HANDLE)
+    {
+        return true;
+    }
+    RetireLazyRestirPoolDeferred(BoundDevice->QueryCurrentTimelineTick());
+
+    const VkImageUsageFlags ImgUsage =
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+    const std::array<PooledImage2DRequest, 4u> Reqs = {{
+        { &RestirResA0, WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_UINT,   ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+        { &RestirResB0, WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_UINT,   ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+        { &RestirResA1, WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+        { &RestirResB1, WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+    }};
+    if (!BoundDevice->AllocateImage2DGroupPooled(Reqs, RestirPool))
+    {
+        RetireLazyRestirPoolDeferred(0ull);
+        return false;
+    }
+    RestirImagesNeedInitTransition = true;
+    return true;
+}
+
+bool HtmlSurfelGiRenderPass::EnsureViewportImages(
+    uint32_t WidthPx, uint32_t HeightPx, bool NeedHalfReflPool, bool NeedRestirPool)
+{
+    const bool CoreMatches = (WidthPx == ViewportWidth && HeightPx == ViewportHeight && DisplayRgba8.ImageHandle != VK_NULL_HANDLE);
+    if (!CoreMatches)
+    {
+        // Phase 1: Zero mid-frame vkDeviceWaitIdle + pooled VkDeviceMemory slab sub-allocation!
+        RetireViewportImagesDeferred(BoundDevice->QueryCurrentTimelineTick());
+
+        uint32_t MipCount = 1u;
+        uint32_t Dim = std::max(WidthPx, HeightPx);
+        while (Dim > 1u && MipCount < 5u)
+        {
+            Dim >>= 1u;
+            ++MipCount;
+        }
+
+        const VkImageUsageFlags ImgUsage =
+            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        const VkImageUsageFlags MinimalUsage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+        const std::array<PooledImage2DRequest, 18u> CoreReqs = {{
+            { &GBufPosMat,       WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &GBufNormDepA,     WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &GBufNormDepB,     WidthPx, HeightPx, VK_FORMAT_R32G32B32A32_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &GBufGeomNorm,     WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &RawDiff,          WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &RawSpec,          WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &HistDiffA,        WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &HistDiffB,        WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &HistSpecA,        WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &HistSpecB,        WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &HistGiA,          WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &HistGiB,          WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &DisplayRgba8,     WidthPx, HeightPx, VK_FORMAT_R8G8B8A8_UNORM,      ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &DummyVisUint,     1u,      1u,       VK_FORMAT_R32_UINT,            MinimalUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &DummyReflRgba16f, 1u,      1u,       VK_FORMAT_R16G16B16A16_SFLOAT, MinimalUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &GtaoBentVis,      WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &FilteredRefl,     WidthPx, HeightPx, VK_FORMAT_R16G16B16A16_SFLOAT, ImgUsage,     VK_IMAGE_ASPECT_COLOR_BIT, 1u },
+            { &HiZDepthPyramid,  WidthPx, HeightPx, VK_FORMAT_R32_SFLOAT,          MinimalUsage, VK_IMAGE_ASPECT_COLOR_BIT, MipCount },
+        }};
+
+        if (!BoundDevice->AllocateImage2DGroupPooled(CoreReqs, CoreViewportPool))
+        {
+            RetireViewportImagesDeferred(0ull);
+            return false;
+        }
+
+        HiZDepthMipCount = MipCount;
+        for (uint32_t M = 0u; M < MipCount; ++M)
+        {
+            HiZDepthMipViews[M] = BoundDevice->CreateImageView2DMip(
+                HiZDepthPyramid.ImageHandle, VK_FORMAT_R32_SFLOAT, M, 1u, VK_IMAGE_ASPECT_COLOR_BIT);
+            if (HiZDepthMipViews[M] == VK_NULL_HANDLE)
+            {
+                RetireViewportImagesDeferred(0ull);
+                return false;
+            }
+        }
+
+        // Ensure viewport-sized 8x8 tile classification buffers
+        const uint32_t FullTileCols = (WidthPx  + 7u) / 8u;
+        const uint32_t FullTileRows = (HeightPx + 7u) / 8u;
+        const uint64_t MaxFullTiles = std::max<uint64_t>(1ull, static_cast<uint64_t>(FullTileCols) * FullTileRows);
+        const uint32_t HalfW        = std::max(1u, (WidthPx  + 1u) >> 1u);
+        const uint32_t HalfH        = std::max(1u, (HeightPx + 1u) >> 1u);
+        const uint64_t MaxHalfTiles = std::max<uint64_t>(1ull, static_cast<uint64_t>((HalfW + 7u) / 8u) * ((HalfH + 7u) / 8u));
+        const VkBufferUsageFlags SsbUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+
+        if (!EnsureDeviceBuffer(TileListsBuffer,     MaxFullTiles * 4ull * sizeof(uint32_t), SsbUsage) ||
+            !EnsureDeviceBuffer(HalfTileDirtyBuffer, MaxHalfTiles * sizeof(uint32_t),        SsbUsage))
+        {
+            RetireViewportImagesDeferred(0ull);
+            return false;
+        }
+
+        ViewportWidth                    = WidthPx;
+        ViewportHeight                   = HeightPx;
+        ViewportImagesNeedInitTransition = true;
+        HasPrevFrameHistory              = false;
+    }
+
+    // Lazy pools: only allocate half-res reflection or ReSTIR reservoir memory when actually needed!
+    if (NeedHalfReflPool && !EnsureLazyHalfReflPool(WidthPx, HeightPx))
+    {
+        return false;
+    }
+    if (NeedRestirPool && !EnsureLazyRestirPool(WidthPx, HeightPx))
+    {
+        return false;
+    }
     return true;
 }
 
@@ -571,17 +937,162 @@ void HtmlSurfelGiRenderPass::StageCopyToDevice(
     auto& Staging = StagingRingBuffers[RingSlot];
     uint64_t& Cursor = StagingCursor[RingSlot];
     Cursor = (Cursor + 15ull) & ~15ull;
-    if (Cursor + Bytes > Staging.ByteCapacity || Staging.HostAddress == nullptr)
+
+    if (Staging.HostAddress != nullptr && Cursor + Bytes <= Staging.ByteCapacity)
+    {
+        std::memcpy(static_cast<uint8_t*>(Staging.HostAddress) + Cursor, Src, Bytes);
+        VkBufferCopy Region {};
+        Region.srcOffset = Cursor;
+        Region.dstOffset = DstOffset;
+        Region.size      = Bytes;
+        vkCmdCopyBuffer(Cmd, Staging.BufferHandle, Dst, 1u, &Region);
+        Cursor += Bytes;
+        return;
+    }
+
+    // Phase 1: Explicit dynamic staging overflow buffer instead of silently dropping GPU uploads!
+    const uint64_t OverflowBytes = std::max<uint64_t>(256ull, (Bytes + 255ull) & ~255ull);
+    DeviceBufferResource Overflow = ComputeEncoder.AllocateUploadStagingBuffer(OverflowBytes);
+    if (Overflow.BufferHandle == VK_NULL_HANDLE || Overflow.HostAddress == nullptr)
+    {
+        std::fprintf(stderr, "[SurfelGI] ERROR: Failed to allocate %llu-byte overflow staging buffer!\n",
+                     static_cast<unsigned long long>(OverflowBytes));
+        return;
+    }
+    std::memcpy(Overflow.HostAddress, Src, Bytes);
+    VkBufferCopy Region {};
+    Region.srcOffset = 0ull;
+    Region.dstOffset = DstOffset;
+    Region.size      = Bytes;
+    vkCmdCopyBuffer(Cmd, Overflow.BufferHandle, Dst, 1u, &Region);
+    PendingCurrentCmdStaging.push_back(Overflow);
+}
+
+void HtmlSurfelGiRenderPass::ClearPersistentSurfelStateIfNeeded(VkCommandBuffer Cmd) noexcept
+{
+    if (!NeedsInitialPersistentBufferClear)
     {
         return;
     }
-    std::memcpy(static_cast<uint8_t*>(Staging.HostAddress) + Cursor, Src, Bytes);
-    VkBufferCopy Region {};
-    Region.srcOffset = Cursor;
-    Region.dstOffset = DstOffset;
-    Region.size      = Bytes;
-    vkCmdCopyBuffer(Cmd, Staging.BufferHandle, Dst, 1u, &Region);
-    Cursor += Bytes;
+    vkCmdFillBuffer(Cmd, SurfelIrrBufferA.BufferHandle,       0ull, VK_WHOLE_SIZE, 0u);
+    vkCmdFillBuffer(Cmd, SurfelIrrBufferB.BufferHandle,       0ull, VK_WHOLE_SIZE, 0u);
+    vkCmdFillBuffer(Cmd, SurfelMsmeBuffer.BufferHandle,       0ull, VK_WHOLE_SIZE, 0u);
+    vkCmdFillBuffer(Cmd, SurfelDepthAtlasBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0x3F800000u); // float 1.0f unoccluded horizon
+    vkCmdFillBuffer(Cmd, SurfelGuideAtlasBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0x3DCCCCCDu); // float 0.1f uniform prior
+    RecordComputeToComputeBarrier(Cmd);
+    NeedsInitialPersistentBufferClear = false;
+}
+
+bool HtmlSurfelGiRenderPass::RecordRadiositySweepIndirect(
+    VkCommandBuffer                 Cmd,
+    VkBuffer                        UboBuf,
+    uint64_t                        UboOff,
+    uint32_t                        HighWater,
+    const SurfelGiExternalBindings& Ext)
+{
+    if (HighWater == 0u)
+    {
+        return true;
+    }
+
+    const VkBuffer SafeDummy = DummyZeroBuffer.BufferHandle;
+    const auto BufOrDummy    = [&](VkBuffer B) noexcept { return (B != VK_NULL_HANDLE) ? B : SafeDummy; };
+    const uint32_t QueueStride = kSurfelPoolCapacity;
+
+    // 2b.0 Zero active counters + compact active surfels into coherent Std (<=2 rays) & Hi (3..8 rays) queues!
+    vkCmdFillBuffer(Cmd, ActiveSurfelCountersBuffer.BufferHandle, 0ull, 16ull, 0u);
+    RecordComputeToComputeBarrier(Cmd);
+
+    {
+        const uint32_t CompactPush = QueueStride;
+        const std::array<ComputeSlotDescriptor, 6u> CompactSlots = {{
+            { 0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), UboOff },
+            { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGeomBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 2u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMsmeBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 3u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferA.BufferHandle,           VK_WHOLE_SIZE },
+            { 4u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelCountersBuffer.BufferHandle, VK_WHOLE_SIZE },
+            { 5u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelQueueBuffer.BufferHandle,    VK_WHOLE_SIZE },
+        }};
+        if (!ComputeEncoder.EncodeComputeDispatch(
+                Cmd, ProgActiveCompact, CompactSlots, (HighWater + 63u) / 64u, 1u, 1u, &CompactPush, sizeof(CompactPush)))
+        {
+            return false;
+        }
+        RecordComputeToComputeBarrier(Cmd);
+    }
+
+    // 2b.1 Build 3 VkDispatchIndirectCommand structs (Std, Hi, Commit)
+    {
+        const std::array<ComputeSlotDescriptor, 2u> FinalizeSlots = {{
+            { 0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelCountersBuffer.BufferHandle,     VK_WHOLE_SIZE },
+            { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelIndirectArgsBuffer.BufferHandle, VK_WHOLE_SIZE },
+        }};
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgActiveFinalize, FinalizeSlots, 1u, 1u, 1u))
+        {
+            return false;
+        }
+        RecordComputeToIndirectAndComputeBarrier(Cmd);
+    }
+
+    // 2b.2 Coherent Indirect Radiosity Integration: Std queue (<=2 rays) + Hi queue (3..8 rays)
+    // Both queues read canonical IrrA and write disjoint active surfel indices to scratch IrrB!
+    {
+        const std::array<ComputeSlotDescriptor, 19u> RadSlots = {{
+            { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), UboOff },
+            { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
+            { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
+            { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTriShading),         VK_WHOLE_SIZE },
+            { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),          VK_WHOLE_SIZE },
+            { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasInstances),      VK_WHOLE_SIZE },
+            { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasPrimIndices),    VK_WHOLE_SIZE },
+            { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
+            { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelLuminaireBuffer.BufferHandle,      VK_WHOLE_SIZE },
+            { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIesBuffer.BufferHandle,            VK_WHOLE_SIZE },
+            { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGeomBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGridBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferA.BufferHandle,           VK_WHOLE_SIZE },
+            { 13u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferB.BufferHandle,           VK_WHOLE_SIZE },
+            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMsmeBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 15u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle,     VK_WHOLE_SIZE },
+            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGuideAtlasBuffer.BufferHandle,     VK_WHOLE_SIZE },
+            { 17u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelCountersBuffer.BufferHandle, VK_WHOLE_SIZE },
+            { 18u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelQueueBuffer.BufferHandle,    VK_WHOLE_SIZE },
+        }};
+
+        const struct { uint32_t QueueSlot; uint32_t Stride; } StdPush { 0u, QueueStride };
+        const struct { uint32_t QueueSlot; uint32_t Stride; } HiPush  { 1u, QueueStride };
+
+        if (!ComputeEncoder.EncodeComputeDispatchIndirect(
+                Cmd, ProgRadiosityIntegrate, RadSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 0ull, &StdPush, sizeof(StdPush)))
+        {
+            return false;
+        }
+        if (!ComputeEncoder.EncodeComputeDispatchIndirect(
+                Cmd, ProgRadiosityIntegrate, RadSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 12ull, &HiPush, sizeof(HiPush)))
+        {
+            return false;
+        }
+        RecordComputeToIndirectAndComputeBarrier(Cmd);
+    }
+
+    // 2b.3 Active-Only Commit: copy ONLY updated surfels from scratch IrrB -> canonical IrrA!
+    {
+        const uint32_t CommitPush = QueueStride;
+        const std::array<ComputeSlotDescriptor, 4u> CommitSlots = {{
+            { 0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelCountersBuffer.BufferHandle, VK_WHOLE_SIZE },
+            { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelQueueBuffer.BufferHandle,    VK_WHOLE_SIZE },
+            { 2u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferB.BufferHandle,           VK_WHOLE_SIZE },
+            { 3u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferA.BufferHandle,           VK_WHOLE_SIZE },
+        }};
+        if (!ComputeEncoder.EncodeComputeDispatchIndirect(
+                Cmd, ProgRadiosityCommit, CommitSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 24ull, &CommitPush, sizeof(CommitPush)))
+        {
+            return false;
+        }
+        RecordComputeToComputeBarrier(Cmd);
+    }
+
+    return true;
 }
 
 void HtmlSurfelGiRenderPass::RebuildSceneFieldIfNeeded(
@@ -715,10 +1226,10 @@ void HtmlSurfelGiRenderPass::RebuildSceneFieldIfNeeded(
     }
 
     Field.Initialize(std::move(Entries), Scene.MaterialRegister, kSurfelPoolCapacity);
-    NeedsWarmup          = true;
-    HasPrevFrameHistory  = false;
-    SurfelIrrLatestIsB   = 0u;
-    InternalFrameCounter = 0u;
+    NeedsWarmup                       = true;
+    NeedsInitialPersistentBufferClear = true;
+    HasPrevFrameHistory               = false;
+    InternalFrameCounter              = 0u;
     PrevInstancePoses.clear();
 }
 
@@ -784,7 +1295,7 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         }
     }
 
-    // 2. Luminaires + IES profiles signature & upload (complete hash incl. all light params & emissive mesh transforms!)
+    // 2. Luminaires + IES profiles signature & upload
     std::vector<uint8_t> EmissiveMatMask(MatSlotCount, 0u);
     bool AnyEmissiveMat = false;
     for (uint32_t I = 0u; I < MatSlotCount; ++I)
@@ -806,7 +1317,6 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
     LumSig = MixHash64(LumSig, Scene.DynamicLightGeneration);
     LumSig = MixHash64(LumSig, CachedMaterialSig);
 
-    // Hash full directional sun parameters
     LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.SolarIrradiance.R));
     LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.SolarIrradiance.G));
     LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.SolarIrradiance.B));
@@ -815,7 +1325,6 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
     LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.DirectionToSun.Z));
     LumSig = MixHash64(LumSig, FloatBits(Scene.Sun.SunAngularRadiusRadians));
 
-    // Hash full AreaQuad parameters
     for (const auto& Q : Scene.AreaLights)
     {
         LumSig = MixHash64(LumSig, FloatBits(Q.CenterWorld.X));
@@ -835,7 +1344,6 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         LumSig = MixHash64(LumSig, Q.TwoSidedEmission ? 1ull : 0ull);
     }
 
-    // Hash full Photometric IES parameters
     for (const auto& Ies : Scene.PhotometricRadiators)
     {
         LumSig = MixHash64(LumSig, FloatBits(Ies.PositionWorld.X));
@@ -855,7 +1363,6 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         LumSig = MixHash64(LumSig, Ies.ProfileOrdinal);
     }
 
-    // Hash full PointLight parameters
     for (const auto& Pt : Scene.PointLights)
     {
         LumSig = MixHash64(LumSig, FloatBits(Pt.PositionWorld.X));
@@ -869,7 +1376,6 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         LumSig = MixHash64(LumSig, FloatBits(Pt.RangeMeters));
     }
 
-    // Hash all emissive ClusterInstances transforms so gizmo-dragging emissive meshes/orbs updates lighting immediately!
     if (AnyEmissiveMat)
     {
         for (uint32_t Idx = 0u; Idx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++Idx)
@@ -913,7 +1419,6 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
                 LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.Y));
                 LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.Z));
                 LumSig = MixHash64(LumSig, FloatBits(Inst.RotationZDegrees));
-                LumSig = MixHash64(LumSig, FloatBits(Inst.UniformScale));
                 LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.X));
                 LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.Y));
                 LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.Z));
@@ -948,6 +1453,237 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
     }
 }
 
+bool HtmlSurfelGiRenderPass::PrepareSceneAndRunSplitWarmupIfNeeded(
+    uint32_t                        FrameSlot,
+    const WorldRenderConfiguration& Config,
+    const PerspectiveCameraBasis&   Camera,
+    const WorldSceneSpecification&  Scene,
+    const SurfelGiExternalBindings& Ext)
+{
+    if (!Initialized || BoundDevice == nullptr || BoundDevice->QueryDeviceLost())
+    {
+        return false;
+    }
+
+    ReapRetiredResources(false);
+
+    const float BaseSpacingM = std::clamp(Config.SurfelBaseSpacingM, 0.10f, 0.60f);
+    bool FieldRebuilt = false;
+    RebuildSceneFieldIfNeeded(Scene, BaseSpacingM, FieldRebuilt);
+
+    if (!NeedsWarmup)
+    {
+        return true;
+    }
+
+    const uint32_t RingSlot = FrameSlot % kStagingRingSlots;
+    const uint32_t W        = std::max<uint32_t>(1u, Camera.ViewportWidthPx);
+    const uint32_t H        = std::max<uint32_t>(1u, Camera.ViewportHeightPx);
+
+    // 1. Upload blue noise, materials, luminaires, geometry, clipmap grid & clear P1/P2 state in a tiny upload submit
+    VkCommandBuffer UploadCmd = BoundDevice->BeginSingleTimeCommands();
+    if (UploadCmd == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    StagingCursor[RingSlot] = 0ull;
+    if (!BlueNoiseUploaded)
+    {
+        StageCopyToDevice(UploadCmd, RingSlot, SurfelBlueNoiseBuffer.BufferHandle, 0ull, kSurfelBlueNoiseRanks.data(), kSurfelBlueNoiseRanks.size() * sizeof(uint32_t));
+        const std::array<uint32_t, 64u> ZeroWords {};
+        StageCopyToDevice(UploadCmd, RingSlot, DummyZeroBuffer.BufferHandle, 0ull, ZeroWords.data(), sizeof(ZeroWords));
+        BlueNoiseUploaded = true;
+    }
+
+    bool DummyLightsChanged = false;
+    bool DummyLumTopo       = false;
+    UploadMaterialsAndLuminairesIfNeeded(UploadCmd, RingSlot, Scene, FieldRebuilt || NeedsWarmup, DummyLightsChanged, DummyLumTopo);
+
+    ScratchCurrPoses.resize(Scene.ClusterInstances.size());
+    for (uint32_t I = 0u; I < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++I)
+    {
+        const auto& Inst = Scene.ClusterInstances[I];
+        ScratchCurrPoses[I] = SurfelInstancePose {
+            I,
+            Inst.WorldTranslation,
+            { Inst.UniformScale * Inst.NonUniformScale.X, Inst.UniformScale * Inst.NonUniformScale.Y, Inst.UniformScale * Inst.NonUniformScale.Z },
+            Inst.RotationZDegrees * (kPiF / 180.0f),
+            Inst.MaterialSlot,
+            Inst.VisibilityEnabled,
+        };
+    }
+
+    SurfelResidencyDelta Delta {};
+    const bool HasDelta = Field.Update(
+        Camera.CameraOrigin,
+        std::clamp(Config.SurfelLodDetail, 0.25f, 2.0f),
+        false,
+        true,
+        ScratchCurrPoses,
+        Scene.MaterialRegister,
+        Delta);
+    if (HasDelta)
+    {
+        ActiveClipmapOrigins = Delta.Origins;
+        if (Delta.HasGeometryDelta && !Delta.GeometryF32.empty())
+        {
+            StageCopyToDevice(
+                UploadCmd, RingSlot, SurfelGeomBuffer.BufferHandle,
+                static_cast<uint64_t>(Delta.GeometryMinSlot) * 48ull,
+                Delta.GeometryF32.data(), Delta.GeometryF32.size() * sizeof(float));
+        }
+        if (Delta.GridTotalWords > 0u)
+        {
+            const uint64_t NeedBytes = static_cast<uint64_t>(Delta.GridTotalWords) * sizeof(uint32_t);
+            if (NeedBytes > SurfelGridBuffer.ByteCapacity)
+            {
+                (void)EnsureDeviceBuffer(SurfelGridBuffer, NeedBytes + NeedBytes / 2ull + 262144ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            }
+            for (const auto& Slice : Delta.GridUploads)
+            {
+                if (!Slice.Data.empty())
+                {
+                    StageCopyToDevice(
+                        UploadCmd, RingSlot, SurfelGridBuffer.BufferHandle,
+                        static_cast<uint64_t>(Slice.WordOffset) * sizeof(uint32_t),
+                        Slice.Data.data(), Slice.Data.size() * sizeof(uint32_t));
+                }
+            }
+        }
+    }
+
+    NeedsInitialPersistentBufferClear = true;
+    ClearPersistentSurfelStateIfNeeded(UploadCmd);
+
+    const uint64_t UploadTick = BoundDevice->DispatchCommandBufferAsync(UploadCmd);
+    NotifySubmittedTick(UploadTick);
+    const bool UploadOk = (UploadTick != 0ull) && BoundDevice->AwaitTimelineTick(UploadTick, 15000000000ull);
+    BoundDevice->FreeCommandBuffer(UploadCmd);
+    if (!UploadOk)
+    {
+        return false;
+    }
+
+    const uint32_t HighWater = Field.QueryHighWater();
+    if (HighWater == 0u)
+    {
+        NeedsWarmup = false;
+        return true;
+    }
+
+    // 2. Split WarmupPasses across SEPARATE small command-buffer submits (1 bounce/submit -> ZERO Windows 2s WDDM TDR!)
+    const bool     IsHardwareGpu = BoundDevice->QueryHardwareAccelerated();
+    const uint32_t WarmupPasses  = IsHardwareGpu ? std::clamp(Config.SurfelWarmupBounces, 2u, 12u) : 4u;
+    const float    RaysPerSurfel = IsHardwareGpu
+        ? ((Config.SurfelGiTier == SurfelGiQualityTier::HighFullDynamic) ? 3.0f : 2.0f)
+        : 2.0f;
+
+    const OrthonormalCameraBasis Basis = ComputeCameraBasis(Camera);
+    const float Aspect = static_cast<float>(W) / static_cast<float>(H);
+    const float TanY   = std::tan(0.5f * Camera.VerticalFovRadians);
+    const float TanX   = TanY * Aspect;
+
+    const VkBuffer UboBuf = UboRingBuffers[RingSlot].BufferHandle;
+    for (uint32_t B = 0u; B < WarmupPasses; ++B)
+    {
+        if (BoundDevice->QueryDeviceLost())
+        {
+            return false;
+        }
+
+        GpuSurfelGiFrameUniforms U {};
+        U.CamOriginTanX[0]  = Camera.CameraOrigin.X; U.CamOriginTanX[1]  = Camera.CameraOrigin.Y; U.CamOriginTanX[2]  = Camera.CameraOrigin.Z; U.CamOriginTanX[3]  = TanX;
+        U.CamRightTanY[0]   = Basis.RightAxis.X;     U.CamRightTanY[1]   = Basis.RightAxis.Y;     U.CamRightTanY[2]   = Basis.RightAxis.Z;     U.CamRightTanY[3]   = TanY;
+        U.CamUpNearZ[0]     = Basis.UpAxis.X;        U.CamUpNearZ[1]     = Basis.UpAxis.Y;        U.CamUpNearZ[2]     = Basis.UpAxis.Z;        U.CamUpNearZ[3]     = Camera.NearClipMeters;
+        U.CamForwardFarZ[0] = Basis.ForwardAxis.X;   U.CamForwardFarZ[1] = Basis.ForwardAxis.Y;   U.CamForwardFarZ[2] = Basis.ForwardAxis.Z;   U.CamForwardFarZ[3] = Camera.FarClipMeters;
+
+        U.ViewportAndFrame[0] = W;
+        U.ViewportAndFrame[1] = H;
+        U.ViewportAndFrame[2] = B;
+        U.ViewportAndFrame[3] = std::min<uint32_t>(Config.SurfelGiRenderMode, 8u);
+
+        U.SceneMeta[0] = Ext.CwbvhTlasNodeCount;
+        U.SceneMeta[1] = UploadedLumCount;
+        U.SceneMeta[2] = HighWater;
+        U.SceneMeta[3] = UploadedIesCount;
+
+        U.GridAndVisMeta[0] = kSurfelHeaderWordCount;
+        U.GridAndVisMeta[1] = Ext.VisBufferMode;
+        U.GridAndVisMeta[2] = UploadedMatCount;
+        U.GridAndVisMeta[3] = std::max<uint32_t>(1u, static_cast<uint32_t>(Scene.ClusterInstances.size()));
+
+        U.SkyTopAndExposure[0] = Scene.SkyRadiance.R;
+        U.SkyTopAndExposure[1] = Scene.SkyRadiance.G;
+        U.SkyTopAndExposure[2] = Scene.SkyRadiance.B;
+        U.SkyTopAndExposure[3] = std::clamp(Config.ExposureGain, 0.0625f, 16.0f) * 1.38f;
+        U.SkyGroundAndFlags[0] = Scene.SkyRadiance.R * 0.35f;
+        U.SkyGroundAndFlags[1] = Scene.SkyRadiance.G * 0.35f;
+        U.SkyGroundAndFlags[2] = Scene.SkyRadiance.B * 0.35f;
+        U.SkyGroundAndFlags[3] = 32.0f; // Warmup flag bit 5
+
+        U.QualityKnobs[0] = std::clamp(Config.SurfelGiIntensity,        0.0f, 2.5f);
+        U.QualityKnobs[1] = std::clamp(Config.SurfelShadowSoftness,     0.2f, 2.5f);
+        U.QualityKnobs[2] = std::clamp(Config.SurfelReflectionStrength, 0.0f, 2.0f);
+        U.QualityKnobs[3] = std::clamp(Config.SurfelSplitRatio,         0.05f, 0.95f);
+
+        U.GiTraceKnobs[0] = RaysPerSurfel;
+        U.GiTraceKnobs[1] = std::clamp(Config.SurfelMaxTraceDistanceM,  4.0f, 120.0f);
+        U.GiTraceKnobs[2] = 0.42f;
+        U.GiTraceKnobs[3] = std::clamp(Config.SurfelContactRayRangeM,   0.0f, 1.5f);
+
+        U.ClipmapMeta[0] = kSurfelClipmapBaseCellSizeM;
+        U.ClipmapMeta[1] = 1.0f / kSurfelClipmapBaseCellSizeM;
+        U.ClipmapMeta[2] = 0.0f;
+        U.ClipmapMeta[3] = 1.0f; // WarmupFlagVal
+
+        U.PostProcessParams[0] = std::clamp(Config.PostProcessSaturation, 0.0f, 2.0f);
+        U.PostProcessParams[1] = std::clamp(Config.PostProcessContrast,   0.5f, 2.0f);
+        U.PostProcessParams[2] = std::clamp(Config.PostProcessVignette,   0.0f, 1.0f);
+        U.PostProcessParams[3] = std::clamp(Config.SkyFillGain,           0.0f, 3.0f);
+
+        for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
+        {
+            U.ClipmapOrigin[L][0] = ActiveClipmapOrigins[L * 4u + 0u];
+            U.ClipmapOrigin[L][1] = ActiveClipmapOrigins[L * 4u + 1u];
+            U.ClipmapOrigin[L][2] = ActiveClipmapOrigins[L * 4u + 2u];
+            U.ClipmapOrigin[L][3] = 0;
+        }
+
+        std::memcpy(UboRingBuffers[RingSlot].HostAddress, &U, sizeof(U));
+
+        ComputeEncoder.SelectDescriptorRingSlot(FrameSlot % 4u);
+        ComputeEncoder.ResetTransientDescriptors();
+
+        VkCommandBuffer WarmCmd = BoundDevice->BeginSingleTimeCommands();
+        if (WarmCmd == VK_NULL_HANDLE)
+        {
+            return false;
+        }
+        const bool Recorded = RecordRadiositySweepIndirect(WarmCmd, UboBuf, 0ull, HighWater, Ext);
+        if (!Recorded)
+        {
+            BoundDevice->FreeCommandBuffer(WarmCmd);
+            return false;
+        }
+        const uint64_t SweepTick = BoundDevice->DispatchCommandBufferAsync(WarmCmd);
+        const bool SweepOk = (SweepTick != 0ull) && BoundDevice->AwaitTimelineTick(SweepTick, 15000000000ull);
+        BoundDevice->FreeCommandBuffer(WarmCmd);
+        if (!SweepOk)
+        {
+            return false;
+        }
+    }
+
+    NeedsWarmup = false;
+    if (SurfelTraceEnabled())
+    {
+        std::fprintf(stderr, "[SurfelGI] Split warmup complete: %u surfels (HW=%u), %u lums, %u IES, %u split submits\n",
+                     Field.QueryResidentCount(), HighWater, UploadedLumCount, UploadedIesCount, WarmupPasses);
+    }
+    return true;
+}
+
 bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     VkCommandBuffer                 Cmd,
     uint32_t                        FrameSlot,
@@ -959,18 +1695,16 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     VkQueryPool                     TimestampPool,
     uint32_t                        TimestampBaseSlot)
 {
-    if (!Initialized || BoundDevice == nullptr || Cmd == VK_NULL_HANDLE)
+    if (!Initialized || BoundDevice == nullptr || Cmd == VK_NULL_HANDLE || BoundDevice->QueryDeviceLost())
     {
         return false;
     }
 
-    const uint32_t W = std::max<uint32_t>(1u, Camera.ViewportWidthPx);
-    const uint32_t H = std::max<uint32_t>(1u, Camera.ViewportHeightPx);
-    if (!EnsureViewportImages(W, H))
-    {
-        return false;
-    }
+    // Reap any previously retired buffers/viewport pools whose GPU timeline ticks have completed
+    ReapRetiredResources(false);
 
+    const uint32_t W        = std::max<uint32_t>(1u, Camera.ViewportWidthPx);
+    const uint32_t H        = std::max<uint32_t>(1u, Camera.ViewportHeightPx);
     const uint32_t RingSlot = FrameSlot % kStagingRingSlots;
     StagingCursor[RingSlot] = 0ull;
     ComputeEncoder.SelectDescriptorRingSlot(FrameSlot % 4u);
@@ -981,7 +1715,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, TimestampPool, TimestampBaseSlot + 0u);
     }
 
-    // 1. One-time STBN blue-noise + dummy zero buffer upload
+    // 1. One-time STBN blue-noise + dummy zero buffer upload + initial P1/P2 buffer clear
     if (!BlueNoiseUploaded)
     {
         StageCopyToDevice(Cmd, RingSlot, SurfelBlueNoiseBuffer.BufferHandle, 0ull, kSurfelBlueNoiseRanks.data(), kSurfelBlueNoiseRanks.size() * sizeof(uint32_t));
@@ -989,19 +1723,49 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         StageCopyToDevice(Cmd, RingSlot, DummyZeroBuffer.BufferHandle, 0ull, ZeroWords.data(), sizeof(ZeroWords));
         BlueNoiseUploaded = true;
     }
+    ClearPersistentSurfelStateIfNeeded(Cmd);
 
-    // 2. Initial viewport image layout transition to GENERAL (including ReSTIR reservoirs & all 5 Hi-Z Depth Pyramid mips!)
+    // 2. Sync Surfel LOD forests, materials & luminaires FIRST so we know UploadedLumCount for lazy ReSTIR pool decision!
+    const float BaseSpacingM = std::clamp(Config.SurfelBaseSpacingM, 0.10f, 0.60f);
+    bool FieldRebuilt       = false;
+    bool LightsChanged      = false;
+    bool LumTopologyChanged = false;
+    RebuildSceneFieldIfNeeded(Scene, BaseSpacingM, FieldRebuilt);
+    UploadMaterialsAndLuminairesIfNeeded(Cmd, RingSlot, Scene, FieldRebuilt, LightsChanged, LumTopologyChanged);
+
+    // Determine active reflection mode & direct lighting mode for lazy VRAM allocation
+    const bool UseSurfelCacheOnlyRefl =
+        !Config.ReflectionsEnabled ||
+        (Config.SurfelReflectionMethod == SurfelReflectionMode::SurfelCacheFast) ||
+        (Config.ReflectionSource == SpecularReflectionSource::SkyEnvironment);
+    const bool UseFullResBvhDirectRefl =
+        !UseSurfelCacheOnlyRefl &&
+        (Config.SurfelReflectionMethod == SurfelReflectionMode::BvhDirectFullRes);
+    const bool NeedHalfResReflPool = !UseSurfelCacheOnlyRefl && !UseFullResBvhDirectRefl;
+
+    const bool UseSinglePassExactDirect =
+        (Config.SurfelDirectLighting == SurfelDirectLightingMode::SinglePassExactTopN) ||
+        (Config.SurfelDirectLighting == SurfelDirectLightingMode::AutoExactOrRestir && UploadedLumCount <= 6u);
+    const bool NeedRestirPool = !UseSinglePassExactDirect;
+    LastFrameUsedExactDirect  = UseSinglePassExactDirect;
+
+    // 3. Ensure pooled viewport images (+ lazy HalfRefl & ReSTIR pools only when needed!)
+    if (!EnsureViewportImages(W, H, NeedHalfResReflPool, NeedRestirPool))
+    {
+        return false;
+    }
+
+    // 4. Initial layout transitions to GENERAL for newly allocated pools
     if (ViewportImagesNeedInitTransition)
     {
-        const std::array<VkImage, 24u> AllImgs = {{
+        const std::array<VkImage, 17u> CoreImgs = {{
             GBufPosMat.ImageHandle, GBufNormDepA.ImageHandle, GBufNormDepB.ImageHandle, GBufGeomNorm.ImageHandle,
-            RestirResA0.ImageHandle, RestirResB0.ImageHandle, RestirResA1.ImageHandle, RestirResB1.ImageHandle,
             RawDiff.ImageHandle, RawSpec.ImageHandle, HistDiffA.ImageHandle, HistDiffB.ImageHandle,
             HistSpecA.ImageHandle, HistSpecB.ImageHandle, HistGiA.ImageHandle, HistGiB.ImageHandle,
-            HistReflA.ImageHandle, HistReflB.ImageHandle, DisplayRgba8.ImageHandle, DummyVisUint.ImageHandle,
-            GtaoBentVis.ImageHandle, HalfReflRadDist.ImageHandle, HalfReflMeta.ImageHandle, FilteredRefl.ImageHandle,
+            DisplayRgba8.ImageHandle, DummyVisUint.ImageHandle, DummyReflRgba16f.ImageHandle,
+            GtaoBentVis.ImageHandle, FilteredRefl.ImageHandle,
         }};
-        TransitionImagesToGeneral(Cmd, AllImgs, VK_IMAGE_LAYOUT_UNDEFINED);
+        TransitionImagesToGeneral(Cmd, CoreImgs, VK_IMAGE_LAYOUT_UNDEFINED);
 
         if (HiZDepthPyramid.ImageHandle != VK_NULL_HANDLE && HiZDepthMipCount > 0u)
         {
@@ -1022,15 +1786,25 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         ViewportImagesNeedInitTransition = false;
     }
 
-    // 3. Build / sync Surfel LOD forests, materials, luminaires & rigid-body poses
-    const float BaseSpacingM = std::clamp(Config.SurfelBaseSpacingM, 0.10f, 0.60f);
-    bool FieldRebuilt       = false;
-    bool LightsChanged      = false;
-    bool LumTopologyChanged = false;
-    RebuildSceneFieldIfNeeded(Scene, BaseSpacingM, FieldRebuilt);
-    UploadMaterialsAndLuminairesIfNeeded(Cmd, RingSlot, Scene, FieldRebuilt, LightsChanged, LumTopologyChanged);
+    if (HalfReflImagesNeedInitTransition)
+    {
+        const std::array<VkImage, 4u> HalfImgs = {{
+            HalfReflRadDist.ImageHandle, HalfReflMeta.ImageHandle, HistReflA.ImageHandle, HistReflB.ImageHandle,
+        }};
+        TransitionImagesToGeneral(Cmd, HalfImgs, VK_IMAGE_LAYOUT_UNDEFINED);
+        HalfReflImagesNeedInitTransition = false;
+    }
 
-    // Build per-instance pose & motion records (Z-up yaw + translation) reusing persistent scratch vectors
+    if (RestirImagesNeedInitTransition)
+    {
+        const std::array<VkImage, 4u> RestirImgs = {{
+            RestirResA0.ImageHandle, RestirResB0.ImageHandle, RestirResA1.ImageHandle, RestirResB1.ImageHandle,
+        }};
+        TransitionImagesToGeneral(Cmd, RestirImgs, VK_IMAGE_LAYOUT_UNDEFINED);
+        RestirImagesNeedInitTransition = false;
+    }
+
+    // 5. Build per-instance pose & motion records (Z-up yaw + translation)
     const uint32_t InstCount = std::max<uint32_t>(1u, static_cast<uint32_t>(Scene.ClusterInstances.size()));
     ScratchCurrPoses.resize(Scene.ClusterInstances.size());
     ScratchMotionRecs.assign(InstCount, GpuSurfelInstanceMotion32 {});
@@ -1073,7 +1847,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     (void)EnsureDeviceBuffer(SurfelInstanceMotionBuffer, MotionRecs.size() * sizeof(GpuSurfelInstanceMotion32), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     StageCopyToDevice(Cmd, RingSlot, SurfelInstanceMotionBuffer.BufferHandle, 0ull, MotionRecs.data(), MotionRecs.size() * sizeof(GpuSurfelInstanceMotion32));
 
-    // 4. Update Toroidal Clipmap Residency & stage delta uploads
+    // 6. Update Toroidal Clipmap Residency & stage delta uploads
     SurfelResidencyDelta Delta {};
     const bool HasDelta = Field.Update(
         Camera.CameraOrigin,
@@ -1122,7 +1896,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
 
     RecordComputeToComputeBarrier(Cmd);
 
-    // 5. Build Camera Basis + SameFrameParityRepeat check
+    // 7. Build Camera Basis + SameFrameParityRepeat check
     const OrthonormalCameraBasis Basis = ComputeCameraBasis(Camera);
     const float Aspect = static_cast<float>(W) / static_cast<float>(H);
     const float TanY   = std::tan(0.5f * Camera.VerticalFovRadians);
@@ -1156,12 +1930,10 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const bool AnyDynamicEvent = LightsChanged || AnyInstanceMoved;
     if (AnyDynamicEvent)
     {
-        // Short 8-frame settle tail instead of 14 frames so surfel radiosity & ReSTIR settle quickly.
         LightBurstFramesRemaining = 8u;
     }
 
-    // Precompute tight screen-space AABB for the selected cluster instance so Pass 6's
-    // outline dilation skips ~85-97% of the screen in O(1) with pixel-identical silhouettes.
+    // Tight screen-space AABB for selected instance outline dilation
     uint32_t OutlineMinXY = 0u;
     uint32_t OutlineMaxXY = ((W > 0u ? (W - 1u) : 0u) & 0xFFFFu) | (((H > 0u ? (H - 1u) : 0u) & 0xFFFFu) << 16u);
     if (Config.SelectedClusterInstanceIndex != 0xFFFFFFFFu &&
@@ -1221,7 +1993,6 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
                     const int32_t Y1 = std::clamp(static_cast<int32_t>(std::ceil(ScMaxY + Pad)),  0, static_cast<int32_t>(H) - 1);
                     if (X0 > X1 || Y0 > Y1)
                     {
-                        // Selected object is completely off-screen
                         OutlineMinXY = (W & 0xFFFFu) | ((H & 0xFFFFu) << 16u);
                         OutlineMaxXY = 0u;
                     }
@@ -1246,7 +2017,6 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const bool RunHiZGtao    = Config.HiZGtaoEnabled || Config.DebugChannel == 28u || Config.DebugChannel == 29u || Config.DebugChannel == 9u;
     LastFrameHiZGtaoActive   = RunHiZGtao;
 
-    // Helper to write a UBO slice and return its byte offset
     uint32_t NextUboSlice = 0u;
     auto WriteUboSlice = [&](uint32_t FrameIdxVal, float WarmupFlagVal, bool EnablePrevHist) -> uint64_t
     {
@@ -1278,19 +2048,10 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         U.GridAndVisMeta[2] = UploadedMatCount;
         U.GridAndVisMeta[3] = UploadedInstCount;
 
-        // Sky zenith/ground + 1.38x AgX Studio Neutral exposure calibration
         U.SkyTopAndExposure[0] = Scene.SkyRadiance.R;
         U.SkyTopAndExposure[1] = Scene.SkyRadiance.G;
         U.SkyTopAndExposure[2] = Scene.SkyRadiance.B;
         U.SkyTopAndExposure[3] = std::clamp(Config.ExposureGain, 0.0625f, 16.0f) * 1.38f;
-
-        const bool UseSurfelCacheOnlyRefl =
-            !Config.ReflectionsEnabled ||
-            (Config.SurfelReflectionMethod == SurfelReflectionMode::SurfelCacheFast) ||
-            (Config.ReflectionSource == SpecularReflectionSource::SkyEnvironment);
-        const bool UseFullResBvhDirectRefl =
-            !UseSurfelCacheOnlyRefl &&
-            (Config.SurfelReflectionMethod == SurfelReflectionMode::BvhDirectFullRes);
 
         uint32_t FlagsMask = 0u;
         if (Config.ReflectionsEnabled)       FlagsMask |= 2u;
@@ -1316,7 +2077,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
 
         U.GiTraceKnobs[0] = RaysPerSurfel;
         U.GiTraceKnobs[1] = std::clamp(Config.SurfelMaxTraceDistanceM,  4.0f, 120.0f);
-        U.GiTraceKnobs[2] = 0.42f; // Coplanar spatial diffusion blend
+        U.GiTraceKnobs[2] = 0.42f;
         U.GiTraceKnobs[3] = std::clamp(Config.SurfelContactRayRangeM,   0.0f, 1.5f);
 
         U.ClipmapMeta[0] = kSurfelClipmapBaseCellSizeM;
@@ -1371,9 +2132,8 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         ? LastUsedHistPrev
         : (!InstantLightFlush && HasPrevFrameHistory && (Config.SurfelGiRenderMode == LastRenderMode) && (Config.DebugChannel == LastDebugChannel));
     const uint32_t LiveFrameIdx = SameFrameParityRepeat ? LastLiveFrameIdx : InternalFrameCounter;
-    const uint64_t MainUboOff = WriteUboSlice(LiveFrameIdx, DynamicActive ? -1.0f : 0.0f, UseHistPrev);
+    const uint64_t MainUboOff   = WriteUboSlice(LiveFrameIdx, DynamicActive ? -1.0f : 0.0f, UseHistPrev);
 
-    // Select ping-pong screen history views
     const VkImageView CurrNormDepView  = (ScreenHistPing == 0u) ? GBufNormDepA.ViewHandle : GBufNormDepB.ViewHandle;
     const VkImageView PrevNormDepView  = (ScreenHistPing == 0u) ? GBufNormDepB.ViewHandle : GBufNormDepA.ViewHandle;
     const VkImageView CurrHistDiffView = (ScreenHistPing == 0u) ? HistDiffA.ViewHandle    : HistDiffB.ViewHandle;
@@ -1382,12 +2142,16 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const VkImageView PrevHistSpecView = (ScreenHistPing == 0u) ? HistSpecB.ViewHandle    : HistSpecA.ViewHandle;
     const VkImageView CurrHistGiView   = (ScreenHistPing == 0u) ? HistGiA.ViewHandle      : HistGiB.ViewHandle;
     const VkImageView PrevHistGiView   = (ScreenHistPing == 0u) ? HistGiB.ViewHandle      : HistGiA.ViewHandle;
-    const VkImageView CurrHistReflView   = (ScreenHistPing == 0u) ? HistReflA.ViewHandle    : HistReflB.ViewHandle;
-    const VkImageView PrevHistReflView   = (ScreenHistPing == 0u) ? HistReflB.ViewHandle    : HistReflA.ViewHandle;
-    const VkImageView CurrRestirRes0View = (ScreenHistPing == 0u) ? RestirResA0.ViewHandle  : RestirResB0.ViewHandle;
-    const VkImageView PrevRestirRes0View = (ScreenHistPing == 0u) ? RestirResB0.ViewHandle  : RestirResA0.ViewHandle;
-    const VkImageView CurrRestirRes1View = (ScreenHistPing == 0u) ? RestirResA1.ViewHandle  : RestirResB1.ViewHandle;
-    const VkImageView PrevRestirRes1View = (ScreenHistPing == 0u) ? RestirResB1.ViewHandle  : RestirResA1.ViewHandle;
+
+    const VkImageView DummyReflView    = DummyReflRgba16f.ViewHandle;
+    const VkImageView HalfRadView      = (HalfReflRadDist.ViewHandle != VK_NULL_HANDLE) ? HalfReflRadDist.ViewHandle : DummyReflView;
+    const VkImageView HalfMetaView     = (HalfReflMeta.ViewHandle    != VK_NULL_HANDLE) ? HalfReflMeta.ViewHandle    : DummyReflView;
+    const VkImageView CurrHistReflView = (HistReflA.ViewHandle       != VK_NULL_HANDLE)
+        ? ((ScreenHistPing == 0u) ? HistReflA.ViewHandle : HistReflB.ViewHandle)
+        : DummyReflView;
+    const VkImageView PrevHistReflView = (HistReflA.ViewHandle       != VK_NULL_HANDLE)
+        ? ((ScreenHistPing == 0u) ? HistReflB.ViewHandle : HistReflA.ViewHandle)
+        : DummyReflView;
 
     //--------------------------------------------------------------------------------------------------------------------
     // PASS 1: Primary Visibility & G-Buffer Synthesis (CWBVH8 / Phase7A / LegacyFlat)
@@ -1424,11 +2188,11 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 2a: Adaptive Surfel LOD Radiance Inheritance (only when residency delta added surfels!)
+    // PASS 2a: Adaptive Surfel LOD Radiance Inheritance (only when residency delta added surfels; IrrA is always canonical!)
     //--------------------------------------------------------------------------------------------------------------------
     if (HasDelta && Delta.TransferCount > 0u && !NeedsWarmup)
     {
-        const struct { uint32_t Count; uint32_t LatestIsB; uint32_t P0; uint32_t P1; } Push { Delta.TransferCount, SurfelIrrLatestIsB, 0u, 0u };
+        const struct { uint32_t Count; uint32_t LatestIsB; uint32_t P0; uint32_t P1; } Push { Delta.TransferCount, 0u, 0u, 0u };
         const std::array<ComputeSlotDescriptor, 6u> Slots = {{
             { 0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelTransferBuffer.BufferHandle,   VK_WHOLE_SIZE },
             { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferA.BufferHandle,       VK_WHOLE_SIZE },
@@ -1446,7 +2210,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 2b: 3D Surfel Multi-Bounce Radiosity Integration (skipped completely when Frozen or SameFrameParityRepeat -> 0 ms!)
+    // PASS 2b (Phase 2.1): Active-Surfel Compaction + Coherent Std/Hi Indirect Radiosity + Active-Only Commit
     //--------------------------------------------------------------------------------------------------------------------
     const uint32_t HighWater = Field.QueryHighWater();
     const bool SkipRadiosity = (HighWater == 0u) ||
@@ -1454,68 +2218,33 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
                                SameFrameParityRepeat;
     LastFrameRadiosityFrozen = SkipRadiosity;
 
-    auto DispatchSurfelRadiosityPass = [&](uint64_t UboOff) -> bool
-    {
-        const VkBuffer ReadIrr  = (SurfelIrrLatestIsB == 0u) ? SurfelIrrBufferA.BufferHandle : SurfelIrrBufferB.BufferHandle;
-        const VkBuffer WriteIrr = (SurfelIrrLatestIsB == 0u) ? SurfelIrrBufferB.BufferHandle : SurfelIrrBufferA.BufferHandle;
-        const std::array<ComputeSlotDescriptor, 17u> Slots = {{
-            { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), UboOff },
-            { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),            VK_WHOLE_SIZE },
-            { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),             VK_WHOLE_SIZE },
-            { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTriShading),       VK_WHOLE_SIZE },
-            { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),        VK_WHOLE_SIZE },
-            { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasInstances),    VK_WHOLE_SIZE },
-            { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasPrimIndices),  VK_WHOLE_SIZE },
-            { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,     VK_WHOLE_SIZE },
-            { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelLuminaireBuffer.BufferHandle,    VK_WHOLE_SIZE },
-            { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIesBuffer.BufferHandle,          VK_WHOLE_SIZE },
-            { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGeomBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGridBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ReadIrr,                               VK_WHOLE_SIZE },
-            { 13u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, WriteIrr,                              VK_WHOLE_SIZE },
-            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMsmeBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 15u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle,   VK_WHOLE_SIZE },
-            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGuideAtlasBuffer.BufferHandle,   VK_WHOLE_SIZE },
-        }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgRadiosityIntegrate, Slots, (HighWater + 63u) / 64u, 1u, 1u)) return false;
-        SurfelIrrLatestIsB ^= 1u;
-        RecordComputeToComputeBarrier(Cmd);
-        return true;
-    };
-
     if (!SkipRadiosity)
     {
         if (NeedsWarmup)
         {
-            vkCmdFillBuffer(Cmd, SurfelMsmeBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0u);
-            vkCmdFillBuffer(Cmd, SurfelDepthAtlasBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0x3F800000u); // float 1.0f unoccluded horizon
-            vkCmdFillBuffer(Cmd, SurfelGuideAtlasBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0x3DCCCCCDu); // float 0.1f uniform prior
+            // Fallback inline warmup when caller invokes RecordSurfelGiFrame directly without PrepareSceneAndRunSplitWarmupIfNeeded
+            vkCmdFillBuffer(Cmd, SurfelMsmeBuffer.BufferHandle,       0ull, VK_WHOLE_SIZE, 0u);
+            vkCmdFillBuffer(Cmd, SurfelDepthAtlasBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0x3F800000u);
+            vkCmdFillBuffer(Cmd, SurfelGuideAtlasBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0x3DCCCCCDu);
             RecordComputeToComputeBarrier(Cmd);
             for (uint32_t B = 0u; B < WarmupPasses; ++B)
             {
                 const uint64_t WarmUboOff = WriteUboSlice(B, 1.0f, false);
-                if (!DispatchSurfelRadiosityPass(WarmUboOff)) return false;
+                if (!RecordRadiositySweepIndirect(Cmd, UboBuf, WarmUboOff, HighWater, Ext)) return false;
             }
             NeedsWarmup = false;
-            if (SurfelTraceEnabled())
-            {
-                std::fprintf(stderr, "[SurfelGI] Warmup complete: %u surfels (HW=%u), %u lums, %u IES, %u bounces\n",
-                             Field.QueryResidentCount(), HighWater, UploadedLumCount, UploadedIesCount, WarmupPasses);
-            }
         }
         else if (InstantLightFlush)
         {
-            // Instant 1-frame light-switch clearance: Pass 0 clears IndL0=0 and computes exact new DirectNeeIrr,
-            // Pass 1 computes clean 1st bounce from the updated radiosity (0.00% ghost energy from turned-off lights!).
             for (uint32_t B = 0u; B < 2u; ++B)
             {
                 const uint64_t ReseedUboOff = WriteUboSlice(B, 1.0f, false);
-                if (!DispatchSurfelRadiosityPass(ReseedUboOff)) return false;
+                if (!RecordRadiositySweepIndirect(Cmd, UboBuf, ReseedUboOff, HighWater, Ext)) return false;
             }
         }
         else
         {
-            if (!DispatchSurfelRadiosityPass(MainUboOff)) return false;
+            if (!RecordRadiositySweepIndirect(Cmd, UboBuf, MainUboOff, HighWater, Ext)) return false;
         }
     }
     if (TimestampPool != VK_NULL_HANDLE)
@@ -1524,38 +2253,11 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 3a: Lean 1-Ray Luminaire ReSTIR-DI Initial RIS + Clamped Temporal Reuse (with LightsJumped Flush)
+    // PASS 3 (Phase 2.2): Single-Pass Exact Top-4 (<=6 lights / Exact mode) OR 2-Pass LDS Tile-Coherent Reciprocal ReSTIR-DI
     //--------------------------------------------------------------------------------------------------------------------
+    if (UseSinglePassExactDirect)
     {
-        const std::array<ComputeSlotDescriptor, 18u> Slots = {{
-            { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
-            { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
-            { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
-            { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),          VK_WHOLE_SIZE },
-            { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasInstances),      VK_WHOLE_SIZE },
-            { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasPrimIndices),    VK_WHOLE_SIZE },
-            { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
-            { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelLuminaireBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIesBuffer.BufferHandle,            VK_WHOLE_SIZE },
-            { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelInstanceMotionBuffer.BufferHandle, VK_WHOLE_SIZE },
-            { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 15u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-        }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDirectShadow, Slots, Gx8, Gy8, 1u)) return false;
-        RecordComputeToComputeBarrier(Cmd);
-    }
-
-    //--------------------------------------------------------------------------------------------------------------------
-    // PASS 3b: Luminaire ReSTIR-DI 3-Tap Coplanar Pairwise-MIS Spatial Reuse + Conditional Edge Visibility + Direct Shade
-    //--------------------------------------------------------------------------------------------------------------------
-    {
-        const std::array<ComputeSlotDescriptor, 16u> Slots = {{
+        const std::array<ComputeSlotDescriptor, 15u> Slots = {{
             { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
             { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),           VK_WHOLE_SIZE },
             { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),            VK_WHOLE_SIZE },
@@ -1565,16 +2267,72 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,    VK_WHOLE_SIZE },
             { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelLuminaireBuffer.BufferHandle,   VK_WHOLE_SIZE },
             { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIesBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 9u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawDiff.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 15u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawSpec.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelBlueNoiseBuffer.BufferHandle,   VK_WHOLE_SIZE },
+            { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 13u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawDiff.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawSpec.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgRestirSpatial, Slots, Gx8, Gy8, 1u)) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDirectShadowExact, Slots, Gx8, Gy8, 1u)) return false;
         RecordComputeToComputeBarrier(Cmd);
+    }
+    else
+    {
+        const VkImageView CurrRestirRes0View = (ScreenHistPing == 0u) ? RestirResA0.ViewHandle : RestirResB0.ViewHandle;
+        const VkImageView PrevRestirRes0View = (ScreenHistPing == 0u) ? RestirResB0.ViewHandle : RestirResA0.ViewHandle;
+        const VkImageView CurrRestirRes1View = (ScreenHistPing == 0u) ? RestirResA1.ViewHandle : RestirResB1.ViewHandle;
+        const VkImageView PrevRestirRes1View = (ScreenHistPing == 0u) ? RestirResB1.ViewHandle : RestirResA1.ViewHandle;
+
+        // Pass 3a: 1-Ray ReSTIR-DI Initial RIS + Temporal Reuse
+        {
+            const std::array<ComputeSlotDescriptor, 18u> Slots = {{
+                { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
+                { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
+                { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
+                { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),          VK_WHOLE_SIZE },
+                { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasInstances),      VK_WHOLE_SIZE },
+                { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasPrimIndices),    VK_WHOLE_SIZE },
+                { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
+                { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelLuminaireBuffer.BufferHandle,      VK_WHOLE_SIZE },
+                { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIesBuffer.BufferHandle,            VK_WHOLE_SIZE },
+                { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelInstanceMotionBuffer.BufferHandle, VK_WHOLE_SIZE },
+                { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 15u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            }};
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDirectShadow, Slots, Gx8, Gy8, 1u)) return false;
+            RecordComputeToComputeBarrier(Cmd);
+        }
+
+        // Pass 3b: 16x16 On-Chip LDS Tile-Coherent 4-Tap Reciprocal Spatial Reuse + Conditional Edge Validation
+        {
+            const std::array<ComputeSlotDescriptor, 16u> Slots = {{
+                { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
+                { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),           VK_WHOLE_SIZE },
+                { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),            VK_WHOLE_SIZE },
+                { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),       VK_WHOLE_SIZE },
+                { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasInstances),   VK_WHOLE_SIZE },
+                { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasPrimIndices), VK_WHOLE_SIZE },
+                { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,    VK_WHOLE_SIZE },
+                { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelLuminaireBuffer.BufferHandle,   VK_WHOLE_SIZE },
+                { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIesBuffer.BufferHandle,         VK_WHOLE_SIZE },
+                { 9u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes0View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrRestirRes1View,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 14u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawDiff.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 15u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawSpec.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            }};
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgRestirSpatial, Slots, Gx8, Gy8, 1u)) return false;
+            RecordComputeToComputeBarrier(Cmd);
+        }
     }
     if (TimestampPool != VK_NULL_HANDLE)
     {
@@ -1624,7 +2382,6 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             uint32_t Pad2      = 0u;
         };
 
-        // Mip 0: copy linear forward view-Z from GBufNormDep.w
         {
             const DepthPyramidPush Push { W, H, W, H, 0u, 0u, 0u, 0u };
             const std::array<ComputeSlotDescriptor, 2u> Slots = {{
@@ -1635,7 +2392,6 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             RecordComputeToComputeBarrier(Cmd);
         }
 
-        // Mips 1..4: 2x2 XeGTAO weighted-closest downsample
         uint32_t SrcW = W;
         uint32_t SrcH = H;
         for (uint32_t M = 1u; M < HiZDepthMipCount; ++M)
@@ -1653,7 +2409,6 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             SrcH = DstH;
         }
 
-        // Pass 4b: Horizon-based Hi-Z GTAO + World Bent Normals
         {
             const std::array<ComputeSlotDescriptor, 6u> Slots = {{
                 { 0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
@@ -1673,38 +2428,84 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 4c + 4d (P3): Reflections (Mode 0: Half-Res RIS + Denoise | Mode 1: Full-Res Direct BVH | Mode 2: 0-Ray GI Fast)
+    // PASS 4b (Phase 2.3 GIBS 2): 8x8 Screen-Tile Classification + Sky Fast-Write + Indirect Queue Finalization
     //--------------------------------------------------------------------------------------------------------------------
     const uint32_t EffModeForRefl = (Config.DebugChannel >= 30u && Config.DebugChannel <= 37u)
         ? (Config.DebugChannel - 29u)
         : std::min<uint32_t>(Config.SurfelGiRenderMode, 8u);
     const bool PureNonReflDbg = (Config.DebugChannel >= 1u && Config.DebugChannel <= 10u) ||
                                 (Config.DebugChannel == 28u || Config.DebugChannel == 29u);
-    const bool UseSurfelCacheOnlyRefl =
-        !Config.ReflectionsEnabled ||
-        (Config.SurfelReflectionMethod == SurfelReflectionMode::SurfelCacheFast) ||
-        (Config.ReflectionSource == SpecularReflectionSource::SkyEnvironment);
-    const bool UseFullResBvhDirectRefl =
-        !UseSurfelCacheOnlyRefl &&
-        (Config.SurfelReflectionMethod == SurfelReflectionMode::BvhDirectFullRes);
     const bool NeedGlossyRefl = !PureNonReflDbg && !UseSurfelCacheOnlyRefl &&
                                 (EffModeForRefl == 0u || EffModeForRefl == 4u || EffModeForRefl == 5u || EffModeForRefl == 7u ||
                                  Config.DebugChannel == 11u);
-    const VkBuffer LatestIrrForRefl = (SurfelIrrLatestIsB == 0u) ? SurfelIrrBufferA.BufferHandle : SurfelIrrBufferB.BufferHandle;
+    const VkImageView DstView = (Ext.ExternalOutputView != VK_NULL_HANDLE) ? Ext.ExternalOutputView : DisplayRgba8.ViewHandle;
 
+    const uint32_t MaxFullTiles = std::max(1u, Gx8 * Gy8);
+    const uint32_t HalfW        = std::max(1u, (W + 1u) >> 1u);
+    const uint32_t HalfH        = std::max(1u, (H + 1u) >> 1u);
+    const uint32_t HalfTileCols = std::max(1u, (HalfW + 7u) / 8u);
+    const uint32_t HalfTileRows = std::max(1u, (HalfH + 7u) / 8u);
+    const uint64_t HalfDirtyB   = static_cast<uint64_t>(HalfTileCols) * HalfTileRows * sizeof(uint32_t);
+
+    vkCmdFillBuffer(Cmd, TileCountersBuffer.BufferHandle, 0ull, 16ull, 0u);
+    vkCmdFillBuffer(Cmd, HalfTileDirtyBuffer.BufferHandle, 0ull, (HalfDirtyB + 3ull) & ~3ull, 0u);
+    RecordComputeToComputeBarrier(Cmd);
+
+    {
+        const struct
+        {
+            uint32_t TileListStride;
+            uint32_t HalfTileCols;
+            uint32_t NeedHalfReflClear;
+            uint32_t NeedReflWork;
+        } ClassifyPush {
+            MaxFullTiles,
+            HalfTileCols,
+            (NeedHalfResReflPool && NeedGlossyRefl) ? 1u : 0u,
+            NeedGlossyRefl ? 1u : 0u,
+        };
+
+        const std::array<ComputeSlotDescriptor, 12u> Slots = {{
+            { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
+            { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle, VK_WHOLE_SIZE },
+            { 2u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 3u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,       VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileCountersBuffer.BufferHandle,   VK_WHOLE_SIZE },
+            { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileListsBuffer.BufferHandle,      VK_WHOLE_SIZE },
+            { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, HalfTileDirtyBuffer.BufferHandle,  VK_WHOLE_SIZE },
+            { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistGiView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, DstView,               VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfRadView,           VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 10u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfMetaView,          VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistReflView,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+        }};
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgTileClassify, Slots, Gx8, Gy8, 1u, &ClassifyPush, sizeof(ClassifyPush))) return false;
+        RecordComputeToComputeBarrier(Cmd);
+    }
+
+    {
+        const std::array<ComputeSlotDescriptor, 2u> FinalizeSlots = {{
+            { 0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileCountersBuffer.BufferHandle,     VK_WHOLE_SIZE },
+            { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileIndirectArgsBuffer.BufferHandle, VK_WHOLE_SIZE },
+        }};
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgTileFinalize, FinalizeSlots, 1u, 1u, 1u)) return false;
+        RecordComputeToIndirectAndComputeBarrier(Cmd);
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------
+    // PASS 4c + 4d (Phase 2.3 Indirect): Reflections ONLY on Glossy Tiles (0 work on sky & pure-matte tiles!)
+    //--------------------------------------------------------------------------------------------------------------------
+    const VkBuffer CanonicalIrr = SurfelIrrBufferA.BufferHandle;
     if (NeedGlossyRefl)
     {
-        const uint32_t HalfW   = std::max(1u, (W + 1u) >> 1u);
-        const uint32_t HalfH   = std::max(1u, (H + 1u) >> 1u);
-        const uint32_t HalfGx8 = (HalfW + 7u) / 8u;
-        const uint32_t HalfGy8 = (HalfH + 7u) / 8u;
-
-        // Pass 4c: Half-Res RIS (Mode 0 -> HalfReflRadDist) OR Full-Res Direct BVH (Mode 1 -> FilteredRefl directly!)
+        // Pass 4c: Half-Res RIS (slot 3 = HalfGlossy tiles) OR Full-Res Direct BVH (slot 2 = GlossyFull tiles)
         {
-            const VkImageView ReflOutView = UseFullResBvhDirectRefl ? FilteredRefl.ViewHandle : HalfReflRadDist.ViewHandle;
-            const uint32_t    ReflGx8     = UseFullResBvhDirectRefl ? Gx8 : HalfGx8;
-            const uint32_t    ReflGy8     = UseFullResBvhDirectRefl ? Gy8 : HalfGy8;
-            const std::array<ComputeSlotDescriptor, 18u> Slots = {{
+            const VkImageView ReflOutView = UseFullResBvhDirectRefl ? FilteredRefl.ViewHandle : HalfRadView;
+            const uint64_t    ArgsOff     = UseFullResBvhDirectRefl ? 24ull : 36ull;
+            const struct { uint32_t TileListOffset; uint32_t Pad0; } TilePush {
+                UseFullResBvhDirectRefl ? (2u * MaxFullTiles) : (3u * MaxFullTiles), 0u
+            };
+            const std::array<ComputeSlotDescriptor, 19u> Slots = {{
                 { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
                 { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
                 { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
@@ -1715,48 +2516,89 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
                 { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
                 { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGeomBuffer.BufferHandle,           VK_WHOLE_SIZE },
                 { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGridBuffer.BufferHandle,           VK_WHOLE_SIZE },
-                { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LatestIrrForRefl,                        VK_WHOLE_SIZE },
+                { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CanonicalIrr,                            VK_WHOLE_SIZE },
                 { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle,     VK_WHOLE_SIZE },
                 { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelBlueNoiseBuffer.BufferHandle,      VK_WHOLE_SIZE },
-                { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 15u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, ReflOutView,                VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflMeta.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 15u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, ReflOutView,             VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfMetaView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 18u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileListsBuffer.BufferHandle,            VK_WHOLE_SIZE },
             }};
-            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgGlossyReflections, Slots, ReflGx8, ReflGy8, 1u)) return false;
-            RecordComputeToComputeBarrier(Cmd);
+            if (!ComputeEncoder.EncodeComputeDispatchIndirect(
+                    Cmd, ProgGlossyReflections, Slots, TileIndirectArgsBuffer.BufferHandle, ArgsOff, &TilePush, sizeof(TilePush)))
+            {
+                return false;
+            }
+            RecordComputeToIndirectAndComputeBarrier(Cmd);
         }
 
-        // Pass 4d: Full-Res Blue-Noise BRDF Spatial-Temporal Filter + Bilateral Cleanup (only for Half-Res RIS Mode 0!)
+        // Pass 4d: Full-Res BRDF Denoiser ONLY on GlossyFull tiles (slot 2) in Half-Res RIS Mode 0!
         if (!UseFullResBvhDirectRefl)
         {
-            const std::array<ComputeSlotDescriptor, 12u> Slots = {{
+            const struct { uint32_t TileListOffset; uint32_t Pad0; } TilePush { 2u * MaxFullTiles, 0u };
+            const std::array<ComputeSlotDescriptor, 13u> Slots = {{
                 { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
                 { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
                 { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelInstanceMotionBuffer.BufferHandle, VK_WHOLE_SIZE },
-                { 3u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 4u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 5u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 6u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevNormDepView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 7u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflRadDist.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 8u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfReflMeta.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 9u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevHistReflView,           VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 10u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistReflView,           VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-                { 11u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, FilteredRefl.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 3u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 4u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 5u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 6u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 7u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfRadView,             VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 8u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfMetaView,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 9u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevHistReflView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 10u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistReflView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 11u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, FilteredRefl.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+                { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileListsBuffer.BufferHandle,            VK_WHOLE_SIZE },
             }};
-            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgSpecularDenoise, Slots, Gx8, Gy8, 1u)) return false;
-            RecordComputeToComputeBarrier(Cmd);
+            if (!ComputeEncoder.EncodeComputeDispatchIndirect(
+                    Cmd, ProgSpecularDenoise, Slots, TileIndirectArgsBuffer.BufferHandle, 24ull, &TilePush, sizeof(TilePush)))
+            {
+                return false;
+            }
+            RecordComputeToIndirectAndComputeBarrier(Cmd);
         }
     }
 
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 5 + 6: 3D Surfel SH1 Gather + Hi-Z GTAO + Filtered Reflections + Viewport Debug Modes + AgX Studio Neutral
+    // PASS 5 + 6a (Phase 2.3 Lean Matte Indirect): Zero-BVH High-Occupancy Resolve on All Pure-Matte / GI-Fast 8x8 Tiles!
     //--------------------------------------------------------------------------------------------------------------------
     {
-        const VkBuffer    LatestIrr = LatestIrrForRefl;
-        const VkImageView DstView   = (Ext.ExternalOutputView != VK_NULL_HANDLE) ? Ext.ExternalOutputView : DisplayRgba8.ViewHandle;
-        const std::array<ComputeSlotDescriptor, 25u> Slots = {{
+        const std::array<ComputeSlotDescriptor, 18u> MatteSlots = {{
+            { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
+            { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelMaterialBuffer.BufferHandle,       VK_WHOLE_SIZE },
+            { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelInstanceMotionBuffer.BufferHandle, VK_WHOLE_SIZE },
+            { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGeomBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGridBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 5u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CanonicalIrr,                            VK_WHOLE_SIZE },
+            { 6u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle,     VK_WHOLE_SIZE },
+            { 7u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileListsBuffer.BufferHandle,            VK_WHOLE_SIZE },
+            { 8u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 9u,  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 10u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 11u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 12u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistDiffView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistSpecView,        VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrevHistGiView,          VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 15u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GtaoBentVis.ViewHandle,  VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistGiView,          VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, DstView,                 VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+        }};
+        if (!ComputeEncoder.EncodeComputeDispatchIndirect(
+                Cmd, ProgMatteResolve, MatteSlots, TileIndirectArgsBuffer.BufferHandle, 0ull))
+        {
+            return false;
+        }
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------
+    // PASS 5 + 6b (Phase 2.3 Complex Indirect): Full Specular/Glass/Contact/Debug Resolve on Disjoint Complex 8x8 Tiles!
+    //--------------------------------------------------------------------------------------------------------------------
+    {
+        const struct { uint32_t TileListOffset; uint32_t Pad0; } ComplexPush { MaxFullTiles, 0u };
+        const std::array<ComputeSlotDescriptor, 26u> Slots = {{
             { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
             { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
             { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
@@ -1768,7 +2610,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             { 8u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelInstanceMotionBuffer.BufferHandle, VK_WHOLE_SIZE },
             { 9u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGeomBuffer.BufferHandle,           VK_WHOLE_SIZE },
             { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGridBuffer.BufferHandle,           VK_WHOLE_SIZE },
-            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LatestIrr,                               VK_WHOLE_SIZE },
+            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CanonicalIrr,                            VK_WHOLE_SIZE },
             { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelBlueNoiseBuffer.BufferHandle,      VK_WHOLE_SIZE },
             { 13u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufPosMat.ViewHandle,   VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 14u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
@@ -1782,8 +2624,13 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             { 22u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, DstView,                 VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 23u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GtaoBentVis.ViewHandle,  VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 24u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle,     VK_WHOLE_SIZE },
+            { 25u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileListsBuffer.BufferHandle,            VK_WHOLE_SIZE },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgSpecularResolve, Slots, Gx8, Gy8, 1u)) return false;
+        if (!ComputeEncoder.EncodeComputeDispatchIndirect(
+                Cmd, ProgSpecularResolve, Slots, TileIndirectArgsBuffer.BufferHandle, 12ull, &ComplexPush, sizeof(ComplexPush)))
+        {
+            return false;
+        }
         RecordComputeToComputeBarrier(Cmd);
     }
     if (TimestampPool != VK_NULL_HANDLE)
@@ -1791,12 +2638,10 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, TimestampPool, TimestampBaseSlot + 7u);
     }
 
-    // Track exact G-buffer ping index written by this frame before advancing ScreenHistPing!
     LastWrittenNormDepPing  = ScreenHistPing;
     HasValidPickGBuffer     = true;
     LastSelectedInstanceIdx = Config.SelectedClusterInstanceIndex;
 
-    // Advance temporal state unless this is an exact same-frame parity repeat
     if (!SameFrameParityRepeat)
     {
         std::memcpy(PrevCamOriginTanX,  CamOriginTanX,  sizeof(CamOriginTanX));
@@ -1827,7 +2672,7 @@ bool HtmlSurfelGiRenderPass::PickObjectAtPixel(
     const std::function<bool(uint32_t)>& IsSelectableInstance)
 {
     OutResult = {};
-    if (!Initialized || BoundDevice == nullptr || !HasValidPickGBuffer ||
+    if (!Initialized || BoundDevice == nullptr || BoundDevice->QueryDeviceLost() || !HasValidPickGBuffer ||
         ViewportWidth == 0u || ViewportHeight == 0u ||
         GBufPosMat.ImageHandle == VK_NULL_HANDLE)
     {
@@ -1844,7 +2689,6 @@ bool HtmlSurfelGiRenderPass::PickObjectAtPixel(
 
     const auto StartClock = std::chrono::steady_clock::now();
 
-    // Persistent 2 KB host-visible readback buffer (25 pixels * 16 B * 2 images = 800 B)
     constexpr uint64_t kPickBufBytes = 2048ull;
     if (PickReadbackBuffer.BufferHandle == VK_NULL_HANDLE || PickReadbackBuffer.HostAddress == nullptr)
     {
@@ -1935,7 +2779,7 @@ bool HtmlSurfelGiRenderPass::PickObjectAtPixel(
         0u, 1u, &HostBarrier, 0u, nullptr, 2u, PostBarriers);
 
     const uint64_t Tick = BoundDevice->DispatchCommandBufferAsync(Cmd);
-    const bool Ok = BoundDevice->AwaitTimelineTick(Tick, 10000000000ull);
+    const bool Ok = (Tick != 0ull) && BoundDevice->AwaitTimelineTick(Tick, 10000000000ull);
     BoundDevice->FreeCommandBuffer(Cmd);
     if (!Ok)
     {
@@ -1993,7 +2837,6 @@ bool HtmlSurfelGiRenderPass::PickObjectAtPixel(
     }
     else
     {
-        // Unreal/Blender-style 5x5 spiral tolerance for 1-px thin props (only when center pixel missed selectable objects)
         int32_t  BestDistSq = 1000000;
         float    BestDepth  = 1.0e9f;
         uint32_t BestInst   = UINT32_MAX;

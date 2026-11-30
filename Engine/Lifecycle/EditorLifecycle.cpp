@@ -2935,6 +2935,8 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
         : GeometricRaster::SpecularReflectionSource::SkyEnvironment;
     RenderConfig.SurfelReflectionMethod =
         static_cast<GeometricRaster::SurfelReflectionMode>(DisplayCfg.SurfelReflectionMethodIndex % 3u);
+    RenderConfig.SurfelDirectLighting =
+        static_cast<GeometricRaster::SurfelDirectLightingMode>(DisplayCfg.SurfelDirectLightingIndex % 3u);
     RenderConfig.DebugChannel           = std::min(37u, DisplayCfg.DebugChannelIndex);
     RenderConfig.GiCandidate            = (DisplayCfg.GiCandidateIndex == 0u)
         ? GeometricRaster::RealTimeGiCandidate::StokesContour
@@ -3590,6 +3592,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 DisplayCfg.SurfelGiTierIndex != LastSurfelGiTier ||
                 DisplayCfg.ReflectionSourceIndex != LastReflectionSource ||
                 DisplayCfg.SurfelReflectionMethodIndex != LastSurfelReflectionMethodIdx ||
+                DisplayCfg.SurfelDirectLightingIndex != LastSurfelDirectLightingIdx ||
                 DisplayCfg.TraceResolutionIndex != LastTraceResolutionIdx ||
                 DisplayCfg.ClusterLodEnabled != LastClusterLodEnabled ||
                 DisplayCfg.ClusterLodPixelError != LastClusterLodPixelError ||
@@ -3655,6 +3658,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             LastSurfelGiTier       = DisplayCfg.SurfelGiTierIndex;
             LastReflectionSource   = DisplayCfg.ReflectionSourceIndex;
             LastSurfelReflectionMethodIdx = DisplayCfg.SurfelReflectionMethodIndex;
+            LastSurfelDirectLightingIdx   = DisplayCfg.SurfelDirectLightingIndex;
             LastTraceResolutionIdx = DisplayCfg.TraceResolutionIndex;
             LastClusterLodEnabled  = DisplayCfg.ClusterLodEnabled;
             LastClusterLodPixelError = DisplayCfg.ClusterLodPixelError;

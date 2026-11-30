@@ -1599,11 +1599,7 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
         return Res;
     }
 
-#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
-    static const uint kTlasStackMax = 16u;
-#else
     static const uint kTlasStackMax = 24u;
-#endif
     uint TlasStack[kTlasStackMax];
     TlasStack[0]  = 0u;
     uint StackPtr = 0u;
@@ -1775,11 +1771,7 @@ bool TraceSceneAnyHitCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, u
         return false;
     }
 
-#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
-    static const uint kTlasStackMax = 16u;
-#else
     static const uint kTlasStackMax = 24u;
-#endif
     uint TlasStack[kTlasStackMax];
     TlasStack[0]  = 0u;
     uint StackPtr = 0u;
@@ -3318,14 +3310,10 @@ void EvaluateStokesEmissiveDirectLightingSplit(
     float3 DiffAlb  = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metal) * (1.0 - TransW);
 
     // Lossless Top-K irradiance-sorted shadow selection for interactive viewports:
-    // Fast CWBVH8 HighEnd shadows the Top-1 dominant emissive cluster per pixel under SVGF (zero specular sparkle,
-    // cuts emissive shadow rays 2x-4x on GTX GPUs), while standard SVGF keeps Top-2 and non-temporal keeps Top-4.
+    // Interactive temporal-SVGF modes shadow the Top-2 brightest emissives per pixel,
+    // while non-temporal HighEnd keeps Top-4.
     uint EngModeCur      = WorldUniforms.EngineShadowReflPad.x;
-#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
-    uint ShadowTopLimit  = IsTemporalSvgfActive() ? 1u : 2u;
-#else
     uint ShadowTopLimit  = (EngModeCur <= 2u || IsTemporalSvgfActive()) ? 2u : 4u;
-#endif
     bool UseTopKShadow   = !DiffuseOnlyMode && (EngModeCur <= 3u) && (ClusterCnt > ShadowTopLimit);
     uint ShadowMaskBits  = 0xFFFFFFFFu;
     if (UseTopKShadow)
@@ -3421,82 +3409,39 @@ void EvaluateStokesEmissiveDirectLightingSplit(
         }
         else
         {
-            // Fast O(1) oriented-area solid-angle irradiance for non-close or unshadowed emissive clusters
-            // (eliminates O(32 clusters x 32 triangles) per-pixel Stokes contour loops across distant studio fixtures),
-            // reserving exact clipped Stokes triangle contour integration for close-range shadowed emitters!
+            // Exact Stokes clipped polygonal contour integration across cluster triangles
             uint TriStart = Cl.TriRangeMask.x;
             uint TriCount = min(32u, Cl.TriRangeMask.y);
             if (TriCount == 0u || (NdotL * Dist + BoundR) <= 0.0)
             {
                 continue;
             }
-#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
-            // O(1) oriented-area solid-angle irradiance for planar emissives: zero per-triangle Sutherland-Hodgman stack spill!
+            float3 TargetAccum = float3(0.0);
+            float  WeightAccum = 0.0;
+            [loop]
+            for (uint K = 0u; K < TriCount; ++K)
             {
-                float  EmArea   = max(1.0e-4, Cl.MeanRadianceArea.w);
-                float3 EmNorm   = Cl.MeanNormalSphere.xyz;
-                float  EmNLen   = length(EmNorm);
-                float  EmFacing = (EmNLen > 0.25)
-                    ? max(0.0, dot(-LDir, EmNorm / EmNLen))
-                    : 0.55;
-                if (EmFacing <= 1.0e-4)
+                GpuEmissiveTriangle80 ET = EmissiveTriangleBuffer[TriStart + K];
+                float3 Cent = (ET.VertexAPad.xyz + ET.VertexBPad.xyz + ET.VertexCPad.xyz) * (1.0 / 3.0);
+                if (dot(SurfacePos - Cent, ET.UnitNormalPad.xyz) <= -0.02)
                 {
                     continue;
                 }
-                float HorizonFrac = saturate((Dist * NdotL + BoundR) / max(1.0e-4, 2.0 * BoundR));
-                float EffNdotL    = max(0.0, NdotL) + (1.0 - max(0.0, NdotL)) * 0.20 * HorizonFrac * (BoundR / max(Dist, BoundR));
-                float SolidAngle  = EmArea * EmFacing / (DistSq + EmArea * (1.0 / FrontierPi));
-                Irrad             = Cl.MeanRadianceArea.xyz * (SolidAngle * EffNdotL * HorizonFrac);
+                float Ff = EvaluateClippedStokesTriangleFormFactorGpu(
+                    SurfacePos, ShadingN, ET.VertexAPad.xyz, ET.VertexBPad.xyz, ET.VertexCPad.xyz);
+                if (Ff > 1.0e-5)
+                {
+                    float3 TriIrr = ET.LinearRadiance.xyz * (FrontierPi * Ff);
+                    Irrad += TriIrr;
+                    float W = dot(TriIrr, float3(0.2126, 0.7152, 0.0722));
+                    TargetAccum += Cent * W;
+                    WeightAccum += W;
+                }
             }
-#else
-            if (!IsShadowedEmitter || Dist > BoundR * 2.2)
+            if (WeightAccum > 1.0e-6)
             {
-                float  EmArea   = max(1.0e-4, Cl.MeanRadianceArea.w);
-                float3 EmNorm   = Cl.MeanNormalSphere.xyz;
-                float  EmNLen   = length(EmNorm);
-                float  EmFacing = (EmNLen > 0.25)
-                    ? max(0.0, dot(-LDir, EmNorm / EmNLen))
-                    : 0.55;
-                if (EmFacing <= 1.0e-4)
-                {
-                    continue;
-                }
-                float HorizonFrac = saturate((Dist * NdotL + BoundR) / max(1.0e-4, 2.0 * BoundR));
-                float EffNdotL    = max(0.0, NdotL) + (1.0 - max(0.0, NdotL)) * 0.20 * HorizonFrac * (BoundR / max(Dist, BoundR));
-                float SolidAngle  = EmArea * EmFacing / (DistSq + EmArea * (1.0 / FrontierPi));
-                Irrad             = Cl.MeanRadianceArea.xyz * (SolidAngle * EffNdotL * HorizonFrac);
+                VisTargetPos = TargetAccum / WeightAccum;
             }
-            else
-            {
-                uint   CloseCount  = min(12u, TriCount);
-                float3 TargetAccum = float3(0.0);
-                float  WeightAccum = 0.0;
-                [loop]
-                for (uint K = 0u; K < CloseCount; ++K)
-                {
-                    GpuEmissiveTriangle80 ET = EmissiveTriangleBuffer[TriStart + K];
-                    float3 Cent = (ET.VertexAPad.xyz + ET.VertexBPad.xyz + ET.VertexCPad.xyz) * (1.0 / 3.0);
-                    if (dot(SurfacePos - Cent, ET.UnitNormalPad.xyz) <= -0.02)
-                    {
-                        continue;
-                    }
-                    float Ff = EvaluateClippedStokesTriangleFormFactorGpu(
-                        SurfacePos, ShadingN, ET.VertexAPad.xyz, ET.VertexBPad.xyz, ET.VertexCPad.xyz);
-                    if (Ff > 1.0e-5)
-                    {
-                        float3 TriIrr = ET.LinearRadiance.xyz * (FrontierPi * Ff);
-                        Irrad += TriIrr;
-                        float W = dot(TriIrr, float3(0.2126, 0.7152, 0.0722));
-                        TargetAccum += Cent * W;
-                        WeightAccum += W;
-                    }
-                }
-                if (WeightAccum > 1.0e-6)
-                {
-                    VisTargetPos = TargetAccum / WeightAccum;
-                }
-            }
-#endif
         }
 
         if (dot(Irrad, float3(0.2126, 0.7152, 0.0722)) <= 1.0e-5)

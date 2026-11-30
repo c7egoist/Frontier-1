@@ -4,6 +4,7 @@
 // Pass 2b: 3D World Surfel Multi-Bounce Radiosity + Coplanar Spatial Diffusion + Variance-Contracting SH1 Accumulation (@numthreads(64, 1, 1))
 // 1:1 port of AutoSpace HTML SurfelRadiosityIntegrate.wgsl with CWBVH8 tracing & bounded zero-firefly self-emission clamp.
 
+#define SURFEL_DEPTH_ATLAS_RW 1
 #include "SurfelGiCommon.slang"
 
 [[vk::binding(0, 0)]]  ConstantBuffer<GpuSurfelGiFrameUniforms>   uFrame;
@@ -23,17 +24,32 @@
 [[vk::binding(14, 0)]] RWStructuredBuffer<float4>                 sSurfelMsme;       // P1: [0]=(ShortMean.rgb, Variance), [1]=(LongY, LongY2, Inconsistency, BlendDelay)
 [[vk::binding(15, 0)]] RWStructuredBuffer<float4>                 sSurfelDepthAtlas; // P2: 4x4 MSM4 radial depth atlas (16 x float4 per surfel)
 [[vk::binding(16, 0)]] RWStructuredBuffer<float>                  sSurfelGuide;      // P2: 6x6 guided hemisphere directional luminance weights (36 x float per surfel)
+[[vk::binding(17, 0)]] StructuredBuffer<uint>                     sActiveCounters;   // [0]=StdCount, [1]=HiCount, [2]=AllCount
+[[vk::binding(18, 0)]] StructuredBuffer<uint>                     sActiveQueue;      // Compacted coherent surfel work queue (3 x QueueStride uints)
+
+struct RadiosityQueuePush
+{
+    uint QueueSlot;   // 0 = Std (<=2 rays), 1 = HiPriority (3..8 rays)
+    uint QueueStride; // kSurfelPoolCapacity
+};
+
+[[vk::push_constant]]
+ConstantBuffer<RadiosityQueuePush> uQueue;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 {
-    uint SurfelIdx   = Tid.x;
-    uint SurfelCount = uFrame.SceneMeta.z;
-    if (SurfelIdx >= SurfelCount)
+    uint ActiveCount = sActiveCounters[uQueue.QueueSlot];
+    if (Tid.x >= ActiveCount)
     {
         return;
     }
+
+    uint Packed       = sActiveQueue[uQueue.QueueSlot * uQueue.QueueStride + Tid.x];
+    uint SurfelIdx    = Packed & 0x00FFFFFFu;
+    uint RayCount     = max(1u, (Packed >> 24u) & 0xFu);
+    uint StaggerShift = (Packed >> 28u) & 0x3u;
 
     uint  FrameIdx        = uFrame.ViewportAndFrame.z;
     uint  FlagsMask       = uint(uFrame.SkyGroundAndFlags.w + 0.5);
@@ -53,32 +69,6 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float4 PrevMsme1      = ResetCloud ? float4(0.0, 0.0, 0.0, 0.0)  : sSurfelMsme[MBase + 1u];
     float  PrevVariance   = max(1.0e-5, PrevMsme0.w);
     float  PrevIncon      = saturate(PrevMsme1.z);
-    bool   IsFresh        = (PrevSampCount < 8.0);
-    bool   HighPriority   = (PrevVariance > 0.08) || (PrevIncon > 0.35);
-
-    // P1 Variance-Driven Adaptive Cadence (SurfelPlus / GIBS 2):
-    //   Warmup/Fresh -> 1/1; High-Variance or Locally Inconsistent -> 1/2;
-    //   Motion/Converging -> 1/4; Converged Quiet Steady-State -> 1/8
-    uint StaggerMask  = 3u;
-    uint StaggerShift = 2u;
-    if (HighPriority && !IsWarmup && !IsFresh)
-    {
-        StaggerMask  = 1u;
-        StaggerShift = 1u;
-    }
-    else if (!IsWarmup && !IsFresh && !AnyMove && !IsDynamicChange && PrevSampCount >= 24.0 && PrevVariance < 0.025 && PrevIncon < 0.15)
-    {
-        StaggerMask  = 7u;
-        StaggerShift = 3u;
-    }
-    if (!IsWarmup && !IsFresh && ((SurfelIdx & StaggerMask) != (FrameIdx & StaggerMask)))
-    {
-        sSurfelIrrWrite[IBase + 0u] = sSurfelIrrRead[IBase + 0u];
-        sSurfelIrrWrite[IBase + 1u] = sSurfelIrrRead[IBase + 1u];
-        sSurfelIrrWrite[IBase + 2u] = sSurfelIrrRead[IBase + 2u];
-        sSurfelIrrWrite[IBase + 3u] = sSurfelIrrRead[IBase + 3u];
-        return;
-    }
 
     uint   GBase = SurfelIdx * 3u;
     float4 G0    = sSurfelGeometry[GBase + 0u];
@@ -89,10 +79,6 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  SRad = G0.w;
     if (SRad <= 0.0)
     {
-        sSurfelIrrWrite[IBase + 0u] = float4(0.0);
-        sSurfelIrrWrite[IBase + 1u] = float4(0.0);
-        sSurfelIrrWrite[IBase + 2u] = float4(0.0);
-        sSurfelIrrWrite[IBase + 3u] = float4(0.0);
         return;
     }
 
@@ -162,28 +148,12 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         }
     }
 
-    // 2. Cosine-Weighted Hemisphere CWBVH8 Multi-Bounce Indirect Rays -> SH1 (P1 Variance-Driven Ray Allocation!)
+    // 2. Cosine-Weighted Hemisphere CWBVH8 Multi-Bounce Indirect Rays -> SH1 (Coherent Bucketed RayCount from SurfelActiveCompact!)
     float3 IndL0  = float3(0.0);
     float3 IndL1x = float3(0.0);
     float3 IndL1y = float3(0.0);
     float3 IndL1z = float3(0.0);
 
-    uint  CfgRays   = clamp(uint(uFrame.GiTraceKnobs.x + 0.5), 1u, 24u);
-    uint  RayCount  = CfgRays;
-    if (IsWarmup)
-    {
-        RayCount = max(2u, CfgRays);
-    }
-    else if (HighPriority || IsFresh)
-    {
-        // High-variance / newly lit / locally inconsistent surfels receive +1..+2 extra rays for rapid convergence
-        RayCount = min(CfgRays + ((PrevIncon > 0.55 || PrevVariance > 0.25) ? 2u : 1u), 8u);
-    }
-    else if (!AnyMove && PrevSampCount >= 64.0 && PrevVariance < 0.008 && PrevIncon < 0.08)
-    {
-        // Ultra-converged steady-state background surfels drop to 1 ray (net-zero ray budget overhead!)
-        RayCount = 1u;
-    }
     float MaxGiDist = clamp(uFrame.GiTraceKnobs.y, 4.0, 120.0);
     float DiffKnob  = clamp(uFrame.GiTraceKnobs.z, 0.0, 0.75);
     float InvRayW   = kSurfelPi / float(RayCount);

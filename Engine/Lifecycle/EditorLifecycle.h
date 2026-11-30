@@ -270,6 +270,7 @@ private:
     uint32_t                                                         LastSurfelGiTier     = UINT32_MAX;
     uint32_t                                                         LastReflectionSource = UINT32_MAX;
     uint32_t                                                         LastSurfelReflectionMethodIdx = UINT32_MAX;
+    uint32_t                                                         LastSurfelDirectLightingIdx   = UINT32_MAX;
     uint32_t                                                         LastTraceResolutionIdx = UINT32_MAX;
     bool                                                             LastClusterLodEnabled  = true;
     float                                                            LastClusterLodPixelError = 1.25f;
