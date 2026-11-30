@@ -405,7 +405,8 @@ bool HtmlSurfelGiRenderPass::EnsureDeviceBuffer(DeviceBufferResource& Buf, uint6
         vkDeviceWaitIdle(BoundDevice->AccessDevice());
         BoundDevice->ReleaseBuffer(Buf);
     }
-    Buf = ComputeEncoder.AllocateDeviceLocalBuffer(AlignedBytes, Usage);
+    const uint64_t AllocBytes = std::max<uint64_t>(AlignedBytes, ((AlignedBytes * 3ull) / 2ull + 255ull) & ~255ull);
+    Buf = ComputeEncoder.AllocateDeviceLocalBuffer(AllocBytes, Usage);
     return Buf.BufferHandle != VK_NULL_HANDLE;
 }
 
@@ -563,7 +564,28 @@ void HtmlSurfelGiRenderPass::RebuildSceneFieldIfNeeded(
                     Params.MaxPerVoxel,
                 });
                 auto Built = std::make_shared<SurfelLodForest>(BuildSurfelLodForest(BuildObjs, 16.0f / MaxS));
-                PyramidForestCache[Inst.PyramidAsset] = CachedPyramidForest { LocalSpacing, Inst.MaterialSlot, Built };
+                CachedPyramidForest EntryCache {};
+                EntryCache.SpacingM   = LocalSpacing;
+                EntryCache.DefaultMat = Inst.MaterialSlot;
+                EntryCache.Forest     = Built;
+                if (!Inst.PyramidAsset->Positions.empty())
+                {
+                    float Mn[3] = {  1.0e30f,  1.0e30f,  1.0e30f };
+                    float Mx[3] = { -1.0e30f, -1.0e30f, -1.0e30f };
+                    for (const auto& V : Inst.PyramidAsset->Positions)
+                    {
+                        Mn[0] = std::min(Mn[0], V.X); Mn[1] = std::min(Mn[1], V.Y); Mn[2] = std::min(Mn[2], V.Z);
+                        Mx[0] = std::max(Mx[0], V.X); Mx[1] = std::max(Mx[1], V.Y); Mx[2] = std::max(Mx[2], V.Z);
+                    }
+                    std::memcpy(EntryCache.LocalMin, Mn, sizeof(Mn));
+                    std::memcpy(EntryCache.LocalMax, Mx, sizeof(Mx));
+                }
+                else
+                {
+                    EntryCache.LocalMin[0] = -Inst.LocalHalfExtents.X; EntryCache.LocalMin[1] = -Inst.LocalHalfExtents.Y; EntryCache.LocalMin[2] = -Inst.LocalHalfExtents.Z;
+                    EntryCache.LocalMax[0] =  Inst.LocalHalfExtents.X; EntryCache.LocalMax[1] =  Inst.LocalHalfExtents.Y; EntryCache.LocalMax[2] =  Inst.LocalHalfExtents.Z;
+                }
+                PyramidForestCache[Inst.PyramidAsset] = std::move(EntryCache);
                 ForestPtr = std::move(Built);
             }
         }
@@ -594,9 +616,11 @@ void HtmlSurfelGiRenderPass::RebuildSceneFieldIfNeeded(
 }
 
 void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
-    VkCommandBuffer Cmd, uint32_t RingSlot, const WorldSceneSpecification& Scene, bool Force, bool& OutLightsChanged)
+    VkCommandBuffer Cmd, uint32_t RingSlot, const WorldSceneSpecification& Scene, bool Force,
+    bool& OutLightsChanged, bool& OutLumTopologyChanged)
 {
-    OutLightsChanged = false;
+    OutLightsChanged      = false;
+    OutLumTopologyChanged = false;
 
     // 1. Materials signature & upload (80 B/material)
     const uint32_t MatSlotCount = Scene.MaterialRegister.QuerySlotCount();
@@ -788,8 +812,10 @@ void HtmlSurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         CachedLuminaireSig = LumSig;
         OutLightsChanged   = !Force;
         PackedSurfelLuminaires Packed = PackUnifiedSurfelLuminaires(Scene);
-        UploadedLumCount = static_cast<uint32_t>(Packed.Luminaires.size());
-        UploadedIesCount = Packed.IesCount;
+        OutLumTopologyChanged = !Force && (CachedLumTopologySig != 0ull) && (Packed.TopologyHash != CachedLumTopologySig);
+        CachedLumTopologySig  = Packed.TopologyHash;
+        UploadedLumCount      = static_cast<uint32_t>(Packed.Luminaires.size());
+        UploadedIesCount      = Packed.IesCount;
 
         if (Packed.Luminaires.empty()) Packed.Luminaires.emplace_back();
         (void)EnsureDeviceBuffer(SurfelLuminaireBuffer, Packed.Luminaires.size() * sizeof(GpuSurfelLuminaire64), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
@@ -876,10 +902,11 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
 
     // 3. Build / sync Surfel LOD forests, materials, luminaires & rigid-body poses
     const float BaseSpacingM = std::clamp(Config.SurfelBaseSpacingM, 0.10f, 0.60f);
-    bool FieldRebuilt  = false;
-    bool LightsChanged = false;
+    bool FieldRebuilt       = false;
+    bool LightsChanged      = false;
+    bool LumTopologyChanged = false;
     RebuildSceneFieldIfNeeded(Scene, BaseSpacingM, FieldRebuilt);
-    UploadMaterialsAndLuminairesIfNeeded(Cmd, RingSlot, Scene, FieldRebuilt, LightsChanged);
+    UploadMaterialsAndLuminairesIfNeeded(Cmd, RingSlot, Scene, FieldRebuilt, LightsChanged, LumTopologyChanged);
 
     // Build per-instance pose & motion records (Z-up yaw + translation) reusing persistent scratch vectors
     const uint32_t InstCount = std::max<uint32_t>(1u, static_cast<uint32_t>(Scene.ClusterInstances.size()));
@@ -950,7 +977,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
             const uint64_t NeedBytes = static_cast<uint64_t>(Delta.GridTotalWords) * sizeof(uint32_t);
             if (NeedBytes > SurfelGridBuffer.ByteCapacity)
             {
-                (void)EnsureDeviceBuffer(SurfelGridBuffer, NeedBytes + 131072ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                (void)EnsureDeviceBuffer(SurfelGridBuffer, NeedBytes + NeedBytes / 2ull + 262144ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
             }
             for (const auto& Slice : Delta.GridUploads)
             {
@@ -1004,10 +1031,86 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         std::memcpy(PrevCamForwardFarZ, CamForwardFarZ, sizeof(CamForwardFarZ));
     }
 
-    const bool LightsJumped = LightsChanged || AnyInstanceMoved;
-    if (LightsJumped)
+    const bool AnyDynamicEvent = LightsChanged || AnyInstanceMoved;
+    if (AnyDynamicEvent)
     {
-        LightBurstFramesRemaining = 14u;
+        // Short 8-frame settle tail instead of 14 frames so surfel radiosity & ReSTIR settle quickly.
+        LightBurstFramesRemaining = 8u;
+    }
+
+    // Precompute tight screen-space AABB for the selected cluster instance so Pass 6's
+    // outline dilation skips ~85-97% of the screen in O(1) with pixel-identical silhouettes.
+    uint32_t OutlineMinXY = 0u;
+    uint32_t OutlineMaxXY = ((W > 0u ? (W - 1u) : 0u) & 0xFFFFu) | (((H > 0u ? (H - 1u) : 0u) & 0xFFFFu) << 16u);
+    if (Config.SelectedClusterInstanceIndex != 0xFFFFFFFFu &&
+        Config.SelectedClusterInstanceIndex < Scene.ClusterInstances.size())
+    {
+        const auto& SelInst = Scene.ClusterInstances[Config.SelectedClusterInstanceIndex];
+        if (SelInst.VisibilityEnabled && SelInst.PyramidAsset != nullptr)
+        {
+            const auto CacheIt = PyramidForestCache.find(SelInst.PyramidAsset);
+            if (CacheIt != PyramidForestCache.end())
+            {
+                const float Sx   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.X);
+                const float Sy   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.Y);
+                const float Sz   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.Z);
+                const float YawR = SelInst.RotationZDegrees * (kPiF / 180.0f);
+                const float CosY = std::cos(YawR);
+                const float SinY = std::sin(YawR);
+                const float* Mn  = CacheIt->second.LocalMin;
+                const float* Mx  = CacheIt->second.LocalMax;
+                float ScMinX = static_cast<float>(W), ScMinY = static_cast<float>(H);
+                float ScMaxX = -1.0f,                 ScMaxY = -1.0f;
+                bool AllInFront = true;
+                for (int Corner = 0; Corner < 8; ++Corner)
+                {
+                    const float Lx = ((Corner & 1) ? Mx[0] : Mn[0]) * Sx;
+                    const float Ly = ((Corner & 2) ? Mx[1] : Mn[1]) * Sy;
+                    const float Lz = ((Corner & 4) ? Mx[2] : Mn[2]) * Sz;
+                    const float Wx = SelInst.WorldTranslation.X + (CosY * Lx - SinY * Ly);
+                    const float Wy = SelInst.WorldTranslation.Y + (SinY * Lx + CosY * Ly);
+                    const float Wz = SelInst.WorldTranslation.Z + Lz;
+                    const float Rx = Wx - Camera.CameraOrigin.X;
+                    const float Ry = Wy - Camera.CameraOrigin.Y;
+                    const float Rz = Wz - Camera.CameraOrigin.Z;
+                    const float Vz = Rx * Basis.ForwardAxis.X + Ry * Basis.ForwardAxis.Y + Rz * Basis.ForwardAxis.Z;
+                    if (Vz <= std::max(0.05f, Camera.NearClipMeters))
+                    {
+                        AllInFront = false;
+                        break;
+                    }
+                    const float Vx   = Rx * Basis.RightAxis.X + Ry * Basis.RightAxis.Y + Rz * Basis.RightAxis.Z;
+                    const float Vy   = Rx * Basis.UpAxis.X    + Ry * Basis.UpAxis.Y    + Rz * Basis.UpAxis.Z;
+                    const float NdcX = Vx / (Vz * std::max(1.0e-5f, TanX));
+                    const float NdcY = Vy / (Vz * std::max(1.0e-5f, TanY));
+                    const float PxX  = (NdcX * 0.5f + 0.5f) * static_cast<float>(W) - 0.5f;
+                    const float PxY  = (0.5f - NdcY * 0.5f) * static_cast<float>(H) - 0.5f;
+                    ScMinX = std::min(ScMinX, PxX);
+                    ScMinY = std::min(ScMinY, PxY);
+                    ScMaxX = std::max(ScMaxX, PxX);
+                    ScMaxY = std::max(ScMaxY, PxY);
+                }
+                if (AllInFront)
+                {
+                    const float Pad = std::clamp(Config.SelectionOutlineWidthPx, 1.0f, 3.0f) + 5.0f;
+                    const int32_t X0 = std::clamp(static_cast<int32_t>(std::floor(ScMinX - Pad)), 0, static_cast<int32_t>(W) - 1);
+                    const int32_t Y0 = std::clamp(static_cast<int32_t>(std::floor(ScMinY - Pad)), 0, static_cast<int32_t>(H) - 1);
+                    const int32_t X1 = std::clamp(static_cast<int32_t>(std::ceil(ScMaxX + Pad)),  0, static_cast<int32_t>(W) - 1);
+                    const int32_t Y1 = std::clamp(static_cast<int32_t>(std::ceil(ScMaxY + Pad)),  0, static_cast<int32_t>(H) - 1);
+                    if (X0 > X1 || Y0 > Y1)
+                    {
+                        // Selected object is completely off-screen
+                        OutlineMinXY = (W & 0xFFFFu) | ((H & 0xFFFFu) << 16u);
+                        OutlineMaxXY = 0u;
+                    }
+                    else
+                    {
+                        OutlineMinXY = (static_cast<uint32_t>(X0) & 0xFFFFu) | ((static_cast<uint32_t>(Y0) & 0xFFFFu) << 16u);
+                        OutlineMaxXY = (static_cast<uint32_t>(X1) & 0xFFFFu) | ((static_cast<uint32_t>(Y1) & 0xFFFFu) << 16u);
+                    }
+                }
+            }
+        }
     }
 
     const bool IsHardwareGpu = BoundDevice->QueryHardwareAccelerated();
@@ -1017,7 +1120,7 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
     const float RaysPerSurfel = IsHardwareGpu
         ? ((Config.SurfelGiTier == SurfelGiQualityTier::HighFullDynamic) ? 3.0f : 2.0f)
         : 2.0f;
-    const bool DynamicActive = Config.SurfelDynamicSceneMode || LightsJumped || (LightBurstFramesRemaining > 0u);
+    const bool DynamicActive = Config.SurfelDynamicSceneMode || AnyDynamicEvent || (LightBurstFramesRemaining > 0u);
     const bool RunHiZGtao    = Config.HiZGtaoEnabled || Config.DebugChannel == 28u || Config.DebugChannel == 29u || Config.DebugChannel == 9u;
     LastFrameHiZGtaoActive   = RunHiZGtao;
 
@@ -1065,7 +1168,9 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
         if (EnablePrevHist)                  FlagsMask |= 8u;
         if (DynamicActive)                   FlagsMask |= 16u;
         if (WarmupFlagVal > 0.5f)            FlagsMask |= 32u;
-        if (LightsJumped)                    FlagsMask |= 64u;
+        if (LumTopologyChanged)              FlagsMask |= 64u;
+        if (LightsChanged)                   FlagsMask |= 128u;
+        if (AnyInstanceMoved)                FlagsMask |= 256u;
 
         U.SkyGroundAndFlags[0] = Scene.SkyRadiance.R * 0.35f;
         U.SkyGroundAndFlags[1] = Scene.SkyRadiance.G * 0.35f;
@@ -1112,8 +1217,8 @@ bool HtmlSurfelGiRenderPass::RecordSurfelGiFrame(
 
         U.SelectionOutlineMeta[0]  = Config.SelectedClusterInstanceIndex;
         U.SelectionOutlineMeta[1]  = FloatBits(std::clamp(Config.SelectionOutlineWidthPx, 1.0f, 3.0f));
-        U.SelectionOutlineMeta[2]  = 0u;
-        U.SelectionOutlineMeta[3]  = 0u;
+        U.SelectionOutlineMeta[2]  = OutlineMinXY;
+        U.SelectionOutlineMeta[3]  = OutlineMaxXY;
         U.SelectionOutlineColor[0] = std::max(0.0f, Config.SelectionOutlineColor.X);
         U.SelectionOutlineColor[1] = std::max(0.0f, Config.SelectionOutlineColor.Y);
         U.SelectionOutlineColor[2] = std::max(0.0f, Config.SelectionOutlineColor.Z);

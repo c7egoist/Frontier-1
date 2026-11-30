@@ -495,6 +495,10 @@ private:
     DeviceBufferResource        ClusterHeaderPoolBuffer         {};
     DeviceBufferResource        ClusterInstanceTableBuffer      {};
     DeviceBufferResource        InstanceClusterPrefixBuffer     {};
+    std::array<DeviceBufferResource, kLiveFrameSlots> ClusterInstStagingRing {};
+    std::vector<uint8_t>        PendingClusterInstanceBytes     {};
+    std::vector<uint32_t>       PendingClusterPrefixSums        {};
+    bool                        PendingClusterInstGpuCopy       = false;
     DeviceBufferResource        ClusterCullUniformBuffer        {};
     DeviceBufferResource        HiZBuildUniformBuffer           {};
     DeviceBufferResource        Phase1IndirectCmdBuffer         {};
@@ -518,7 +522,8 @@ private:
     void               ReleaseInstancedClusterResources() noexcept;
     void               ReleaseHiZPyramidResources() noexcept;
     [[nodiscard]] bool EnsureHiZPyramidTargets(uint32_t WidthPx, uint32_t HeightPx);
-    void               SynchronizeInstancedClusterPools(const WorldSceneSpecification& Scene);
+    void               SynchronizeInstancedClusterPools(const WorldSceneSpecification& Scene, bool DeferUpload = false);
+    void               RecordPendingClusterInstanceUpload(VkCommandBuffer Cmd, uint32_t SlotIdx);
     void               RecordHiZPyramidBuild(VkCommandBuffer Cmd, uint32_t WidthPx, uint32_t HeightPx);
     void               RecordInstancedClusterVisTwoPhasePass(
         VkCommandBuffer Cmd,

@@ -14,6 +14,7 @@
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
 #include "Engine/GeometricRaster/SurfelGi/HtmlSurfelGiRenderPass.h"
+#include "Engine/GeometricRaster/SurfelGi/UnifiedLuminairePacker.h"
 #include "Engine/GeometricRaster/VulkanInterchange.h"
 #include "Projects/AutoSpace/Source/Gameplay/AutoSpaceLifecycle.h"
 
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -481,6 +483,154 @@ int main()
     std::printf("[HtmlSurfelGiValidation] Instant 1-Frame Live Light Move RMSE=%.4f\n", InstantLightMoveRmse);
     Tally.Verify(LightAOk && LightBOk && InstantLightMoveRmse >= 0.015,
                  "LumSig + LightsJumped + 1-ray ReSTIR-DI respond immediately on Frame +1 when a light moves/changes color");
+
+    // 9. Regression Check: Multi-Frame Object Drag Anti-Flicker + Selection AABB Early-Out Continuity (6 steps)
+    {
+        WorldSceneSpecification DragObjScene = Scene;
+        WorldRenderConfiguration DragCfg = MakeSurfelCfg(0u);
+        DragCfg.HiZGtaoEnabled               = true;
+        DragCfg.SelectedClusterInstanceIndex = 0u;
+        DragCfg.SelectionOutlineWidthPx      = 2.0f;
+
+        std::vector<uint8_t> PrevDragFrame {}, CurrDragFrame {};
+        const bool BaseDragOk = Renderer.RenderWorldViewportWithEngine(DragCfg, FrameIdx++, Cam, DragObjScene, PrevDragFrame);
+        const double BaseDragLuma = std::max(1.0, ComputeMeanLuma(PrevDragFrame, TileW, TileH));
+        double PrevLuma = BaseDragLuma;
+        double MinDragLuma = BaseDragLuma;
+        double MaxDragLuma = BaseDragLuma;
+        double MaxStepLumaDeltaFrac = 0.0;
+        bool AllDragFramesOk = BaseDragOk;
+
+        for (uint32_t Step = 1u; Step <= 6u; ++Step)
+        {
+            if (!DragObjScene.ClusterInstances.empty())
+            {
+                DragObjScene.ClusterInstances[0].PreviousTranslation = DragObjScene.ClusterInstances[0].WorldTranslation;
+                DragObjScene.ClusterInstances[0].WorldTranslation.X += 0.08f;
+            }
+            const bool StepOk = Renderer.RenderWorldViewportWithEngine(DragCfg, FrameIdx++, Cam, DragObjScene, CurrDragFrame);
+            AllDragFramesOk = AllDragFramesOk && StepOk;
+            const double StepLuma = ComputeMeanLuma(CurrDragFrame, TileW, TileH);
+            MinDragLuma = std::min(MinDragLuma, StepLuma);
+            MaxDragLuma = std::max(MaxDragLuma, StepLuma);
+            MaxStepLumaDeltaFrac = std::max(MaxStepLumaDeltaFrac, std::fabs(StepLuma - PrevLuma) / BaseDragLuma);
+            PrevLuma = StepLuma;
+        }
+        const double ObjDragTotalRmse = ComputeRgbRmse(PrevDragFrame, CurrDragFrame, TileW, TileH);
+        std::printf(
+            "[HtmlSurfelGiValidation] Multi-Frame Object Drag (6 steps): BaseLuma=%.1f Range=[%.1f..%.1f] MaxStepDelta=%.2f%% TotalRMSE=%.4f\n",
+            BaseDragLuma, MinDragLuma, MaxDragLuma, MaxStepLumaDeltaFrac * 100.0, ObjDragTotalRmse);
+        Tally.Verify(AllDragFramesOk && MinDragLuma >= BaseDragLuma * 0.75 && MaxDragLuma <= BaseDragLuma * 1.30,
+                     "Multi-frame object drag exhibits zero blackout or exposure-flash frames");
+        Tally.Verify(MaxStepLumaDeltaFrac < 0.08 && ObjDragTotalRmse >= 0.015,
+                     "Multi-frame object drag stays temporally flicker-free (<8% step luma delta) while tracking motion");
+    }
+
+    // 10. Regression Check: Multi-Frame Studio Light Drag Smoothness & Live Shadow Continuity (6 steps)
+    {
+        WorldSceneSpecification SmoothLightScene = Scene;
+        DirectPointLightSpec GlideLight {};
+        GlideLight.PositionWorld = { -3.60f, -1.60f, 1.55f };
+        GlideLight.Color         = { 0.35f, 0.92f, 1.00f };
+        GlideLight.Intensity     = 32.0f;
+        GlideLight.RadiusMeters  = 0.16f;
+        GlideLight.RangeMeters   = 11.0f;
+        SmoothLightScene.PointLights.push_back(GlideLight);
+
+        WorldRenderConfiguration GlideCfg = MakeSurfelCfg(0u);
+        GlideCfg.HiZGtaoEnabled = true;
+
+        std::vector<uint8_t> FirstLightFrame {}, StepLightFrame {};
+        bool AllLightStepsOk = Renderer.RenderWorldViewportWithEngine(GlideCfg, FrameIdx++, Cam, SmoothLightScene, FirstLightFrame);
+        const double FirstLuma = std::max(1.0, ComputeMeanLuma(FirstLightFrame, TileW, TileH));
+        double PrevLuma = FirstLuma;
+        double MinLuma  = FirstLuma;
+        double MaxLuma  = FirstLuma;
+        double MaxDeltaFrac = 0.0;
+
+        for (uint32_t Step = 1u; Step <= 6u; ++Step)
+        {
+            SmoothLightScene.PointLights.back().PositionWorld.X += 0.16f;
+            SmoothLightScene.PointLights.back().PositionWorld.Y += 0.10f;
+            const bool Ok = Renderer.RenderWorldViewportWithEngine(GlideCfg, FrameIdx++, Cam, SmoothLightScene, StepLightFrame);
+            AllLightStepsOk = AllLightStepsOk && Ok;
+            const double L = ComputeMeanLuma(StepLightFrame, TileW, TileH);
+            MinLuma = std::min(MinLuma, L);
+            MaxLuma = std::max(MaxLuma, L);
+            MaxDeltaFrac = std::max(MaxDeltaFrac, std::fabs(L - PrevLuma) / FirstLuma);
+            PrevLuma = L;
+        }
+        const double GlideRmse = ComputeRgbRmse(FirstLightFrame, StepLightFrame, TileW, TileH);
+        std::printf(
+            "[HtmlSurfelGiValidation] Multi-Frame Light Drag (6 steps): BaseLuma=%.1f Range=[%.1f..%.1f] MaxStepDelta=%.2f%% TotalRMSE=%.4f\n",
+            FirstLuma, MinLuma, MaxLuma, MaxDeltaFrac * 100.0, GlideRmse);
+        Tally.Verify(AllLightStepsOk && MinLuma >= FirstLuma * 0.70 && MaxLuma <= FirstLuma * 1.35 && MaxDeltaFrac < 0.10,
+                     "Multi-frame studio light drag produces smooth flicker-free transitions with zero blackouts");
+        Tally.Verify(GlideRmse >= 0.012,
+                     "Multi-frame studio light drag continuously updates direct shadows and surfel bounce");
+    }
+
+    // 11. Unit Regression: UnifiedLuminairePacker oriented slab co-location + TopologyHash invariance on smooth drag
+    {
+        WorldSceneSpecification EmissiveScene = Scene;
+        const PackedSurfelLuminaires BaselinePack = PackUnifiedSurfelLuminaires(EmissiveScene);
+
+        // Add a dedicated bright emissive material & clone a small foreground cluster positioned 0.75 m below an active overhead area light
+        // AND directly next to a disabled (0-emission) area light -> must NEVER be falsely dropped!
+        MaterialSpace::SurfaceMaterial EmissiveMat {};
+        EmissiveMat.Diffuse.BaseColor                   = { 0.10f, 0.85f, 1.00f };
+        EmissiveMat.PorosityLight.EmissionLuminanceNits = 22.0f;
+        const uint16_t EmissiveSlot = EmissiveScene.MaterialRegister.RegisterMaterial(EmissiveMat);
+
+        PolygonalAreaQuadLight OverheadSoftbox {};
+        OverheadSoftbox.CenterWorld      = { 1.50f, 1.50f, 2.25f };
+        OverheadSoftbox.RightTangent     = { 1.0f, 0.0f, 0.0f };
+        OverheadSoftbox.UpBitangent      = { 0.0f, 1.0f, 0.0f };
+        OverheadSoftbox.HalfWidthMeters  = 0.90f;
+        OverheadSoftbox.HalfHeightMeters = 0.90f;
+        OverheadSoftbox.EmittedRadiance  = { 14.0f, 14.0f, 14.0f };
+        EmissiveScene.AreaLights.push_back(OverheadSoftbox);
+
+        PolygonalAreaQuadLight DisabledArea {};
+        DisabledArea.CenterWorld      = { 1.50f, 1.50f, 1.50f };
+        DisabledArea.RightTangent     = { 1.0f, 0.0f, 0.0f };
+        DisabledArea.UpBitangent      = { 0.0f, 1.0f, 0.0f };
+        DisabledArea.HalfWidthMeters  = 0.50f;
+        DisabledArea.HalfHeightMeters = 0.50f;
+        DisabledArea.EmittedRadiance  = { 0.0f, 0.0f, 0.0f }; // Disabled! Must never suppress nearby emissive geometry
+        EmissiveScene.AreaLights.push_back(DisabledArea);
+
+        bool FoundValidPyramid = false;
+        for (const auto& Inst : EmissiveScene.ClusterInstances)
+        {
+            if (Inst.PyramidAsset != nullptr && !Inst.PyramidAsset->Clusters.empty())
+            {
+                RigidClusterInstance EmInst = Inst;
+                EmInst.WorldTranslation  = { 1.50f, 1.50f, 1.50f }; // 0.75m below OverheadSoftbox (< old 1.35m sphere!) & co-located with DisabledArea
+                EmInst.UniformScale      = 0.18f;
+                EmInst.NonUniformScale   = { 1.0f, 1.0f, 1.0f };
+                EmInst.MaterialSlot      = EmissiveSlot;
+                EmInst.VisibilityEnabled = true;
+                EmissiveScene.ClusterInstances.push_back(EmInst);
+                FoundValidPyramid = true;
+                break;
+            }
+        }
+
+        const PackedSurfelLuminaires PackA = PackUnifiedSurfelLuminaires(EmissiveScene);
+        // Translate the emissive object smoothly by +0.12 m -> count & TopologyHash must stay identical!
+        EmissiveScene.ClusterInstances.back().WorldTranslation.X += 0.12f;
+        const PackedSurfelLuminaires PackB = PackUnifiedSurfelLuminaires(EmissiveScene);
+
+        std::printf(
+            "[HtmlSurfelGiValidation] LuminairePacker: Base=%zu WithEmissive=%zu Moved=%zu TopoHashEqual=%s\n",
+            BaselinePack.Luminaires.size(), PackA.Luminaires.size(), PackB.Luminaires.size(),
+            (PackA.TopologyHash == PackB.TopologyHash) ? "YES" : "NO");
+        Tally.Verify(FoundValidPyramid && PackA.Luminaires.size() >= BaselinePack.Luminaires.size() + 2u,
+                     "UnifiedLuminairePacker preserves emissive clusters beneath overhead softboxes & near disabled area lights");
+        Tally.Verify(PackA.Luminaires.size() == PackB.Luminaires.size() && PackA.TopologyHash == PackB.TopologyHash && PackA.TopologyHash != 0ull,
+                     "UnifiedLuminairePacker keeps stable TopologyHash across smooth emissive object translation");
+    }
 
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();

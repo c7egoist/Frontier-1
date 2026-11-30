@@ -31,9 +31,10 @@ constexpr float kPiLocal = 3.14159265358979323846f;
 
 struct LumRecordInternal
 {
-    GpuSurfelLuminaire64 Gpu {};
+    GpuSurfelLuminaire64 Gpu         {};
     float                FluxPower   = 0.0f;
     float                BoundRadius = 0.25f;
+    uint64_t             StableKey   = 0ull;
 };
 
 uint32_t BuildLightTreeRecursive(
@@ -131,12 +132,14 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         R.Gpu.RadianceAndExtra[3]  = 1.0f;
         R.FluxPower   = SunLuma * 25.0f;
         R.BoundRadius = 500.0f;
+        R.StableKey   = (1ull << 56u);
         Records.push_back(R);
     }
 
     // 2. Polygonal Area Quads (Category 0)
-    for (const auto& Q : Scene.AreaLights)
+    for (uint32_t Qi = 0u; Qi < static_cast<uint32_t>(Scene.AreaLights.size()); ++Qi)
     {
+        const auto& Q = Scene.AreaLights[Qi];
         const float Luma = LumaRgb(Q.EmittedRadiance.R, Q.EmittedRadiance.G, Q.EmittedRadiance.B);
         if (Luma <= 1.0e-5f || Q.HalfWidthMeters <= 1.0e-4f || Q.HalfHeightMeters <= 1.0e-4f) continue;
 
@@ -159,12 +162,14 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         R.Gpu.RadianceAndExtra[3]  = Q.TwoSidedEmission ? 1.0f : 0.0f;
         R.FluxPower   = Luma * (4.0f * Q.HalfWidthMeters * Q.HalfHeightMeters) * kPiLocal;
         R.BoundRadius = std::sqrt(Q.HalfWidthMeters * Q.HalfWidthMeters + Q.HalfHeightMeters * Q.HalfHeightMeters);
+        R.StableKey   = (2ull << 56u) | static_cast<uint64_t>(Qi);
         Records.push_back(R);
     }
 
     // 3. Photometric IES Luminaires (Category 1)
-    for (const auto& Ies : Scene.PhotometricRadiators)
+    for (uint32_t Ii = 0u; Ii < static_cast<uint32_t>(Scene.PhotometricRadiators.size()); ++Ii)
     {
+        const auto& Ies = Scene.PhotometricRadiators[Ii];
         const float Luma = LumaRgb(Ies.PeakIntensityRgb.R, Ies.PeakIntensityRgb.G, Ies.PeakIntensityRgb.B);
         if (Luma <= 1.0e-5f || Ies.RangeMeters <= 1.0e-3f) continue;
 
@@ -187,12 +192,14 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         R.Gpu.RadianceAndExtra[3]  = static_cast<float>(Ies.ProfileOrdinal);
         R.FluxPower   = Luma * 2.4f;
         R.BoundRadius = std::max(0.05f, Ies.RadiusMeters);
+        R.StableKey   = (3ull << 56u) | static_cast<uint64_t>(Ii);
         Records.push_back(R);
     }
 
     // 4. Spherical Point Lights (Category 4)
-    for (const auto& Pt : Scene.PointLights)
+    for (uint32_t Pi = 0u; Pi < static_cast<uint32_t>(Scene.PointLights.size()); ++Pi)
     {
+        const auto& Pt = Scene.PointLights[Pi];
         const float Ir = Pt.Color.R * Pt.Intensity;
         const float Ig = Pt.Color.G * Pt.Intensity;
         const float Ib = Pt.Color.B * Pt.Intensity;
@@ -212,14 +219,16 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         R.Gpu.RadianceAndExtra[3]  = 0.0f;
         R.FluxPower   = Luma * 4.0f * kPiLocal;
         R.BoundRadius = std::max(0.05f, Pt.RadiusMeters);
+        R.StableKey   = (4ull << 56u) | static_cast<uint64_t>(Pi);
         Records.push_back(R);
     }
 
-    // 5. Top-10 High-Flux Emissive Mesh Clusters (FluxPower >= 0.05f, avoiding duplicate softbox over-counting)
+    // 5. Top-32 High-Flux Emissive Mesh Clusters (deterministic StableKey ordering -> zero ReSTIR index jitter!)
     const uint32_t MatSlotCount = Scene.MaterialRegister.QuerySlotCount();
     std::vector<LumRecordInternal> EmissiveCands {};
-    for (const auto& Inst : Scene.ClusterInstances)
+    for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
     {
+        const auto& Inst = Scene.ClusterInstances[InstIdx];
         if (!Inst.VisibilityEnabled || Inst.PyramidAsset == nullptr) continue;
         const auto& Pyr = *Inst.PyramidAsset;
         const float Sx = Inst.UniformScale * Inst.NonUniformScale.X;
@@ -256,15 +265,27 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             const float Wy = Inst.WorldTranslation.Y + Lx * Syaw + Ly * Cy;
             const float Wz = Inst.WorldTranslation.Z + Lz;
 
-            // Skip emissive fixtures colocated with an explicit AreaQuad so we never double-count softboxes
+            // Skip emissive diffuser meshes glued directly onto an ACTIVE AreaQuad (tight oriented slab test so
+            // dragging an emissive orb beneath a ceiling softbox or near a disabled softbox NEVER deletes the orb!)
             bool ColocatedWithArea = false;
             for (const auto& Q : Scene.AreaLights)
             {
+                const float QLuma = LumaRgb(Q.EmittedRadiance.R, Q.EmittedRadiance.G, Q.EmittedRadiance.B);
+                if (QLuma <= 1.0e-5f || Q.HalfWidthMeters <= 1.0e-4f || Q.HalfHeightMeters <= 1.0e-4f) continue;
+
                 const float Dx = Wx - Q.CenterWorld.X;
                 const float Dy = Wy - Q.CenterWorld.Y;
                 const float Dz = Wz - Q.CenterWorld.Z;
-                const float MaxR = std::max(0.45f, std::max(Q.HalfWidthMeters, Q.HalfHeightMeters) * 1.15f);
-                if (Dx * Dx + Dy * Dy + Dz * Dz <= MaxR * MaxR)
+                const float Nx = Q.RightTangent.Y * Q.UpBitangent.Z - Q.RightTangent.Z * Q.UpBitangent.Y;
+                const float Ny = Q.RightTangent.Z * Q.UpBitangent.X - Q.RightTangent.X * Q.UpBitangent.Z;
+                const float Nz = Q.RightTangent.X * Q.UpBitangent.Y - Q.RightTangent.Y * Q.UpBitangent.X;
+                const float Nl = std::max(1.0e-6f, std::sqrt(Nx * Nx + Ny * Ny + Nz * Nz));
+                const float DistN = std::abs((Dx * Nx + Dy * Ny + Dz * Nz) / Nl);
+                if (DistN > 0.28f) continue;
+
+                const float DistU = std::abs(Dx * Q.RightTangent.X + Dy * Q.RightTangent.Y + Dz * Q.RightTangent.Z);
+                const float DistV = std::abs(Dx * Q.UpBitangent.X  + Dy * Q.UpBitangent.Y  + Dz * Q.UpBitangent.Z);
+                if (DistU <= Q.HalfWidthMeters + 0.12f && DistV <= Q.HalfHeightMeters + 0.12f)
                 {
                     ColocatedWithArea = true;
                     break;
@@ -289,6 +310,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             R.Gpu.RadianceAndExtra[3]  = 1.0f;
             R.FluxPower   = Flux;
             R.BoundRadius = Rad;
+            R.StableKey   = (5ull << 56u) | (static_cast<uint64_t>(InstIdx) << 24u) | static_cast<uint64_t>(C);
             EmissiveCands.push_back(R);
         }
     }
@@ -297,14 +319,34 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
     {
         std::partial_sort(
             EmissiveCands.begin(), EmissiveCands.begin() + 32u, EmissiveCands.end(),
-            [](const LumRecordInternal& A, const LumRecordInternal& B) { return A.FluxPower > B.FluxPower; });
+            [](const LumRecordInternal& A, const LumRecordInternal& B)
+            {
+                if (A.FluxPower != B.FluxPower) return A.FluxPower > B.FluxPower;
+                return A.StableKey < B.StableKey;
+            });
         EmissiveCands.resize(32u);
     }
+    std::sort(
+        EmissiveCands.begin(), EmissiveCands.end(),
+        [](const LumRecordInternal& A, const LumRecordInternal& B) { return A.StableKey < B.StableKey; });
     Out.EmissiveAdded = static_cast<uint32_t>(EmissiveCands.size());
     for (const auto& E : EmissiveCands) Records.push_back(E);
 
+    uint64_t TopoHash = 14695981039346656037ull;
+    auto MixTopo = [&](uint64_t V) noexcept
+    {
+        TopoHash ^= V;
+        TopoHash *= 1099511628211ull;
+    };
+    MixTopo(static_cast<uint64_t>(Records.size()));
     Out.Luminaires.reserve(std::max<std::size_t>(1u, Records.size()));
-    for (const auto& R : Records) Out.Luminaires.push_back(R.Gpu);
+    for (const auto& R : Records)
+    {
+        Out.Luminaires.push_back(R.Gpu);
+        MixTopo(R.StableKey);
+        MixTopo(static_cast<uint64_t>(static_cast<uint32_t>(R.Gpu.CenterAndCategory[3] + 0.5f)));
+    }
+    Out.TopologyHash = TopoHash;
 
     if (!Records.empty())
     {

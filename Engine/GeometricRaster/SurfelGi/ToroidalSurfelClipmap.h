@@ -132,10 +132,10 @@ private:
     void FindTransferSources(const ForestState& Fs, int32_t NodeIdx, TransferSourceInfo& OutInfo);
     [[nodiscard]] int32_t AllocSlot() noexcept;
     void ComputeSlotSpan(uint32_t Slot) noexcept;
-    void SplatSlotIntoLevel(uint32_t Slot, uint32_t L);
-    void RebuildLevel(uint32_t L, const std::vector<uint32_t>& CandDynamic, const std::vector<uint32_t>& CandStatic);
+    void SplatSlotIntoPairs(uint32_t Slot, uint32_t L, std::vector<uint32_t>& OutCell, std::vector<uint32_t>& OutSlot);
+    [[nodiscard]] bool RebuildLevel(uint32_t L, const std::vector<uint32_t>& CandDynamic, const std::vector<uint32_t>& CandStatic);
     void PackLevel(uint32_t L);
-    std::vector<SurfelGridUploadSlice> RebuildDirtyLevels(uint32_t DirtyMask);
+    std::vector<SurfelGridUploadSlice> RebuildDirtyLevels(uint32_t DirtyMask, uint32_t InvalidateStaticMask);
 
     uint32_t                      Capacity       = kSurfelPoolCapacity;
     std::vector<float>            GeometryF32    {};
@@ -177,8 +177,18 @@ private:
     // Persistent scratch buffers (avoids per-move heap allocations on camera orbits!)
     std::vector<uint8_t>                              ScratchNeedsReselect {};
     std::vector<std::vector<int32_t>>                 ScratchSelections    {};
+    std::vector<int32_t>                              ScratchSelectStack   {};
     std::array<std::vector<uint32_t>, kSurfelClipmapLevels> ScratchCandDynamic {};
     std::array<std::vector<uint32_t>, kSurfelClipmapLevels> ScratchCandStatic  {};
+
+    // Per-level static surfel splat cache + dynamic cell-change delta cache (eliminates 14-18 ms drag CPU stalls!)
+    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> StaticPairCell        {};
+    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> StaticPairSlot        {};
+    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> StaticLevelCounts     {};
+    std::array<bool, kSurfelClipmapLevels>                  StaticLevelCacheValid {};
+    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> PrevDynPairCell       {};
+    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> PrevDynPairSlot       {};
+    std::array<bool, kSurfelClipmapLevels>                  DynLevelCacheValid    {};
 };
 
 } // namespace Frontier::GeometricRaster

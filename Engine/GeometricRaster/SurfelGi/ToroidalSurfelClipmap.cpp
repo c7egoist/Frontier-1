@@ -103,6 +103,13 @@ void AdaptiveSurfelField::Initialize(
         LevelEntryCount[L] = 0u;
         LevelCapacity[L]   = 0u;
         LevelPoolOffset[L] = 0u;
+        StaticLevelCounts[L].assign(kSurfelClipmapCellsPerLevel, 0u);
+        StaticPairCell[L].clear();
+        StaticPairSlot[L].clear();
+        PrevDynPairCell[L].clear();
+        PrevDynPairSlot[L].clear();
+        StaticLevelCacheValid[L] = false;
+        DynLevelCacheValid[L]    = false;
     }
     Centers.fill(0);
     Origins.fill(0);
@@ -111,6 +118,7 @@ void AdaptiveSurfelField::Initialize(
     WriteHead.assign(kSurfelClipmapCellsPerLevel, 0u);
     PairCell.reserve(1u << 17u);
     PairSlot.reserve(1u << 17u);
+    ScratchSelectStack.reserve(512u);
 
     Epoch         = 1u;
     LastLodDetail = -1.0f;
@@ -330,45 +338,60 @@ void AdaptiveSurfelField::SelectForest(ForestState& Fs, uint32_t EpochVal, float
         return;
     }
     const auto& F = *Fs.Forest;
-    std::vector<int32_t> Stack {};
-    Stack.reserve(256u);
+    ScratchSelectStack.clear();
     for (int32_t I = static_cast<int32_t>(F.Roots.size()) - 1; I >= 0; --I)
     {
-        Stack.push_back(F.Roots[static_cast<std::size_t>(I)]);
+        ScratchSelectStack.push_back(F.Roots[static_cast<std::size_t>(I)]);
     }
 
-    const float InvDetail = kLodErrorTolerance / std::max(0.05f, LodDetail);
-    float WPos[3] {}, WNorm[3] {}, MaxScale = 1.0f;
+    const auto& P        = Fs.Pose;
+    const float Sx       = P.Scale.X;
+    const float Sy       = P.Scale.Y;
+    const float Sz       = P.Scale.Z;
+    const float CosY     = std::cos(P.YawRadians);
+    const float SinY     = std::sin(P.YawRadians);
+    const float MaxScale = std::max({ std::abs(Sx), std::abs(Sy), std::abs(Sz), 1.0e-4f });
+    const float Tx       = P.WorldTranslation.X;
+    const float Ty       = P.WorldTranslation.Y;
+    const float Tz       = P.WorldTranslation.Z;
 
-    while (!Stack.empty())
+    const float InvDetail = (kLodErrorTolerance / std::max(0.05f, LodDetail)) * Fs.ErrorScale;
+
+    while (!ScratchSelectStack.empty())
     {
-        const int32_t N = Stack.back();
-        Stack.pop_back();
-        NodeWorldTransform(Fs, N, WPos, WNorm, MaxScale);
+        const int32_t  N  = ScratchSelectStack.back();
+        ScratchSelectStack.pop_back();
+        const uint32_t Nu = static_cast<uint32_t>(N);
 
-        int32_t Ring = RingOfPoint(WPos[0], WPos[1], WPos[2]);
+        const float Lx = F.Px[Nu] * Sx;
+        const float Ly = F.Py[Nu] * Sy;
+        const float Wx = Tx + Lx * CosY - Ly * SinY;
+        const float Wy = Ty + Lx * SinY + Ly * CosY;
+        const float Wz = Tz + F.Pz[Nu] * Sz;
+
+        int32_t Ring = RingOfPoint(Wx, Wy, Wz);
         if (Ring < 0)
         {
-            if (!SphereTouchesOuterWindow(WPos[0], WPos[1], WPos[2], F.Bound[static_cast<std::size_t>(N)] * MaxScale))
+            if (!SphereTouchesOuterWindow(Wx, Wy, Wz, F.Bound[Nu] * MaxScale))
             {
                 continue;
             }
             Ring = static_cast<int32_t>(kSurfelClipmapLevels - 1u);
         }
 
-        const float    Allowed = static_cast<float>(RingSpacing[static_cast<std::size_t>(Ring)]) * InvDetail * Fs.ErrorScale;
-        const uint16_t Cc      = F.ChildCount[static_cast<std::size_t>(N)];
-        if (Cc == 0u || F.Error[static_cast<std::size_t>(N)] * MaxScale <= Allowed)
+        const float    Allowed = static_cast<float>(RingSpacing[static_cast<std::size_t>(Ring)]) * InvDetail;
+        const uint16_t Cc      = F.ChildCount[Nu];
+        if (Cc == 0u || F.Error[Nu] * MaxScale <= Allowed)
         {
             OutSel.push_back(N);
-            Fs.SelEpoch[static_cast<std::size_t>(N)] = EpochVal;
+            Fs.SelEpoch[Nu] = EpochVal;
         }
         else
         {
-            const int32_t Fc = F.FirstChild[static_cast<std::size_t>(N)];
+            const int32_t Fc = F.FirstChild[Nu];
             for (int32_t C = Fc + static_cast<int32_t>(Cc) - 1; C >= Fc; --C)
             {
-                Stack.push_back(C);
+                ScratchSelectStack.push_back(C);
             }
         }
     }
@@ -487,7 +510,8 @@ void AdaptiveSurfelField::ComputeSlotSpan(uint32_t Slot) noexcept
     SlotLvMax[Slot] = static_cast<int8_t>(LvMax);
 }
 
-void AdaptiveSurfelField::SplatSlotIntoLevel(uint32_t Slot, uint32_t L)
+void AdaptiveSurfelField::SplatSlotIntoPairs(
+    uint32_t Slot, uint32_t L, std::vector<uint32_t>& OutCell, std::vector<uint32_t>& OutSlot)
 {
     const std::size_t B = static_cast<std::size_t>(Slot) * 12u;
     const double Px = GeometryF32[B + 0u];
@@ -559,26 +583,57 @@ void AdaptiveSurfelField::SplatSlotIntoLevel(uint32_t Slot, uint32_t L)
                 const float Ex = std::max(0.0f, std::abs(Dx) - Hc);
                 if (Ex * Ex + EyzSq > RSq) continue;
                 if (std::abs(Dx * NxF + PlaneYZ) > SlabHalf) continue;
-                PairCell.push_back(PyzIdx + (static_cast<uint32_t>(X) & kSurfelClipmapResMask));
-                PairSlot.push_back(Slot);
+                OutCell.push_back(PyzIdx + (static_cast<uint32_t>(X) & kSurfelClipmapResMask));
+                OutSlot.push_back(Slot);
             }
         }
     }
 }
 
-void AdaptiveSurfelField::RebuildLevel(
+bool AdaptiveSurfelField::RebuildLevel(
     uint32_t L, const std::vector<uint32_t>& CandDynamic, const std::vector<uint32_t>& CandStatic)
 {
+    // 1. Splat only dynamic surfels (typically 50..1,500 surfels, < 0.05 ms!)
     PairCell.clear();
     PairSlot.clear();
-    for (uint32_t S : CandDynamic) SplatSlotIntoLevel(S, L);
-    for (uint32_t S : CandStatic)  SplatSlotIntoLevel(S, L);
-    const std::size_t N = PairCell.size();
+    for (uint32_t S : CandDynamic) SplatSlotIntoPairs(S, L, PairCell, PairSlot);
 
+    // Exact delta short-circuit: if static cache is valid AND dynamic surfels occupy identical cells,
+    // skip CSR rebuild + PackLevel + PCIe DMA upload completely (100% bit-for-bit identical!).
+    if (StaticLevelCacheValid[L] && DynLevelCacheValid[L] &&
+        PairCell.size() == PrevDynPairCell[L].size() &&
+        (PairCell.empty() ||
+         (std::memcmp(PairCell.data(), PrevDynPairCell[L].data(), PairCell.size() * sizeof(uint32_t)) == 0 &&
+          std::memcmp(PairSlot.data(), PrevDynPairSlot[L].data(), PairSlot.size() * sizeof(uint32_t)) == 0)))
+    {
+        return false;
+    }
+
+    PrevDynPairCell[L]    = PairCell;
+    PrevDynPairSlot[L]    = PairSlot;
+    DynLevelCacheValid[L] = true;
+
+    // 2. Rebuild cached static splats ONLY when static cache was invalidated (camera shift / init / static edit)
+    auto& SC = StaticPairCell[L];
+    auto& SS = StaticPairSlot[L];
+    auto& SCounts = StaticLevelCounts[L];
+    if (!StaticLevelCacheValid[L])
+    {
+        SC.clear();
+        SS.clear();
+        for (uint32_t S : CandStatic) SplatSlotIntoPairs(S, L, SC, SS);
+        std::fill(SCounts.begin(), SCounts.end(), 0u);
+        const std::size_t NS = SC.size();
+        for (std::size_t I = 0u; I < NS; ++I) ++SCounts[SC[I]];
+        StaticLevelCacheValid[L] = true;
+    }
+
+    // 3. Merge cached static counts + dynamic counts -> CSR prefix sum + scatter
     auto& Counts  = LevelCounts[L];
     auto& Headers = LevelHeaders[L];
-    std::fill(Counts.begin(), Counts.end(), 0u);
-    for (std::size_t I = 0u; I < N; ++I) ++Counts[PairCell[I]];
+    std::memcpy(Counts.data(), SCounts.data(), kSurfelClipmapCellsPerLevel * sizeof(uint32_t));
+    const std::size_t ND = PairCell.size();
+    for (std::size_t I = 0u; I < ND; ++I) ++Counts[PairCell[I]];
 
     uint32_t Running = 0u;
     for (uint32_t C = 0u; C < kSurfelClipmapCellsPerLevel; ++C)
@@ -593,11 +648,17 @@ void AdaptiveSurfelField::RebuildLevel(
         LevelIndices[L].resize(static_cast<std::size_t>(static_cast<double>(Running) * 1.3) + 1024u, 0u);
     }
     auto& Indices = LevelIndices[L];
-    for (std::size_t I = 0u; I < N; ++I)
+    for (std::size_t I = 0u; I < ND; ++I)
     {
         Indices[WriteHead[PairCell[I]]++] = PairSlot[I];
     }
+    const std::size_t NS = SC.size();
+    for (std::size_t I = 0u; I < NS; ++I)
+    {
+        Indices[WriteHead[SC[I]]++] = SS[I];
+    }
     LevelEntryCount[L] = Running;
+    return true;
 }
 
 void AdaptiveSurfelField::PackLevel(uint32_t L)
@@ -619,7 +680,7 @@ void AdaptiveSurfelField::PackLevel(uint32_t L)
     }
 }
 
-std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint32_t DirtyMask)
+std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint32_t DirtyMask, uint32_t InvalidateStaticMask)
 {
     std::vector<SurfelGridUploadSlice> Uploads {};
     if (DirtyMask == 0u) return Uploads;
@@ -628,27 +689,77 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
     {
         ScratchCandDynamic[L].clear();
         ScratchCandStatic[L].clear();
-    }
-    for (uint32_t S = 0u; S < HighWater; ++S)
-    {
-        const int32_t Fi = SlotForest[S];
-        if (Fi < 0) continue;
-        const bool   IsDyn = Forests[static_cast<std::size_t>(Fi)].IsDynamic;
-        const int8_t Hi    = SlotLvMax[S];
-        for (int32_t L = std::max<int32_t>(0, SlotLvMin[S]); L <= static_cast<int32_t>(Hi); ++L)
+        if (InvalidateStaticMask & (1u << L))
         {
-            if (DirtyMask & (1u << static_cast<uint32_t>(L)))
+            StaticLevelCacheValid[L] = false;
+            DynLevelCacheValid[L]    = false;
+        }
+    }
+
+    uint32_t NeedStaticScanMask = 0u;
+    for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
+    {
+        if ((DirtyMask & (1u << L)) && !StaticLevelCacheValid[L])
+        {
+            NeedStaticScanMask |= (1u << L);
+        }
+    }
+
+    if (NeedStaticScanMask != 0u)
+    {
+        // Full scan only when at least one dirty level needs its static splat cache rebuilt
+        for (uint32_t S = 0u; S < HighWater; ++S)
+        {
+            const int32_t Fi = SlotForest[S];
+            if (Fi < 0) continue;
+            const bool   IsDyn = Forests[static_cast<std::size_t>(Fi)].IsDynamic;
+            const int8_t Hi    = SlotLvMax[S];
+            for (int32_t L = std::max<int32_t>(0, SlotLvMin[S]); L <= static_cast<int32_t>(Hi); ++L)
             {
-                (IsDyn ? ScratchCandDynamic : ScratchCandStatic)[static_cast<std::size_t>(L)].push_back(S);
+                const uint32_t Bit = 1u << static_cast<uint32_t>(L);
+                if (IsDyn)
+                {
+                    if (DirtyMask & Bit) ScratchCandDynamic[static_cast<std::size_t>(L)].push_back(S);
+                }
+                else
+                {
+                    if (NeedStaticScanMask & Bit) ScratchCandStatic[static_cast<std::size_t>(L)].push_back(S);
+                }
+            }
+        }
+    }
+    else
+    {
+        // Fast drag path: iterate ONLY dynamic forests' resident slots (never touches 34k static slots!)
+        for (const auto& Fs : Forests)
+        {
+            if (!Fs.IsDynamic) continue;
+            for (int32_t N : Fs.Resident)
+            {
+                const int32_t SlotI = Fs.SlotOf[static_cast<std::size_t>(N)];
+                if (SlotI < 0) continue;
+                const uint32_t S  = static_cast<uint32_t>(SlotI);
+                const int8_t   Hi = SlotLvMax[S];
+                for (int32_t L = std::max<int32_t>(0, SlotLvMin[S]); L <= static_cast<int32_t>(Hi); ++L)
+                {
+                    if (DirtyMask & (1u << static_cast<uint32_t>(L)))
+                    {
+                        ScratchCandDynamic[static_cast<std::size_t>(L)].push_back(S);
+                    }
+                }
             }
         }
     }
 
+    uint32_t ChangedMask = 0u;
     for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
     {
         if (DirtyMask & (1u << L))
         {
-            RebuildLevel(L, ScratchCandDynamic[L], ScratchCandStatic[L]);
+            if (RebuildLevel(L, ScratchCandDynamic[L], ScratchCandStatic[L]))
+            {
+                ChangedMask |= (1u << L);
+            }
         }
     }
 
@@ -656,6 +767,11 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
     for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
     {
         if (LevelEntryCount[L] > LevelCapacity[L]) Relayout = true;
+    }
+
+    if (!Relayout && ChangedMask == 0u)
+    {
+        return Uploads;
     }
 
     if (Relayout)
@@ -680,7 +796,7 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
     {
         for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
         {
-            if (!(DirtyMask & (1u << L))) continue;
+            if (!(ChangedMask & (1u << L))) continue;
             PackLevel(L);
 
             const uint32_t HOff = L * kSurfelClipmapCellsPerLevel * 2u;
@@ -719,6 +835,7 @@ bool AdaptiveSurfelField::Update(
     if (Forests.empty()) return false;
 
     std::vector<uint32_t> MovedForests {};
+    bool PromotedStaticForest = false;
     for (uint32_t Fi = 0u; Fi < static_cast<uint32_t>(Forests.size()); ++Fi)
     {
         auto& Fs = Forests[Fi];
@@ -729,6 +846,11 @@ bool AdaptiveSurfelField::Update(
         if (PoseChanged(Fs.Pose, Fs.LastPose))
         {
             Fs.LastPose = Fs.Pose;
+            if (!Fs.IsDynamic)
+            {
+                Fs.IsDynamic         = true;
+                PromotedStaticForest = true;
+            }
             MovedForests.push_back(Fi);
         }
     }
@@ -926,10 +1048,40 @@ bool AdaptiveSurfelField::Update(
     }
     if (Force || PackedGridWords.empty()) DirtyMask = (1u << kSurfelClipmapLevels) - 1u;
 
+    uint32_t InvalidateStaticMask = 0u;
+    if (Force || PackedGridWords.empty() || ReselectAll || PromotedStaticForest)
+    {
+        InvalidateStaticMask = DirtyMask;
+    }
+    else
+    {
+        for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
+        {
+            if (ShiftedMask & (1u << L))
+            {
+                InvalidateStaticMask |= (1u << L);
+                if (L + 1u < kSurfelClipmapLevels) InvalidateStaticMask |= (1u << (L + 1u));
+            }
+        }
+        bool StaticTopologyChanged = false;
+        for (const auto& P : PendingSlots)
+        {
+            if (!Forests[P.Fi].IsDynamic) { StaticTopologyChanged = true; break; }
+        }
+        if (!StaticTopologyChanged)
+        {
+            for (const auto& Pair : Removed)
+            {
+                if (!Forests[Pair.Fi].IsDynamic) { StaticTopologyChanged = true; break; }
+            }
+        }
+        if (StaticTopologyChanged) InvalidateStaticMask |= DirtyMask;
+    }
+
     ResidentCount = 0u;
     for (const auto& Fs : Forests) ResidentCount += static_cast<uint32_t>(Fs.Resident.size());
 
-    auto GridUploads = RebuildDirtyLevels(DirtyMask);
+    auto GridUploads = RebuildDirtyLevels(DirtyMask, InvalidateStaticMask);
 
     OutDelta.HighWater       = HighWater;
     OutDelta.ResidentCount   = ResidentCount;

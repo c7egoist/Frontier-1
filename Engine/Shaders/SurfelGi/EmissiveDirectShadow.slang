@@ -55,13 +55,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float4 GeomData = tGBufGeomNorm.Load(int3(Px, 0));
     float3 WorldPos = PosMat.xyz;
     uint   MetaWord = asuint(PosMat.w);
-    uint   MatSlot  = MetaWord & 0xFFFFu;
     uint   InstIdx  = MetaWord >> 16u;
 
     float3 ShadeN  = normalize(NormDep.xyz);
     float3 GeomN   = normalize(GeomData.xyz);
     float3 ViewDir = normalize(uFrame.CamOriginTanX.xyz - WorldPos);
-    SurfelPbrMaterial Mat = UnpackSurfelMaterial(Materials, MatSlot, uFrame.GridAndVisMeta.z);
 
     uint LumCount = uFrame.SceneMeta.y;
     if (LumCount == 0u)
@@ -71,17 +69,20 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         return;
     }
 
-    uint FrameIdx     = uFrame.ViewportAndFrame.z;
-    uint FlagsMask    = uint(uFrame.SkyGroundAndFlags.w + 0.5);
-    bool HasPrevHist  = ((FlagsMask & 8u) != 0u);
-    bool IsDynamic    = ((FlagsMask & 16u) != 0u);
-    bool LightsJumped = ((FlagsMask & 64u) != 0u);
+    uint FrameIdx       = uFrame.ViewportAndFrame.z;
+    uint FlagsMask      = uint(uFrame.SkyGroundAndFlags.w + 0.5);
+    bool HasPrevHist    = ((FlagsMask & 8u) != 0u);
+    bool IsDynamic      = ((FlagsMask & 16u) != 0u);
+    bool LumTopoChanged = ((FlagsMask & 64u) != 0u);
+    bool LightsChanged  = ((FlagsMask & 128u) != 0u);
+    bool GeomMoved      = ((FlagsMask & 256u) != 0u);
+    bool AnyMove        = LumTopoChanged || LightsChanged || GeomMoved;
 
     // Clean animated per-pixel RNG (zero static checker/dither pattern)
     uint Rng = SurfelPcgHash((Tid.x * 1973u) ^ (Tid.y * 9277u) ^ (FrameIdx * 26699u) ^ 0xA3C59AC3u);
 
     // 1. Unified Initial Luminaire RIS (exact full-CDF for <= 24 lights, 16-cand stratified RIS for > 24 lights)
-    //    Single loop & diffuse target PDF keeps SPIR-V super lean and RDNA4 VGPR usage minimal!
+    //    Lean diffuse-only target PDF strips dead GGX/material-unpack instructions from Pass 3a.
     uint   InitLum      = 0xFFFFFFFFu;
     float  InitPHat     = 0.0;
     float  InitWSum     = 0.0;
@@ -97,17 +98,17 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             ? K
             : min(LumCount - 1u, uint(((float(K) + NextRand01(Rng)) * (1.0 / 16.0)) * float(LumCount)));
         GpuSurfelLuminaire64 Lum = Luminaires[Li];
-        SurfelDirectEvalPair Ev  = EvaluateSurfelLuminaireUnoccluded(
-            Lum, IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN, ViewDir, Mat, false);
-        UnoccDiffLum += dot(Ev.DiffuseIrradiance, float3(0.2126, 0.7152, 0.0722)) * InvPdf;
-        if (Ev.Importance <= 1.0e-5) continue;
+        float3 DiffIrr = EvaluateSurfelLuminaireDiffuse(Lum, IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN);
+        float  Imp     = dot(DiffIrr, float3(0.2126, 0.7152, 0.0722));
+        UnoccDiffLum += Imp * InvPdf;
+        if (Imp <= 1.0e-5) continue;
 
-        float Wc = Ev.Importance * InvPdf;
+        float Wc = Imp * InvPdf;
         InitWSum += Wc;
         if (NextRand01(Rng) * InitWSum < Wc)
         {
             InitLum  = Li;
-            InitPHat = Ev.Importance;
+            InitPHat = Imp;
         }
     }
 
@@ -154,7 +155,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         }
     }
 
-    // 3. Temporal Reservoir Reuse (instant reset on LightsJumped -> zero stale shadow lag on light drag!)
+    // 3. Temporal Reservoir Reuse (kept alive during smooth drags; only wiped when luminaire indices/topology change!)
     uint   CombLum      = InitLum;
     float2 CombXi       = InitXi;
     float  CombPHat     = InitPHat;
@@ -163,7 +164,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  CombPenumbra = InitPenumbra;
     float  CombHitFlag  = InitHitFlag;
 
-    if (HasPrevHist && !LightsJumped)
+    if (HasPrevHist && !LumTopoChanged)
     {
         float3 PrevWorld = ComputeSurfelPrevWorldPos(InstMotion, uFrame.GridAndVisMeta.w, WorldPos, InstIdx);
         float2 PrevF;
@@ -190,26 +191,27 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                         float  PrevW   = asfloat(Pr0.y);
                         float  PrevM   = asfloat(Pr0.z);
 
-                        // Tighten temporal window under camera rotation or dynamic scenes (eliminates highlight/shadow ghosting!)
-                        float MaxTemporalM = (IsDynamic || ViewDelta > 0.002 || SubpixelMove > 0.75) ? 4.0 : 10.0;
+                        // Tighten temporal window under motion/camera rotation instead of dropping M to 1
+                        float MaxTemporalM = (AnyMove || IsDynamic || ViewDelta > 0.002 || SubpixelMove > 0.75) ? 4.0 : 10.0;
                         float ClampedM     = min(PrevM, MaxTemporalM);
                         if (ClampedM > 0.0)
                         {
                             if (PrevLum < LumCount && PrevW > 0.0)
                             {
                                 GpuSurfelLuminaire64 PLum = Luminaires[PrevLum];
-                                SurfelDirectEvalPair PEv  = EvaluateSurfelLuminaireUnoccluded(
-                                    PLum, IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN, ViewDir, Mat, false);
-                                if (PEv.Importance > 1.0e-5)
+                                float3 PDiff = EvaluateSurfelLuminaireDiffuse(PLum, IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN);
+                                float  PImp  = dot(PDiff, float3(0.2126, 0.7152, 0.0722));
+                                if (PImp > 1.0e-5)
                                 {
-                                    float Reweight = PEv.Importance * min(PrevW, 14.0) * ClampedM;
+                                    float Reweight = PImp * min(PrevW, 14.0) * ClampedM;
                                     CombWSum += Reweight;
                                     if (NextRand01(Rng) * CombWSum < Reweight)
                                     {
                                         CombLum     = PrevLum;
                                         CombXi      = SurfelUnpackUnorm2x16(Pr0.w);
-                                        CombPHat    = PEv.Importance;
-                                        CombHitFlag = 1.0;
+                                        CombPHat    = PImp;
+                                        // Force live CWBVH8 validation in Pass 3b whenever scene/lights moved or PrevLum != InitLum!
+                                        CombHitFlag = (AnyMove || (PrevLum != InitLum)) ? 0.0 : 1.0;
                                     }
                                 }
                             }

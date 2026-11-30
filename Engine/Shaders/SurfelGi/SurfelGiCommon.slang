@@ -215,9 +215,9 @@ float3 ComputeSurfelPrevWorldPos(
     GpuSurfelInstanceMotion32 M = InstMotion[InstIdx];
     float3 Delta = M.CurrTransAndYaw.xyz - M.PrevTransAndYaw.xyz;
     float  DYaw  = M.CurrTransAndYaw.w   - M.PrevTransAndYaw.w;
-    if (dot(Delta, Delta) < 1.0e-10 && abs(DYaw) < 1.0e-6)
+    if (abs(DYaw) < 1.0e-6)
     {
-        return WorldPos;
+        return WorldPos - Delta;
     }
     // Undo current Z-up yaw around CurrTrans, reapply PrevYaw around PrevTrans
     float3 D    = WorldPos - M.CurrTransAndYaw.xyz;
@@ -543,7 +543,7 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
                         Uv, LocalPrim, LocalGeomN))
                 {
                     Out.Transmittance = float3(0.0, 0.0, 0.0);
-                    Out.FirstBlockerT = max(TMin, EntryT);
+                    Out.FirstBlockerT = max(TMin, HitT);
                     return Out;
                 }
             }
@@ -838,12 +838,12 @@ float3 SurfelClippedEdgeFormFactor(float3 A, float3 B)
     return (SinLen > 1.0e-6) ? (CrossVec * (Theta / SinLen)) : float3(0.0);
 }
 
-float3 EvaluateSurfelAreaQuadIrradiance(float3 P, float3 N, GpuSurfelLuminaire64 Lum)
+[noinline]
+float3 EvaluateSurfelAreaQuadIrradianceFast(float3 P, float3 N, GpuSurfelLuminaire64 Lum, float3 EmitN)
 {
     float3 AxisU    = Lum.AxisUAndParamU.xyz;
     float3 AxisV    = Lum.AxisVAndParamV.xyz;
     float3 Center   = Lum.CenterAndCategory.xyz;
-    float3 EmitN    = normalize(cross(AxisU, AxisV));
     float3 ToCenter = Center - P;
     if (Lum.RadianceAndExtra.w < 0.5 && dot(-ToCenter, EmitN) <= 0.0)
     {
@@ -856,22 +856,45 @@ float3 EvaluateSurfelAreaQuadIrradiance(float3 P, float3 N, GpuSurfelLuminaire64
     Poly[2] = (Center + AxisU + AxisV) - P;
     Poly[3] = (Center - AxisU + AxisV) - P;
 
+    float Depth[4];
+    Depth[0] = dot(Poly[0], N);
+    Depth[1] = dot(Poly[1], N);
+    Depth[2] = dot(Poly[2], N);
+    Depth[3] = dot(Poly[3], N);
+
+    // Fast-reject: entire emitter below horizon
+    if (Depth[0] <= 0.0 && Depth[1] <= 0.0 && Depth[2] <= 0.0 && Depth[3] <= 0.0)
+    {
+        return float3(0.0);
+    }
+
     float3 Clipped[8];
     uint   OutCount = 0u;
-    for (uint I = 0u; I < 4u; ++I)
+    // Fast-path (~85% of pixels): all 4 corners above horizon -> skip Sutherland-Hodgman clipper
+    if (Depth[0] >= 0.0 && Depth[1] >= 0.0 && Depth[2] >= 0.0 && Depth[3] >= 0.0)
     {
-        float3 Cur  = Poly[I];
-        float3 Nxt  = Poly[(I + 1u) & 3u];
-        float  DCur = dot(Cur, N);
-        float  DNxt = dot(Nxt, N);
-        if (DCur >= 0.0) Clipped[OutCount++] = Cur;
-        if ((DCur >= 0.0) != (DNxt >= 0.0))
-        {
-            float T = DCur / (DCur - DNxt);
-            Clipped[OutCount++] = lerp(Cur, Nxt, T);
-        }
+        Clipped[0] = Poly[0];
+        Clipped[1] = Poly[1];
+        Clipped[2] = Poly[2];
+        Clipped[3] = Poly[3];
+        OutCount   = 4u;
     }
-    if (OutCount < 3u) return float3(0.0);
+    else
+    {
+        for (uint I = 0u; I < 4u; ++I)
+        {
+            uint  Nxt  = (I + 1u) & 3u;
+            float DCur = Depth[I];
+            float DNxt = Depth[Nxt];
+            if (DCur >= 0.0) Clipped[OutCount++] = Poly[I];
+            if ((DCur >= 0.0) != (DNxt >= 0.0))
+            {
+                float T = DCur / (DCur - DNxt);
+                Clipped[OutCount++] = lerp(Poly[I], Poly[Nxt], T);
+            }
+        }
+        if (OutCount < 3u) return float3(0.0);
+    }
 
     for (uint I = 0u; I < OutCount; ++I) Clipped[I] = normalize(Clipped[I]);
     float3 VecSum = float3(0.0);
@@ -882,6 +905,79 @@ float3 EvaluateSurfelAreaQuadIrradiance(float3 P, float3 N, GpuSurfelLuminaire64
     }
     float FormFactor = max(0.0, abs(dot(VecSum, N)) * (0.5 * kSurfelInvPi));
     return Lum.RadianceAndExtra.xyz * (FormFactor * kSurfelPi);
+}
+
+float3 EvaluateSurfelAreaQuadIrradiance(float3 P, float3 N, GpuSurfelLuminaire64 Lum)
+{
+    float3 EmitN = normalize(cross(Lum.AxisUAndParamU.xyz, Lum.AxisVAndParamV.xyz));
+    return EvaluateSurfelAreaQuadIrradianceFast(P, N, Lum, EmitN);
+}
+
+// Lean diffuse-only luminaire irradiance evaluator (used by SurfelRadiosity, ReSTIR Pass 3a & Pass 3b)
+[noinline]
+float3 EvaluateSurfelLuminaireDiffuse(
+    GpuSurfelLuminaire64    Lum,
+    StructuredBuffer<float> IesProfiles,
+    uint                    IesCount,
+    float3                  P,
+    float3                  N)
+{
+    uint Category = uint(Lum.CenterAndCategory.w + 0.5);
+    if (Category == 0u) // AreaQuad
+    {
+        float3 AxisU    = Lum.AxisUAndParamU.xyz;
+        float3 AxisV    = Lum.AxisVAndParamV.xyz;
+        float  HalfW    = Lum.AxisUAndParamU.w;
+        float  HalfH    = Lum.AxisVAndParamV.w;
+        float3 ToCenter = Lum.CenterAndCategory.xyz - P;
+        if (dot(ToCenter, N) + (HalfW + HalfH) <= 0.0) return float3(0.0);
+        float3 EmitN = normalize(cross(AxisU, AxisV));
+        return EvaluateSurfelAreaQuadIrradianceFast(P, N, Lum, EmitN);
+    }
+    if (Category == 1u) // Photometric IES
+    {
+        float3 ToLamp = Lum.CenterAndCategory.xyz - P;
+        float  Range  = Lum.AxisVAndParamV.w;
+        float  RngSq  = Range * Range;
+        float  DistSq = max(0.04, dot(ToLamp, ToLamp));
+        if (DistSq >= RngSq) return float3(0.0);
+        float  InvD     = rsqrt(DistSq);
+        float3 LDir     = ToLamp * InvD;
+        float  NDotL    = max(0.0, dot(N, LDir));
+        if (NDotL <= 0.0) return float3(0.0);
+        float3 OutDir   = -LDir;
+        float3 BeamAxis = Lum.AxisVAndParamV.xyz;
+        float  CosPolar = clamp(dot(OutDir, BeamAxis), -1.0, 1.0);
+        if (CosPolar <= -0.05) return float3(0.0);
+        float  Theta   = acos(CosPolar);
+        float3 Bitan   = cross(BeamAxis, Lum.AxisUAndParamU.xyz);
+        float  Phi     = atan2(dot(OutDir, Bitan), dot(OutDir, Lum.AxisUAndParamU.xyz));
+        float  Candela = SampleSurfelIesCandela(IesProfiles, IesCount, uint(Lum.RadianceAndExtra.w + 0.5), Theta, (Phi >= 0.0) ? Phi : (Phi + kSurfelTau));
+        float  R2      = DistSq / max(1.0e-4, RngSq);
+        float  W1      = saturate(1.0 - R2 * R2);
+        float  Win     = W1 * W1;
+        return Lum.RadianceAndExtra.xyz * (Candela * Win * NDotL / DistSq);
+    }
+    if (Category == 3u) // Directional Sun
+    {
+        float3 LDir  = normalize(Lum.CenterAndCategory.xyz);
+        float  NDotL = max(0.0, dot(N, LDir));
+        return Lum.RadianceAndExtra.xyz * NDotL;
+    }
+    // Category 4: Point Light (or Category 2 emissive cluster proxy)
+    float3 ToLamp = Lum.CenterAndCategory.xyz - P;
+    float  Range  = max(0.5, Lum.AxisVAndParamV.w);
+    float  RngSq  = Range * Range;
+    float  DistSq = max(0.04, dot(ToLamp, ToLamp));
+    if (DistSq >= RngSq) return float3(0.0);
+    float  InvD  = rsqrt(DistSq);
+    float3 LDir  = ToLamp * InvD;
+    float  NDotL = max(0.0, dot(N, LDir));
+    if (NDotL <= 0.0) return float3(0.0);
+    float  R2    = DistSq / RngSq;
+    float  W1    = saturate(1.0 - R2 * R2);
+    float  Win   = W1 * W1;
+    return Lum.RadianceAndExtra.xyz * (Win * NDotL / DistSq);
 }
 
 float SurfelD_GGX(float NDotH, float Alpha)
@@ -900,7 +996,9 @@ float SurfelV_SmithGGXFast(float NDotV, float NDotL, float Alpha)
 
 float3 SurfelF_Schlick(float CosTheta, float3 F0)
 {
-    return F0 + (float3(1.0) - F0) * pow(saturate(1.0 - CosTheta), 5.0);
+    float OneM = saturate(1.0 - CosTheta);
+    float OneM2 = OneM * OneM;
+    return F0 + (float3(1.0) - F0) * (OneM2 * OneM2 * OneM);
 }
 
 struct SurfelDirectEvalPair
@@ -937,12 +1035,12 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
         float3 AxisV    = Lum.AxisVAndParamV.xyz;
         float  HalfW    = Lum.AxisUAndParamU.w;
         float  HalfH    = Lum.AxisVAndParamV.w;
-        float3 EmitN    = normalize(cross(AxisU, AxisV));
         float3 ToCenter = Lum.CenterAndCategory.xyz - P;
-        if (Lum.RadianceAndExtra.w < 0.5 && dot(-ToCenter, EmitN) <= 0.0) return Out;
         if (dot(ToCenter, N) + (HalfW + HalfH) <= 0.0) return Out;
+        float3 EmitN    = normalize(cross(AxisU, AxisV));
+        if (Lum.RadianceAndExtra.w < 0.5 && dot(-ToCenter, EmitN) <= 0.0) return Out;
 
-        Out.DiffuseIrradiance = EvaluateSurfelAreaQuadIrradiance(P, N, Lum);
+        Out.DiffuseIrradiance = EvaluateSurfelAreaQuadIrradianceFast(P, N, Lum, EmitN);
         if (ComputeSpec)
         {
             float3 UUnit = AxisU / max(1.0e-4, HalfW);
@@ -968,11 +1066,12 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
     {
         float3 ToLamp  = Lum.CenterAndCategory.xyz - P;
         float  Range   = Lum.AxisVAndParamV.w;
+        float  RngSq   = Range * Range;
         float  DistSq  = max(0.04, dot(ToLamp, ToLamp));
-        if (DistSq < Range * Range)
+        if (DistSq < RngSq)
         {
-            float  Dist     = sqrt(DistSq);
-            float3 LDir     = ToLamp / Dist;
+            float  InvD     = rsqrt(DistSq);
+            float3 LDir     = ToLamp * InvD;
             float3 OutDir   = -LDir;
             float3 BeamAxis = Lum.AxisVAndParamV.xyz;
             float  CosPolar = clamp(dot(OutDir, BeamAxis), -1.0, 1.0);
@@ -985,14 +1084,16 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
                     float3 Bitan   = cross(BeamAxis, Lum.AxisUAndParamU.xyz);
                     float  Phi     = atan2(dot(OutDir, Bitan), dot(OutDir, Lum.AxisUAndParamU.xyz));
                     float  Candela = SampleSurfelIesCandela(IesProfiles, IesCount, uint(Lum.RadianceAndExtra.w + 0.5), Theta, (Phi >= 0.0) ? Phi : (Phi + kSurfelTau));
-                    float  Win     = pow(saturate(1.0 - pow(Dist / Range, 4.0)), 2.0);
+                    float  R2      = DistSq / max(1.0e-4, RngSq);
+                    float  W1      = saturate(1.0 - R2 * R2);
+                    float  Win     = W1 * W1;
                     float3 Li      = Lum.RadianceAndExtra.xyz * (Candela * Win / DistSq);
                     Out.DiffuseIrradiance = Li * NDotL;
                     if (ComputeSpec)
                     {
                         SpecDir  = LDir;
                         SpecLi   = Li;
-                        SpecAngR = clamp(Lum.AxisUAndParamU.w / max(0.35, Dist), 0.015, 0.35);
+                        SpecAngR = clamp(Lum.AxisUAndParamU.w * min(InvD, 1.0 / 0.35), 0.015, 0.35);
                     }
                 }
             }
@@ -1017,22 +1118,25 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
     {
         float3 ToLamp = Lum.CenterAndCategory.xyz - P;
         float  Range  = max(0.5, Lum.AxisVAndParamV.w);
+        float  RngSq  = Range * Range;
         float  DistSq = max(0.04, dot(ToLamp, ToLamp));
-        if (DistSq < Range * Range)
+        if (DistSq < RngSq)
         {
-            float  Dist  = sqrt(DistSq);
-            float3 LDir  = ToLamp / Dist;
+            float  InvD  = rsqrt(DistSq);
+            float3 LDir  = ToLamp * InvD;
             float  NDotL = max(0.0, dot(N, LDir));
             if (NDotL > 0.0)
             {
-                float  Win = pow(saturate(1.0 - pow(Dist / Range, 4.0)), 2.0);
+                float  R2  = DistSq / RngSq;
+                float  W1  = saturate(1.0 - R2 * R2);
+                float  Win = W1 * W1;
                 float3 Li  = Lum.RadianceAndExtra.xyz * (Win / DistSq);
                 Out.DiffuseIrradiance = Li * NDotL;
                 if (ComputeSpec)
                 {
                     SpecDir  = LDir;
                     SpecLi   = Li;
-                    SpecAngR = clamp(Lum.AxisUAndParamU.w / max(0.25, Dist), 0.015, 0.40);
+                    SpecAngR = clamp(Lum.AxisUAndParamU.w * min(InvD, 4.0), 0.015, 0.40);
                 }
             }
         }

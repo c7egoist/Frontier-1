@@ -132,16 +132,21 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float  NPHat = N1.x;
         MaxPenumbra  = max(MaxPenumbra, N1.y);
 
-        // Evaluate p_i(y_c) at neighbor for exact canonical Pairwise MIS weight
+        // Evaluate p_i(y_c) at neighbor and p_c(y_i) at center using exact same-luminaire shortcut + lean diffuse evaluator
+        bool  SameLum        = (NLum == CenterLum);
         float PNeighOfCenter = 0.0;
         if (CenterLum < LumCount && CenterPHat > 1.0e-6)
         {
-            uint QMatSlot = asuint(QPosMat.w) & 0xFFFFu;
-            SurfelPbrMaterial QMat = UnpackSurfelMaterial(Materials, QMatSlot, uFrame.GridAndVisMeta.z);
-            float3 QViewDir = normalize(uFrame.CamOriginTanX.xyz - QPosMat.xyz);
-            SurfelDirectEvalPair EvQOfC = EvaluateSurfelLuminaireUnoccluded(
-                Luminaires[CenterLum], IesProfiles, uFrame.SceneMeta.w, QPosMat.xyz, QShadeN, QViewDir, QMat, false);
-            PNeighOfCenter = EvQOfC.Importance;
+            if (SameLum)
+            {
+                PNeighOfCenter = NPHat;
+            }
+            else
+            {
+                float3 DiffQOfC = EvaluateSurfelLuminaireDiffuse(
+                    Luminaires[CenterLum], IesProfiles, uFrame.SceneMeta.w, QPosMat.xyz, QShadeN);
+                PNeighOfCenter = dot(DiffQOfC, float3(0.2126, 0.7152, 0.0722));
+            }
         }
         float DenomC = CenterM * CenterPHat + float(kTapCount) * NM * PNeighOfCenter;
         float Mc     = (DenomC > 1.0e-7) ? ((CenterM * CenterPHat) / DenomC) : 1.0;
@@ -150,9 +155,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         // Evaluate p_c(y_i) at center for neighbor Pairwise MIS weight
         if (NLum < LumCount && NW > 0.0 && NPHat > 1.0e-6)
         {
-            SurfelDirectEvalPair EvCOfN = EvaluateSurfelLuminaireUnoccluded(
-                Luminaires[NLum], IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN, ViewDir, Mat, false);
-            float PCenterOfN = EvCOfN.Importance;
+            float PCenterOfN = SameLum
+                ? CenterPHat
+                : dot(EvaluateSurfelLuminaireDiffuse(
+                          Luminaires[NLum], IesProfiles, uFrame.SceneMeta.w, WorldPos, ShadeN),
+                      float3(0.2126, 0.7152, 0.0722));
             if (PCenterOfN > 1.0e-5)
             {
                 float DenomI = CenterM * PCenterOfN + float(kTapCount) * NM * NPHat;
@@ -164,7 +171,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                     OutLum             = NLum;
                     OutXi              = SurfelUnpackUnorm2x16(N0.w);
                     OutPHat            = PCenterOfN;
-                    WinnerFromNeighbor = (NLum != CenterLum) || (CenterHitFlag < 0.5);
+                    WinnerFromNeighbor = (!SameLum) || (CenterHitFlag < 0.5);
                 }
             }
         }
@@ -180,7 +187,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             OutLum             = CenterLum;
             OutXi              = CenterXi;
             OutPHat            = CenterPHat;
-            WinnerFromNeighbor = false;
+            WinnerFromNeighbor = (CenterHitFlag < 0.5);
         }
     }
 

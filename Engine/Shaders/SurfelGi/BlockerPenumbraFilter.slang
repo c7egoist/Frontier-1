@@ -122,17 +122,20 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 MeanSpec = Moment1Spec / MWeight;
     float3 StdSpec  = sqrt(max(float3(1.0e-4), Moment2Spec / MWeight - MeanSpec * MeanSpec));
 
-    uint FlagsMask    = uint(uFrame.SkyGroundAndFlags.w + 0.5);
-    bool HasPrevHist  = ((FlagsMask & 8u) != 0u);
-    bool IsDynamic    = ((FlagsMask & 16u) != 0u) || (uFrame.ClipmapMeta.w < -0.5);
-    bool LightsJumped = ((FlagsMask & 64u) != 0u);
+    uint FlagsMask      = uint(uFrame.SkyGroundAndFlags.w + 0.5);
+    bool HasPrevHist    = ((FlagsMask & 8u) != 0u);
+    bool IsDynamic      = ((FlagsMask & 16u) != 0u) || (uFrame.ClipmapMeta.w < -0.5);
+    bool LumTopoChanged = ((FlagsMask & 64u) != 0u);
+    bool LightsChanged  = ((FlagsMask & 128u) != 0u);
+    bool GeomMoved      = ((FlagsMask & 256u) != 0u);
+    bool AnyMove        = LumTopoChanged || LightsChanged || GeomMoved;
 
     float ProjScale     = float(Dims.y) / max(0.35, NormDep.w);
     float PixelPenumbra = clamp(MaxPenumbra * ProjScale * 0.25, 0.0, 4.5);
     float DiffVarLuma   = dot(StdDiff, float3(0.2126, 0.7152, 0.0722));
     bool  InPenumbra    = (PixelPenumbra > 0.08) || ((MaxVis3x3 - MinVis3x3) > 0.04);
-    bool  NeedInner3x3  = InPenumbra || (DiffVarLuma > 0.012) || !HasPrevHist || LightsJumped;
-    bool  NeedOuterDisk = InPenumbra || (DiffVarLuma > 0.025) || !HasPrevHist || LightsJumped;
+    bool  NeedInner3x3  = InPenumbra || (DiffVarLuma > 0.012) || !HasPrevHist || AnyMove;
+    bool  NeedOuterDisk = InPenumbra || (DiffVarLuma > 0.035) || !HasPrevHist || LumTopoChanged;
 
     // Smooth 3x3 inner blend handles multi-light ReSTIR-DI variance even in fully lit areas!
     float3 SpatialDiff = CenterRawDiff.xyz;
@@ -210,7 +213,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  FinalVis  = SpatialVis;
     float  HistAge   = 1.0;
 
-    if (HasPrevHist && !LightsJumped)
+    if (HasPrevHist)
     {
         float3 PrevWorld = ComputeSurfelPrevWorldPos(InstMotion, uFrame.GridAndVisMeta.w, WorldPos, InstIdx);
         float2 PrevF;
@@ -264,13 +267,14 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                     float3 PrevViewDir  = normalize(uFrame.PrevCamOriginTanX.xyz - PrevWorld);
                     float  ViewDelta    = 1.0 - saturate(dot(PrevViewDir, CurrViewDir));
 
-                    float MaxAge = IsDynamic ? 5.0 : ((SubpixelMove > 0.35) ? 10.0 : 22.0);
-                    HistAge      = min(MaxAge, PrevAge + 1.0);
-                    float Alpha  = max(0.05, 1.0 / HistAge);
+                    float MaxAge   = LumTopoChanged ? 2.0 : (LightsChanged ? 3.0 : (GeomMoved ? 4.0 : (IsDynamic ? 6.0 : ((SubpixelMove > 0.35) ? 10.0 : 22.0))));
+                    HistAge        = min(MaxAge, PrevAge + 1.0);
+                    float AlphaMin = LumTopoChanged ? 0.55 : (LightsChanged ? 0.36 : (GeomMoved ? 0.28 : 0.05));
+                    float Alpha    = max(AlphaMin, 1.0 / HistAge);
 
-                    // Tighter variance bounds during motion & view rotation eliminate floor-light & specular ghosting!
-                    float  GammaD    = IsDynamic ? 1.5 : lerp(2.6, 1.65, saturate(SubpixelMove));
-                    float  GammaS    = IsDynamic ? 1.25 : lerp(2.2, 1.10, saturate(SubpixelMove + ViewDelta * 30.0));
+                    // Tighter variance bounds during motion & view rotation eliminate floor-light & specular ghosting without harsh resets!
+                    float  GammaD    = LightsChanged ? 1.35 : ((GeomMoved || IsDynamic) ? 1.50 : lerp(2.6, 1.65, saturate(SubpixelMove)));
+                    float  GammaS    = LightsChanged ? 1.15 : ((GeomMoved || IsDynamic) ? 1.25 : lerp(2.2, 1.10, saturate(SubpixelMove + ViewDelta * 30.0)));
                     float3 ClampedHD = clamp(HistD, max(float3(0.0), MeanDiff - StdDiff * GammaD), MeanDiff + StdDiff * GammaD);
                     float3 ClampedHS = clamp(HistS, max(float3(0.0), MeanSpec - StdSpec * GammaS), MeanSpec + StdSpec * GammaS);
                     float  ClampedHV = clamp(HistV, max(0.0, MinVis3x3 - 0.08), min(1.0, MaxVis3x3 + 0.08));

@@ -38,11 +38,12 @@ static_assert(sizeof(GpuSurfelLightTreeNode32) == 32u, "GpuSurfelLightTreeNode32
 
 struct PackedSurfelLuminaires
 {
-    std::vector<GpuSurfelLuminaire64>     Luminaires   {};
-    std::vector<GpuSurfelLightTreeNode32> TreeNodes    {};
-    std::vector<float>                    IesProfiles  {}; // ProfileCount * 4096 floats (Phi*128 + Theta)
-    uint32_t                              IesCount     = 0u;
+    std::vector<GpuSurfelLuminaire64>     Luminaires    {};
+    std::vector<GpuSurfelLightTreeNode32> TreeNodes     {};
+    std::vector<float>                    IesProfiles   {}; // ProfileCount * 4096 floats (Phi*128 + Theta)
+    uint32_t                              IesCount      = 0u;
     uint32_t                              EmissiveAdded = 0u;
+    uint64_t                              TopologyHash  = 0ull; // Stable hash of (count + per-slot category & identity)
 };
 
 [[nodiscard]] PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification& Scene);

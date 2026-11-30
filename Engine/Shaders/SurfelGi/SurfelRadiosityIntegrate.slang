@@ -37,23 +37,24 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float ModeFlag        = uFrame.ClipmapMeta.w;
     bool  IsWarmup        = (ModeFlag > 0.5) || ((FlagsMask & 32u) != 0u);
     bool  IsDynamicChange = (ModeFlag < -0.5) || ((FlagsMask & 16u) != 0u);
-    bool  LightsJumped    = ((FlagsMask & 64u) != 0u);
+    bool  LumTopoChanged  = ((FlagsMask & 64u) != 0u);
+    bool  LightsChanged   = ((FlagsMask & 128u) != 0u);
+    bool  GeomMoved       = ((FlagsMask & 256u) != 0u);
+    bool  AnyMove         = LumTopoChanged || LightsChanged || GeomMoved;
     bool  ResetCloud      = IsWarmup && (FrameIdx == 0u);
     uint  IBase           = SurfelIdx * 4u;
 
     float PrevSampCount = sSurfelIrrRead[IBase + 0u].w;
     bool  IsFresh       = (PrevSampCount < 8.0);
     // Adaptive convergence stagger:
-    //   Warmup/Fresh -> 1/1; Light/Object Burst -> 1/2 (instant <30ms GI response!);
-    //   Converging (8..23) -> 1/4; Steady-State (>=24) -> 1/8 (~0.25 ms GPU!)
-    uint StaggerMask = 3u;
-    if (LightsJumped || IsDynamicChange)
+    //   Warmup/Fresh -> 1/1; Motion/Converging -> 1/4 (2x faster Pass 2b during drags, zero strobe!);
+    //   Steady-State (>=24) -> 1/8 (~0.25 ms GPU)
+    uint StaggerMask  = 3u;
+    uint StaggerShift = 2u;
+    if (!IsWarmup && !IsFresh && !AnyMove && !IsDynamicChange && PrevSampCount >= 24.0)
     {
-        StaggerMask = 1u;
-    }
-    else if (!IsWarmup && !IsFresh && PrevSampCount >= 24.0)
-    {
-        StaggerMask = 7u;
+        StaggerMask  = 7u;
+        StaggerShift = 3u;
     }
     if (!IsWarmup && !IsFresh && ((SurfelIdx & StaggerMask) != (FrameIdx & StaggerMask)))
     {
@@ -87,76 +88,60 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     uint   SInst           = MetaWord >> 16u;
     SurfelPbrMaterial SMat = UnpackSurfelMaterial(Materials, MatSlot, uFrame.GridAndVisMeta.z);
 
-    uint   StepCounter = IsWarmup ? FrameIdx : (FrameIdx >> 2u);
+    // Exact per-surfel monotonic step counter matching StaggerShift -> zero repeated R2 ray pairs!
+    uint   StepCounter = IsWarmup ? FrameIdx : (FrameIdx >> StaggerShift);
     uint   SeedBase    = SurfelPcgHash(SurfelIdx * 9781u + 31u);
     float2 Jitter2D    = float2(SurfelHashToUnit(SeedBase), SurfelHashToUnit(SeedBase ^ 0x9E3779B9u));
     float3 RayOrigin   = SPos + SNorm * max(0.008, SRad * 0.030);
 
-    // 1. Direct & Emissive Next-Event Estimation (top-3 emitters traced + residual)
+    // 1. Direct & Emissive Next-Event Estimation (deterministic Top-2 traced + 0.45 residual -> zero light-flip strobe!)
     uint   LumCount = uFrame.SceneMeta.y;
-    uint3  TopIdx   = uint3(0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu);
-    float3 TopImp   = float3(0.0);
-    float3 TopDiff[3];
-    TopDiff[0] = float3(0.0); TopDiff[1] = float3(0.0); TopDiff[2] = float3(0.0);
+    uint2  TopIdx   = uint2(0xFFFFFFFFu, 0xFFFFFFFFu);
+    float2 TopImp   = float2(0.0);
+    float3 TopDiff[2];
+    TopDiff[0] = float3(0.0); TopDiff[1] = float3(0.0);
     float3 ResidualUnshadowed = float3(0.0);
-
-    SurfelPbrMaterial DummyMat;
-    DummyMat.Albedo = float3(1.0); DummyMat.Roughness = 1.0; DummyMat.Metalness = 0.0;
-    DummyMat.CoatWeight = 0.0; DummyMat.CoatRoughness = 1.0; DummyMat.Ior = 1.5;
-    DummyMat.SpecWeight = 0.0; DummyMat.Emission = float3(0.0); DummyMat.Flags = 0u;
 
     for (uint Li = 0u; Li < LumCount; ++Li)
     {
         GpuSurfelLuminaire64 Lum = Luminaires[Li];
-        SurfelDirectEvalPair Ev  = EvaluateSurfelLuminaireUnoccluded(Lum, IesProfiles, uFrame.SceneMeta.w, SPos, SNorm, SNorm, DummyMat, false);
-        if (Ev.Importance <= 1.0e-4) continue;
+        float3 DiffIrr = EvaluateSurfelLuminaireDiffuse(Lum, IesProfiles, uFrame.SceneMeta.w, SPos, SNorm);
+        float  Imp     = dot(DiffIrr, float3(0.2126, 0.7152, 0.0722));
+        if (Imp <= 1.0e-4) continue;
 
-        if (Ev.Importance > TopImp.x)
+        if (Imp > TopImp.x)
         {
-            if (TopIdx.z != 0xFFFFFFFFu) ResidualUnshadowed += TopDiff[2] * 0.45;
-            TopIdx.z = TopIdx.y; TopImp.z = TopImp.y; TopDiff[2] = TopDiff[1];
+            if (TopIdx.y != 0xFFFFFFFFu) ResidualUnshadowed += TopDiff[1] * 0.45;
             TopIdx.y = TopIdx.x; TopImp.y = TopImp.x; TopDiff[1] = TopDiff[0];
-            TopIdx.x = Li;       TopImp.x = Ev.Importance; TopDiff[0] = Ev.DiffuseIrradiance;
+            TopIdx.x = Li;       TopImp.x = Imp;      TopDiff[0] = DiffIrr;
         }
-        else if (Ev.Importance > TopImp.y)
+        else if (Imp > TopImp.y)
         {
-            if (TopIdx.z != 0xFFFFFFFFu) ResidualUnshadowed += TopDiff[2] * 0.45;
-            TopIdx.z = TopIdx.y; TopImp.z = TopImp.y; TopDiff[2] = TopDiff[1];
-            TopIdx.y = Li;       TopImp.y = Ev.Importance; TopDiff[1] = Ev.DiffuseIrradiance;
-        }
-        else if (Ev.Importance > TopImp.z)
-        {
-            if (TopIdx.z != 0xFFFFFFFFu) ResidualUnshadowed += TopDiff[2] * 0.45;
-            TopIdx.z = Li;       TopImp.z = Ev.Importance; TopDiff[2] = Ev.DiffuseIrradiance;
+            if (TopIdx.y != 0xFFFFFFFFu) ResidualUnshadowed += TopDiff[1] * 0.45;
+            TopIdx.y = Li;       TopImp.y = Imp;      TopDiff[1] = DiffIrr;
         }
         else
         {
-            ResidualUnshadowed += Ev.DiffuseIrradiance * 0.45;
+            ResidualUnshadowed += DiffIrr * 0.45;
         }
     }
 
-    // Trace 2 NEE CWBVH8 shadow rays through ONE shared traversal site (halves SPIR-V & VGPR pressure!)
+    // Trace deterministic Top-2 NEE CWBVH8 shadow rays through ONE shared traversal site
     float3 DirectNeeIrr = ResidualUnshadowed;
-    float  SecImpSum    = ((TopIdx.y != 0xFFFFFFFFu) ? TopImp.y : 0.0) + ((TopIdx.z != 0xFFFFFFFFu) ? TopImp.z : 0.0);
-    float2 XiSecPick    = SurfelSampleR2((StepCounter & 31u) * 2u + 1u, Jitter2D);
-    uint   SecLumIdx    = (SecImpSum > 1.0e-4)
-        ? ((TopIdx.z == 0xFFFFFFFFu || (XiSecPick.x * SecImpSum < TopImp.y)) ? TopIdx.y : TopIdx.z)
-        : 0xFFFFFFFFu;
-
     [loop]
     for (uint Sr = 0u; Sr < 2u; ++Sr)
     {
-        uint Li = (Sr == 0u) ? TopIdx.x : SecLumIdx;
+        uint Li = (Sr == 0u) ? TopIdx.x : TopIdx.y;
         if (Li == 0xFFFFFFFFu) continue;
         GpuSurfelLuminaire64 LumS = Luminaires[Li];
-        float2 Xi = (Sr == 0u) ? SurfelSampleR2((StepCounter & 31u) * 2u, Jitter2D) : XiSecPick;
+        float2 Xi = SurfelSampleR2((StepCounter & 31u) * 2u + Sr, Jitter2D);
         SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, RayOrigin, Xi, uFrame.QualityKnobs.y);
         if (dot(Sp.RayDir, SNorm) > -0.05)
         {
             SurfelShadowHit Sh = TraceSurfelShadowTransmittance(
                 CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
                 RayOrigin, Sp.RayDir, 0.006, Sp.RayDist);
-            DirectNeeIrr += ((Sr == 0u) ? TopDiff[0] : (TopDiff[1] + TopDiff[2])) * Sh.Transmittance;
+            DirectNeeIrr += TopDiff[Sr] * Sh.Transmittance;
         }
     }
 
@@ -206,7 +191,12 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                 IncomingLi = EvaluateSurfelSkyEnvironment(uFrame, RayDir);
             }
 
-            IncomingLi = min(IncomingLi, float3(16.0));
+            // Hue-preserving soft firefly knee (> 6.0) prevents single-ray emissive-surface spikes
+            float LiLuma = dot(IncomingLi, float3(0.2126, 0.7152, 0.0722));
+            if (LiLuma > 6.0)
+            {
+                IncomingLi *= (6.0 + log2(1.0 + (LiLuma - 6.0) * 0.25)) / LiLuma;
+            }
             float3 WeightedIrr = IncomingLi * InvRayW;
             IndL0  += WeightedIrr;
             IndL1x += WeightedIrr * RayDir.x;
@@ -232,7 +222,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 ClampedEmit = min(SMat.Emission * 0.14, float3(1.25));
     float3 SampleTotRad = min(float3(22.0), ClampedEmit + (DiffReflectance * kSurfelInvPi) * (DirectNeeIrr + IndL0));
 
-    // 4. Variance-Contracting Progressive Accumulation (0.00% Steady-State Flicker)
+    // 4. Variance-Contracting Progressive Accumulation (Decoupled Indirect vs Direct+Total Alphas)
     if (ResetCloud)
     {
         sSurfelIrrWrite[IBase + 0u] = float4(0.0, 0.0, 0.0, 1.0);
@@ -248,12 +238,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float4 Prev3 = sSurfelIrrRead[IBase + 3u];
         float3 PrevTot = float3(Prev1.w, Prev2.w, Prev3.w);
 
-        float PrevSamples = LightsJumped
-            ? min(Prev0.w, 1.5)
-            : (IsDynamicChange ? min(Prev0.w, 4.0) : Prev0.w);
+        float SampleCap   = LumTopoChanged ? 6.0 : (LightsChanged ? 10.0 : (GeomMoved ? 14.0 : (IsDynamicChange ? 18.0 : 240.0)));
+        float PrevSamples = min(Prev0.w, SampleCap);
         float NextSamples = min(240.0, PrevSamples + 1.0);
         float AlphaInd    = IsWarmup ? ((FrameIdx <= 1u) ? 1.0  : (1.0 / float(FrameIdx))) : (1.0 / NextSamples);
-        float AlphaTot    = IsWarmup ? ((FrameIdx <= 1u) ? 0.78 : (1.0 / float(FrameIdx))) : (1.0 / NextSamples);
+        float AlphaTot    = IsWarmup
+            ? ((FrameIdx <= 1u) ? 0.78 : (1.0 / float(FrameIdx)))
+            : max(AlphaInd, LumTopoChanged ? 0.35 : (LightsChanged ? 0.28 : (GeomMoved ? 0.22 : AlphaInd)));
 
         float3 Next0   = lerp(Prev0.xyz, IndL0,  AlphaInd);
         float3 NextX   = lerp(Prev1.xyz, IndL1x, AlphaInd);

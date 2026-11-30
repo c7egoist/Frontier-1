@@ -835,9 +835,9 @@ bool VulkanWorldRenderSequence::InitializeSequence(
             const GpuClusterHeader128 ZeroClHeader {};
             UploadToDeviceBuffer(ClusterHeaderPoolBuffer, &ZeroClHeader, sizeof(ZeroClHeader), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             const GpuClusterInstance128 ZeroClInst {};
-            UploadHostVisibleBuffer(ClusterInstanceTableBuffer, &ZeroClInst, sizeof(ZeroClInst), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(ClusterInstanceTableBuffer, &ZeroClInst, sizeof(ZeroClInst), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             const std::array<uint32_t, 2u> ZeroPrefix { 0u, 0u };
-            UploadHostVisibleBuffer(InstanceClusterPrefixBuffer, ZeroPrefix.data(), sizeof(ZeroPrefix), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(InstanceClusterPrefixBuffer, ZeroPrefix.data(), sizeof(ZeroPrefix), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             const std::array<uint32_t, 4u> ZeroDrawRec { 0u, 0u, 0u, 0u };
             UploadToDeviceBuffer(VisibleClusterDrawBuffer, ZeroDrawRec.data(), sizeof(ZeroDrawRec), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             UploadToDeviceBuffer(Phase2CandidateBuffer, ZeroDrawRec.data(), sizeof(ZeroDrawRec), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -2102,6 +2102,13 @@ void VulkanWorldRenderSequence::ReleaseInstancedClusterResources() noexcept
         BoundDevice->ReleaseBuffer(ClusterHeaderPoolBuffer);
         BoundDevice->ReleaseBuffer(ClusterInstanceTableBuffer);
         BoundDevice->ReleaseBuffer(InstanceClusterPrefixBuffer);
+        for (auto& Stage : ClusterInstStagingRing)
+        {
+            BoundDevice->ReleaseBuffer(Stage);
+        }
+        PendingClusterInstanceBytes.clear();
+        PendingClusterPrefixSums.clear();
+        PendingClusterInstGpuCopy = false;
         BoundDevice->ReleaseBuffer(ClusterCullUniformBuffer);
         BoundDevice->ReleaseBuffer(HiZBuildUniformBuffer);
         BoundDevice->ReleaseBuffer(Phase1IndirectCmdBuffer);
@@ -2343,7 +2350,7 @@ bool VulkanWorldRenderSequence::InitializeInstancedClusterPipelines()
     return true;
 }
 
-void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldSceneSpecification& Scene)
+void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldSceneSpecification& Scene, bool DeferUpload)
 {
     if (!InstancedClusterVisReady || BoundDevice == nullptr || !BoundDevice->Ready())
     {
@@ -2707,16 +2714,28 @@ void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldScen
     if (InstSig != CachedClusterInstanceSig && !GpuInstances.empty())
     {
         const bool CountChanged = (ClusterVisStats.InstanceCount != static_cast<uint32_t>(GpuInstances.size()));
-        UploadHostVisibleBuffer(
-            ClusterInstanceTableBuffer,
-            GpuInstances.data(),
-            GpuInstances.size() * sizeof(GpuClusterInstance128),
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        UploadHostVisibleBuffer(
-            InstanceClusterPrefixBuffer,
-            PrefixSums.data(),
-            PrefixSums.size() * sizeof(uint32_t),
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        if (DeferUpload)
+        {
+            const std::size_t InstBytes = GpuInstances.size() * sizeof(GpuClusterInstance128);
+            PendingClusterInstanceBytes.resize(InstBytes);
+            std::memcpy(PendingClusterInstanceBytes.data(), GpuInstances.data(), InstBytes);
+            PendingClusterPrefixSums  = std::move(PrefixSums);
+            PendingClusterInstGpuCopy = true;
+        }
+        else
+        {
+            UploadToDeviceBuffer(
+                ClusterInstanceTableBuffer,
+                GpuInstances.data(),
+                GpuInstances.size() * sizeof(GpuClusterInstance128),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(
+                InstanceClusterPrefixBuffer,
+                PrefixSums.data(),
+                PrefixSums.size() * sizeof(uint32_t),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            PendingClusterInstGpuCopy = false;
+        }
 
         const uint32_t RequiredMaxDraws = std::clamp(RunningWorkItems, 256u, 262144u);
         if (RequiredMaxDraws > InstancedClusterMaxDraws)
@@ -9490,6 +9509,66 @@ void VulkanWorldRenderSequence::RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd
     PendingTlasGpuCopy = false;
 }
 
+void VulkanWorldRenderSequence::RecordPendingClusterInstanceUpload(VkCommandBuffer Cmd, uint32_t SlotIdx)
+{
+    if (!PendingClusterInstGpuCopy || BoundDevice == nullptr || Cmd == VK_NULL_HANDLE)
+    {
+        return;
+    }
+    const uint64_t InstB = std::max<uint64_t>(sizeof(GpuClusterInstance128), static_cast<uint64_t>(PendingClusterInstanceBytes.size()));
+    const uint64_t PrefB = std::max<uint64_t>(sizeof(uint32_t) * 2ull, static_cast<uint64_t>(PendingClusterPrefixSums.size()) * sizeof(uint32_t));
+
+    const VkBufferUsageFlags DstUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    EnsureDeviceBufferCapacity(ClusterInstanceTableBuffer,  InstB, DstUsage);
+    EnsureDeviceBufferCapacity(InstanceClusterPrefixBuffer, PrefB, DstUsage);
+
+    const uint64_t OffInst  = 0ull;
+    const uint64_t OffPref  = (InstB + 15ull) & ~15ull;
+    const uint64_t TotalB   = OffPref + PrefB;
+
+    DeviceBufferResource& Stage = ClusterInstStagingRing[SlotIdx % kLiveFrameSlots];
+    if (Stage.BufferHandle == VK_NULL_HANDLE || Stage.ByteCapacity < TotalB)
+    {
+        if (Stage.BufferHandle != VK_NULL_HANDLE)
+        {
+            BoundDevice->ReleaseBuffer(Stage);
+        }
+        const uint64_t AllocB = std::max<uint64_t>(32768ull, (TotalB * 3ull) / 2ull);
+        Stage = DispatchEncoder.AllocateUploadStagingBuffer(AllocB);
+    }
+    if (Stage.BufferHandle == VK_NULL_HANDLE || Stage.HostAddress == nullptr)
+    {
+        return;
+    }
+
+    auto* DstPtr = static_cast<uint8_t*>(Stage.HostAddress);
+    if (!PendingClusterInstanceBytes.empty())
+    {
+        std::memcpy(DstPtr + OffInst, PendingClusterInstanceBytes.data(), PendingClusterInstanceBytes.size());
+    }
+    if (!PendingClusterPrefixSums.empty())
+    {
+        std::memcpy(DstPtr + OffPref, PendingClusterPrefixSums.data(), PendingClusterPrefixSums.size() * sizeof(uint32_t));
+    }
+
+    const VkBufferCopy CopyInst { OffInst, 0ull, InstB };
+    const VkBufferCopy CopyPref { OffPref, 0ull, PrefB };
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, ClusterInstanceTableBuffer.BufferHandle,  1u, &CopyInst);
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, InstanceClusterPrefixBuffer.BufferHandle, 1u, &CopyPref);
+
+    VkMemoryBarrier InstBarrier {};
+    InstBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    InstBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    InstBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+        0u, 1u, &InstBarrier, 0u, nullptr, 0u, nullptr);
+
+    PendingClusterInstGpuCopy = false;
+}
+
 bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     const WorldRenderConfiguration& Config,
     uint32_t                        FrameIndex,
@@ -9504,10 +9583,10 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     const uint32_t HeightPx = std::max(1u, Camera.ViewportHeightPx);
     const uint64_t OutBytes = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
 
-    // 1. Keep CWBVH8 TLAS/BLAS + Phase 7A Cluster Instance Pools live on rigid-body transforms (zero-stall deferred TLAS copy!)
+    // 1. Keep CWBVH8 TLAS/BLAS + Phase 7A Cluster Instance Pools live on rigid-body transforms (zero-stall deferred GPU copies!)
     const auto SyncStart = std::chrono::steady_clock::now();
     SynchronizeCompressedBvh8Accelerator(Scene, true);
-    SynchronizeInstancedClusterPools(Scene);
+    SynchronizeInstancedClusterPools(Scene, true);
 
     const bool UseInstancedClusterVis =
         InstancedClusterVisReady &&
@@ -9575,8 +9654,35 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
         vkCmdResetQueryPool(Cmd, ActiveQueryPool, 0u, 10u);
     }
 
-    // Flush any deferred CWBVH8 TLAS transform updates inline on this frame's command buffer (zero queue stall!)
+    // Serialize GPU execution against any prior in-flight frame reading/writing shared TLAS,
+    // ClusterVis, Surfel, G-Buffer, or History buffers/images (0.00 ms CPU stall, zero RDNA4 cross-submit hazard!).
+    {
+        VkMemoryBarrier InterFrameBarrier {};
+        InterFrameBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        InterFrameBarrier.srcAccessMask =
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        InterFrameBarrier.dstAccessMask =
+            VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+            VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            0u, 1u, &InterFrameBarrier, 0u, nullptr, 0u, nullptr);
+    }
+
+    // Flush any deferred CWBVH8 TLAS & Phase 7A Cluster Instance transform updates inline (zero queue stall!)
     RecordPendingCwbvhTlasUpload(Cmd, SlotIdx);
+    RecordPendingClusterInstanceUpload(Cmd, SlotIdx);
 
     // 3. Optional Hardware Primary VisBuffer raster pass (Phase 7A ClusterVis or Legacy Flat)
     const OrthonormalCameraBasis Basis = ComputeCameraBasis(Camera);

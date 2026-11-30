@@ -163,7 +163,9 @@ private:
     [[nodiscard]] bool EnsureDeviceBuffer(DeviceBufferResource& Buf, uint64_t MinBytes, VkBufferUsageFlags Usage);
     void StageCopyToDevice(VkCommandBuffer Cmd, uint32_t RingSlot, VkBuffer Dst, uint64_t DstOffset, const void* Src, uint64_t Bytes);
     void RebuildSceneFieldIfNeeded(const WorldSceneSpecification& Scene, float BaseSpacingM, bool& OutRebuilt);
-    void UploadMaterialsAndLuminairesIfNeeded(VkCommandBuffer Cmd, uint32_t RingSlot, const WorldSceneSpecification& Scene, bool Force, bool& OutLightsChanged);
+    void UploadMaterialsAndLuminairesIfNeeded(
+        VkCommandBuffer Cmd, uint32_t RingSlot, const WorldSceneSpecification& Scene, bool Force,
+        bool& OutLightsChanged, bool& OutLumTopologyChanged);
 
     VulkanInterchange*     BoundDevice      = nullptr;
     ComputeDispatchEncoder ComputeEncoder   {};
@@ -231,9 +233,11 @@ private:
     // CPU Surfel Forest Cache & Toroidal Clipmap Field
     struct CachedPyramidForest
     {
-        float                                  SpacingM = 0.0f;
-        uint16_t                               DefaultMat = 0u;
-        std::shared_ptr<const SurfelLodForest> Forest   {};
+        float                                  SpacingM    = 0.0f;
+        uint16_t                               DefaultMat  = 0u;
+        std::shared_ptr<const SurfelLodForest> Forest      {};
+        float                                  LocalMin[3] { -0.5f, -0.5f, -0.5f };
+        float                                  LocalMax[3] {  0.5f,  0.5f,  0.5f };
     };
     std::unordered_map<const SpatialAcceleration::ClusterPyramid*, CachedPyramidForest> PyramidForestCache {};
     AdaptiveSurfelField Field {};
@@ -242,6 +246,7 @@ private:
     uint64_t CachedSceneTopologySig   = 0ull;
     uint64_t CachedMaterialSig        = 0ull;
     uint64_t CachedLuminaireSig       = 0ull;
+    uint64_t CachedLumTopologySig     = 0ull;
     float    CachedBaseSpacingM       = 0.24f;
     uint32_t UploadedMatCount         = 1u;
     uint32_t UploadedLumCount         = 0u;
