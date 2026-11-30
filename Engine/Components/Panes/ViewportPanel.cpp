@@ -81,7 +81,7 @@ struct DebugDropdownEntry
     const char* SheetLabel  = "Debug View: Off";
 };
 
-constexpr std::array<DebugDropdownEntry, 33u> kDebugDropdownEntries = {{
+constexpr std::array<DebugDropdownEntry, 28u> kDebugDropdownEntries = {{
     {  0u, "Off",                    "Lit (Off)",                            "Debug View: Off" },
     { 28u, "Hi-Z GTAO",              "Hi-Z GTAO · Occlusion",                "Debug View: Hi-Z GTAO Occlusion" },
     { 29u, "GTAO Bent Nrm",          "Hi-Z GTAO · Bent Normals",             "Debug View: Hi-Z GTAO Bent Normals" },
@@ -100,15 +100,10 @@ constexpr std::array<DebugDropdownEntry, 33u> kDebugDropdownEntries = {{
     {  5u, "Metalness",              "G-Buffer · Metalness",                 "Debug View: Metalness" },
     {  6u, "Cluster ID",             "G-Buffer · Material / Cluster ID",     "Debug View: Material / Cluster ID" },
     {  7u, "Geom Nrm",               "G-Buffer · Geometric Normal",          "Debug View: Geometric Normal" },
-    {  8u, "Sun Shadow",             "Lighting · Solar / Direct Shadow",     "Debug View: Solar Shadow" },
-    {  9u, "Clipmap AO",             "Lighting · Ambient Occlusion",         "Debug View: Ambient Occlusion" },
+    {  8u, "Direct Shadow",          "Lighting · Direct Shadow",             "Debug View: Direct Shadow" },
+    {  9u, "Ambient Occl",           "Lighting · Ambient Occlusion",         "Debug View: Ambient Occlusion" },
     { 10u, "Direct Lit",             "Lighting · Direct Lighting",           "Debug View: Direct Lighting" },
     { 11u, "Specular",               "Lighting · Specular & Reflections",    "Debug View: Specular & Reflections" },
-    { 12u, "UDF Dist",               "UDF · Distance",                       "Debug View: UDF Distance" },
-    { 13u, "UDF Material",           "UDF · With Materials",                 "Debug View: UDF with Materials" },
-    { 14u, "UDF Normal",             "UDF · Normal",                         "Debug View: UDF Normal" },
-    { 15u, "UDF AO Raw",             "UDF · Clipmap AO Raw",                 "Debug View: UDF Clipmap AO Raw" },
-    { 16u, "UDF Cascade",            "UDF · Cascade",                        "Debug View: UDF Cascade" },
     { 17u, "Nanite LOD Level",       "Nanite · LOD Level",                   "Debug View: Nanite LOD Level" },
     { 18u, "Nanite Clusters",        "Nanite · Clusters",                    "Debug View: Nanite Clusters" },
     { 19u, "Nanite Groups",          "Nanite · Groups",                      "Debug View: Nanite Groups" },
@@ -116,6 +111,51 @@ constexpr std::array<DebugDropdownEntry, 33u> kDebugDropdownEntries = {{
     { 21u, "Nanite Error",           "Nanite · Error",                       "Debug View: Nanite Error" },
     { 22u, "Nanite UV Seams",        "Nanite · UV Seams",                    "Debug View: Nanite UV Seams" },
 }};
+
+[[nodiscard]] bool QueryDebugChannelSupportedForEngine(uint32_t EngineIdx, uint32_t ChannelId) noexcept
+{
+    if (ChannelId == 0u)
+    {
+        return true;
+    }
+    const bool IsGBufferBasic = (ChannelId == 1u || ChannelId == 2u || ChannelId == 3u || ChannelId == 6u || ChannelId == 7u);
+    const bool IsGBufferFull  = (ChannelId >= 1u && ChannelId <= 7u);
+    const bool IsLighting     = (ChannelId >= 8u && ChannelId <= 11u);
+    const bool IsNanite       = (ChannelId >= 17u && ChannelId <= 22u);
+    const bool IsHiZGtao      = (ChannelId == 28u || ChannelId == 29u);
+    const bool IsGiMode       = (ChannelId >= 30u && ChannelId <= 37u);
+
+    switch (EngineIdx)
+    {
+    case 0u: // MatCap — geometry, normals & Nanite only (no shadows, reflections, GTAO, or GI)
+        return IsGBufferBasic || IsNanite;
+    case 1u: // OpenPBR Direct — G-Buffer, direct lighting, Hi-Z GTAO, Nanite (no GI modes)
+        return IsGBufferFull || IsLighting || IsHiZGtao || IsNanite;
+    case 2u: // 3D Surfel GI — native Surfel GI modes, Hi-Z GTAO, G-Buffer, Direct/Shadow/Specular
+        return IsGBufferFull || IsLighting || IsHiZGtao || IsGiMode;
+    case 3u: // HighEnd CWBVH8 GI — full GI modes, Hi-Z GTAO, G-Buffer, Lighting, Nanite
+        return IsGBufferFull || IsLighting || IsHiZGtao || IsGiMode || IsNanite;
+    case 4u: // Path Tracer Realtime — G-Buffer inspection only
+    case 5u: // Path Tracer Final
+        return IsGBufferFull;
+    default:
+        return IsGBufferFull;
+    }
+}
+
+[[nodiscard]] std::vector<const DebugDropdownEntry*> CollectDebugEntriesForEngine(uint32_t EngineIdx)
+{
+    std::vector<const DebugDropdownEntry*> Entries;
+    Entries.reserve(kDebugDropdownEntries.size());
+    for (const DebugDropdownEntry& Entry : kDebugDropdownEntries)
+    {
+        if (QueryDebugChannelSupportedForEngine(EngineIdx, Entry.ChannelId))
+        {
+            Entries.push_back(&Entry);
+        }
+    }
+    return Entries;
+}
 
 [[nodiscard]] uint32_t FindDebugDropdownRowForChannel(uint32_t Channel) noexcept
 {
@@ -186,9 +226,23 @@ ViewportPanel::~ViewportPanel() noexcept
 
 void ViewportPanel::AdvanceDebugChannelCycle() noexcept
 {
-    const uint32_t Row  = FindDebugDropdownRowForChannel(DisplaySettings.DebugChannelIndex);
-    const uint32_t Next = (Row + 1u) % static_cast<uint32_t>(kDebugDropdownEntries.size());
-    DisplaySettings.DebugChannelIndex = kDebugDropdownEntries[Next].ChannelId;
+    const auto Entries = CollectDebugEntriesForEngine(DisplaySettings.RenderEngineIndex);
+    if (Entries.empty())
+    {
+        DisplaySettings.DebugChannelIndex = 0u;
+        return;
+    }
+    uint32_t Row = 0u;
+    for (uint32_t I = 0u; I < static_cast<uint32_t>(Entries.size()); ++I)
+    {
+        if (Entries[I]->ChannelId == DisplaySettings.DebugChannelIndex)
+        {
+            Row = I;
+            break;
+        }
+    }
+    const uint32_t Next = (Row + 1u) % static_cast<uint32_t>(Entries.size());
+    DisplaySettings.DebugChannelIndex = Entries[Next]->ChannelId;
 }
 
 void ViewportPanel::AssignCanvasRasterImage(const uint8_t* RgbaPixels, uint32_t WidthPx, uint32_t HeightPx)
@@ -803,7 +857,7 @@ void ViewportPanel::RenderDiagnosticsPanel(
         LastViewportTiming.RenderWidthPx,
         LastViewportTiming.RenderHeightPx,
         QueryEngineShortLabel(LastViewportTiming.EngineMode),
-        QueryShadowShortLabel(LastViewportTiming.ShadowAlgorithm));
+        QueryEngineShadowShortLabel(LastViewportTiming.EngineMode, LastViewportTiming.ShadowAlgorithm));
 
     char ProfDebug[80]{};
     std::snprintf(
@@ -1848,11 +1902,18 @@ void ViewportPanel::RenderSettingsSheet(
     const PaneInputReading& Input)
 {
     const float SheetW = 286.0f;
-    // Dedicated Render Settings panel: height follows the active section.
-    constexpr std::array<float, 5> SectionHeights = {{ 560.0f, 220.0f, 240.0f, 360.0f, 380.0f }};
+    // Dedicated Render Settings panel: height adapts cleanly to both active section and active render engine.
+    const uint32_t ActiveEngine = DisplaySettings.RenderEngineIndex;
+    const float RenderSecH = (ActiveEngine == 0u) ? 356.0f
+                           : (ActiveEngine >= 4u) ? 344.0f
+                           : 560.0f;
+    const float LightsSecH = (ActiveEngine == 2u) ? 236.0f
+                           : (ActiveEngine == 1u || ActiveEngine == 3u) ? 168.0f
+                           : 146.0f;
+    const std::array<float, 5> SectionHeights = {{ RenderSecH, LightsSecH, 240.0f, 360.0f, 380.0f }};
     const float SheetH = std::min(
         SectionHeights[std::min(4u, RenderSettingsSection)],
-        std::max(240.0f, Bounds.Height - 22.0f));
+        std::max(146.0f, Bounds.Height - 22.0f));
     const float SheetX = std::clamp(GearButtonRightBottom.X - SheetW, Bounds.X + 10.0f, std::max(Bounds.X + 10.0f, Bounds.Right() - SheetW - 10.0f));
     const float SheetY = GearButtonRightBottom.Y + 6.0f;
     const Rectangle2D Sheet{ SheetX, SheetY, SheetW, SheetH };
@@ -1942,51 +2003,46 @@ void ViewportPanel::RenderSettingsSheet(
 
     if (RenderSettingsSection == 0u)
     {
-    ConstructToggleRow("Reflections",         DisplaySettings.ReflectionsEnabled);
-    ConstructToggleRow("Anti-aliasing",       DisplaySettings.AntiAliasingEnabled);
-    ConstructToggleRow("Raytracing",          DisplaySettings.RaytracingEnabled);
-    ConstructToggleRow("Hi-Z GTAO",           DisplaySettings.HiZGtaoEnabled);
-    if (DisplaySettings.HiZGtaoEnabled)
+    const bool IsMatCap      = (DisplaySettings.RenderEngineIndex == 0u);
+    const bool IsSurfelGi    = (DisplaySettings.RenderEngineIndex == 2u);
+    const bool IsPathTracer  = (DisplaySettings.RenderEngineIndex >= 4u);
+    const bool IsDirectOrHi  = (DisplaySettings.RenderEngineIndex == 1u || DisplaySettings.RenderEngineIndex == 3u);
+
+    if (IsMatCap)
     {
+        // MatCap only uses studio clay/ceramic/metallic/normal shading (no lighting/shadows/GI/GTAO/reflections)
         WorkspaceAppearance::ConstructWeightedText(
             Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
-            WorkspaceSurfaceColors::SecondaryInk, "GTAO Strength");
-        constexpr std::array<const char*, 4> StrLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
-        constexpr std::array<float, 4>       StrValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
-        const float StrGroupW   = 172.0f;
-        const float StrCapsuleW = (StrGroupW - 12.0f) / 4.0f;
-        const float StrGroupX   = Sheet.Right() - 16.0f - StrGroupW;
+            WorkspaceSurfaceColors::SecondaryInk, "MatCap");
+        constexpr std::array<const char*, 4> MatcapLabels = {{ "Clay", "Ceram", "Metal", "Norm" }};
+        const float GroupW   = 176.0f;
+        const float CapsuleW = (GroupW - 12.0f) / 4.0f;
+        const float GroupX   = Sheet.Right() - 16.0f - GroupW;
         for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
         {
-            const Rectangle2D Capsule{ StrGroupX + static_cast<float>(Idx) * (StrCapsuleW + 4.0f), RowY + 1.0f, StrCapsuleW, 22.0f };
-            const bool        Active = (std::fabs(DisplaySettings.HiZGtaoStrength - StrValues[Idx]) < 0.01f);
+            const Rectangle2D Capsule{ GroupX + static_cast<float>(Idx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
+            const bool        Active = ((DisplaySettings.MatcapChannelIndex % 4u) == Idx);
             Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
             Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
-            const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, StrLabels[Idx]);
+            const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 8.8f, MatcapLabels[Idx]);
             WorkspaceAppearance::ConstructWeightedText(
-                Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.0f }, 9.0f,
-                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, StrLabels[Idx]);
+                Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.5f }, 8.8f,
+                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, MatcapLabels[Idx]);
             if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
             {
-                DisplaySettings.HiZGtaoStrength = StrValues[Idx];
+                DisplaySettings.MatcapChannelIndex = Idx;
             }
         }
         RowY += 32.0f;
     }
-
-    // Reflection method toggle:
-    // - 3D Surfel GI (Engine 2): 3-way selector (GI 1/2 RIS | BVH Full | GI Fast 0-ray)
-    // - Other engines: CWBVH8 Specular Trace vs Sky Environment switch
-    if (DisplaySettings.RenderEngineIndex == 2u)
+    else if (IsSurfelGi)
     {
-        WorkspaceAppearance::ConstructWeightedText(
-            Overlay,
-            FontWeightClass::Regular,
-            { Sheet.X + 16.0f, RowY + 5.0f },
-            11.5f,
-            WorkspaceSurfaceColors::SecondaryInk,
-            "Refl Method");
+        // 3D Surfel GI native controls only (no unused OpenPBR AA/Raytracing switches)
+        ConstructToggleRow("Reflections", DisplaySettings.ReflectionsEnabled);
 
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+            WorkspaceSurfaceColors::SecondaryInk, "Refl Method");
         constexpr std::array<const char*, 3> ReflLabels = {{ "GI 1/2", "BVH Full", "GI Fast" }};
         const float GroupW   = 156.0f;
         const float CapsuleW = (GroupW - 8.0f) / 3.0f;
@@ -1999,29 +2055,84 @@ void ViewportPanel::RenderSettingsSheet(
             Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
             const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, ReflLabels[ModeIdx]);
             WorkspaceAppearance::ConstructWeightedText(
-                Overlay,
-                FontWeightClass::Regular,
-                { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.5f },
-                9.0f,
-                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 },
-                ReflLabels[ModeIdx]);
+                Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.5f }, 9.0f,
+                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, ReflLabels[ModeIdx]);
             if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
             {
                 DisplaySettings.SurfelReflectionMethodIndex = ModeIdx;
             }
         }
         RowY += 32.0f;
+
+        ConstructToggleRow("Hi-Z GTAO", DisplaySettings.HiZGtaoEnabled);
+        if (DisplaySettings.HiZGtaoEnabled)
+        {
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+                WorkspaceSurfaceColors::SecondaryInk, "GTAO Strength");
+            constexpr std::array<const char*, 4> StrLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
+            constexpr std::array<float, 4>       StrValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
+            const float StrGroupW   = 172.0f;
+            const float StrCapsuleW = (StrGroupW - 12.0f) / 4.0f;
+            const float StrGroupX   = Sheet.Right() - 16.0f - StrGroupW;
+            for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
+            {
+                const Rectangle2D Capsule{ StrGroupX + static_cast<float>(Idx) * (StrCapsuleW + 4.0f), RowY + 1.0f, StrCapsuleW, 22.0f };
+                const bool        Active = (std::fabs(DisplaySettings.HiZGtaoStrength - StrValues[Idx]) < 0.01f);
+                Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+                Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+                const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, StrLabels[Idx]);
+                WorkspaceAppearance::ConstructWeightedText(
+                    Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.0f }, 9.0f,
+                    Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, StrLabels[Idx]);
+                if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+                {
+                    DisplaySettings.HiZGtaoStrength = StrValues[Idx];
+                }
+            }
+            RowY += 32.0f;
+        }
+        ConstructToggleRow("Contact Crevice Ray", DisplaySettings.SurfelContactRayEnabled);
+        ConstructToggleRow("Freeze GI (0 ms)",    DisplaySettings.SurfelFreezeRadiosity);
     }
-    else
+    else if (IsDirectOrHi)
     {
+        ConstructToggleRow("Reflections",         DisplaySettings.ReflectionsEnabled);
+        ConstructToggleRow("Anti-aliasing",       DisplaySettings.AntiAliasingEnabled);
+        ConstructToggleRow("Raytracing",          DisplaySettings.RaytracingEnabled);
+        ConstructToggleRow("Hi-Z GTAO",           DisplaySettings.HiZGtaoEnabled);
+        if (DisplaySettings.HiZGtaoEnabled)
+        {
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+                WorkspaceSurfaceColors::SecondaryInk, "GTAO Strength");
+            constexpr std::array<const char*, 4> StrLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
+            constexpr std::array<float, 4>       StrValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
+            const float StrGroupW   = 172.0f;
+            const float StrCapsuleW = (StrGroupW - 12.0f) / 4.0f;
+            const float StrGroupX   = Sheet.Right() - 16.0f - StrGroupW;
+            for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
+            {
+                const Rectangle2D Capsule{ StrGroupX + static_cast<float>(Idx) * (StrCapsuleW + 4.0f), RowY + 1.0f, StrCapsuleW, 22.0f };
+                const bool        Active = (std::fabs(DisplaySettings.HiZGtaoStrength - StrValues[Idx]) < 0.01f);
+                Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+                Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+                const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, StrLabels[Idx]);
+                WorkspaceAppearance::ConstructWeightedText(
+                    Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.0f }, 9.0f,
+                    Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, StrLabels[Idx]);
+                if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+                {
+                    DisplaySettings.HiZGtaoStrength = StrValues[Idx];
+                }
+            }
+            RowY += 32.0f;
+        }
+
         bool BvhRefl = (DisplaySettings.ReflectionSourceIndex == 0u);
         WorkspaceAppearance::ConstructWeightedText(
-            Overlay,
-            FontWeightClass::Regular,
-            { Sheet.X + 16.0f, RowY + 5.0f },
-            11.5f,
-            WorkspaceSurfaceColors::SecondaryInk,
-            "CWBVH8 Specular Trace");
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+            WorkspaceSurfaceColors::SecondaryInk, "CWBVH8 Specular Trace");
         const Rectangle2D SwitchRect{ Sheet.Right() - 16.0f - 44.0f, RowY + 1.0f, 44.0f, 22.0f };
         ControlPointer Ptr = Input.PrimaryPointer;
         if (AnyDropdownOpen) Ptr.Enabled = false;
@@ -2031,8 +2142,15 @@ void ViewportPanel::RenderSettingsSheet(
         }
         RowY += 32.0f;
     }
+    else if (IsPathTracer)
+    {
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 10.0f,
+            ColorRgba{ 152, 156, 164, 255 }, "Physical MIS PT active (SPP & bounces in PT tab).");
+        RowY += 24.0f;
+    }
 
-    // Trace Resolution capsules (Full / 1/2 / 1/4) for all render & shadow algorithms
+    // Trace Resolution capsules (Full / 1/2 / 1/4) for all render engines
     {
         WorkspaceAppearance::ConstructWeightedText(
             Overlay,
@@ -2315,41 +2433,116 @@ void ViewportPanel::RenderSettingsSheet(
 
     if (RenderSettingsSection == 1u)
     {
-    // 2. Shadow Algorithm Dropdown Button
-    const Rectangle2D ShadowBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
-    ShadowButtonBounds      = ShadowBtn;
-    std::string ShadowLabel = "Shadow: ";
-    ShadowLabel += QueryShadowAlgorithmName(DisplaySettings.ShadowAlgorithmIndex);
+    const uint32_t LightEng = DisplaySettings.RenderEngineIndex;
+    if (LightEng == 0u)
     {
-        ControlPointer Ptr = Input.PrimaryPointer;
-        if (AnyDropdownOpen) Ptr.Enabled = ShadowBtn.Contains(Cursor);
-        if (DropdownSelector::ConstructButton(Overlay, ShadowBtn, ShadowLabel.c_str(), ShadowDropdownOpen, Ptr).Pressed)
-        {
-            ShadowDropdownOpen      = !ShadowDropdownOpen;
-            EngineDropdownOpen      = false;
-            SurfelTierDropdownOpen  = false;
-            DebugDropdownOpen       = false;
-        }
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Medium, { Sheet.X + 16.0f, RowY + 4.0f }, 11.0f,
+            WorkspaceSurfaceColors::PrimaryInk, "MatCap Studio Shading");
+        RowY += 20.0f;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.8f,
+            ColorRgba{ 148, 152, 160, 255 }, "Uses normal/rim shading (no shadows or GI).");
+        RowY += 24.0f;
+        ShadowDropdownOpen     = false;
+        SurfelTierDropdownOpen = false;
     }
-    RowY += 34.0f;
+    else if (LightEng == 1u || LightEng == 3u)
+    {
+        // Solar Shadow Algorithm Dropdown Button (OpenPBR Direct & High-End CWBVH8 GI)
+        const Rectangle2D ShadowBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
+        ShadowButtonBounds      = ShadowBtn;
+        std::string ShadowLabel = "Shadow: ";
+        ShadowLabel += QueryShadowAlgorithmName(DisplaySettings.ShadowAlgorithmIndex);
+        {
+            ControlPointer Ptr = Input.PrimaryPointer;
+            if (AnyDropdownOpen) Ptr.Enabled = ShadowBtn.Contains(Cursor);
+            if (DropdownSelector::ConstructButton(Overlay, ShadowBtn, ShadowLabel.c_str(), ShadowDropdownOpen, Ptr).Pressed)
+            {
+                ShadowDropdownOpen      = !ShadowDropdownOpen;
+                EngineDropdownOpen      = false;
+                SurfelTierDropdownOpen  = false;
+                DebugDropdownOpen       = false;
+            }
+        }
+        RowY += 34.0f;
+        SurfelTierDropdownOpen = false;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.6f,
+            ColorRgba{ 144, 148, 156, 255 },
+            (LightEng == 3u) ? "CWBVH8 Stokes GI + Temporal SVGF active."
+                             : "Direct solar shading (no indirect GI).");
+        RowY += 22.0f;
+    }
+    else if (LightEng == 2u)
+    {
+        // 3D Surfel GI uses CWBVH8 ReSTIR-DI + Penumbra Filter (never solar Contact PCSS)
+        ShadowDropdownOpen = false;
+        const Rectangle2D SurfelTierBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
+        SurfelTierButtonBounds      = SurfelTierBtn;
+        std::string SurfelTierLabel = "Surfel Tier: ";
+        SurfelTierLabel += QuerySurfelGiTierName(DisplaySettings.SurfelGiTierIndex);
+        {
+            ControlPointer Ptr = Input.PrimaryPointer;
+            if (AnyDropdownOpen) Ptr.Enabled = SurfelTierBtn.Contains(Cursor);
+            if (DropdownSelector::ConstructButton(Overlay, SurfelTierBtn, SurfelTierLabel.c_str(), SurfelTierDropdownOpen, Ptr).Pressed)
+            {
+                SurfelTierDropdownOpen  = !SurfelTierDropdownOpen;
+                EngineDropdownOpen      = false;
+                ShadowDropdownOpen      = false;
+                DebugDropdownOpen       = false;
+            }
+        }
+        RowY += 36.0f;
 
-    // 2b. Surfel GI Quality Tier Dropdown Button
-    const Rectangle2D SurfelTierBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
-    SurfelTierButtonBounds      = SurfelTierBtn;
-    std::string SurfelTierLabel = "Surfel Tier: ";
-    SurfelTierLabel += QuerySurfelGiTierName(DisplaySettings.SurfelGiTierIndex);
-    {
-        ControlPointer Ptr = Input.PrimaryPointer;
-        if (AnyDropdownOpen) Ptr.Enabled = SurfelTierBtn.Contains(Cursor);
-        if (DropdownSelector::ConstructButton(Overlay, SurfelTierBtn, SurfelTierLabel.c_str(), SurfelTierDropdownOpen, Ptr).Pressed)
+        auto ConstructScaleCapsules = [&](const char* Label, float& TargetRef)
         {
-            SurfelTierDropdownOpen  = !SurfelTierDropdownOpen;
-            EngineDropdownOpen      = false;
-            ShadowDropdownOpen      = false;
-            DebugDropdownOpen       = false;
-        }
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.0f,
+                WorkspaceSurfaceColors::SecondaryInk, Label);
+            constexpr std::array<const char*, 4> CapsLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
+            constexpr std::array<float, 4>       CapsValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
+            const float GroupW   = 152.0f;
+            const float CapsuleW = (GroupW - 12.0f) / 4.0f;
+            const float GroupX   = Sheet.Right() - 16.0f - GroupW;
+            for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
+            {
+                const Rectangle2D Capsule{ GroupX + static_cast<float>(Idx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
+                const bool        Active = (std::fabs(TargetRef - CapsValues[Idx]) < 0.05f);
+                Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+                Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+                const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, CapsLabels[Idx]);
+                WorkspaceAppearance::ConstructWeightedText(
+                    Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.0f }, 9.0f,
+                    Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, CapsLabels[Idx]);
+                if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+                {
+                    TargetRef = CapsValues[Idx];
+                }
+            }
+            RowY += 32.0f;
+        };
+        ConstructScaleCapsules("Shadow Soft", DisplaySettings.SurfelShadowSoftness);
+        ConstructScaleCapsules("GI Bounce",   DisplaySettings.SurfelGiIntensity);
+
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.6f,
+            ColorRgba{ 144, 148, 156, 255 }, "CWBVH8 ReSTIR-DI + Penumbra Filter active.");
+        RowY += 22.0f;
     }
-    RowY += 34.0f;
+    else
+    {
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Medium, { Sheet.X + 16.0f, RowY + 4.0f }, 11.0f,
+            WorkspaceSurfaceColors::PrimaryInk, "Path Tracer Physical Lighting");
+        RowY += 20.0f;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.8f,
+            ColorRgba{ 148, 152, 160, 255 }, "Exact MIS shadows & GI (configure in PT tab).");
+        RowY += 24.0f;
+        ShadowDropdownOpen     = false;
+        SurfelTierDropdownOpen = false;
+    }
 
     } // Section: Lighting
 
@@ -2470,7 +2663,7 @@ void ViewportPanel::RenderSettingsSheet(
         constexpr std::array<const char*, 6> EngineOptions = {{
             "Engine: MatCap",
             "Engine: OpenPBR Direct",
-            "Engine: GTX SDF GI",
+            "Engine: 3D Surfel GI",
             "Engine: HighEnd CWBVH8 GI",
             "Engine: Path Tracer (Real-Time)",
             "Engine: Path Tracer (Final)",
@@ -2484,7 +2677,13 @@ void ViewportPanel::RenderSettingsSheet(
                 CurIdx, Input.PrimaryPointer, ChosenIdx).Clicked)
         {
             DisplaySettings.RenderEngineIndex = ChosenIdx;
-            EngineDropdownOpen                = false;
+            if (!QueryDebugChannelSupportedForEngine(ChosenIdx, DisplaySettings.DebugChannelIndex))
+            {
+                DisplaySettings.DebugChannelIndex = 0u;
+            }
+            EngineDropdownOpen     = false;
+            ShadowDropdownOpen     = false;
+            SurfelTierDropdownOpen = false;
         }
         else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !EngineButtonBounds.Contains(Cursor))
         {
@@ -2541,15 +2740,21 @@ void ViewportPanel::RenderSettingsSheet(
     }
     else if (DebugDropdownOpen)
     {
-        std::array<const char*, kDebugDropdownEntries.size()> DebugOptions {};
-        for (std::size_t I = 0u; I < kDebugDropdownEntries.size(); ++I)
+        const auto Filtered = CollectDebugEntriesForEngine(DisplaySettings.RenderEngineIndex);
+        std::vector<const char*> DebugOptions;
+        DebugOptions.reserve(Filtered.size());
+        uint32_t CurrentRow = 0u;
+        for (uint32_t I = 0u; I < static_cast<uint32_t>(Filtered.size()); ++I)
         {
-            DebugOptions[I] = kDebugDropdownEntries[I].SheetLabel;
+            DebugOptions.push_back(Filtered[I]->SheetLabel);
+            if (Filtered[I]->ChannelId == DisplaySettings.DebugChannelIndex)
+            {
+                CurrentRow = I;
+            }
         }
         const Rectangle2D DropBounds = DropdownSelector::QuerySheetBounds(
             Overlay, DebugButtonBounds, DebugOptions.data(), static_cast<uint32_t>(DebugOptions.size()));
-        const uint32_t    CurrentRow = FindDebugDropdownRowForChannel(DisplaySettings.DebugChannelIndex);
-        uint32_t          ChosenRow  = CurrentRow;
+        uint32_t ChosenRow = CurrentRow;
         if (DropdownSelector::ConstructOptionSheet(
                 Overlay,
                 DebugButtonBounds,
@@ -2559,8 +2764,11 @@ void ViewportPanel::RenderSettingsSheet(
                 Input.PrimaryPointer,
                 ChosenRow).Clicked)
         {
-            DisplaySettings.DebugChannelIndex = kDebugDropdownEntries[ChosenRow % kDebugDropdownEntries.size()].ChannelId;
-            DebugDropdownOpen                 = false;
+            if (!Filtered.empty())
+            {
+                DisplaySettings.DebugChannelIndex = Filtered[ChosenRow % Filtered.size()]->ChannelId;
+            }
+            DebugDropdownOpen = false;
         }
         else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !DebugButtonBounds.Contains(Cursor))
         {
@@ -3048,21 +3256,30 @@ void ViewportPanel::Render(
 
     if (HeaderDebugDropdownOpen)
     {
-        std::array<const char*, kDebugDropdownEntries.size()> HeaderDebugOptions {};
-        for (std::size_t I = 0u; I < kDebugDropdownEntries.size(); ++I)
+        const auto Filtered = CollectDebugEntriesForEngine(DisplaySettings.RenderEngineIndex);
+        std::vector<const char*> HeaderDebugOptions;
+        HeaderDebugOptions.reserve(Filtered.size());
+        uint32_t CurRow = 0u;
+        for (uint32_t I = 0u; I < static_cast<uint32_t>(Filtered.size()); ++I)
         {
-            HeaderDebugOptions[I] = kDebugDropdownEntries[I].HeaderLabel;
+            HeaderDebugOptions.push_back(Filtered[I]->HeaderLabel);
+            if (Filtered[I]->ChannelId == DisplaySettings.DebugChannelIndex)
+            {
+                CurRow = I;
+            }
         }
         const Rectangle2D DropSheet = DropdownSelector::QuerySheetBounds(
             ActiveOverlay, HeaderDebugButtonBounds, HeaderDebugOptions.data(), static_cast<uint32_t>(HeaderDebugOptions.size()));
-        const uint32_t CurRow    = FindDebugDropdownRowForChannel(DisplaySettings.DebugChannelIndex);
-        uint32_t       ChosenRow = CurRow;
+        uint32_t ChosenRow = CurRow;
         if (DropdownSelector::ConstructOptionSheet(
                 ActiveOverlay, HeaderDebugButtonBounds, HeaderDebugOptions.data(),
                 static_cast<uint32_t>(HeaderDebugOptions.size()), CurRow, Input.PrimaryPointer, ChosenRow).Clicked)
         {
-            DisplaySettings.DebugChannelIndex = kDebugDropdownEntries[ChosenRow % kDebugDropdownEntries.size()].ChannelId;
-            HeaderDebugDropdownOpen           = false;
+            if (!Filtered.empty())
+            {
+                DisplaySettings.DebugChannelIndex = Filtered[ChosenRow % Filtered.size()]->ChannelId;
+            }
+            HeaderDebugDropdownOpen = false;
         }
         else if (OverlayOpenBefore && Input.PrimaryPointer.Pressed &&
                  !DropSheet.Contains(Cursor) && !HeaderDebugButtonBounds.Contains(Cursor))
@@ -3121,10 +3338,11 @@ void ViewportPanel::Render(
             const float SheetH = std::min(796.0f, std::max(426.0f, Bounds.Height - 22.0f));
             const float SheetX = std::clamp(RenderBtn.Right() - SheetW, Bounds.X + 10.0f, std::max(Bounds.X + 10.0f, Bounds.Right() - SheetW - 10.0f));
             const Rectangle2D SheetRect{ SheetX, RenderBtn.Bottom() + 6.0f, SheetW, SheetH };
+            const uint32_t    FilteredDebugCnt     = static_cast<uint32_t>(CollectDebugEntriesForEngine(DisplaySettings.RenderEngineIndex).size());
             const Rectangle2D EngineSheetRect      = DropdownSelector::QuerySheetBounds(EngineButtonBounds, 6u);
             const Rectangle2D ShadowSheetRect      = DropdownSelector::QuerySheetBounds(ShadowButtonBounds, 5u);
             const Rectangle2D SurfelTierSheetRect  = DropdownSelector::QuerySheetBounds(SurfelTierButtonBounds, 3u);
-            const Rectangle2D DebugSheetRect       = DropdownSelector::QuerySheetBounds(DebugButtonBounds, 23u);
+            const Rectangle2D DebugSheetRect       = DropdownSelector::QuerySheetBounds(DebugButtonBounds, std::max(1u, FilteredDebugCnt));
             const bool InDropdown =
                 (EngineDropdownOpen      && EngineSheetRect.Contains(Cursor)) ||
                 (ShadowDropdownOpen      && ShadowSheetRect.Contains(Cursor)) ||

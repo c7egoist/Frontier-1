@@ -618,30 +618,41 @@ float CameraInspector::Construct(
     }
     else
     {
-        // TAB 4: RENDER — 7 live clickable render controls directly wired to ViewportDisplaySettings
-        const Rectangle2D RenCard { LeftX, CursorY, InnerWidth, 560.0f };
+        // TAB 4: RENDER — engine-gated live clickable render controls wired to ViewportDisplaySettings
+        const uint32_t EngIdx   = DisplaySettings ? std::min<uint32_t>(DisplaySettings->RenderEngineIndex, 5u) : 2u;
+        const bool     IsMatCap = (EngIdx == 0u);
+        const bool     IsDirect = (EngIdx == 1u);
+        const bool     IsSurfel = (EngIdx == 2u);
+        const bool     IsHigh   = (EngIdx == 3u);
+        const bool     IsPt     = (EngIdx >= 4u);
+
+        const uint32_t RowCount = IsPt ? 4u : (IsMatCap ? 5u : 6u);
+        const Rectangle2D RenCard { LeftX, CursorY, InnerWidth, 92.0f + static_cast<float>(RowCount) * 68.0f };
         InspectorPrimitives::ConstructSectionSurface(Surface, RenCard, "Render settings");
         float RY = RenCard.Y + 68.0f;
 
         static constexpr std::array<const char*, 6u> EngineLabels = {{
             "0. MatCap Studio",
             "1. OpenPBR Direct",
-            "2. RealTime GI \xC2\xB7 GTX Low-End",
+            "2. 3D Surfel GI \xC2\xB7 Low-End",
             "3. RealTime GI \xC2\xB7 CWBVH8 High-End",
             "4. Path Tracer \xC2\xB7 Realtime",
             "5. Path Tracer \xC2\xB7 Final Render"
         }};
-        static constexpr std::array<const char*, 5u> TierLabels     = {{ "Low", "Medium", "Standard", "High", "Ultra" }};
-        static constexpr std::array<const char*, 5u> ShadowLabels   = {{ "Contact PCSS", "Plane PCSS", "SMRT Raymarch", "PCF Filter", "BVH RayQuery" }};
-        static constexpr std::array<const char*, 3u> SurfelTiers    = {{ "Low (Baked)", "Mid (Dynamic + GTAO)", "High (Full Dynamic)" }};
-        static constexpr std::array<const char*, 2u> ReflLabels     = {{ "WideTree", "Sky Environment" }};
-        static constexpr std::array<const char*, 3u> TraceLabels    = {{ "Full", "Half (1/2)", "Quarter (1/4)" }};
-        static constexpr std::array<float, 5u>       ScaleSteps     = {{ 50.0f, 75.0f, 100.0f, 125.0f, 150.0f }};
+        static constexpr std::array<const char*, 5u> TierLabels        = {{ "Low", "Medium", "Standard", "High", "Ultra" }};
+        static constexpr std::array<const char*, 5u> ShadowLabels      = {{ "Contact PCSS", "Plane PCSS", "SMRT Raymarch", "PCF Filter", "BVH RayQuery" }};
+        static constexpr std::array<const char*, 3u> SurfelTiers       = {{ "Low (Baked)", "Mid (Dynamic + GTAO)", "High (Full Dynamic)" }};
+        static constexpr std::array<const char*, 3u> SurfelReflLabels  = {{ "GI 1/2 RIS", "BVH Full Direct", "GI Fast (0-Ray)" }};
+        static constexpr std::array<const char*, 4u> MatcapLabels      = {{ "Clay", "Ceramic", "Metallic", "Normal" }};
+        static constexpr std::array<const char*, 2u> ReflLabels        = {{ "WideTree", "Sky Environment" }};
+        static constexpr std::array<const char*, 3u> TraceLabels       = {{ "Full", "Half (1/2)", "Quarter (1/4)" }};
+        static constexpr std::array<float, 5u>       ScaleSteps        = {{ 50.0f, 75.0f, 100.0f, 125.0f, 150.0f }};
 
-        const uint32_t EngIdx   = DisplaySettings ? std::min<uint32_t>(DisplaySettings->RenderEngineIndex, 5u) : 2u;
         const uint32_t TierIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->QualityTier, 4u) : 1u;
         const uint32_t ShadIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->ShadowAlgorithmIndex, 4u) : 0u;
         const uint32_t SurfIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->SurfelGiTierIndex, 2u) : 1u;
+        const uint32_t SReflIdx = DisplaySettings ? std::min<uint32_t>(DisplaySettings->SurfelReflectionMethodIndex, 2u) : 0u;
+        const uint32_t McIdx    = DisplaySettings ? std::min<uint32_t>(DisplaySettings->MatcapChannelIndex, 3u) : 0u;
         const uint32_t ReflIdx  = DisplaySettings ? std::min<uint32_t>(DisplaySettings->ReflectionSourceIndex, 1u) : 0u;
         const uint32_t TraceIdx = DisplaySettings ? std::min<uint32_t>(DisplaySettings->TraceResolutionIndex, 2u) : 0u;
         const float    ScalePct = DisplaySettings ? DisplaySettings->RenderScalePercent : 100.0f;
@@ -650,19 +661,37 @@ float CameraInspector::Construct(
 
         bool Clicked = false;
         RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Render engine", EngineLabels[EngIdx], Input, Clicked);
-        if (Clicked && DisplaySettings) { DisplaySettings->RenderEngineIndex = (EngIdx + 1u) % 6u; OutMutated = true; }
+        if (Clicked && DisplaySettings)
+        {
+            DisplaySettings->RenderEngineIndex = (EngIdx + 1u) % 6u;
+            DisplaySettings->DebugChannelIndex = 0u;
+            OutMutated = true;
+        }
 
         RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Quality tier", TierLabels[TierIdx], Input, Clicked);
         if (Clicked && DisplaySettings) { DisplaySettings->QualityTier = (TierIdx + 1u) % 5u; OutMutated = true; }
 
-        RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Shadow algorithm", ShadowLabels[ShadIdx], Input, Clicked);
-        if (Clicked && DisplaySettings) { DisplaySettings->ShadowAlgorithmIndex = (ShadIdx + 1u) % 5u; OutMutated = true; }
+        if (IsMatCap)
+        {
+            RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "MatCap shader", MatcapLabels[McIdx], Input, Clicked);
+            if (Clicked && DisplaySettings) { DisplaySettings->MatcapChannelIndex = (McIdx + 1u) % 4u; OutMutated = true; }
+        }
+        else if (IsDirect || IsHigh)
+        {
+            RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Shadow algorithm", ShadowLabels[ShadIdx], Input, Clicked);
+            if (Clicked && DisplaySettings) { DisplaySettings->ShadowAlgorithmIndex = (ShadIdx + 1u) % 5u; OutMutated = true; }
 
-        RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Surfel GI tier", SurfelTiers[SurfIdx], Input, Clicked);
-        if (Clicked && DisplaySettings) { DisplaySettings->SurfelGiTierIndex = (SurfIdx + 1u) % 3u; OutMutated = true; }
+            RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Reflection source", ReflLabels[ReflIdx], Input, Clicked);
+            if (Clicked && DisplaySettings) { DisplaySettings->ReflectionSourceIndex = (ReflIdx + 1u) % 2u; OutMutated = true; }
+        }
+        else if (IsSurfel)
+        {
+            RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Surfel GI tier", SurfelTiers[SurfIdx], Input, Clicked);
+            if (Clicked && DisplaySettings) { DisplaySettings->SurfelGiTierIndex = (SurfIdx + 1u) % 3u; OutMutated = true; }
 
-        RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Reflection source", ReflLabels[ReflIdx], Input, Clicked);
-        if (Clicked && DisplaySettings) { DisplaySettings->ReflectionSourceIndex = (ReflIdx + 1u) % 2u; OutMutated = true; }
+            RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Reflection method", SurfelReflLabels[SReflIdx], Input, Clicked);
+            if (Clicked && DisplaySettings) { DisplaySettings->SurfelReflectionMethodIndex = (SReflIdx + 1u) % 3u; OutMutated = true; }
+        }
 
         RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Trace resolution", TraceLabels[TraceIdx], Input, Clicked);
         if (Clicked && DisplaySettings) { DisplaySettings->TraceResolutionIndex = (TraceIdx + 1u) % 3u; OutMutated = true; }

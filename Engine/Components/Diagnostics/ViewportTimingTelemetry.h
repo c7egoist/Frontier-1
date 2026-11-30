@@ -142,6 +142,20 @@ struct PhysicsTelemetryReading
     }
 }
 
+[[nodiscard]] inline const char* QueryEngineShadowShortLabel(uint32_t EngineMode, uint32_t ShadowAlg) noexcept
+{
+    switch (EngineMode)
+    {
+    case 0u: return "NoShadow";      // MatCap has no lighting/shadow pipeline
+    case 1u: return QueryShadowShortLabel(ShadowAlg);
+    case 2u: return "ReSTIR-DI";     // 3D Surfel GI uses ReSTIR-DI + Penumbra Filter (not solar ContactPCSS)
+    case 3u: return "CWBVH8-SVGF";   // High-End GI uses CWBVH8 + Stokes + Temporal SVGF
+    case 4u: return "PathMIS";       // Path Tracer Realtime
+    case 5u: return "PathMIS";       // Path Tracer Final
+    default: return QueryShadowShortLabel(ShadowAlg);
+    }
+}
+
 namespace Detail
 {
 struct PersistentTimingLogChannel
@@ -266,7 +280,7 @@ inline void AppendTimingLogLine(const std::filesystem::path& LogPath, const View
             Fps,
             T.TotalFrameMs,
             QueryEngineShortLabel(T.EngineMode),
-            QueryShadowShortLabel(T.ShadowAlgorithm),
+            QueryEngineShadowShortLabel(T.EngineMode, T.ShadowAlgorithm),
             T.QualityTier,
             T.RenderWidthPx,
             T.RenderHeightPx,
@@ -303,7 +317,7 @@ inline void AppendTimingLogLine(const std::filesystem::path& LogPath, const View
             Fps,
             T.TotalFrameMs,
             QueryEngineShortLabel(T.EngineMode),
-            QueryShadowShortLabel(T.ShadowAlgorithm),
+            QueryEngineShadowShortLabel(T.EngineMode, T.ShadowAlgorithm),
             T.QualityTier,
             T.RenderWidthPx,
             T.RenderHeightPx,

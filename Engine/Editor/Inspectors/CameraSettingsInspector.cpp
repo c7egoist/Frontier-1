@@ -567,14 +567,28 @@ float CameraSettingsInspector::Construct(
         }
         Y += 6.0f;
 
-        Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Edge anti-aliasing", Data.SpatialAntiAliasing, Input, Local);
-        Y += 6.0f;
+        if (Data.RendererIndex != 3u)
+        {
+            Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Edge anti-aliasing", Data.SpatialAntiAliasing, Input, Local);
+            Y += 6.0f;
+        }
 
-        static constexpr std::array<const char*, 2u> ReflSrc = {{ "WideTree", "Sky" }};
-        int32_t PickRefl = -1;
-        Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "REFLECTION SOURCE", ReflSrc, std::min(Data.ReflectionSourceIndex, 1u), Input, PickRefl);
-        if (PickRefl >= 0) { Data.ReflectionSourceIndex = static_cast<uint32_t>(PickRefl); Local = true; }
-        Y += 6.0f;
+        if (Data.RendererIndex == 1u && DisplaySettings != nullptr)
+        {
+            static constexpr std::array<const char*, 3u> SurfelRefl = {{ "GI 1/2", "BVH Full", "GI Fast" }};
+            int32_t PickRefl = -1;
+            Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "REFLECTION METHOD", SurfelRefl, std::min(DisplaySettings->SurfelReflectionMethodIndex, 2u), Input, PickRefl);
+            if (PickRefl >= 0) { DisplaySettings->SurfelReflectionMethodIndex = static_cast<uint32_t>(PickRefl); Local = true; }
+            Y += 6.0f;
+        }
+        else if (Data.RendererIndex != 3u)
+        {
+            static constexpr std::array<const char*, 2u> ReflSrc = {{ "WideTree", "Sky" }};
+            int32_t PickRefl = -1;
+            Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "REFLECTION SOURCE", ReflSrc, std::min(Data.ReflectionSourceIndex, 1u), Input, PickRefl);
+            if (PickRefl >= 0) { Data.ReflectionSourceIndex = static_cast<uint32_t>(PickRefl); Local = true; }
+            Y += 6.0f;
+        }
 
         static constexpr std::array<const char*, 3u> TraceRes = {{ "Full", "½", "¼" }};
         int32_t PickRes = -1;
@@ -595,13 +609,18 @@ float CameraSettingsInspector::Construct(
         LY = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, LY, BodyW, "FORCED LOD LEVEL", ForcedLodLabels, ForcedLodIdx, Input, PickLod);
         if (PickLod >= 0 && PickLod <= 4) { Data.ClusterForcedLodLevel = PickLod - 1; Local = true; }
         LY = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, LY, BodyW, "Cluster wireframe", Data.ClusterWireframeOverlay, Input, Local);
-        static constexpr std::array<const char*, 4u> DbgCh = {{ "Final", "Albedo", "Normal", "Shadows" }};
-        static constexpr std::array<uint32_t, 4u>    DbgId = {{ 0u, 1u, 2u, 6u }};
+        const bool IsMatCapDbg = (Data.RendererIndex == 3u);
+        static constexpr std::array<const char*, 4u> LitDbgCh = {{ "Final", "Albedo", "Normal", "Shadows" }};
+        static constexpr std::array<uint32_t, 4u>    LitDbgId = {{ 0u, 2u, 3u, 8u }};
+        static constexpr std::array<const char*, 4u> McDbgCh  = {{ "Final", "Albedo", "Normal", "Depth" }};
+        static constexpr std::array<uint32_t, 4u>    McDbgId  = {{ 0u, 2u, 3u, 1u }};
+        const auto& ActiveDbgCh = IsMatCapDbg ? McDbgCh : LitDbgCh;
+        const auto& ActiveDbgId = IsMatCapDbg ? McDbgId : LitDbgId;
         uint32_t DbgIdx = 0u;
-        for (uint32_t I = 0u; I < 4u; ++I) if (Data.DebugChannelIndex == DbgId[I]) DbgIdx = I;
+        for (uint32_t I = 0u; I < 4u; ++I) if (Data.DebugChannelIndex == ActiveDbgId[I]) DbgIdx = I;
         int32_t PickDbg = -1;
-        (void)InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, LY, BodyW, "", DbgCh, DbgIdx, Input, PickDbg);
-        if (PickDbg >= 0 && PickDbg < 4) { Data.DebugChannelIndex = DbgId[static_cast<std::size_t>(PickDbg)]; Local = true; }
+        (void)InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, LY, BodyW, "", ActiveDbgCh, DbgIdx, Input, PickDbg);
+        if (PickDbg >= 0 && PickDbg < 4) { Data.DebugChannelIndex = ActiveDbgId[static_cast<std::size_t>(PickDbg)]; Local = true; }
 
         if (Local) { OutMutated = true; SyncLiveNow(); }
         return LodSec.Bottom() + InspectorMetrics::SectionGap;
@@ -613,17 +632,17 @@ float CameraSettingsInspector::Construct(
 
         // 1:1 HTML Render type hero card (01-camsettings-overview-top.png & 03-cs-ray-overview.png)
         static constexpr std::array<const char*, 4u> HeroTitles = {{
-            "A · PBR", "B · SDF", "C · Ray traced", "D · MatCap"
+            "A · PBR", "B · 3D Surfel GI", "C · Ray traced", "D · MatCap"
         }};
         static constexpr std::array<const char*, 4u> HeroSubtitles = {{
-            "Direct OpenPBR shading with SMRT shadows",
-            "Distance-field shadows with real-time cone GI",
+            "Direct OpenPBR shading with solar shadows",
+            "CWBVH8 ReSTIR-DI shadows with 3D Surfel GI",
             "BVH or path-traced light, shadows and reflections",
             "Material capture clay & studio surface inspection"
         }};
         static constexpr std::array<const char*, 4u> HeroCaptions = {{
-            "OpenPBR direct + LTC area lights + shadow lab + XeGTAO.",
-            "Hybrid cone penumbra with multi-bounce cone GI.",
+            "OpenPBR direct + LTC area lights + shadow lab + Hi-Z GTAO.",
+            "Adaptive 3D Surfel GI + Hi-Z GTAO + glossy reflections.",
             "CWBVH8 two-bounce GI or progressive path tracer.",
             "Single-pass spherical MatCap lookup without lights."
         }};
@@ -685,7 +704,7 @@ float CameraSettingsInspector::Construct(
 
         // 4-column visual thumbnail selector tiles (1:1 HTML A PBR | B SDF | C Ray traced | D MatCap)
         static constexpr std::array<const char*, 4u> TileLetters = {{ "A", "B", "C", "D" }};
-        static constexpr std::array<const char*, 4u> TileNames   = {{ "PBR", "SDF", "Ray traced", "MatCap" }};
+        static constexpr std::array<const char*, 4u> TileNames   = {{ "PBR", "Surfel GI", "Ray traced", "MatCap" }};
         const float TileGap = 6.0f;
         const float TileW   = std::floor((BodyW - TileGap * 3.0f) / 4.0f);
         const float TileH   = 74.0f;
@@ -706,10 +725,11 @@ float CameraSettingsInspector::Construct(
                 Sel ? ColorRgba{ 238u, 240u, 244u, 255u } : ColorRgba{ 148u, 152u, 160u, 255u }, TileNames[I]);
             if (Hov && Clicked && Data.RendererIndex != I)
             {
-                Data.RendererIndex = I;
-                ActivePage         = 0u;
-                OutMutated         = true;
-                OutPageSwitched    = true;
+                Data.RendererIndex     = I;
+                Data.DebugChannelIndex = 0u;
+                ActivePage             = 0u;
+                OutMutated             = true;
+                OutPageSwitched        = true;
                 SyncLiveNow();
             }
         }
@@ -722,12 +742,13 @@ float CameraSettingsInspector::Construct(
         static constexpr std::array<const char*, 4u> SumBig     = {{ "PBR", "Surfel", "Ray traced", "MatCap" }};
         static constexpr std::array<const char*, 4u> SumTag     = {{ "Direct", "3D GI", "CWBVH8 GI", "Clay" }};
         const float ScalePct = DisplaySettings ? DisplaySettings->RenderScalePercent : 100.0f;
-        char ShadowLine[48]{}, GiLine[48]{}, AoLine[48]{}, OutLine[48]{}, TracerLine[48]{};
-        std::snprintf(ShadowLine, sizeof(ShadowLine), "CWBVH8 · %.0f rays · %.0f steps", Data.SmrtShadowRays, Data.SmrtMarchSteps);
-        std::snprintf(GiLine,     sizeof(GiLine),     "Surfel GI · %.0f m reach", Data.SurfelMaxTraceDistanceM);
-        std::snprintf(AoLine,     sizeof(AoLine),     "Hi-Z GTAO · %.0f slices", Data.HiZGtaoSliceCount);
-        std::snprintf(OutLine,    sizeof(OutLine),    "%.0f%% · exposure × %.2f", ScalePct, Data.ExposureGain);
-        std::snprintf(TracerLine, sizeof(TracerLine), "%s · %.0f spp", (Data.RayTracerIndex == 0u ? "CWBVH8 GI" : (Data.RayTracerIndex == 1u ? "PT Realtime" : "PT Final")), Data.PathTraceBatchSpp);
+        char ShadowLine[48]{}, SurfelShadowLine[48]{}, GiLine[48]{}, AoLine[48]{}, OutLine[48]{}, TracerLine[48]{};
+        std::snprintf(ShadowLine,       sizeof(ShadowLine),       "CWBVH8 · %.0f rays · %.0f steps", Data.SmrtShadowRays, Data.SmrtMarchSteps);
+        std::snprintf(SurfelShadowLine, sizeof(SurfelShadowLine), "ReSTIR-DI · %.0f emissive rays", Data.EmissiveShadowRayBudget);
+        std::snprintf(GiLine,           sizeof(GiLine),           "Surfel GI · %.0f m reach", Data.SurfelMaxTraceDistanceM);
+        std::snprintf(AoLine,           sizeof(AoLine),           "Hi-Z GTAO · %.0f slices", Data.HiZGtaoSliceCount);
+        std::snprintf(OutLine,          sizeof(OutLine),          "%.0f%% · exposure × %.2f", ScalePct, Data.ExposureGain);
+        std::snprintf(TracerLine,       sizeof(TracerLine),       "%s · %.0f spp", (Data.RayTracerIndex == 0u ? "CWBVH8 GI" : (Data.RayTracerIndex == 1u ? "PT Realtime" : "PT Final")), Data.PathTraceBatchSpp);
 
         const uint32_t NavRows = (EIdx == 3u) ? 2u : 4u;
         const Rectangle2D SumSec { LeftX, CursorY, InnerWidth, 128.0f + static_cast<float>(NavRows) * 30.0f };
@@ -749,7 +770,7 @@ float CameraSettingsInspector::Construct(
         }
         else if (EIdx == 1u)
         {
-            SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Shadows", ShadowLine, true, Input, NavClick);
+            SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Shadows", SurfelShadowLine, true, Input, NavClick);
             if (NavClick) { ActivePage = 1u; OutPageSwitched = true; }
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "GI", GiLine, true, Input, NavClick);
             if (NavClick) { ActivePage = 2u; OutPageSwitched = true; }
@@ -887,9 +908,9 @@ float CameraSettingsInspector::Construct(
             float Y = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
             bool Local = false;
             Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Specular reflections", Data.PbrReflectionsEnabled, Input, Local);
-            static constexpr std::array<const char*, 3u> ReflSrc = {{ "Sky", "WideTree", "SDF" }};
+            static constexpr std::array<const char*, 2u> ReflSrc = {{ "WideTree", "Sky" }};
             int32_t PickR = -1;
-            Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "REFLECTION SOURCE", ReflSrc, std::min(Data.ReflectionSourceIndex, 2u), Input, PickR);
+            Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "REFLECTION SOURCE", ReflSrc, std::min(Data.ReflectionSourceIndex, 1u), Input, PickR);
             if (PickR >= 0) { Data.ReflectionSourceIndex = static_cast<uint32_t>(PickR); Local = true; }
             (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8703u, "Sky fill gain", "x", "%.2f", 0.0f, 3.0f, Data.PbrFillGain, ActiveDragId, Input, Local);
             if (Local) { OutMutated = true; SyncLiveNow(); }
@@ -922,7 +943,7 @@ float CameraSettingsInspector::Construct(
             const uint32_t TierIdx = std::min(Data.SurfelGiTierIndex, 2u);
             char NumBuf[8]{}, SubBuf[80]{};
             std::snprintf(NumBuf, sizeof(NumBuf), "%u", TierIdx);
-            std::snprintf(SubBuf, sizeof(SubBuf), "CWBVH8 Ray Visibility · %.0f emissive rays · %.0f SMRT rays", Data.EmissiveShadowRayBudget, Data.SmrtShadowRays);
+            std::snprintf(SubBuf, sizeof(SubBuf), "CWBVH8 ReSTIR-DI · %.0f emissive rays · Penumbra Filter", Data.EmissiveShadowRayBudget);
             Y = InspectorPrimitives::ConstructMetricReadout(Surface, LeftX + PadX, Y, NumBuf, TierTitles[TierIdx], SubBuf);
             PaintShadowStudyWell(Surface, { LeftX + PadX, Y, BodyW, 108.0f }, TierIdx, Data.SmrtMarchSteps);
             Y += 120.0f;
@@ -944,8 +965,14 @@ float CameraSettingsInspector::Construct(
             }
             Y += 6.0f;
             Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8709u, "Emissive shadow rays", "rays", "%.0f", 1.0f, 8.0f, Data.EmissiveShadowRayBudget, ActiveDragId, Input, Local);
-            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8710u, "SMRT shadow rays",     "rays", "%.0f", 1.0f, 8.0f, Data.SmrtShadowRays, ActiveDragId, Input, Local);
-            (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8711u, "SMRT march steps",  "steps","%.0f", 4.0f, 16.0f, Data.SmrtMarchSteps, ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8716u, "Penumbra softness",    "x",    "%.2f", 0.2f, 2.5f, Data.SurfelShadowSoftness,    ActiveDragId, Input, Local);
+            if (DisplaySettings != nullptr)
+            {
+                static constexpr std::array<const char*, 3u> SurfelRefl = {{ "GI 1/2", "BVH Full", "GI Fast" }};
+                int32_t PickRefl = -1;
+                (void)InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "GLOSSY REFLECTION METHOD", SurfelRefl, std::min(DisplaySettings->SurfelReflectionMethodIndex, 2u), Input, PickRefl);
+                if (PickRefl >= 0) { DisplaySettings->SurfelReflectionMethodIndex = static_cast<uint32_t>(PickRefl); Local = true; }
+            }
             if (Local) { OutMutated = true; SyncLiveNow(); }
             CursorY = S.Bottom() + InspectorMetrics::SectionGap;
         }
@@ -1066,9 +1093,9 @@ float CameraSettingsInspector::Construct(
             float Y = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
             bool Local = false;
             Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Specular reflections", Data.RayReflectionsEnabled, Input, Local);
-            static constexpr std::array<const char*, 3u> ReflSrc = {{ "Sky", "WideTree", "SDF" }};
+            static constexpr std::array<const char*, 2u> ReflSrc = {{ "WideTree", "Sky" }};
             int32_t PickR = -1;
-            (void)InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "REFLECTION SOURCE", ReflSrc, std::min(Data.ReflectionSourceIndex, 2u), Input, PickR);
+            (void)InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "REFLECTION SOURCE", ReflSrc, std::min(Data.ReflectionSourceIndex, 1u), Input, PickR);
             if (PickR >= 0) { Data.ReflectionSourceIndex = static_cast<uint32_t>(PickR); Local = true; }
             if (Local) { OutMutated = true; SyncLiveNow(); }
             CursorY = S.Bottom() + InspectorMetrics::SectionGap;
