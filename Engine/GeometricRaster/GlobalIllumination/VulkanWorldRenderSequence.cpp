@@ -1004,6 +1004,11 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         BoundDevice->ReleaseBuffer(CwbvhTlasNodeBuffer);
         BoundDevice->ReleaseBuffer(CwbvhTlasInstanceBuffer);
         BoundDevice->ReleaseBuffer(CwbvhTlasPrimIndexBuffer);
+        for (DeviceBufferResource& Stage : CwbvhTlasStagingRing)
+        {
+            BoundDevice->ReleaseBuffer(Stage);
+        }
+        PendingTlasGpuCopy = false;
         BoundDevice->ReleaseBuffer(TemporalIndirectBufferA);
         BoundDevice->ReleaseBuffer(TemporalIndirectBufferB);
         BoundDevice->ReleaseBuffer(TemporalMomentsBufferA);
@@ -1217,12 +1222,13 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
     if (Slot.HasGpuTimestamps && Slot.TimestampQueryPool != VK_NULL_HANDLE)
     {
         uint64_t Stamps[10u]{};
+        const uint32_t QueryCount = Slot.UsedHtmlSurfelGi ? 9u : 10u;
         if (vkGetQueryPoolResults(
                 BoundDevice->AccessDevice(),
                 Slot.TimestampQueryPool,
                 0u,
-                10u,
-                sizeof(Stamps),
+                QueryCount,
+                sizeof(uint64_t) * QueryCount,
                 Stamps,
                 sizeof(uint64_t),
                 VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
@@ -1238,15 +1244,15 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
             };
             if (Slot.UsedHtmlSurfelGi && HtmlSurfelGiPass)
             {
-                uint64_t MaskedStamps[8u]{};
-                for (uint32_t K = 0u; K < 8u; ++K)
+                uint64_t MaskedStamps[9u]{};
+                for (uint32_t K = 0u; K < 9u; ++K)
                 {
                     MaskedStamps[K] = Stamps[K] & Mask;
                 }
                 HtmlSurfelGiPass->PopulateTimingFromTimestamps(
-                    MaskedStamps, 7u, BoundDevice->QueryTimestampPeriodNs(), LastViewportTiming);
-                LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(6u, 7u);
-                LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 7u);
+                    MaskedStamps, 8u, BoundDevice->QueryTimestampPeriodNs(), LastViewportTiming);
+                LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(7u, 8u);
+                LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 8u);
                 LastViewportTiming.GpuTimestampsValid = true;
             }
             else
@@ -6607,7 +6613,8 @@ bool VulkanWorldRenderSequence::SynchronizeMaterialEntriesIfChanged(const WorldS
 }
 
 void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
-    const WorldSceneSpecification& Scene)
+    const WorldSceneSpecification& Scene,
+    bool                           DeferTlasUpload)
 {
     using namespace SpatialAcceleration;
 
@@ -6809,21 +6816,37 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
             if (Tlas.TlasInstances.empty())   Tlas.TlasInstances.emplace_back();
             if (Tlas.TlasPrimIndices.empty()) Tlas.TlasPrimIndices.push_back(0u);
 
-            UploadToDeviceBuffer(
-                CwbvhTlasNodeBuffer,
-                Tlas.TlasNodes.data(),
-                Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32),
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            UploadToDeviceBuffer(
-                CwbvhTlasInstanceBuffer,
-                Tlas.TlasInstances.data(),
-                Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128),
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            UploadToDeviceBuffer(
-                CwbvhTlasPrimIndexBuffer,
-                Tlas.TlasPrimIndices.data(),
-                Tlas.TlasPrimIndices.size() * sizeof(uint32_t),
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            if (DeferTlasUpload)
+            {
+                // Pre-ensure DEVICE_LOCAL TLAS capacities before command recording; actual data copy runs async inside Cmd!
+                const VkBufferUsageFlags DstUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                EnsureDeviceBufferCapacity(CwbvhTlasNodeBuffer,      Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32),          DstUsage);
+                EnsureDeviceBufferCapacity(CwbvhTlasInstanceBuffer,  Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128),  DstUsage);
+                EnsureDeviceBufferCapacity(CwbvhTlasPrimIndexBuffer, Tlas.TlasPrimIndices.size() * sizeof(uint32_t),               DstUsage);
+                PendingTlasNodes       = std::move(Tlas.TlasNodes);
+                PendingTlasInstances   = std::move(Tlas.TlasInstances);
+                PendingTlasPrimIndices = std::move(Tlas.TlasPrimIndices);
+                PendingTlasGpuCopy     = true;
+            }
+            else
+            {
+                UploadToDeviceBuffer(
+                    CwbvhTlasNodeBuffer,
+                    Tlas.TlasNodes.data(),
+                    Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                UploadToDeviceBuffer(
+                    CwbvhTlasInstanceBuffer,
+                    Tlas.TlasInstances.data(),
+                    Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                UploadToDeviceBuffer(
+                    CwbvhTlasPrimIndexBuffer,
+                    Tlas.TlasPrimIndices.data(),
+                    Tlas.TlasPrimIndices.size() * sizeof(uint32_t),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                PendingTlasGpuCopy = false;
+            }
 
             CachedCwbvhTlasTransformSig = TransformSig;
         }
@@ -7766,9 +7789,13 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         LastSceneSyncMilliseconds = 0.0f;
     }
 
-    // Native HTML 6-Pass Adaptive 3D Surfel GI Pipeline (Engine == SurfelGi)
+    // Native HTML 6-Pass Adaptive 3D Surfel GI + Hi-Z GTAO Pipeline (Engine == SurfelGi)
+    const bool SurfelSupportedDebug =
+        (Config.DebugChannel == 0u) ||
+        (Config.DebugChannel >= 1u && Config.DebugChannel <= 11u) ||
+        (Config.DebugChannel >= 28u && Config.DebugChannel <= 37u);
     if (Config.Engine == WorldRenderEngine::SurfelGi &&
-        Config.DebugChannel == 0u &&
+        SurfelSupportedDebug &&
         !Config.NaniteWireframeOverlay &&
         Scene.Portals.empty() &&
         HtmlSurfelGiPass &&
@@ -8044,7 +8071,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.LightGlassMaterialDebug[0] = LightCount;
     Uniforms.LightGlassMaterialDebug[1] = GlassCount;
     Uniforms.LightGlassMaterialDebug[2] = UploadedMaterialCount;
-    Uniforms.LightGlassMaterialDebug[3] = Config.DebugChannel;
+    Uniforms.LightGlassMaterialDebug[3] = (Config.DebugChannel == 28u) ? DebugChannelFilteredAo : Config.DebugChannel;
 
     const uint32_t EngineOrdinal     = static_cast<uint32_t>(Config.Engine);
     const uint32_t SurfelTierOrdinal = static_cast<uint32_t>(Config.SurfelGiTier);
@@ -9386,6 +9413,70 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     return true;
 }
 
+void VulkanWorldRenderSequence::RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd, uint32_t SlotIdx)
+{
+    if (!PendingTlasGpuCopy || BoundDevice == nullptr || Cmd == VK_NULL_HANDLE)
+    {
+        return;
+    }
+    const uint64_t NodesB = std::max<uint64_t>(sizeof(SpatialAcceleration::GpuCwbvhTlasNode32),
+        static_cast<uint64_t>(PendingTlasNodes.size()) * sizeof(SpatialAcceleration::GpuCwbvhTlasNode32));
+    const uint64_t InstsB = std::max<uint64_t>(sizeof(SpatialAcceleration::GpuCwbvhTlasInstance128),
+        static_cast<uint64_t>(PendingTlasInstances.size()) * sizeof(SpatialAcceleration::GpuCwbvhTlasInstance128));
+    const uint64_t PrimsB = std::max<uint64_t>(sizeof(uint32_t),
+        static_cast<uint64_t>(PendingTlasPrimIndices.size()) * sizeof(uint32_t));
+
+    const VkBufferUsageFlags DstUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    EnsureDeviceBufferCapacity(CwbvhTlasNodeBuffer,      NodesB, DstUsage);
+    EnsureDeviceBufferCapacity(CwbvhTlasInstanceBuffer,  InstsB, DstUsage);
+    EnsureDeviceBufferCapacity(CwbvhTlasPrimIndexBuffer, PrimsB, DstUsage);
+
+    const uint64_t OffNodes = 0ull;
+    const uint64_t OffInsts = (NodesB + 15ull) & ~15ull;
+    const uint64_t OffPrims = (OffInsts + InstsB + 15ull) & ~15ull;
+    const uint64_t TotalB   = OffPrims + PrimsB;
+
+    DeviceBufferResource& Stage = CwbvhTlasStagingRing[SlotIdx % kLiveFrameSlots];
+    if (Stage.BufferHandle == VK_NULL_HANDLE || Stage.ByteCapacity < TotalB)
+    {
+        if (Stage.BufferHandle != VK_NULL_HANDLE)
+        {
+            BoundDevice->ReleaseBuffer(Stage);
+        }
+        const uint64_t AllocB = std::max<uint64_t>(65536ull, (TotalB * 3ull) / 2ull);
+        Stage = DispatchEncoder.AllocateUploadStagingBuffer(AllocB);
+    }
+
+    if (Stage.BufferHandle == VK_NULL_HANDLE || Stage.HostAddress == nullptr)
+    {
+        return;
+    }
+
+    auto* DstPtr = static_cast<uint8_t*>(Stage.HostAddress);
+    if (!PendingTlasNodes.empty())       std::memcpy(DstPtr + OffNodes, PendingTlasNodes.data(),       NodesB);
+    if (!PendingTlasInstances.empty())   std::memcpy(DstPtr + OffInsts, PendingTlasInstances.data(),   InstsB);
+    if (!PendingTlasPrimIndices.empty()) std::memcpy(DstPtr + OffPrims, PendingTlasPrimIndices.data(), PrimsB);
+
+    const VkBufferCopy CopyNodes { OffNodes, 0ull, NodesB };
+    const VkBufferCopy CopyInsts { OffInsts, 0ull, InstsB };
+    const VkBufferCopy CopyPrims { OffPrims, 0ull, PrimsB };
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, CwbvhTlasNodeBuffer.BufferHandle,      1u, &CopyNodes);
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, CwbvhTlasInstanceBuffer.BufferHandle,  1u, &CopyInsts);
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, CwbvhTlasPrimIndexBuffer.BufferHandle, 1u, &CopyPrims);
+
+    VkMemoryBarrier TlasBarrier {};
+    TlasBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    TlasBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    TlasBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        0u, 1u, &TlasBarrier, 0u, nullptr, 0u, nullptr);
+
+    PendingTlasGpuCopy = false;
+}
+
 bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     const WorldRenderConfiguration& Config,
     uint32_t                        FrameIndex,
@@ -9400,9 +9491,9 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     const uint32_t HeightPx = std::max(1u, Camera.ViewportHeightPx);
     const uint64_t OutBytes = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
 
-    // 1. Keep CWBVH8 TLAS/BLAS + Phase 7A Cluster Instance Pools live on rigid-body transforms
+    // 1. Keep CWBVH8 TLAS/BLAS + Phase 7A Cluster Instance Pools live on rigid-body transforms (zero-stall deferred TLAS copy!)
     const auto SyncStart = std::chrono::steady_clock::now();
-    SynchronizeCompressedBvh8Accelerator(Scene);
+    SynchronizeCompressedBvh8Accelerator(Scene, true);
     SynchronizeInstancedClusterPools(Scene);
 
     const bool UseInstancedClusterVis =
@@ -9470,6 +9561,9 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     {
         vkCmdResetQueryPool(Cmd, ActiveQueryPool, 0u, 10u);
     }
+
+    // Flush any deferred CWBVH8 TLAS transform updates inline on this frame's command buffer (zero queue stall!)
+    RecordPendingCwbvhTlasUpload(Cmd, SlotIdx);
 
     // 3. Optional Hardware Primary VisBuffer raster pass (Phase 7A ClusterVis or Legacy Flat)
     const OrthonormalCameraBasis Basis = ComputeCameraBasis(Camera);
@@ -9636,7 +9730,7 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
 
     if (UseGpuTimers)
     {
-        vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ActiveQueryPool, 7u);
+        vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ActiveQueryPool, 8u);
     }
 
     // 6. Submit async & await when readback requested

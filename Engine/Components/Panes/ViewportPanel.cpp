@@ -73,34 +73,65 @@ namespace
     return Names[std::min<std::size_t>(Tier, Names.size() - 1u)];
 }
 
+struct DebugDropdownEntry
+{
+    uint32_t    ChannelId   = 0u;
+    const char* ShortLabel  = "Off";
+    const char* HeaderLabel = "00 · Lit (Off)";
+    const char* SheetLabel  = "Debug View: Off";
+};
+
+constexpr std::array<DebugDropdownEntry, 33u> kDebugDropdownEntries = {{
+    {  0u, "Off",                    "Lit (Off)",                            "Debug View: Off" },
+    { 28u, "Hi-Z GTAO",              "Hi-Z GTAO · Occlusion",                "Debug View: Hi-Z GTAO Occlusion" },
+    { 29u, "GTAO Bent Nrm",          "Hi-Z GTAO · Bent Normals",             "Debug View: Hi-Z GTAO Bent Normals" },
+    { 30u, "Surfel GI Only",         "3D Surfel GI · Indirect GI (Clay)",    "Debug View: Surfel GI Indirect (Clay)" },
+    { 31u, "Surfel Shadows",         "3D Surfel GI · Shadows Only (Clay)",   "Debug View: Surfel GI Shadows (Clay)" },
+    { 32u, "Surfel Direct",          "3D Surfel GI · Direct Only (GI Off)",  "Debug View: Surfel GI Direct (GI Off)" },
+    { 33u, "Surfel Discs",           "3D Surfel GI · 3D Surfel Cloud Discs", "Debug View: 3D Surfel Cloud Discs" },
+    { 34u, "Surfel Refl",            "3D Surfel GI · Glossy Reflections",    "Debug View: Surfel GI Reflections" },
+    { 35u, "Surfel Coverage",        "3D Surfel GI · Coverage Heatmap",      "Debug View: Surfel GI Coverage Audit" },
+    { 36u, "Surfel Split",           "3D Surfel GI · GI On / Off Split",     "Debug View: Surfel GI On / Off Split" },
+    { 37u, "Surfel LOD",             "3D Surfel GI · Adaptive LOD Levels",   "Debug View: Surfel GI Adaptive LOD" },
+    {  1u, "Depth",                  "G-Buffer · Depth",                     "Debug View: Depth" },
+    {  2u, "Albedo",                 "G-Buffer · Albedo",                    "Debug View: Albedo" },
+    {  3u, "Shading Nrm",            "G-Buffer · Shading Normal",            "Debug View: Shading Normal" },
+    {  4u, "Roughness",              "G-Buffer · Roughness",                 "Debug View: Roughness" },
+    {  5u, "Metalness",              "G-Buffer · Metalness",                 "Debug View: Metalness" },
+    {  6u, "Cluster ID",             "G-Buffer · Material / Cluster ID",     "Debug View: Material / Cluster ID" },
+    {  7u, "Geom Nrm",               "G-Buffer · Geometric Normal",          "Debug View: Geometric Normal" },
+    {  8u, "Sun Shadow",             "Lighting · Solar / Direct Shadow",     "Debug View: Solar Shadow" },
+    {  9u, "Clipmap AO",             "Lighting · Ambient Occlusion",         "Debug View: Ambient Occlusion" },
+    { 10u, "Direct Lit",             "Lighting · Direct Lighting",           "Debug View: Direct Lighting" },
+    { 11u, "Specular",               "Lighting · Specular & Reflections",    "Debug View: Specular & Reflections" },
+    { 12u, "UDF Dist",               "UDF · Distance",                       "Debug View: UDF Distance" },
+    { 13u, "UDF Material",           "UDF · With Materials",                 "Debug View: UDF with Materials" },
+    { 14u, "UDF Normal",             "UDF · Normal",                         "Debug View: UDF Normal" },
+    { 15u, "UDF AO Raw",             "UDF · Clipmap AO Raw",                 "Debug View: UDF Clipmap AO Raw" },
+    { 16u, "UDF Cascade",            "UDF · Cascade",                        "Debug View: UDF Cascade" },
+    { 17u, "Nanite LOD Level",       "Nanite · LOD Level",                   "Debug View: Nanite LOD Level" },
+    { 18u, "Nanite Clusters",        "Nanite · Clusters",                    "Debug View: Nanite Clusters" },
+    { 19u, "Nanite Groups",          "Nanite · Groups",                      "Debug View: Nanite Groups" },
+    { 20u, "Nanite Triangles",       "Nanite · Triangles",                   "Debug View: Nanite Triangles" },
+    { 21u, "Nanite Error",           "Nanite · Error",                       "Debug View: Nanite Error" },
+    { 22u, "Nanite UV Seams",        "Nanite · UV Seams",                    "Debug View: Nanite UV Seams" },
+}};
+
+[[nodiscard]] uint32_t FindDebugDropdownRowForChannel(uint32_t Channel) noexcept
+{
+    for (uint32_t I = 0u; I < static_cast<uint32_t>(kDebugDropdownEntries.size()); ++I)
+    {
+        if (kDebugDropdownEntries[I].ChannelId == Channel)
+        {
+            return I;
+        }
+    }
+    return 0u;
+}
+
 [[nodiscard]] const char* QueryDebugChannelName(uint32_t Channel) noexcept
 {
-    constexpr std::array<const char*, 23> Names = {{
-        "Off",
-        "Depth",
-        "Albedo",
-        "Shading Nrm",
-        "Roughness",
-        "Metalness",
-        "Cluster ID",
-        "Geom Nrm",
-        "Sun Shadow",
-        "UDF Clipmap AO",
-        "Direct Lit",
-        "Specular",
-        "UDF Dist",
-        "UDF Material",
-        "UDF Normal",
-        "UDF AO Raw",
-        "UDF Cascade",
-        "Nanite LOD Level",
-        "Nanite Clusters",
-        "Nanite Groups",
-        "Nanite Triangles",
-        "Nanite Error",
-        "Nanite UV Seams"
-    }};
-    return Names[std::min<std::size_t>(Channel, Names.size() - 1u)];
+    return kDebugDropdownEntries[FindDebugDropdownRowForChannel(Channel)].ShortLabel;
 }
 
 [[nodiscard]] const char* QueryRenderEngineName(uint32_t EngineIdx) noexcept
@@ -151,6 +182,13 @@ ViewportPanel::~ViewportPanel() noexcept
 {
     CanvasRasterTexture.DestroyPixels();
     WorkspaceAppearance::ReleasePanePointerOwnership(this);
+}
+
+void ViewportPanel::AdvanceDebugChannelCycle() noexcept
+{
+    const uint32_t Row  = FindDebugDropdownRowForChannel(DisplaySettings.DebugChannelIndex);
+    const uint32_t Next = (Row + 1u) % static_cast<uint32_t>(kDebugDropdownEntries.size());
+    DisplaySettings.DebugChannelIndex = kDebugDropdownEntries[Next].ChannelId;
 }
 
 void ViewportPanel::AssignCanvasRasterImage(const uint8_t* RgbaPixels, uint32_t WidthPx, uint32_t HeightPx)
@@ -2465,45 +2503,25 @@ void ViewportPanel::RenderSettingsSheet(
     }
     else if (DebugDropdownOpen)
     {
-        constexpr std::array<const char*, 23> DebugOptions = {{
-            "Debug View: Off",
-            "Debug View: Depth",
-            "Debug View: Albedo",
-            "Debug View: Shading Normal",
-            "Debug View: Roughness",
-            "Debug View: Metalness",
-            "Debug View: Material / Cluster ID",
-            "Debug View: Geometric Normal",
-            "Debug View: Solar Shadow",
-            "Debug View: UDF Clipmap AO",
-            "Debug View: Direct Lighting",
-            "Debug View: Specular & Reflections",
-            "Debug View: UDF Distance",
-            "Debug View: UDF with Materials",
-            "Debug View: UDF Normal",
-            "Debug View: UDF Clipmap AO Raw",
-            "Debug View: UDF Cascade",
-            "Debug View: Nanite LOD Level",
-            "Debug View: Nanite Clusters",
-            "Debug View: Nanite Groups",
-            "Debug View: Nanite Triangles",
-            "Debug View: Nanite Error",
-            "Debug View: Nanite UV Seams",
-        }};
+        std::array<const char*, kDebugDropdownEntries.size()> DebugOptions {};
+        for (std::size_t I = 0u; I < kDebugDropdownEntries.size(); ++I)
+        {
+            DebugOptions[I] = kDebugDropdownEntries[I].SheetLabel;
+        }
         const Rectangle2D DropBounds = DropdownSelector::QuerySheetBounds(
             Overlay, DebugButtonBounds, DebugOptions.data(), static_cast<uint32_t>(DebugOptions.size()));
-        const uint32_t    CurrentIdx = DisplaySettings.DebugChannelIndex % static_cast<uint32_t>(DebugOptions.size());
-        uint32_t          ChosenIdx  = CurrentIdx;
+        const uint32_t    CurrentRow = FindDebugDropdownRowForChannel(DisplaySettings.DebugChannelIndex);
+        uint32_t          ChosenRow  = CurrentRow;
         if (DropdownSelector::ConstructOptionSheet(
                 Overlay,
                 DebugButtonBounds,
                 DebugOptions.data(),
                 static_cast<uint32_t>(DebugOptions.size()),
-                CurrentIdx,
+                CurrentRow,
                 Input.PrimaryPointer,
-                ChosenIdx).Clicked)
+                ChosenRow).Clicked)
         {
-            DisplaySettings.DebugChannelIndex = ChosenIdx;
+            DisplaySettings.DebugChannelIndex = kDebugDropdownEntries[ChosenRow % kDebugDropdownEntries.size()].ChannelId;
             DebugDropdownOpen                 = false;
         }
         else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !DebugButtonBounds.Contains(Cursor))
@@ -2992,40 +3010,20 @@ void ViewportPanel::Render(
 
     if (HeaderDebugDropdownOpen)
     {
-        constexpr std::array<const char*, 23> HeaderDebugOptions = {{
-            "00 · Lit (Off)",
-            "01 · Depth",
-            "02 · Albedo",
-            "03 · Shading Normal",
-            "04 · Roughness",
-            "05 · Metalness",
-            "06 · Material / Cluster ID",
-            "07 · Geometric Normal",
-            "08 · Solar Shadow",
-            "09 · UDF Clipmap AO",
-            "10 · Direct Lighting",
-            "11 · Specular & Reflections",
-            "12 · UDF Distance",
-            "13 · UDF with Materials",
-            "14 · UDF Normal",
-            "15 · UDF Clipmap AO Raw",
-            "16 · UDF Cascade",
-            "17 · Nanite LOD Level",
-            "18 · Nanite Clusters",
-            "19 · Nanite Groups",
-            "20 · Nanite Triangles",
-            "21 · Nanite Error",
-            "22 · Nanite UV Seams",
-        }};
+        std::array<const char*, kDebugDropdownEntries.size()> HeaderDebugOptions {};
+        for (std::size_t I = 0u; I < kDebugDropdownEntries.size(); ++I)
+        {
+            HeaderDebugOptions[I] = kDebugDropdownEntries[I].HeaderLabel;
+        }
         const Rectangle2D DropSheet = DropdownSelector::QuerySheetBounds(
             ActiveOverlay, HeaderDebugButtonBounds, HeaderDebugOptions.data(), static_cast<uint32_t>(HeaderDebugOptions.size()));
-        const uint32_t CurIdx    = DisplaySettings.DebugChannelIndex % static_cast<uint32_t>(HeaderDebugOptions.size());
-        uint32_t       ChosenIdx = CurIdx;
+        const uint32_t CurRow    = FindDebugDropdownRowForChannel(DisplaySettings.DebugChannelIndex);
+        uint32_t       ChosenRow = CurRow;
         if (DropdownSelector::ConstructOptionSheet(
                 ActiveOverlay, HeaderDebugButtonBounds, HeaderDebugOptions.data(),
-                static_cast<uint32_t>(HeaderDebugOptions.size()), CurIdx, Input.PrimaryPointer, ChosenIdx).Clicked)
+                static_cast<uint32_t>(HeaderDebugOptions.size()), CurRow, Input.PrimaryPointer, ChosenRow).Clicked)
         {
-            DisplaySettings.DebugChannelIndex = ChosenIdx;
+            DisplaySettings.DebugChannelIndex = kDebugDropdownEntries[ChosenRow % kDebugDropdownEntries.size()].ChannelId;
             HeaderDebugDropdownOpen           = false;
         }
         else if (OverlayOpenBefore && Input.PrimaryPointer.Pressed &&

@@ -2635,7 +2635,7 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     RenderConfig.ReflectionSource = (DisplayCfg.ReflectionsEnabled && DisplayCfg.RaytracingEnabled && DisplayCfg.ReflectionSourceIndex == 0u)
         ? GeometricRaster::SpecularReflectionSource::WideTreeRaytrace
         : GeometricRaster::SpecularReflectionSource::SkyEnvironment;
-    RenderConfig.DebugChannel           = std::min(22u, DisplayCfg.DebugChannelIndex);
+    RenderConfig.DebugChannel           = std::min(37u, DisplayCfg.DebugChannelIndex);
     RenderConfig.GiCandidate            = (DisplayCfg.GiCandidateIndex == 0u)
         ? GeometricRaster::RealTimeGiCandidate::StokesContour
         : GeometricRaster::RealTimeGiCandidate::SurfelRadiosity;

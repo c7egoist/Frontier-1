@@ -90,7 +90,7 @@ struct ConstructRegistryEntry
 struct ViewportDisplaySettings
 {
     uint32_t QualityTier           = 3u;     // [idx] - 0=Low, 1=Medium, 2=Standard, 3=High, 4=Ultra
-    uint32_t DebugChannelIndex     = 0u;     // [idx] - 0=Off, 1..22=Modular Debug Channels
+    uint32_t DebugChannelIndex     = 0u;     // [idx] - 0=Off, 1..22=Modular/Nanite, 28..29=Hi-Z GTAO, 30..37=3D Surfel GI Debug Views
     uint32_t RenderEngineIndex     = 2u;     // [idx] - 0=MatCap, 1=OpenPbrDirect, 2=SurfelGi, 3=HighEndCwbvh8Gi, 4=PtRealtime, 5=PtFinal
     uint32_t ShadowAlgorithmIndex  = 0u;     // [idx] - 0=ContactPcss, 1=PcssPlaneAware, 2=ShadowRayMarch, 3=PcfBilinear, 4=WideTreeRayQuery
     uint32_t SurfelGiTierIndex     = 1u;     // [idx] - 0=LowStaticBaked, 1=MidDynamicHiZ, 2=HighFullDynamic
@@ -225,7 +225,7 @@ public:
     }
     void ConfigureSplitViewport(bool SplitEnabled) noexcept;
     void ConfigureDiagnosticsVisible(bool Visible) noexcept;
-    void AdvanceDebugChannelCycle() noexcept { DisplaySettings.DebugChannelIndex = (DisplaySettings.DebugChannelIndex + 1u) % 23u; }
+    void AdvanceDebugChannelCycle() noexcept;
     void ConfigureRenderSettingsSheetOpen(bool Open) noexcept;
     void ConfigureSurfelTierDropdownOpen(bool Open) noexcept { SurfelTierDropdownOpen = Open; }
     void ConfigureConstructSheetOpen(bool Open) noexcept;

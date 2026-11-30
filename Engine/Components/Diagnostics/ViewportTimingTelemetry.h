@@ -72,12 +72,13 @@ struct ViewportTimingBreakdown
     float AvgLightEvalsPerPixel     = 0.0f;  // [cnt]- Average light evaluations per pixel for active lighting mode
     float LightRelativeRmsePct      = 0.0f;  // [%]  - Measured relative RMSE vs ExactReference
 
-    // Native HTML 6-Pass Adaptive 3D Surfel GI per-pass GPU timestamps [ms]
+    // Native HTML 6-Pass Adaptive 3D Surfel GI + Hi-Z GTAO per-pass GPU timestamps [ms]
     float SurfelGiVisGBufferMs      = 0.0f;  // [ms] - Pass 1: SurfelVisibilityGBuffer
     float SurfelGiLodTransferMs     = 0.0f;  // [ms] - Pass 2a: SurfelLodTransfer
     float SurfelGiRadiosityMs       = 0.0f;  // [ms] - Pass 2b: SurfelRadiosityIntegrate (0 ms when Frozen)
     float SurfelGiDirectShadowMs    = 0.0f;  // [ms] - Pass 3: EmissiveDirectShadow
     float SurfelGiPenumbraFilterMs  = 0.0f;  // [ms] - Pass 4: BlockerPenumbraFilter
+    float SurfelGiHiZGtaoMs         = 0.0f;  // [ms] - Pass 4a+4b: SurfelDepthPyramid + SurfelHiZGtao
     float SurfelGiSpecularResolveMs = 0.0f;  // [ms] - Pass 5+6: SurfelGiSpecularResolve
 };
 
@@ -250,39 +251,80 @@ inline void AppendTimingLogLine(const std::filesystem::path& LogPath, const View
         return;
     }
     const float Fps = (T.TotalFrameMs > 0.01f) ? (1000.0f / T.TotalFrameMs) : 0.0f;
-    char Line[640]{};
-    const int Written = std::snprintf(
-        Line,
-        sizeof(Line),
-        "[%s] F=%llu | %5.1f fps | Total=%6.2f ms | %s/%s Q%u | %ux%u | "
-        "GPU(Tot=%5.2f Sky=%4.2f Cld=%4.2f Trc=%5.2f Den=%4.2f Cpy=%4.2f HostWait=%5.2f) | "
-        "SceneSync=%5.2f Tick=%4.2f EnvSync=%4.2f Gizmo=%4.2f UI=%4.2f Insp=%4.2f(%s %llu/%llu) Present=%5.2f\n",
-        ReasonTag != nullptr ? ReasonTag : "SAMPLE",
-        static_cast<unsigned long long>(T.FrameIndex),
-        Fps,
-        T.TotalFrameMs,
-        QueryEngineShortLabel(T.EngineMode),
-        QueryShadowShortLabel(T.ShadowAlgorithm),
-        T.QualityTier,
-        T.RenderWidthPx,
-        T.RenderHeightPx,
-        T.GpuTotalPassMs,
-        T.GpuSkyLutMs,
-        T.GpuCloudsMs,
-        T.GpuPrimaryTraceMs,
-        T.GpuDenoiseMs,
-        T.GpuReadbackCopyMs,
-        T.GpuHostSubmitWaitMs,
-        T.SceneSyncGpuMs,
-        T.EditorTickMs,
-        T.EnvSyncMs,
-        T.GizmoOverlayMs,
-        T.DesktopPollAndUiMs,
-        T.InspectorUiMs,
-        T.InspectorCacheReplayed ? "HIT" : "BUILD",
-        static_cast<unsigned long long>(T.InspectorReplayCount),
-        static_cast<unsigned long long>(T.InspectorCaptureCount),
-        T.SwapchainPresentMs);
+    char Line[768]{};
+    int Written = 0;
+    if (T.EngineMode == 2u)
+    {
+        Written = std::snprintf(
+            Line,
+            sizeof(Line),
+            "[%s] F=%llu | %5.1f fps | Total=%6.2f ms | %s/%s Q%u | %ux%u | "
+            "GPU(Tot=%5.2f Vis=%4.2f Rad=%4.2f Shd=%4.2f Flt=%4.2f AO=%4.2f Res=%4.2f Cpy=%4.2f HostWait=%5.2f) | "
+            "SceneSync=%5.2f Tick=%4.2f EnvSync=%4.2f Gizmo=%4.2f UI=%4.2f Insp=%4.2f(%s %llu/%llu) Present=%5.2f\n",
+            ReasonTag != nullptr ? ReasonTag : "SAMPLE",
+            static_cast<unsigned long long>(T.FrameIndex),
+            Fps,
+            T.TotalFrameMs,
+            QueryEngineShortLabel(T.EngineMode),
+            QueryShadowShortLabel(T.ShadowAlgorithm),
+            T.QualityTier,
+            T.RenderWidthPx,
+            T.RenderHeightPx,
+            T.GpuTotalPassMs,
+            T.SurfelGiVisGBufferMs,
+            T.SurfelGiRadiosityMs,
+            T.SurfelGiDirectShadowMs,
+            T.SurfelGiPenumbraFilterMs,
+            T.SurfelGiHiZGtaoMs,
+            T.SurfelGiSpecularResolveMs,
+            T.GpuReadbackCopyMs,
+            T.GpuHostSubmitWaitMs,
+            T.SceneSyncGpuMs,
+            T.EditorTickMs,
+            T.EnvSyncMs,
+            T.GizmoOverlayMs,
+            T.DesktopPollAndUiMs,
+            T.InspectorUiMs,
+            T.InspectorCacheReplayed ? "HIT" : "BUILD",
+            static_cast<unsigned long long>(T.InspectorReplayCount),
+            static_cast<unsigned long long>(T.InspectorCaptureCount),
+            T.SwapchainPresentMs);
+    }
+    else
+    {
+        Written = std::snprintf(
+            Line,
+            sizeof(Line),
+            "[%s] F=%llu | %5.1f fps | Total=%6.2f ms | %s/%s Q%u | %ux%u | "
+            "GPU(Tot=%5.2f Sky=%4.2f Cld=%4.2f Trc=%5.2f Den=%4.2f Cpy=%4.2f HostWait=%5.2f) | "
+            "SceneSync=%5.2f Tick=%4.2f EnvSync=%4.2f Gizmo=%4.2f UI=%4.2f Insp=%4.2f(%s %llu/%llu) Present=%5.2f\n",
+            ReasonTag != nullptr ? ReasonTag : "SAMPLE",
+            static_cast<unsigned long long>(T.FrameIndex),
+            Fps,
+            T.TotalFrameMs,
+            QueryEngineShortLabel(T.EngineMode),
+            QueryShadowShortLabel(T.ShadowAlgorithm),
+            T.QualityTier,
+            T.RenderWidthPx,
+            T.RenderHeightPx,
+            T.GpuTotalPassMs,
+            T.GpuSkyLutMs,
+            T.GpuCloudsMs,
+            T.GpuPrimaryTraceMs,
+            T.GpuDenoiseMs,
+            T.GpuReadbackCopyMs,
+            T.GpuHostSubmitWaitMs,
+            T.SceneSyncGpuMs,
+            T.EditorTickMs,
+            T.EnvSyncMs,
+            T.GizmoOverlayMs,
+            T.DesktopPollAndUiMs,
+            T.InspectorUiMs,
+            T.InspectorCacheReplayed ? "HIT" : "BUILD",
+            static_cast<unsigned long long>(T.InspectorReplayCount),
+            static_cast<unsigned long long>(T.InspectorCaptureCount),
+            T.SwapchainPresentMs);
+    }
     if (Written > 0)
     {
         LogChannel.BufferedLines.emplace_back(Line, static_cast<std::size_t>(std::min<int>(Written, static_cast<int>(sizeof(Line) - 1))));

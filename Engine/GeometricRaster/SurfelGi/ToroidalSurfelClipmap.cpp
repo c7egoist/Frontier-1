@@ -15,7 +15,7 @@ namespace
 {
 
 constexpr float    kRegistrationInflate     = 1.12f;
-constexpr double   kRecenterHysteresisCells = 1.0;
+constexpr double   kRecenterHysteresisCells = 3.0; // 1.2m hysteresis at L0 -> 3x fewer full clipmap recenters during orbits!
 constexpr float    kLodErrorTolerance       = 1.04f;
 constexpr float    kRefineSampleCap         = 6.0f;
 constexpr float    kMergeSampleCap          = 20.0f;
@@ -526,32 +526,39 @@ void AdaptiveSurfelField::SplatSlotIntoLevel(uint32_t Slot, uint32_t L)
         Ihz = static_cast<int32_t>(std::floor(static_cast<double>(Origins[Io + 2u] + static_cast<int32_t>(kSurfelClipmapRes)) * 0.5));
     }
 
-    const double Hc       = 0.5 * Cs;
-    const double RSq      = R * R;
-    const double SlabHalf = R * (1.0 / 2.55) + Hc * (std::abs(Nx) + std::abs(Ny) + std::abs(Nz)) + 0.02;
+    const float Hc       = 0.5f * static_cast<float>(Cs);
+    const float CsF      = static_cast<float>(Cs);
+    const float PxF      = static_cast<float>(Px);
+    const float PyF      = static_cast<float>(Py);
+    const float PzF      = static_cast<float>(Pz);
+    const float NxF      = static_cast<float>(Nx);
+    const float NyF      = static_cast<float>(Ny);
+    const float NzF      = static_cast<float>(Nz);
+    const float RSq      = static_cast<float>(R * R);
+    const float SlabHalf = static_cast<float>(R) * (1.0f / 2.55f) + Hc * (std::abs(NxF) + std::abs(NyF) + std::abs(NzF)) + 0.02f;
 
     for (int32_t Z = Z0; Z <= Z1; ++Z)
     {
-        const double   Dz      = (static_cast<double>(Z) + 0.5) * Cs - Pz;
-        const double   Ez      = std::max(0.0, std::abs(Dz) - Hc);
+        const float    Dz      = (static_cast<float>(Z) + 0.5f) * CsF - PzF;
+        const float    Ez      = std::max(0.0f, std::abs(Dz) - Hc);
         const bool     InsideZ = (Z >= Ilz && Z < Ihz);
         const uint32_t PzIdx   = (static_cast<uint32_t>(Z) & kSurfelClipmapResMask) * kSurfelClipmapRes;
         for (int32_t Y = Y0; Y <= Y1; ++Y)
         {
-            const double Dy    = (static_cast<double>(Y) + 0.5) * Cs - Py;
-            const double Ey    = std::max(0.0, std::abs(Dy) - Hc);
-            const double EyzSq = Ey * Ey + Ez * Ez;
+            const float Dy    = (static_cast<float>(Y) + 0.5f) * CsF - PyF;
+            const float Ey    = std::max(0.0f, std::abs(Dy) - Hc);
+            const float EyzSq = Ey * Ey + Ez * Ez;
             if (EyzSq > RSq) continue;
             const bool     InsideYZ = InsideZ && (Y >= Ily && Y < Ihy);
             const uint32_t PyzIdx   = (PzIdx + (static_cast<uint32_t>(Y) & kSurfelClipmapResMask)) * kSurfelClipmapRes;
-            const double   PlaneYZ  = Dy * Ny + Dz * Nz;
+            const float    PlaneYZ  = Dy * NyF + Dz * NzF;
             for (int32_t X = X0; X <= X1; ++X)
             {
                 if (InsideYZ && X >= Ilx && X < Ihx) continue;
-                const double Dx = (static_cast<double>(X) + 0.5) * Cs - Px;
-                const double Ex = std::max(0.0, std::abs(Dx) - Hc);
+                const float Dx = (static_cast<float>(X) + 0.5f) * CsF - PxF;
+                const float Ex = std::max(0.0f, std::abs(Dx) - Hc);
                 if (Ex * Ex + EyzSq > RSq) continue;
-                if (std::abs(Dx * Nx + PlaneYZ) > SlabHalf) continue;
+                if (std::abs(Dx * NxF + PlaneYZ) > SlabHalf) continue;
                 PairCell.push_back(PyzIdx + (static_cast<uint32_t>(X) & kSurfelClipmapResMask));
                 PairSlot.push_back(Slot);
             }
@@ -617,8 +624,11 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
     std::vector<SurfelGridUploadSlice> Uploads {};
     if (DirtyMask == 0u) return Uploads;
 
-    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> CandDynamic {};
-    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> CandStatic {};
+    for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
+    {
+        ScratchCandDynamic[L].clear();
+        ScratchCandStatic[L].clear();
+    }
     for (uint32_t S = 0u; S < HighWater; ++S)
     {
         const int32_t Fi = SlotForest[S];
@@ -629,7 +639,7 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
         {
             if (DirtyMask & (1u << static_cast<uint32_t>(L)))
             {
-                (IsDyn ? CandDynamic : CandStatic)[static_cast<std::size_t>(L)].push_back(S);
+                (IsDyn ? ScratchCandDynamic : ScratchCandStatic)[static_cast<std::size_t>(L)].push_back(S);
             }
         }
     }
@@ -638,7 +648,7 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
     {
         if (DirtyMask & (1u << L))
         {
-            RebuildLevel(L, CandDynamic[L], CandStatic[L]);
+            RebuildLevel(L, ScratchCandDynamic[L], ScratchCandStatic[L]);
         }
     }
 
@@ -736,10 +746,15 @@ bool AdaptiveSurfelField::Update(
     for (uint32_t S : PendingFree) FreeList.push_back(S);
     PendingFree.clear();
 
-    std::vector<uint8_t> NeedsReselect(Forests.size(), ReselectAll ? 1u : 0u);
+    ScratchNeedsReselect.assign(Forests.size(), ReselectAll ? 1u : 0u);
+    auto& NeedsReselect = ScratchNeedsReselect;
     for (uint32_t Fi : MovedForests) NeedsReselect[Fi] = 1u;
 
-    std::vector<std::vector<int32_t>> Selections(Forests.size());
+    if (ScratchSelections.size() != Forests.size())
+    {
+        ScratchSelections.resize(Forests.size());
+    }
+    auto& Selections = ScratchSelections;
     float LodScale = ReselectAll ? 1.0f : AutoLodScale;
     for (uint32_t Attempt = 0u; Attempt < 10u; ++Attempt)
     {

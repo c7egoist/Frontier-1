@@ -1,8 +1,9 @@
 /*============================================================================================================================================
                                                     SURFELGISPECULARRESOLVE.SLANG
 ============================================================================================================================================*/
-// Passes 5 + 6: 3D World Surfel SH1 Gather + CWBVH8 Contact Ray AO + CWBVH8 Glossy/Clearcoat Reflections + Thin-Glass Cabin Refraction
-// + Clip-W Temporal Stabilization + All 9 HTML Diagnostic Modes (0..8) + AgX Studio Neutral Tonemap + Split-Screen Wipe -> RGBA8!
+// Passes 5 + 6: 3D World Surfel SH1 Gather + Hi-Z GTAO (Multi-Bounce Colored AO & Bent Normals) + Optional CWBVH8 Contact Ray
+// + CWBVH8 Glossy/Clearcoat Reflections + Thin-Glass Cabin Refraction + Clip-W Temporal Stabilization
+// + Full Viewport Debug Dropdown (G-Buffer, Hi-Z GTAO Occlusion & Bent Normals, All 9 HTML Surfel Modes) + AgX Studio Neutral -> RGBA8!
 
 #include "SurfelGiCommon.slang"
 
@@ -30,6 +31,7 @@
 [[vk::binding(21, 0)]] RWTexture2D<float4>                        outNextHistGi;
 [[vk::binding(22, 0)]] RWTexture2D<float4>                        outNextHistRefl;
 [[vk::binding(23, 0)]] RWTexture2D<float4>                        outDisplayRgba8;
+[[vk::binding(24, 0)]] Texture2D<float4>                          tGtaoBentVis; // (WorldBentNormal.xyz, AoVisibility)
 
 float3 EvaluateSecondaryLitRadiance(SurfelRayHit Hit, float3 IncomingDir)
 {
@@ -53,12 +55,47 @@ float3 SurfelHeatmapTurbo(float TIn)
         0.10667 + T * (12.6419 + T * (-60.5820 + T * (110.362 - T * 89.9031 + T * T * 27.3482)))));
 }
 
+// Fast 5-tap edge-aware cross-bilateral filter on Hi-Z GTAO (WorldBentNormal.xyz, AoVisibility)
+float4 FilterHiZGtao5Tap(int2 Px, uint2 Dims, float CenterZ, float3 ShadeN)
+{
+    float4 Center = tGtaoBentVis.Load(int3(Px, 0));
+    float3 AccN   = Center.xyz * 2.0;
+    float  AccAo  = Center.w   * 2.0;
+    float  AccW   = 2.0;
+
+    static const int2 Offsets[4] = {
+        int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)
+    };
+    int2 MaxCoord = int2(Dims) - int2(1, 1);
+
+    [unroll]
+    for (uint K = 0u; K < 4u; ++K)
+    {
+        int2 Q = clamp(Px + Offsets[K], int2(0, 0), MaxCoord);
+        float4 Qnd = tGBufNormDep.Load(int3(Q, 0));
+        if (Qnd.w <= 1.0e-4 || Qnd.w >= 9.9e4) continue;
+
+        float ZRel  = abs(Qnd.w - CenterZ) / max(0.15, CenterZ);
+        float NSim  = max(0.0, dot(normalize(Qnd.xyz), ShadeN));
+        float WEdge = exp(-ZRel * 24.0) * pow(NSim, 8.0);
+        if (WEdge > 1.0e-3)
+        {
+            float4 Qg = tGtaoBentVis.Load(int3(Q, 0));
+            AccN  += Qg.xyz * WEdge;
+            AccAo += Qg.w   * WEdge;
+            AccW  += WEdge;
+        }
+    }
+
+    float3 FiltN = (dot(AccN, AccN) > 1.0e-6) ? normalize(AccN) : ShadeN;
+    return float4(FiltN, saturate(AccAo / AccW));
+}
+
 float4 PresentHdrToDisplay(float3 Hdr, float2 Uv, uint RenderMode, uint2 Dims)
 {
     float3 Exposed = max(float3(0.0), Hdr) * uFrame.SkyTopAndExposure.w;
     float3 Tonemapped = SurfelAgxStudioNeutralTonemap(Exposed);
 
-    // Optional PostProcess contrast & saturation controls from Frontier Editor
     float Sat = max(0.0, uFrame.PostProcessParams.x);
     float Con = max(0.2, uFrame.PostProcessParams.y);
     if (abs(Sat - 1.0) > 1.0e-3)
@@ -104,18 +141,39 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         return;
     }
 
-    int2   Px         = int2(Tid.xy);
-    float2 Uv         = (float2(Tid.xy) + float2(0.5, 0.5)) / float2(Dims);
-    uint   RenderMode = uFrame.ViewportAndFrame.w;
+    int2   Px           = int2(Tid.xy);
+    float2 Uv           = (float2(Tid.xy) + float2(0.5, 0.5)) / float2(Dims);
+    uint   DebugChannel = uFrame.DebugAndGtaoMeta.x;
+    // Map Debug Dropdown Surfel GI views (30..37) directly onto HTML Modes (1..8)
+    uint   RenderMode   = (DebugChannel >= 30u && DebugChannel <= 37u)
+        ? (DebugChannel - 29u)
+        : uFrame.ViewportAndFrame.w;
+
     float3 CamPos     = uFrame.CamOriginTanX.xyz;
     float3 PrimaryDir = SurfelPrimaryCameraRay(uFrame, Tid.xy);
     float4 NormDep    = tGBufNormDep.Load(int3(Px, 0));
 
     if (NormDep.w <= 0.0 || NormDep.w >= 1.0e5)
     {
-        float3 Sky = EvaluateSurfelSkyEnvironment(uFrame, PrimaryDir);
-        outNextHistGi[Px]   = float4(0.0);
+        outNextHistGi[Px]   = float4(0.0, 0.0, 0.0, 1.0);
         outNextHistRefl[Px] = float4(0.0);
+        if (DebugChannel == 28u || DebugChannel == 9u)
+        {
+            outDisplayRgba8[Px] = float4(1.0, 1.0, 1.0, 1.0);
+            return;
+        }
+        if (DebugChannel == 29u || DebugChannel == 3u || DebugChannel == 7u)
+        {
+            float3 BgN = normalize(PrimaryDir) * 0.5 + 0.5;
+            outDisplayRgba8[Px] = float4(BgN, 1.0);
+            return;
+        }
+        if (DebugChannel == 1u)
+        {
+            outDisplayRgba8[Px] = float4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+        float3 Sky = EvaluateSurfelSkyEnvironment(uFrame, PrimaryDir);
         outDisplayRgba8[Px] = PresentHdrToDisplay(Sky, Uv, RenderMode, Dims);
         return;
     }
@@ -131,8 +189,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     if ((Mat.Flags & kSurfelMatFlagSkyDome) != 0u)
     {
         float3 SkyCol = max(Mat.Emission, EvaluateSurfelSkyEnvironment(uFrame, PrimaryDir));
-        outNextHistGi[Px]   = float4(0.0);
+        outNextHistGi[Px]   = float4(0.0, 0.0, 0.0, 1.0);
         outNextHistRefl[Px] = float4(0.0);
+        if (DebugChannel == 28u || DebugChannel == 9u)
+        {
+            outDisplayRgba8[Px] = float4(1.0, 1.0, 1.0, 1.0);
+            return;
+        }
         outDisplayRgba8[Px] = PresentHdrToDisplay(SkyCol, Uv, RenderMode, Dims);
         return;
     }
@@ -144,106 +207,201 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 ViewDir = ToCam / max(1.0e-5, CamDist);
     float  NDotV   = max(1.0e-4, dot(ShadeN, ViewDir));
 
+    // Fast early-out for pure G-Buffer debug dropdown channels (zero raytracing or surfel gather overhead!)
+    if (DebugChannel >= 1u && DebugChannel <= 7u)
+    {
+        float3 DbgSrgb = float3(0.0);
+        if (DebugChannel == 1u) // Depth
+        {
+            float LinD = saturate(1.0 - NormDep.w / 32.0);
+            DbgSrgb = float3(LinD, LinD, LinD);
+        }
+        else if (DebugChannel == 2u) // Albedo
+        {
+            DbgSrgb = SurfelLinearToSrgb(saturate(Mat.Albedo));
+        }
+        else if (DebugChannel == 3u) // Shading Normal
+        {
+            DbgSrgb = saturate(ShadeN * 0.5 + 0.5);
+        }
+        else if (DebugChannel == 4u) // Roughness
+        {
+            DbgSrgb = float3(Mat.Roughness, Mat.Roughness, Mat.Roughness);
+        }
+        else if (DebugChannel == 5u) // Metalness
+        {
+            DbgSrgb = float3(Mat.Metalness, Mat.Metalness, Mat.Metalness);
+        }
+        else if (DebugChannel == 6u) // Material / Instance ID
+        {
+            DbgSrgb = SurfelPaletteColor(MatSlot * 37u + InstIdx * 131u + 7u);
+        }
+        else // 7u: Geometric Normal
+        {
+            DbgSrgb = saturate(GeomN * 0.5 + 0.5);
+        }
+        outDisplayRgba8[Px] = float4(DbgSrgb, 1.0);
+        return;
+    }
+
     uint FrameIdx  = uFrame.ViewportAndFrame.z;
     uint FlagsMask = uint(uFrame.SkyGroundAndFlags.w + 0.5);
     bool EnableRefl       = ((FlagsMask & 2u) != 0u);
     bool EnableContactRay = ((FlagsMask & 4u) != 0u);
     bool HasPrevHist      = ((FlagsMask & 8u) != 0u);
+    bool EnableHiZGtao    = (uFrame.DebugAndGtaoMeta.y != 0u);
+    uint QualityTier      = uFrame.DebugAndGtaoMeta.w;
     bool IsThinGlass      = ((Mat.Flags & kSurfelMatFlagThinGlass) != 0u);
     bool NeedDiscVis      = (RenderMode == 4u) || (RenderMode == 8u);
+    bool PureGtaoDebug    = (DebugChannel == 28u || DebugChannel == 29u || DebugChannel == 9u);
+
+    // 0. Hi-Z GTAO 5-tap edge-aware spatial filter (gives clean crevice visibility + world bent normal!)
+    float4 GtaoData    = (EnableHiZGtao && !IsThinGlass) ? FilterHiZGtao5Tap(Px, Dims, NormDep.w, ShadeN) : float4(ShadeN, 1.0);
+    float3 BentWorldN  = GtaoData.xyz;
+    float  HiZGtaoVis  = GtaoData.w;
+
+    // Fast path for Hi-Z GTAO Bent Normal debug view (29)
+    if (DebugChannel == 29u)
+    {
+        outDisplayRgba8[Px] = float4(saturate(BentWorldN * 0.5 + 0.5), 1.0);
+        return;
+    }
 
     uint   StbnPhase = FrameIdx & 15u;
     float2 BnContact = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase);
     float2 BnStatic  = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, 0u);
 
-    // 1. Primary 3D World Surfel SH1 Cloud Gather
-    SurfelGatherResult SurfelGather = EvaluateWorldSurfelGi(
-        uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead,
-        WorldPos, ShadeN, GeomN, InstIdx, NeedDiscVis);
-    float3 IndirectIrr = SurfelGather.Irradiance * uFrame.QualityKnobs.x;
-
-    // 2. Short-Range Sub-Surfel Crevice & Contact CWBVH8 -> Surfel Ray
-    float ContactRange = uFrame.GiTraceKnobs.w;
-    float ContactAo    = 1.0;
-    if (EnableContactRay && ContactRange > 0.02 && !IsThinGlass)
+    // 1. Primary 3D World Surfel SH1 Cloud Gather (tilted subtly toward Hi-Z GTAO Bent Normal in crevices!)
+    float3 GiSampleN = (EnableHiZGtao && !IsThinGlass)
+        ? normalize(lerp(ShadeN, BentWorldN, saturate((1.0 - HiZGtaoVis) * 0.45)))
+        : ShadeN;
+    SurfelGatherResult SurfelGather = (SurfelGatherResult)0;
+    float3 IndirectIrr = float3(0.0);
+    if (!PureGtaoDebug)
     {
-        float3 CDir = SurfelSampleCosineHemisphere(BnContact, ShadeN);
-        if (dot(CDir, GeomN) > 0.03)
-        {
-            float3 COrig = WorldPos + GeomN * clamp(0.002 + CamDist * 0.0004, 0.002, 0.012);
-            SurfelRayHit CHit = TraceSurfelClosestHit(
-                CwbvhNodes, CwbvhTris, CwbvhShading,
-                TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
-                Materials, uFrame.GridAndVisMeta.z,
-                COrig, CDir, 0.004, ContactRange, true);
-            if (CHit.Hit)
-            {
-                float  Prox    = pow(1.0 - saturate(CHit.Distance / ContactRange), 1.5);
-                float3 NearRad = min(EvaluateSecondaryLitRadiance(CHit, CDir), float3(4.0));
-                IndirectIrr = lerp(IndirectIrr, NearRad * kSurfelPi, Prox * 0.28);
-                ContactAo   = 1.0 - Prox * 0.38;
-            }
-        }
+        SurfelGather = EvaluateWorldSurfelGi(
+            uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead,
+            WorldPos, GiSampleN, GeomN, InstIdx, NeedDiscVis);
+        IndirectIrr = SurfelGather.Irradiance * uFrame.QualityKnobs.x;
     }
 
-    // 3. Hybrid CWBVH8 Glossy & Clearcoat 3D Reflections + Thin-Glass Cabin Transmission
+    // 2 + 3. Unified Secondary CWBVH8 Ray Loop (0=ContactCrevice, 1=GlossyReflection, 2=ThinGlassTransmission)
+    //        Sharing ONE TraceSurfelClosestHit + EvaluateSecondaryLitRadiance site keeps SPIR-V & VGPRs lean!
+    float  ContactRange     = uFrame.GiTraceKnobs.w;
+    float  CombinedAo       = HiZGtaoVis;
     float3 RawReflRadiance  = float3(0.0);
     float3 GlassTransmitted = float3(0.0);
     float  EffRough         = (Mat.CoatWeight > 0.25) ? min(Mat.Roughness, Mat.CoatRoughness) : Mat.Roughness;
     float3 MirrorDir        = reflect(-ViewDir, ShadeN);
-    bool   DidTraceReflRay  = EnableRefl && (IsThinGlass || Mat.CoatWeight > 0.10 || Mat.Metalness > 0.20 || Mat.Roughness < 0.36);
 
-    if (DidTraceReflRay)
+    bool RunContactRay   = EnableContactRay && ContactRange > 0.02 && !IsThinGlass && !PureGtaoDebug &&
+                           (!EnableHiZGtao || QualityTier >= 4u);
+    bool NeedReflWork    = !PureGtaoDebug && (RenderMode == 0u || RenderMode == 5u || RenderMode == 7u || RenderMode == 4u || DebugChannel == 11u);
+    bool DidTraceReflRay = NeedReflWork && EnableRefl &&
+                           (IsThinGlass || Mat.CoatWeight > 0.12 || Mat.Metalness > 0.25 || Mat.Roughness < 0.29);
+    bool RunGlassRay     = IsThinGlass && !PureGtaoDebug;
+
+    [loop]
+    for (uint RayPass = 0u; RayPass < 3u; ++RayPass)
     {
-        float3 ReflDir = MirrorDir;
-        if (EffRough > 0.14)
+        bool   DoTrace  = false;
+        float3 RayOrig  = float3(0.0);
+        float3 RayDir   = float3(0.0);
+        float  RayTMin  = 0.004;
+        float  RayTMax  = 1.0;
+        bool   SkipGlass = false;
+
+        if (RayPass == 0u && RunContactRay)
         {
-            float3 RT, RB;
-            SurfelBuildOrthonormalBasis(MirrorDir, RT, RB);
-            float2 BnRefl     = (EffRough > 0.22) ? SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase + 17u) : BnStatic;
-            float  LobeSpread = (EffRough - 0.14) * EffRough * 0.12;
-            float  RAng       = kSurfelTau * BnRefl.x;
-            float  RRad       = sqrt(BnRefl.y) * LobeSpread;
-            ReflDir = normalize(MirrorDir + (RT * cos(RAng) + RB * sin(RAng)) * RRad);
+            float3 CDir = SurfelSampleCosineHemisphere(BnContact, ShadeN);
+            if (dot(CDir, GeomN) > 0.03)
+            {
+                DoTrace   = true;
+                RayOrig   = WorldPos + GeomN * clamp(0.002 + CamDist * 0.0004, 0.002, 0.012);
+                RayDir    = CDir;
+                RayTMin   = 0.004;
+                RayTMax   = ContactRange;
+                SkipGlass = true;
+            }
         }
-        if (dot(ReflDir, GeomN) < 0.02)
+        else if (RayPass == 1u && DidTraceReflRay)
         {
-            ReflDir = normalize(ReflDir - GeomN * (dot(ReflDir, GeomN) - 0.03));
+            float3 ReflDir = MirrorDir;
+            if (EffRough > 0.14)
+            {
+                float3 RT, RB;
+                SurfelBuildOrthonormalBasis(MirrorDir, RT, RB);
+                float2 BnRefl     = (EffRough > 0.22) ? SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase + 17u) : BnStatic;
+                float  LobeSpread = (EffRough - 0.14) * EffRough * 0.12;
+                float  RAng       = kSurfelTau * BnRefl.x;
+                float  RRad       = sqrt(BnRefl.y) * LobeSpread;
+                ReflDir = normalize(MirrorDir + (RT * cos(RAng) + RB * sin(RAng)) * RRad);
+            }
+            if (dot(ReflDir, GeomN) < 0.02)
+            {
+                ReflDir = normalize(ReflDir - GeomN * (dot(ReflDir, GeomN) - 0.03));
+            }
+            DoTrace   = true;
+            RayOrig   = WorldPos + GeomN * clamp(0.003 + CamDist * 0.0005, 0.003, 0.016);
+            RayDir    = ReflDir;
+            RayTMin   = 0.006;
+            RayTMax   = clamp(uFrame.GiTraceKnobs.y * 2.0, 16.0, 72.0);
+            SkipGlass = false;
+        }
+        else if (RayPass == 2u && RunGlassRay)
+        {
+            DoTrace   = true;
+            RayOrig   = WorldPos - GeomN * 0.012;
+            RayDir    = -ViewDir;
+            RayTMin   = 0.015;
+            RayTMax   = 72.0;
+            SkipGlass = true;
         }
 
-        float3 ROrig = WorldPos + GeomN * clamp(0.003 + CamDist * 0.0005, 0.003, 0.016);
-        float  MaxReflDist = clamp(uFrame.GiTraceKnobs.y * 2.5, 16.0, 140.0);
-        SurfelRayHit RHit = TraceSurfelClosestHit(
+        if (!DoTrace) continue;
+
+        SurfelRayHit Hit = TraceSurfelClosestHit(
             CwbvhNodes, CwbvhTris, CwbvhShading,
             TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
             Materials, uFrame.GridAndVisMeta.z,
-            ROrig, ReflDir, 0.006, MaxReflDist, false);
-        RawReflRadiance = RHit.Hit ? EvaluateSecondaryLitRadiance(RHit, ReflDir) : EvaluateSurfelSkyEnvironment(uFrame, ReflDir);
-        RawReflRadiance = min(RawReflRadiance, float3(16.0));
-    }
-    else
-    {
-        SurfelGatherResult RoughSpec = EvaluateWorldSurfelGi(
-            uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead,
-            WorldPos, normalize(lerp(MirrorDir, ShadeN, 0.55)), GeomN, InstIdx, false);
-        RawReflRadiance = RoughSpec.Irradiance * kSurfelInvPi;
+            RayOrig, RayDir, RayTMin, RayTMax, SkipGlass);
+
+        float3 HitRad = Hit.Hit
+            ? EvaluateSecondaryLitRadiance(Hit, RayDir)
+            : ((RayPass == 0u) ? float3(0.0) : EvaluateSurfelSkyEnvironment(uFrame, RayDir));
+
+        if (RayPass == 0u)
+        {
+            if (Hit.Hit)
+            {
+                float Prox  = pow(1.0 - saturate(Hit.Distance / ContactRange), 1.5);
+                IndirectIrr = lerp(IndirectIrr, min(HitRad, float3(4.0)) * kSurfelPi, Prox * 0.28);
+                float RayAo = 1.0 - Prox * 0.38;
+                CombinedAo  = EnableHiZGtao ? min(CombinedAo, RayAo) : RayAo;
+            }
+        }
+        else if (RayPass == 1u)
+        {
+            RawReflRadiance = min(HitRad, float3(16.0));
+        }
+        else
+        {
+            GlassTransmitted = HitRad;
+        }
     }
 
-    if (IsThinGlass)
+    if (!DidTraceReflRay && !PureGtaoDebug)
     {
-        float3 TOrig = WorldPos - GeomN * 0.012;
-        SurfelRayHit THit = TraceSurfelClosestHit(
-            CwbvhNodes, CwbvhTris, CwbvhShading,
-            TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
-            Materials, uFrame.GridAndVisMeta.z,
-            TOrig, -ViewDir, 0.015, 90.0, true);
-        GlassTransmitted = THit.Hit ? EvaluateSecondaryLitRadiance(THit, -ViewDir) : EvaluateSurfelSkyEnvironment(uFrame, -ViewDir);
+        // Zero-cost directional rough specular directly from primary SurfelGather SH1 bands!
+        float3 RoughSpecDir = normalize(lerp(MirrorDir, ShadeN, 0.55));
+        RawReflRadiance = ReconstructSurfelDirectionalIrradiance(
+            SurfelGather.ShL0, SurfelGather.ShL1x, SurfelGather.ShL1y, SurfelGather.ShL1z, RoughSpecDir) * kSurfelInvPi;
     }
 
-    // 4. Exact Clip-W Motion-Vector Temporal Reprojection
+    // 4. Exact Clip-W Motion-Vector Temporal Reprojection (stabilizes GI, Hi-Z GTAO, & Glossy Reflections!)
     float3 ResolvedGi   = IndirectIrr;
     float3 ResolvedRefl = RawReflRadiance;
-    float  ResolvedAo   = ContactAo;
+    float  ResolvedAo   = CombinedAo;
     float  ReflAge      = 1.0;
 
     if (HasPrevHist && !IsThinGlass)
@@ -294,9 +452,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                     ReflAge            = min(MaxRA, PrevRA + 1.0);
 
                     float GiAlpha   = max(0.045, 1.0 / ReflAge);
+                    float AoAlpha   = max(0.10,  1.5 / ReflAge); // Crisp responsive Hi-Z GTAO temporal stabilization
                     float ReflAlpha = (SubpixelMove > 0.25) ? 0.30 : max(0.06, 1.0 / ReflAge);
                     ResolvedGi      = lerp(HGi,   IndirectIrr,     GiAlpha);
-                    ResolvedAo      = lerp(HAo,   ContactAo,       GiAlpha);
+                    ResolvedAo      = lerp(HAo,   CombinedAo,      AoAlpha);
                     ResolvedRefl    = lerp(HRefl, RawReflRadiance, ReflAlpha);
                 }
             }
@@ -306,12 +465,28 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     outNextHistGi[Px]   = float4(ResolvedGi, ResolvedAo);
     outNextHistRefl[Px] = float4(ResolvedRefl, ReflAge);
 
-    // 5. Final Energy-Conserving OpenPBR + Clearcoat + Thin-Glass Shading & All 9 HTML Diagnostic Modes (0..8)
+    // Hi-Z GTAO Occlusion Debug View (DebugChannel 28 or 9)
+    if (DebugChannel == 28u || DebugChannel == 9u)
+    {
+        float AoDisp = SurfelLinearToSrgb(float3(saturate(ResolvedAo))).x;
+        outDisplayRgba8[Px] = float4(AoDisp, AoDisp, AoDisp, 1.0);
+        return;
+    }
+
+    // 5. Final Energy-Conserving OpenPBR + Multi-Bounce Hi-Z GTAO + Clearcoat + Thin-Glass Shading
     float4 FiltDiff         = tFilteredDiff.Load(int3(Px, 0));
     float4 FiltSpec         = tFilteredSpec.Load(int3(Px, 0));
     float3 DirectIrradiance = FiltDiff.xyz;
     float3 DirectSpecular   = FiltSpec.xyz * uFrame.QualityKnobs.z;
     float  ScalarShadowVis  = FiltSpec.w;
+
+    // DebugChannel 8 (Solar/Direct Shadow)
+    if (DebugChannel == 8u)
+    {
+        float Sv = saturate(ScalarShadowVis);
+        outDisplayRgba8[Px] = float4(Sv, Sv, Sv, 1.0);
+        return;
+    }
 
     float  DielecF0 = pow((Mat.Ior - 1.0) / (Mat.Ior + 1.0), 2.0) * Mat.SpecWeight;
     float3 F0       = lerp(float3(DielecF0), Mat.Albedo, Mat.Metalness);
@@ -319,6 +494,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 CoatF    = SurfelF_Schlick(NDotV, float3(0.04)) * Mat.CoatWeight;
     float3 Kd       = (float3(1.0) - FresnelV) * (float3(1.0) - CoatF) * (1.0 - Mat.Metalness);
     float3 DiffRefl = Mat.Albedo * Kd;
+
+    // Multi-bounce colored Hi-Z GTAO for indirect diffuse + Lagarde specular occlusion for indirect specular
+    float3 MultiBounceAo = EnableHiZGtao ? SurfelGtaoMultiBounce(ResolvedAo, Mat.Albedo) : float3(1.0);
+    float  SpecOcc       = EnableHiZGtao ? SurfelSpecularOcclusion(NDotV, ResolvedAo, EffRough) : ResolvedAo;
 
     float  DirectSpecDedup = DidTraceReflRay ? clamp(EffRough * 3.2, 0.14, 1.0) : 1.0;
     float3 FullPbr;
@@ -331,8 +510,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     else
     {
         float3 DirectTerm   = (DiffRefl * kSurfelInvPi) * DirectIrradiance + DirectSpecular * DirectSpecDedup;
-        float3 IndirectDiff = (DiffRefl * kSurfelInvPi) * ResolvedGi;
-        float3 IndirectSpec = ResolvedRefl * lerp(FresnelV * (1.0 - Mat.Roughness * 0.68), float3(1.0), CoatF) * uFrame.QualityKnobs.z * ResolvedAo;
+        float3 IndirectDiff = (DiffRefl * kSurfelInvPi) * ResolvedGi * MultiBounceAo;
+        float3 IndirectSpec = ResolvedRefl * lerp(FresnelV * (1.0 - Mat.Roughness * 0.68), float3(1.0), CoatF) * uFrame.QualityKnobs.z * SpecOcc;
         FullPbr             = Mat.Emission + DirectTerm + IndirectDiff + IndirectSpec;
     }
 
@@ -340,7 +519,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         ? (GlassTransmitted * 0.68 + DirectSpecular * 0.16)
         : (Mat.Emission + (DiffRefl * kSurfelInvPi) * DirectIrradiance + DirectSpecular * DirectSpecDedup);
 
+    // Modular DebugChannel 10 (Direct Lighting) & 11 (Specular & Reflections)
     uint Mode = RenderMode;
+    if (DebugChannel == 10u) Mode = 3u;
+    if (DebugChannel == 11u) Mode = 5u;
     if (Mode == 7u)
     {
         Mode = (Uv.x < uFrame.QualityKnobs.w) ? 0u : 3u;
@@ -349,10 +531,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 OutColor = FullPbr;
     if (Mode == 1u)
     {
-        // Mode 1: Pure 3D Surfel Multi-Bounce GI Irradiance on neutral 0.78 studio clay
+        // Mode 1: Pure 3D Surfel Multi-Bounce GI Irradiance on neutral 0.78 studio clay (+ Hi-Z GTAO crevice shading)
         OutColor = IsThinGlass
             ? (GlassTransmitted * 0.62 + (float3(0.24) * kSurfelInvPi) * ResolvedGi)
-            : ((float3(0.78) * kSurfelInvPi) * ResolvedGi);
+            : ((float3(0.78) * kSurfelInvPi) * ResolvedGi * (EnableHiZGtao ? SurfelGtaoMultiBounce(ResolvedAo, float3(0.78)) : float3(1.0)));
     }
     else if (Mode == 2u)
     {

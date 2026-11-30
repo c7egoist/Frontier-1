@@ -20,7 +20,7 @@ static const uint  kSurfelCellsPerLevel = 32768u;
 static const uint  kSurfelMatFlagThinGlass = 1u << 0u;
 static const uint  kSurfelMatFlagSkyDome   = 1u << 1u;
 
-// Exact 368-byte UBO (static_assert enforced in HtmlSurfelGiRenderPass.h, 512-byte dynamic ring slice)
+// Exact 400-byte UBO (static_assert enforced in HtmlSurfelGiRenderPass.h, 512-byte dynamic ring slice)
 struct GpuSurfelGiFrameUniforms
 {
     float4 CamOriginTanX;        // [0]   xyz = CameraOrigin,  w = TanHalfFovX
@@ -41,6 +41,8 @@ struct GpuSurfelGiFrameUniforms
     float4 ClipmapMeta;          // [240] x = BaseCellSize (0.40), y = InvBaseCellSize (2.5), z = TimeSec, w = WarmupBounceFlag (>0.5 warmup, <-0.5 dynamic, 0 steady)
     float4 PostProcessParams;    // [256] x = Saturation, y = Contrast, z = Vignette, w = SkyFillGain
     int4   ClipmapOrigin[6];     // [272..367] 6 x int4 toroidal clipmap window cell origins
+    float4 HiZGtaoParams;        // [368] x = Strength, y = SearchRadiusM, z = SliceCount, w = StepsPerSide
+    uint4  DebugAndGtaoMeta;     // [384] x = DebugChannel (0=Lit,1..22=Modular,28=HiZGtaoVis,29=HiZGtaoBentN,30..37=Surfel1..8), y = GtaoEnabled, z = HiZMipCount, w = QualityTier
 };
 
 // Exact 80-byte PBR Material record (5 x float4)
@@ -546,10 +548,30 @@ struct SurfelGatherResult
 {
     float3 Irradiance;     // Multi-bounce indirect directional SH1 irradiance
     float3 TotalRadiosity; // Pre-integrated shadowed direct + indirect outgoing radiance
+    float3 ShL0;           // Normalized linear SH1 L0 band (reused for zero-cost rough specular!)
+    float3 ShL1x;          // Normalized linear SH1 L1x band
+    float3 ShL1y;          // Normalized linear SH1 L1y band
+    float3 ShL1z;          // Normalized linear SH1 L1z band
     float  Coverage;
     uint   ActiveCount;
     float3 DiscVisColor;
 };
+
+// Jimenez SIGGRAPH 2016 GTAO multi-bounce colored AO approximation
+float3 SurfelGtaoMultiBounce(float Visibility, float3 Albedo)
+{
+    float3 A =  2.0404 * Albedo - 0.3324;
+    float3 B = -4.7951 * Albedo + 0.6417;
+    float3 C =  2.7552 * Albedo + 0.6903;
+    float  X = saturate(Visibility);
+    return saturate(max(float3(X), ((X * A + B) * X + C) * X));
+}
+
+// Lagarde/Jimenez specular occlusion derived from diffuse AO & roughness
+float SurfelSpecularOcclusion(float NDotV, float Ao, float Roughness)
+{
+    return saturate(pow(max(0.0, NDotV + Ao), exp2(-16.0 * Roughness - 1.0)) - 1.0 + Ao);
+}
 
 float ReconstructGeomericsSh1Channel(float L0, float3 L1, float3 N)
 {
@@ -638,7 +660,11 @@ SurfelGatherResult EvaluateWorldSurfelGi(
     uint HeaderWords = U.GridAndVisMeta.x;
     float3 QueryP    = P + GeomN * 0.010;
 
-    float3 AccIrr       = float3(0.0);
+    // Linear SH1 accumulation + single Geomerics SH1 evaluation after the loop (6x-8x less bandwidth & ALU!)
+    float3 AccL0        = float3(0.0);
+    float3 AccL1x       = float3(0.0);
+    float3 AccL1y       = float3(0.0);
+    float3 AccL1z       = float3(0.0);
     float3 AccTotRad    = float3(0.0);
     float  AccWeight    = 0.0;
     uint   HitCount     = 0u;
@@ -648,29 +674,28 @@ SurfelGatherResult EvaluateWorldSurfelGi(
     SurfelClipmapCellRef CRef = LocateSurfelClipmapCell(U, QueryP);
     if (CRef.Level >= 0 && HeaderWords > 0u)
     {
-        uint Start = SurfelGrid[CRef.CellIdx * 2u + 0u];
-        uint Count = min(SurfelGrid[CRef.CellIdx * 2u + 1u], 512u);
-        for (uint I = 0u; I < Count; ++I)
+        uint Start    = SurfelGrid[CRef.CellIdx * 2u + 0u];
+        uint RawCount = SurfelGrid[CRef.CellIdx * 2u + 1u];
+        uint MaxScan  = ComputeDiscVis ? min(RawCount, 256u) : min(RawCount, 96u);
+
+        for (uint I = 0u; I < MaxScan; ++I)
         {
             uint   SIdx  = SurfelGrid[HeaderWords + Start + I];
             uint   GBase = SIdx * 3u;
-            float4 G0    = SurfelGeometry[GBase + 0u];
-            float4 G1    = SurfelGeometry[GBase + 1u];
-            float4 G2    = SurfelGeometry[GBase + 2u];
 
-            float3 SPos   = G0.xyz;
+            // Deferred load 1: G0 (16 B) — reject ~75% of out-of-radius surfels before loading G1/G2/Irr!
+            float4 G0     = SurfelGeometry[GBase + 0u];
             float  RawRad = G0.w;
             if (RawRad <= 0.0) continue;
             float  SRad   = RawRad * 1.10;
-            float3 SNorm  = G1.xyz;
-            uint   MetaW  = asuint(G2.w);
-            uint   SInst  = MetaW >> 16u;
-
-            float3 Delta  = P - SPos;
+            float3 Delta  = P - G0.xyz;
             float  DistSq = dot(Delta, Delta);
             if (DistSq >= SRad * SRad) continue;
 
-            float NAlign = dot(GeomN, SNorm);
+            // Deferred load 2: G1 (16 B) — check normal alignment & ellipsoidal slab distance
+            float4 G1     = SurfelGeometry[GBase + 1u];
+            float3 SNorm  = G1.xyz;
+            float  NAlign = dot(GeomN, SNorm);
             if (NAlign <= -0.32) continue;
 
             float DNormRec = dot(Delta, GeomN);
@@ -682,6 +707,11 @@ SurfelGatherResult EvaluateWorldSurfelGi(
             float NormSc    = NormDist * 2.55;
             float UEllipSq  = (TanDistSq + NormSc * NormSc) / max(1.0e-5, SRad * SRad);
             if (UEllipSq >= 1.0) continue;
+
+            // Deferred load 3: G2 (meta/instance) & SH1 Irradiance rows ONLY for contributing surfels
+            float4 G2    = SurfelGeometry[GBase + 2u];
+            uint   MetaW = asuint(G2.w);
+            uint   SInst = MetaW >> 16u;
 
             float UEllip = sqrt(UEllipSq);
             float OneMU  = 1.0 - UEllip;
@@ -697,17 +727,17 @@ SurfelGatherResult EvaluateWorldSurfelGi(
             float4 Row2  = SurfelIrrRead[IBase + 2u];
             float4 Row3  = SurfelIrrRead[IBase + 3u];
 
-            float3 DirIrr = ReconstructSurfelDirectionalIrradiance(Row0.xyz, Row1.xyz, Row2.xyz, Row3.xyz, ShadingN);
-            float3 TotRad = float3(Row1.w, Row2.w, Row3.w);
-
-            AccIrr    += DirIrr * W;
-            AccTotRad += TotRad * W;
+            AccL0     += Row0.xyz * W;
+            AccL1x    += Row1.xyz * W;
+            AccL1y    += Row2.xyz * W;
+            AccL1z    += Row3.xyz * W;
+            AccTotRad += float3(Row1.w, Row2.w, Row3.w) * W;
             AccWeight += W;
             HitCount  += 1u;
 
             if (ComputeDiscVis)
             {
-                bool  LodVis     = (U.ViewportAndFrame.w == 8u);
+                bool  LodVis     = (U.ViewportAndFrame.w == 8u) || (U.DebugAndGtaoMeta.x == 37u);
                 float TanDist    = sqrt(TanDistSq);
                 float DiscR      = RawRad * 0.52;
                 float NormMetric = TanDist / max(0.03, DiscR) + NormDist * 5.0;
@@ -717,10 +747,15 @@ SurfelGatherResult EvaluateWorldSurfelGi(
                     float Ring   = smoothstep(0.80, 0.94, TanDist / max(0.03, DiscR)) * (1.0 - smoothstep(0.95, 1.06, TanDist / max(0.03, DiscR)));
                     uint  LodLvl = (MetaW >> 12u) & 0xFu;
                     float3 Tint  = LodVis ? SurfelLodLevelColor(LodLvl) : SurfelPaletteColor(SIdx);
-                    float3 RadLv = LodVis ? float3(0.55) : max(float3(0.14), TotRad * 1.15 + Row0.xyz * 0.38);
+                    float3 TotRadS = float3(Row1.w, Row2.w, Row3.w);
+                    float3 RadLv = LodVis ? float3(0.55) : max(float3(0.14), TotRadS * 1.15 + Row0.xyz * 0.38);
                     float3 LitD  = RadLv * lerp(float3(1.0), Tint, LodVis ? 0.85 : 0.48);
                     BestDiscCol  = lerp(LitD, Tint * 1.55, Ring * 0.88);
                 }
+            }
+            else if (HitCount >= 16u && AccWeight >= 2.5)
+            {
+                break;
             }
         }
     }
@@ -730,16 +765,30 @@ SurfelGatherResult EvaluateWorldSurfelGi(
     float3 SkyFallback = SkyRad * kSurfelPi;
     if (AccWeight > 1.0e-4)
     {
-        float3 SurfIrr = AccIrr / AccWeight;
-        float3 SurfTot = AccTotRad / AccWeight;
+        float  InvW    = 1.0 / AccWeight;
+        float3 NormL0  = AccL0  * InvW;
+        float3 NormL1x = AccL1x * InvW;
+        float3 NormL1y = AccL1y * InvW;
+        float3 NormL1z = AccL1z * InvW;
+        float3 SurfIrr = ReconstructSurfelDirectionalIrradiance(NormL0, NormL1x, NormL1y, NormL1z, ShadingN);
+        float3 SurfTot = AccTotRad * InvW;
         float  Conf    = saturate(AccWeight / 0.03);
+
         Res.Irradiance     = lerp(SkyFallback, SurfIrr, Conf);
         Res.TotalRadiosity = lerp(SkyRad,      SurfTot, Conf);
+        Res.ShL0           = lerp(SkyFallback, NormL0,  Conf);
+        Res.ShL1x          = NormL1x * Conf;
+        Res.ShL1y          = NormL1y * Conf;
+        Res.ShL1z          = NormL1z * Conf;
     }
     else
     {
         Res.Irradiance     = SkyFallback;
         Res.TotalRadiosity = SkyRad;
+        Res.ShL0           = SkyFallback;
+        Res.ShL1x          = float3(0.0);
+        Res.ShL1y          = float3(0.0);
+        Res.ShL1z          = float3(0.0);
     }
     Res.Coverage     = AccWeight;
     Res.ActiveCount  = HitCount;
@@ -923,7 +972,7 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
             if (CosPolar > -0.05)
             {
                 float NDotL = max(0.0, dot(N, LDir));
-                if (NDotL > 0.0 || ComputeSpec)
+                if (NDotL > 0.0)
                 {
                     float  Theta   = acos(CosPolar);
                     float3 Bitan   = cross(BeamAxis, Lum.AxisUAndParamU.xyz);
@@ -967,7 +1016,7 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
             float  Dist  = sqrt(DistSq);
             float3 LDir  = ToLamp / Dist;
             float  NDotL = max(0.0, dot(N, LDir));
-            if (NDotL > 0.0 || ComputeSpec)
+            if (NDotL > 0.0)
             {
                 float  Win = pow(saturate(1.0 - pow(Dist / Range, 4.0)), 2.0);
                 float3 Li  = Lum.RadianceAndExtra.xyz * (Win / DistSq);

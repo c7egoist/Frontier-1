@@ -179,13 +179,15 @@ int main()
     std::printf("[HtmlSurfelGiValidation] RepoRoot=%s | ShaderDir=%s\n",
                 RepoRoot.string().c_str(), ShaderDir.string().c_str());
 
-    // 1. SPIR-V Size Audit across all 6 lean modular shaders
-    const std::array<const char*, 6u> ShaderNames = {{
+    // 1. SPIR-V Size Audit across all 8 lean modular Surfel GI + Hi-Z GTAO shaders
+    const std::array<const char*, 8u> ShaderNames = {{
         "SurfelVisibilityGBuffer.comp.spv",
         "SurfelLodTransfer.comp.spv",
         "SurfelRadiosityIntegrate.comp.spv",
         "EmissiveDirectShadow.comp.spv",
         "BlockerPenumbraFilter.comp.spv",
+        "SurfelDepthPyramid.comp.spv",
+        "SurfelHiZGtao.comp.spv",
         "SurfelGiSpecularResolve.comp.spv",
     }};
     uint64_t TotalSpvBytes = 0ull;
@@ -202,8 +204,8 @@ int main()
             AllLeanOk = false;
         }
     }
-    Tally.Verify(AllLeanOk, "All 6 modular Surfel GI SPIR-V shaders compiled & lean (< 120 KB each)");
-    Tally.Verify(TotalSpvBytes < 320ull * 1024ull, "Combined 6-shader SPIR-V footprint < 320 KB (no megakernel bloat)");
+    Tally.Verify(AllLeanOk, "All 8 modular Surfel GI + Hi-Z GTAO SPIR-V shaders compiled & lean (< 120 KB each)");
+    Tally.Verify(TotalSpvBytes < 340ull * 1024ull, "Combined 8-shader SPIR-V footprint < 340 KB (no megakernel bloat)");
 
     // 2. Initialize AutoSpace Lobby 1 Cyclorama + VulkanWorldRenderSequence
     constexpr uint32_t TileW = 480u;
@@ -357,6 +359,80 @@ int main()
     const double VisParityRmse = ComputeRgbRmse(Phase7AFrame, LegacyFlatFrame, TileW, TileH);
     std::printf("[HtmlSurfelGiValidation] Phase 7A vs Legacy Flat VisBuffer Parity RMSE=%.5f\n", VisParityRmse);
     Tally.Verify(P7Ok && LegOk && VisParityRmse < 0.02, "Phase 7A ClusterVis matches Legacy Flat VisBuffer (RMSE < 0.02)");
+
+    // 7. Hi-Z GTAO Occlusion, Bent Normals, Toggle Impact & Viewport Debug Dropdown Routing (Channels 28..37)
+    WorldRenderConfiguration GtaoOffCfg = MakeSurfelCfg(0u);
+    GtaoOffCfg.SurfelFreezeRadiosity = true;
+    GtaoOffCfg.HiZGtaoEnabled        = false;
+    std::vector<uint8_t> LitGtaoOff {}, LitGtaoOn {}, GtaoVisFrame {}, GtaoBentFrame {}, DbgSurfelDiscsFrame {};
+    const bool GtaoOffOk = Renderer.RenderWorldViewportWithEngine(GtaoOffCfg, FrameIdx++, Cam, Scene, LitGtaoOff);
+
+    WorldRenderConfiguration GtaoOnCfg = MakeSurfelCfg(0u);
+    GtaoOnCfg.SurfelFreezeRadiosity = true;
+    GtaoOnCfg.HiZGtaoEnabled        = true;
+    GtaoOnCfg.HiZGtaoStrength       = 1.25f;
+    GtaoOnCfg.HiZGtaoSearchRadiusM  = 0.95f;
+    const bool GtaoOnOk = Renderer.RenderWorldViewportWithEngine(GtaoOnCfg, FrameIdx++, Cam, Scene, LitGtaoOn);
+    const ViewportTimingBreakdown GtaoTiming = Renderer.QueryLastTimingBreakdown();
+    const double GtaoToggleRmse = ComputeRgbRmse(LitGtaoOff, LitGtaoOn, TileW, TileH);
+
+    WorldRenderConfiguration DbgGtaoVisCfg = GtaoOnCfg;
+    DbgGtaoVisCfg.DebugChannel = 28u; // Hi-Z GTAO Occlusion
+    const bool DbgVisOk = Renderer.RenderWorldViewportWithEngine(DbgGtaoVisCfg, FrameIdx++, Cam, Scene, GtaoVisFrame);
+
+    WorldRenderConfiguration DbgGtaoBentCfg = GtaoOnCfg;
+    DbgGtaoBentCfg.DebugChannel = 29u; // Hi-Z GTAO Bent Normals
+    const bool DbgBentOk = Renderer.RenderWorldViewportWithEngine(DbgGtaoBentCfg, FrameIdx++, Cam, Scene, GtaoBentFrame);
+
+    WorldRenderConfiguration DbgSurfelCfg = GtaoOnCfg;
+    DbgSurfelCfg.SurfelGiRenderMode = 0u;
+    DbgSurfelCfg.DebugChannel       = 33u; // Viewport Debug Dropdown -> 3D Surfel Cloud Discs (HTML Mode 4)
+    const bool DbgSurfelOk = Renderer.RenderWorldViewportWithEngine(DbgSurfelCfg, FrameIdx++, Cam, Scene, DbgSurfelDiscsFrame);
+
+    // Measure Hi-Z GTAO Occlusion dynamic range (crevices dark, open areas bright)
+    double AoMin = 1.0, AoMax = 0.0, AoSum = 0.0, AoSqSum = 0.0;
+    double BentChromaSum = 0.0;
+    const std::size_t PixCount = static_cast<std::size_t>(TileW) * static_cast<std::size_t>(TileH);
+    for (std::size_t P = 0u; P < PixCount; ++P)
+    {
+        const double V = static_cast<double>(GtaoVisFrame[P * 4u + 0u]) / 255.0;
+        AoMin = std::min(AoMin, V);
+        AoMax = std::max(AoMax, V);
+        AoSum += V;
+        AoSqSum += V * V;
+
+        const double Br = static_cast<double>(GtaoBentFrame[P * 4u + 0u]) / 255.0;
+        const double Bg = static_cast<double>(GtaoBentFrame[P * 4u + 1u]) / 255.0;
+        const double Bb = static_cast<double>(GtaoBentFrame[P * 4u + 2u]) / 255.0;
+        BentChromaSum += std::max({ Br, Bg, Bb }) - std::min({ Br, Bg, Bb });
+    }
+    const double AoMean = AoSum / static_cast<double>(PixCount);
+    const double AoStd  = std::sqrt(std::max(0.0, AoSqSum / static_cast<double>(PixCount) - AoMean * AoMean));
+    const double BentChroma = BentChromaSum / static_cast<double>(PixCount);
+    const double SurfelDbgMatchRmse = ComputeRgbRmse(ModeFrames[4u], DbgSurfelDiscsFrame, TileW, TileH);
+
+    std::printf("[HtmlSurfelGiValidation] Hi-Z GTAO: AO Min=%.3f Mean=%.3f Max=%.3f Std=%.3f | BentChroma=%.3f | ToggleRMSE=%.4f | GpuAO=%.2f ms | DbgDropdownMode4RMSE=%.4f\n",
+                AoMin, AoMean, AoMax, AoStd, BentChroma, GtaoToggleRmse, GtaoTiming.SurfelGiHiZGtaoMs, SurfelDbgMatchRmse);
+
+    Tally.Verify(GtaoOffOk && GtaoOnOk && GtaoToggleRmse >= 0.004,
+                 "Hi-Z GTAO visibly modulates multi-bounce crevice occlusion when toggled");
+    Tally.Verify(DbgVisOk && AoMin < 0.72 && AoMax > 0.92 && AoStd >= 0.04,
+                 "DebugChannel 28 (Hi-Z GTAO Occlusion) shows real crevice shading contrast");
+    Tally.Verify(DbgBentOk && BentChroma >= 0.12,
+                 "DebugChannel 29 (Hi-Z GTAO Bent Normals) outputs directional RGB world bent normals");
+    Tally.Verify(DbgSurfelOk && SurfelDbgMatchRmse < 0.04,
+                 "DebugChannel 33 (Viewport Debug Dropdown Surfel Discs) routes cleanly to 3D Surfel GI Mode 4");
+
+    // Save 2x2 Hi-Z GTAO + Debug Dropdown proof sheet
+    const uint32_t AoSheetW = TileW * 2u;
+    const uint32_t AoSheetH = TileH * 2u;
+    std::vector<uint8_t> AoSheet(static_cast<std::size_t>(AoSheetW) * AoSheetH * 4u, 255u);
+    BlitTile(AoSheet, AoSheetW, LitGtaoOn,          TileW, TileH, 0u,    0u);
+    BlitTile(AoSheet, AoSheetW, GtaoVisFrame,       TileW, TileH, TileW, 0u);
+    BlitTile(AoSheet, AoSheetW, GtaoBentFrame,      TileW, TileH, 0u,    TileH);
+    BlitTile(AoSheet, AoSheetW, DbgSurfelDiscsFrame, TileW, TileH, TileW, TileH);
+    stbi_write_png((OutDir / "HtmlSurfelGi_HiZGtao_DebugViews.png").string().c_str(),
+                   static_cast<int>(AoSheetW), static_cast<int>(AoSheetH), 4, AoSheet.data(), static_cast<int>(AoSheetW * 4u));
 
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();

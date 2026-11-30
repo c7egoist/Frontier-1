@@ -399,6 +399,11 @@ private:
     DeviceBufferResource   CwbvhTlasNodeBuffer             {};
     DeviceBufferResource   CwbvhTlasInstanceBuffer         {};
     DeviceBufferResource   CwbvhTlasPrimIndexBuffer        {};
+    std::array<DeviceBufferResource, kLiveFrameSlots>      CwbvhTlasStagingRing {};
+    std::vector<SpatialAcceleration::GpuCwbvhTlasNode32>     PendingTlasNodes       {};
+    std::vector<SpatialAcceleration::GpuCwbvhTlasInstance128> PendingTlasInstances  {};
+    std::vector<uint32_t>                                    PendingTlasPrimIndices {};
+    bool                                                     PendingTlasGpuCopy     = false;
     // SVGF Temporal Reprojection Ping-Pong Buffers (slots 49..52)
     DeviceBufferResource   TemporalIndirectBufferA         {};
     DeviceBufferResource   TemporalIndirectBufferB         {};
@@ -422,7 +427,8 @@ private:
     std::vector<uint32_t>  ActiveCwbvhNodeBases            {};
     std::vector<uint32_t>  ActiveCwbvhTriBasesFloat4       {};
     std::vector<uint32_t>  ActiveCwbvhShadingBases         {};
-    void SynchronizeCompressedBvh8Accelerator(const WorldSceneSpecification& Scene);
+    void SynchronizeCompressedBvh8Accelerator(const WorldSceneSpecification& Scene, bool DeferTlasUpload = false);
+    void RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd, uint32_t SlotIdx);
     uint64_t               CachedCockpitDisplayAtlasGen    = 0ull;
     uint32_t               UploadedEmissiveTriCount        = 0u;
     uint32_t               UploadedEmissiveClusterCount    = 0u;

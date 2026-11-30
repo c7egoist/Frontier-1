@@ -73,7 +73,7 @@ struct WorldRenderConfiguration
     SpecularReflectionSource              ReflectionSource    = SpecularReflectionSource::WideTreeRaytrace;
     RealTimeGiCandidate                   GiCandidate         = RealTimeGiCandidate::SurfelRadiosity;
     SurfelGiQualityTier                   SurfelGiTier        = SurfelGiQualityTier::MidDynamicHiZ;
-    uint32_t                              DebugChannel           = 0u;   // [0..27] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23=LightErrorX8, 24=ToroidalClipmap, 25=StaticVsDynamic, 26=CubeGridPodsLod, 27=SplitCompare
+    uint32_t                              DebugChannel           = 0u;   // [0..37] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23..27=UnifiedLight, 28=HiZGtaoVis, 29=HiZGtaoBentN, 30..37=SurfelGI Modes 1..8
     UnifiedLightingMode                   LightingMode           = UnifiedLightingMode::UnifiedAll3;
     LightClipmapScalePreset               LightClipmapScale      = LightClipmapScalePreset::Auto;
     bool                                  AutoBakeStaticClipmap  = true;  // [-]    - Automatically re-bake dirty static clipmap slabs on static edit or toroidal scroll

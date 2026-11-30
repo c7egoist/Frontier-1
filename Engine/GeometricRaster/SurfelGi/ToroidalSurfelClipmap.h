@@ -173,6 +173,12 @@ private:
     float                         AutoLodScale    = 1.0f;
     int32_t                       GeomDirtyMin    = 0x7FFFFFFF;
     int32_t                       GeomDirtyMax    = -1;
+
+    // Persistent scratch buffers (avoids per-move heap allocations on camera orbits!)
+    std::vector<uint8_t>                              ScratchNeedsReselect {};
+    std::vector<std::vector<int32_t>>                 ScratchSelections    {};
+    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> ScratchCandDynamic {};
+    std::array<std::vector<uint32_t>, kSurfelClipmapLevels> ScratchCandStatic  {};
 };
 
 } // namespace Frontier::GeometricRaster

@@ -50,19 +50,63 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float4 CenterRawDiff = tRawDiff.Load(int3(Px, 0));
     float4 CenterRawSpec = tRawSpec.Load(int3(Px, 0));
 
-    float MaxPenumbra = CenterRawDiff.w;
-    float MinVis3x3   = CenterRawSpec.w;
-    float MaxVis3x3   = CenterRawSpec.w;
-    for (int Sy = -1; Sy <= 1; ++Sy)
+    // Single-pass 3x3 penumbra detection + moments + inner edge-stopping filter (eliminates duplicate 3x3 pre-pass!)
+    float  MaxPenumbra  = CenterRawDiff.w;
+    float  MinVis3x3    = CenterRawSpec.w;
+    float  MaxVis3x3    = CenterRawSpec.w;
+    float3 InnerDiffAcc = float3(0.0);
+    float3 InnerSpecAcc = float3(0.0);
+    float  InnerVisAcc  = 0.0;
+    float  InnerWeight  = 0.0;
+
+    float3 Moment1Diff = CenterRawDiff.xyz;
+    float3 Moment2Diff = CenterRawDiff.xyz * CenterRawDiff.xyz;
+    float3 Moment1Spec = CenterRawSpec.xyz;
+    float3 Moment2Spec = CenterRawSpec.xyz * CenterRawSpec.xyz;
+    float  MWeight     = 1.0;
+
+    float SpecRoughBlend = clamp(Rough * 2.5, 0.20, 1.0);
+    int2  MaxCoord       = int2(Dims) - int2(1, 1);
+
+    for (int Dy = -1; Dy <= 1; ++Dy)
     {
-        for (int Sx = -1; Sx <= 1; ++Sx)
+        for (int Dx = -1; Dx <= 1; ++Dx)
         {
-            int2 Sp = clamp(Px + int2(Sx, Sy), int2(0, 0), int2(Dims) - int2(1, 1));
-            float4 Rd = tRawDiff.Load(int3(Sp, 0));
-            float4 Rs = tRawSpec.Load(int3(Sp, 0));
-            MaxPenumbra = max(MaxPenumbra, Rd.w);
-            MinVis3x3   = min(MinVis3x3, Rs.w);
-            MaxVis3x3   = max(MaxVis3x3, Rs.w);
+            if (Dx == 0 && Dy == 0) continue;
+            int2 QPx = Px + int2(Dx, Dy);
+            if (QPx.x < 0 || QPx.y < 0 || QPx.x > MaxCoord.x || QPx.y > MaxCoord.y) continue;
+
+            float4 QDiff = tRawDiff.Load(int3(QPx, 0));
+            float4 QSpec = tRawSpec.Load(int3(QPx, 0));
+            MaxPenumbra = max(MaxPenumbra, QDiff.w);
+            MinVis3x3   = min(MinVis3x3, QSpec.w);
+            MaxVis3x3   = max(MaxVis3x3, QSpec.w);
+
+            float4 QNormDep = tGBufNormDep.Load(int3(QPx, 0));
+            if (QNormDep.w <= 0.0 || QNormDep.w >= 1.0e5) continue;
+
+            float4 QPosMat = tGBufPosMat.Load(int3(QPx, 0));
+            float3 QGeom   = normalize(tGBufGeomNorm.Load(int3(QPx, 0)).xyz);
+            float3 QShade  = normalize(QNormDep.xyz);
+
+            float PlaneDist = abs(dot(QPosMat.xyz - WorldPos, GeomN));
+            float WPlane    = exp(-PlaneDist * 36.0);
+            float WNorm     = pow(max(0.0, dot(ShadeN, QShade)), 20.0) * pow(max(0.0, dot(GeomN, QGeom)), 14.0);
+            float WEdge     = WPlane * WNorm;
+            if (WEdge < 1.0e-3) continue;
+
+            Moment1Diff += QDiff.xyz * WEdge;
+            Moment2Diff += (QDiff.xyz * QDiff.xyz) * WEdge;
+            Moment1Spec += QSpec.xyz * WEdge;
+            Moment2Spec += (QSpec.xyz * QSpec.xyz) * WEdge;
+            MWeight     += WEdge;
+
+            float WDist = (abs(Dx) + abs(Dy) == 1) ? 0.65 : 0.42;
+            float WK    = WEdge * WDist;
+            InnerDiffAcc += QDiff.xyz * WK;
+            InnerSpecAcc += QSpec.xyz * (WK * SpecRoughBlend);
+            InnerVisAcc  += QSpec.w * WK;
+            InnerWeight  += WK;
         }
     }
 
@@ -73,26 +117,28 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 SpatialDiff = CenterRawDiff.xyz;
     float3 SpatialSpec = CenterRawSpec.xyz;
     float  SpatialVis  = CenterRawSpec.w;
-    float3 Moment1Diff = CenterRawDiff.xyz;
-    float3 Moment2Diff = CenterRawDiff.xyz * CenterRawDiff.xyz;
-    float3 Moment1Spec = CenterRawSpec.xyz;
-    float3 Moment2Spec = CenterRawSpec.xyz * CenterRawSpec.xyz;
-    float  MWeight     = 1.0;
     float  SWeight     = 1.0;
 
-    int StepPx = max(1, int(round(max(1.0, PixelPenumbra * 0.60))));
-
-    for (int Dy = -2; Dy <= 2; ++Dy)
+    if (InPenumbra)
     {
-        for (int Dx = -2; Dx <= 2; ++Dx)
-        {
-            if (Dx == 0 && Dy == 0) continue;
-            bool IsOuter = (abs(Dx) > 1 || abs(Dy) > 1);
-            if (IsOuter && !InPenumbra) continue;
+        SpatialDiff += InnerDiffAcc;
+        SpatialSpec += InnerSpecAcc;
+        SpatialVis  += InnerVisAcc;
+        SWeight     += InnerWeight;
 
-            int  Stride = (InPenumbra && IsOuter) ? StepPx : 1;
-            int2 QPx    = Px + int2(Dx * Stride, Dy * Stride);
-            if (QPx.x < 0 || QPx.y < 0 || QPx.x >= int(Dims.x) || QPx.y >= int(Dims.y)) continue;
+        // 8-tap strided outer penumbra ring (2x fewer texture loads than dense 16-tap outer box!)
+        int StepPx = max(1, int(round(max(1.0, PixelPenumbra * 0.60))));
+        static const int2 OuterRing[8] = {
+            int2(-2,  0), int2( 2,  0), int2( 0, -2), int2( 0,  2),
+            int2(-2, -2), int2( 2, -2), int2(-2,  2), int2( 2,  2)
+        };
+        float InvTwoSigmaSq = 0.5 / (max(0.85, PixelPenumbra) * max(0.85, PixelPenumbra));
+
+        for (uint K = 0u; K < 8u; ++K)
+        {
+            int2 D   = OuterRing[K];
+            int2 QPx = Px + D * StepPx;
+            if (QPx.x < 0 || QPx.y < 0 || QPx.x > MaxCoord.x || QPx.y > MaxCoord.y) continue;
 
             float4 QNormDep = tGBufNormDep.Load(int3(QPx, 0));
             if (QNormDep.w <= 0.0 || QNormDep.w >= 1.0e5) continue;
@@ -116,23 +162,18 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             Moment2Spec += (QSpec.xyz * QSpec.xyz) * WEdge;
             MWeight     += WEdge;
 
-            if (InPenumbra)
-            {
-                float KDistSq   = float(Dx * Dx + Dy * Dy);
-                float Sigma     = max(0.85, PixelPenumbra);
-                float WKern     = exp(-KDistSq / (2.0 * Sigma * Sigma)) * WEdge;
-                SpatialDiff    += QDiff.xyz * WKern;
-                SpatialVis     += QSpec.w * WKern;
-                float WSpecKern = WKern * clamp(Rough * 2.5, 0.20, 1.0);
-                SpatialSpec    += QSpec.xyz * WSpecKern;
-                SWeight        += WKern;
-            }
+            float KDistSq = float(D.x * D.x + D.y * D.y);
+            float WKern   = exp(-KDistSq * InvTwoSigmaSq) * WEdge;
+            SpatialDiff  += QDiff.xyz * WKern;
+            SpatialVis   += QSpec.w * WKern;
+            SpatialSpec  += QSpec.xyz * (WKern * SpecRoughBlend);
+            SWeight      += WKern;
         }
     }
 
     SpatialDiff /= SWeight;
     SpatialVis  /= SWeight;
-    float SpecNorm = 1.0 + (SWeight - 1.0) * clamp(Rough * 2.5, 0.20, 1.0);
+    float SpecNorm = 1.0 + (SWeight - 1.0) * SpecRoughBlend;
     SpatialSpec /= max(1.0, SpecNorm);
 
     float3 MeanDiff = Moment1Diff / MWeight;

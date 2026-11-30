@@ -39,8 +39,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     bool  ResetCloud      = IsWarmup && (FrameIdx == 0u);
     uint  IBase           = SurfelIdx * 4u;
 
-    bool IsFresh = (sSurfelIrrRead[IBase + 0u].w < 8.0);
-    if (!IsWarmup && !IsFresh && ((SurfelIdx & 3u) != (FrameIdx & 3u)))
+    float PrevSampCount = sSurfelIrrRead[IBase + 0u].w;
+    bool  IsFresh       = (PrevSampCount < 8.0);
+    // Adaptive convergence stagger: 1/1 warmup/fresh, 1/4 dynamic or converging, 1/8 steady-state converged!
+    uint  StaggerMask   = (!IsWarmup && !IsFresh && !IsDynamicChange && PrevSampCount >= 24.0) ? 7u : 3u;
+    if (!IsWarmup && !IsFresh && ((SurfelIdx & StaggerMask) != (FrameIdx & StaggerMask)))
     {
         sSurfelIrrWrite[IBase + 0u] = sSurfelIrrRead[IBase + 0u];
         sSurfelIrrWrite[IBase + 1u] = sSurfelIrrRead[IBase + 1u];
@@ -120,20 +123,28 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         }
     }
 
+    // Trace 2 NEE CWBVH8 shadow rays through ONE shared traversal site (halves SPIR-V & VGPR pressure!)
     float3 DirectNeeIrr = ResidualUnshadowed;
-    for (uint K = 0u; K < 3u; ++K)
+    float  SecImpSum    = ((TopIdx.y != 0xFFFFFFFFu) ? TopImp.y : 0.0) + ((TopIdx.z != 0xFFFFFFFFu) ? TopImp.z : 0.0);
+    float2 XiSecPick    = SurfelSampleR2((StepCounter & 31u) * 2u + 1u, Jitter2D);
+    uint   SecLumIdx    = (SecImpSum > 1.0e-4)
+        ? ((TopIdx.z == 0xFFFFFFFFu || (XiSecPick.x * SecImpSum < TopImp.y)) ? TopIdx.y : TopIdx.z)
+        : 0xFFFFFFFFu;
+
+    [loop]
+    for (uint Sr = 0u; Sr < 2u; ++Sr)
     {
-        uint Li = (K == 0u) ? TopIdx.x : ((K == 1u) ? TopIdx.y : TopIdx.z);
+        uint Li = (Sr == 0u) ? TopIdx.x : SecLumIdx;
         if (Li == 0xFFFFFFFFu) continue;
-        GpuSurfelLuminaire64 Lum = Luminaires[Li];
-        float2 Xi = SurfelSampleR2((StepCounter & 31u) * 3u + K, Jitter2D);
-        SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(Lum, RayOrigin, Xi, uFrame.QualityKnobs.y);
+        GpuSurfelLuminaire64 LumS = Luminaires[Li];
+        float2 Xi = (Sr == 0u) ? SurfelSampleR2((StepCounter & 31u) * 2u, Jitter2D) : XiSecPick;
+        SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, RayOrigin, Xi, uFrame.QualityKnobs.y);
         if (dot(Sp.RayDir, SNorm) > -0.05)
         {
             SurfelShadowHit Sh = TraceSurfelShadowTransmittance(
                 CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
                 RayOrigin, Sp.RayDir, 0.006, Sp.RayDist);
-            DirectNeeIrr += TopDiff[K] * Sh.Transmittance;
+            DirectNeeIrr += ((Sr == 0u) ? TopDiff[0] : (TopDiff[1] + TopDiff[2])) * Sh.Transmittance;
         }
     }
 

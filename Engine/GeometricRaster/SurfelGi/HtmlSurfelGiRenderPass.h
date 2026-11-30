@@ -49,10 +49,14 @@ struct alignas(16) GpuSurfelGiFrameUniforms
     float    ClipmapMeta[4]        {};
     float    PostProcessParams[4]  {};
     int32_t  ClipmapOrigin[6][4]   {};
+    float    HiZGtaoParams[4]      {};
+    uint32_t DebugAndGtaoMeta[4]   {};
 };
-static_assert(sizeof(GpuSurfelGiFrameUniforms) == 368u, "GpuSurfelGiFrameUniforms must be 368 bytes.");
+static_assert(sizeof(GpuSurfelGiFrameUniforms) == 400u, "GpuSurfelGiFrameUniforms must be 400 bytes.");
 static_assert(offsetof(GpuSurfelGiFrameUniforms, QualityKnobs) == 208u, "QualityKnobs offset mismatch.");
 static_assert(offsetof(GpuSurfelGiFrameUniforms, ClipmapOrigin) == 272u, "ClipmapOrigin offset mismatch.");
+static_assert(offsetof(GpuSurfelGiFrameUniforms, HiZGtaoParams) == 368u, "HiZGtaoParams offset mismatch.");
+static_assert(offsetof(GpuSurfelGiFrameUniforms, DebugAndGtaoMeta) == 384u, "DebugAndGtaoMeta offset mismatch.");
 
 struct alignas(16) GpuSurfelMaterial80
 {
@@ -154,12 +158,14 @@ private:
     ComputeDispatchEncoder ComputeEncoder   {};
     bool                   Initialized      = false;
 
-    // 6 lean standalone compute pipelines
+    // 8 lean standalone compute pipelines (6 Surfel GI + 2 Hi-Z GTAO)
     uint32_t ProgVisibilityGBuffer  = UINT32_MAX;
     uint32_t ProgLodTransfer        = UINT32_MAX;
     uint32_t ProgRadiosityIntegrate = UINT32_MAX;
     uint32_t ProgDirectShadow       = UINT32_MAX;
     uint32_t ProgPenumbraFilter     = UINT32_MAX;
+    uint32_t ProgDepthPyramid       = UINT32_MAX;
+    uint32_t ProgHiZGtao            = UINT32_MAX;
     uint32_t ProgSpecularResolve    = UINT32_MAX;
 
     // Persistent DEVICE_LOCAL Surfel GI VRAM pools
@@ -201,6 +207,10 @@ private:
     DeviceImageResource HistReflB     {}; // RGBA16_SFLOAT
     DeviceImageResource DisplayRgba8  {}; // RGBA8_UNORM
     DeviceImageResource DummyVisUint  {}; // 1x1 R32_UINT fallback for VisBufferMode == 0
+    DeviceImageResource HiZDepthPyramid {}; // R32_SFLOAT linear view-Z pyramid (up to 5 mips)
+    std::array<VkImageView, 5u> HiZDepthMipViews {};
+    uint32_t            HiZDepthMipCount = 0u;
+    DeviceImageResource GtaoBentVis   {}; // RGBA16_SFLOAT (WorldBentNormal.xyz, AoVisibility)
 
     // CPU Surfel Forest Cache & Toroidal Clipmap Field
     struct CachedPyramidForest
@@ -238,7 +248,11 @@ private:
     uint32_t LastLiveFrameIdx         = 0u;
     bool     LastUsedHistPrev         = false;
     uint32_t LastRenderMode           = 0u;
-    std::vector<SurfelInstancePose> PrevInstancePoses {};
+    uint32_t LastDebugChannel         = 0u;
+    bool     LastFrameHiZGtaoActive   = false;
+    std::vector<SurfelInstancePose>       PrevInstancePoses {};
+    std::vector<SurfelInstancePose>       ScratchCurrPoses  {};
+    std::vector<GpuSurfelInstanceMotion32> ScratchMotionRecs {};
 };
 
 } // namespace Frontier::GeometricRaster

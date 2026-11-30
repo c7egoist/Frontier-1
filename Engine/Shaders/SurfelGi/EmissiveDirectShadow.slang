@@ -121,48 +121,21 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  PenumbraWidthSum  = 0.0;
     float  BlockerWeightSum  = 0.0;
 
-    // Ray 1 (Deterministic Key Emitter)
-    if (TopIdx.x != 0xFFFFFFFFu)
-    {
-        GpuSurfelLuminaire64 Lum0 = Luminaires[TopIdx.x];
-        float2 Xi0 = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase * 2u);
-        SurfelEmitterSample Sp0 = SampleSurfelLuminaireShadowRay(Lum0, ShadowOrig, Xi0, SoftnessScale);
-        float3 Vis0 = float3(1.0);
-        if (dot(Sp0.RayDir, GeomN) <= -0.08)
-        {
-            Vis0 = float3(0.0);
-        }
-        else
-        {
-            SurfelShadowHit Tr0 = TraceSurfelShadowTransmittance(
-                CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
-                ShadowOrig, Sp0.RayDir, 0.004, Sp0.RayDist);
-            Vis0 = Tr0.Transmittance;
-            if (Tr0.FirstBlockerT >= 0.0)
-            {
-                float Wp0 = clamp(((Sp0.RayDist - max(0.04, Tr0.FirstBlockerT)) / max(0.25, Sp0.RayDist)) * Sp0.SourceRadius * 2.5, 0.0, 1.5);
-                PenumbraWidthSum += Wp0 * TopImp.x;
-                BlockerWeightSum += TopImp.x;
-            }
-        }
-        float3 D0 = TopDiff[0] * Vis0;
-        ShadowedDiff      += D0;
-        ShadowedSpec      += TopSpec[0] * Vis0;
-        UnoccludedLumaSum += dot(TopDiff[0], float3(0.2126, 0.7152, 0.0722));
-        ShadowedLumaSum   += dot(D0,         float3(0.2126, 0.7152, 0.0722));
-    }
-
-    // Ray 2 (Importance-Weighted Reservoir over Secondary Emitters #2..#4)
+    // Select Secondary Reservoir Emitter #2..#4 upfront; trace Ray 1 + optional Ray 2 via ONE traversal site!
     float Imp1 = (TopIdx.y != 0xFFFFFFFFu) ? TopImp.y : 0.0;
     float Imp2 = (TopIdx.z != 0xFFFFFFFFu) ? TopImp.z : 0.0;
     float Imp3 = (TopIdx.w != 0xFFFFFFFFu) ? TopImp.w : 0.0;
     float SumSecImp = Imp1 + Imp2 + Imp3;
+    float3 SecDiffSum = TopDiff[1] + TopDiff[2] + TopDiff[3];
+    float3 SecSpecSum = TopSpec[1] + TopSpec[2] + TopSpec[3];
 
-    if (SumSecImp > 1.0e-4)
+    float2 XiSec = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase * 2u + 1u);
+    uint   LiSec = 0xFFFFFFFFu;
+    bool   SkipSecTrace = (SumSecImp <= TopImp.x * 0.08);
+    if (SumSecImp > 1.0e-4 && !SkipSecTrace)
     {
-        float2 XiSec      = SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase * 2u + 1u);
-        float  PickTarget = frac(XiSec.x + XiSec.y * 0.6180339887) * SumSecImp;
-        uint   ChosenSlot = 1u;
+        float PickTarget = frac(XiSec.x + XiSec.y * 0.6180339887) * SumSecImp;
+        uint  ChosenSlot = 1u;
         if (PickTarget >= Imp1 && Imp2 > 0.0)
         {
             ChosenSlot = (PickTarget < Imp1 + Imp2 || Imp3 <= 0.0) ? 2u : 3u;
@@ -171,38 +144,64 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         {
             ChosenSlot = (Imp2 > 0.0) ? 2u : 3u;
         }
+        LiSec = (ChosenSlot == 1u) ? TopIdx.y : ((ChosenSlot == 2u) ? TopIdx.z : TopIdx.w);
+    }
 
-        uint LiSec = (ChosenSlot == 1u) ? TopIdx.y : ((ChosenSlot == 2u) ? TopIdx.z : TopIdx.w);
-        if (LiSec != 0xFFFFFFFFu)
+    float3 KeyVis = float3(1.0);
+    [loop]
+    for (uint Sr = 0u; Sr < 2u; ++Sr)
+    {
+        uint Li = (Sr == 0u) ? TopIdx.x : LiSec;
+        if (Li == 0xFFFFFFFFu) continue;
+
+        GpuSurfelLuminaire64 LumS = Luminaires[Li];
+        float2 Xi = (Sr == 0u) ? SurfelSampleBlueNoise2D(sBlueNoise, Tid.xy, StbnPhase * 2u) : XiSec;
+        SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, ShadowOrig, Xi, SoftnessScale);
+        float3 Vis = float3(1.0);
+        if (dot(Sp.RayDir, GeomN) <= -0.08)
         {
-            GpuSurfelLuminaire64 LumS = Luminaires[LiSec];
-            SurfelEmitterSample SpS = SampleSurfelLuminaireShadowRay(LumS, ShadowOrig, XiSec, SoftnessScale);
-            float3 VisS = float3(1.0);
-            if (dot(SpS.RayDir, GeomN) <= -0.08)
+            Vis = float3(0.0);
+        }
+        else
+        {
+            SurfelShadowHit Tr = TraceSurfelShadowTransmittance(
+                CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
+                ShadowOrig, Sp.RayDir, 0.004, Sp.RayDist);
+            Vis = Tr.Transmittance;
+            if (Tr.FirstBlockerT >= 0.0)
             {
-                VisS = float3(0.0);
+                float ImpW = (Sr == 0u) ? TopImp.x : SumSecImp;
+                float Wp = clamp(((Sp.RayDist - max(0.04, Tr.FirstBlockerT)) / max(0.25, Sp.RayDist)) * Sp.SourceRadius * 2.5, 0.0, 1.5);
+                PenumbraWidthSum += Wp * ImpW;
+                BlockerWeightSum += ImpW;
             }
-            else
-            {
-                SurfelShadowHit TrS = TraceSurfelShadowTransmittance(
-                    CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
-                    ShadowOrig, SpS.RayDir, 0.004, SpS.RayDist);
-                VisS = TrS.Transmittance;
-                if (TrS.FirstBlockerT >= 0.0)
-                {
-                    float WpS = clamp(((SpS.RayDist - max(0.04, TrS.FirstBlockerT)) / max(0.25, SpS.RayDist)) * SpS.SourceRadius * 2.5, 0.0, 1.5);
-                    PenumbraWidthSum += WpS * SumSecImp;
-                    BlockerWeightSum += SumSecImp;
-                }
-            }
-            float3 SecDiffSum = TopDiff[1] + TopDiff[2] + TopDiff[3];
-            float3 SecSpecSum = TopSpec[1] + TopSpec[2] + TopSpec[3];
-            float3 DSec = SecDiffSum * VisS;
+        }
+        if (Sr == 0u)
+        {
+            KeyVis = Vis;
+            float3 D0 = TopDiff[0] * Vis;
+            ShadowedDiff      += D0;
+            ShadowedSpec      += TopSpec[0] * Vis;
+            UnoccludedLumaSum += dot(TopDiff[0], float3(0.2126, 0.7152, 0.0722));
+            ShadowedLumaSum   += dot(D0,         float3(0.2126, 0.7152, 0.0722));
+        }
+        else
+        {
+            float3 DSec = SecDiffSum * Vis;
             ShadowedDiff      += DSec;
-            ShadowedSpec      += SecSpecSum * VisS;
+            ShadowedSpec      += SecSpecSum * Vis;
             UnoccludedLumaSum += dot(SecDiffSum, float3(0.2126, 0.7152, 0.0722));
             ShadowedLumaSum   += dot(DSec,       float3(0.2126, 0.7152, 0.0722));
         }
+    }
+
+    if (SumSecImp > 1.0e-4 && SkipSecTrace)
+    {
+        float3 DSec = SecDiffSum * KeyVis;
+        ShadowedDiff      += DSec;
+        ShadowedSpec      += SecSpecSum * KeyVis;
+        UnoccludedLumaSum += dot(SecDiffSum, float3(0.2126, 0.7152, 0.0722));
+        ShadowedLumaSum   += dot(DSec,       float3(0.2126, 0.7152, 0.0722));
     }
 
     float ScalarVis  = (UnoccludedLumaSum > 1.0e-4) ? saturate(ShadowedLumaSum / max(1.0e-4, UnoccludedLumaSum)) : 1.0;
