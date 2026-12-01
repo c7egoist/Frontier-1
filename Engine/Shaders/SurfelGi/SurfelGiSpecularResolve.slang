@@ -33,7 +33,7 @@
 [[vk::binding(23, 0)]] Texture2D<float4>                          tGtaoBentVis; // (WorldBentNormal.xyz, AoVisibility)
 [[vk::binding(24, 0)]] StructuredBuffer<float4>                   sSurfelDepthAtlas; // P2: 4x4 MSM4 radial depth atlas (read-only!)
 [[vk::binding(25, 0)]] StructuredBuffer<uint>                     sTileLists;
-[[vk::binding(26, 0)]] Texture2D<float2>                          tFilteredSunVis;   // Tier 0 SVGF-filtered dedicated Sun visibility
+[[vk::binding(26, 0)]] Texture2D<float4>                          tFilteredSunVis;   // Tier 0 SVGF SunVis + Blocker + LocalPenumbra + TierPromotedShare
 
 struct SurfelTileDispatchPush
 {
@@ -868,12 +868,14 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
         return;
     }
 
-    // 5. Final Energy-Conserving OpenPBR + Tier 0 Dedicated SunVis + SVGF Local Direct + Multi-Bounce Hi-Z GTAO + Clearcoat + Thin-Glass Shading
+    // 5. Final Energy-Conserving OpenPBR + Tier 0 Dedicated SunVis + SVGF Local Direct + Tier 2/3 Bent-Normal Cone Occlusion + Clearcoat + Thin-Glass
     float4 FiltDiff   = tFilteredDiff.Load(int3(Px, 0));
     float4 FiltSpec   = tFilteredSpec.Load(int3(Px, 0));
-    float  SunVis     = saturate(tFilteredSunVis.Load(int3(Px, 0)).x);
+    float4 FiltSun    = tFilteredSunVis.Load(int3(Px, 0));
+    float  SunVis     = saturate(FiltSun.x);
     uint   DirectMode = asuint(uFrame.SunIrradianceAndMode.w) & 3u;
-    float  FastAoMod  = (DirectMode == 2u && EnableHiZGtao) ? lerp(0.45, 1.0, ResolvedAo) : 1.0;
+    float  PodConeMod = (EnableHiZGtao && !IsThinGlass) ? EvaluateBentNormalConeVisibility(ShadeN, BentWorldN, ResolvedAo, FiltSun.w) : 1.0;
+    float  FastAoMod  = (DirectMode == 2u && EnableHiZGtao) ? lerp(0.45, 1.0, ResolvedAo) : PodConeMod;
 
     SurfelDirectEvalPair SunEval = EvaluateSurfelTier0Sun(uFrame, ShadeN, ViewDir, Mat, true);
     float3 DirectIrradiance = FiltDiff.xyz * FastAoMod + SunEval.DiffuseIrradiance * SunVis;

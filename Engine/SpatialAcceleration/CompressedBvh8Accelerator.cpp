@@ -849,6 +849,7 @@ void BuildCompressedBvh8Tlas(
         uint32_t Flags = kCwbvhInstanceFlagVisible;
         if (P.CastShadows)      Flags |= kCwbvhInstanceFlagCastShadows;
         if (P.OverrideMaterial) Flags |= kCwbvhInstanceFlagOverrideMaterial;
+        if (P.ThinGlassShadow)  Flags |= kCwbvhInstanceThinGlassShadowBit;
         Inst.InstanceFlags[0] = Flags;
         Inst.InstanceFlags[1] = P.OverrideMaterialSlot;
         Inst.InstanceFlags[2] = P.InstanceOrdinal;

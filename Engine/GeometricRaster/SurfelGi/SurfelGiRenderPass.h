@@ -332,7 +332,7 @@ private:
     DeviceImageResource GBufGeomNorm      {}; // RGBA16_SFLOAT
     DeviceImageResource RawDiff           {}; // RGBA16_SFLOAT (Pass 3 LocalDiff -> reused as SVGF final LocalDiff!)
     DeviceImageResource RawSpec           {}; // RGBA16_SFLOAT (Pass 3 LocalSpec -> reused as SVGF final LocalSpec!)
-    DeviceImageResource SunVisRaw         {}; // RG16_SFLOAT   (Pass 3 SunVisRaw -> reused as SVGF final SunVis!)
+    DeviceImageResource SunVisRaw         {}; // RGBA16_SFLOAT (SunVis, SunBlockerM, LocalPenumbraM, TierPromotedShare)
     DeviceImageResource HistDiffA         {}; // RGBA16_SFLOAT (Pristine temporal history)
     DeviceImageResource HistDiffB         {}; // RGBA16_SFLOAT
     DeviceImageResource HistSpecA         {}; // RGBA16_SFLOAT
@@ -343,7 +343,7 @@ private:
     DeviceImageResource GtaoHistB         {}; // RGBA16_SFLOAT
     DeviceImageResource SvgfDiffA         {}; // RGBA16_SFLOAT (SVGF ping-pong scratch)
     DeviceImageResource SvgfSpecA         {}; // RGBA16_SFLOAT
-    DeviceImageResource SvgfSunA          {}; // RG16_SFLOAT
+    DeviceImageResource SvgfSunA          {}; // RGBA16_SFLOAT
     DeviceImageResource SvgfGtaoA         {}; // RGBA16_SFLOAT
     DeviceImageResource HistGiA           {}; // RGBA16_SFLOAT
     DeviceImageResource HistGiB           {}; // RGBA16_SFLOAT

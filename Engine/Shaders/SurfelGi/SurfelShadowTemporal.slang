@@ -17,7 +17,7 @@
 [[vk::binding(5, 0)]]  Texture2D<float4>                          tPrevNormDep;
 [[vk::binding(6, 0)]]  Texture2D<float4>                          tRawLocalDiff;    // (LocalDiff.rgb, AvgPenumbraM)
 [[vk::binding(7, 0)]]  Texture2D<float4>                          tRawLocalSpec;    // (LocalSpec.rgb, LocalScalarVis)
-[[vk::binding(8, 0)]]  Texture2D<float2>                          tRawSunVis;       // (SunVisRaw, SunBlockerDistM)
+[[vk::binding(8, 0)]]  Texture2D<float4>                          tRawSunVis;       // (SunVisRaw, SunBlockerDistM, AvgLocalPenumbraM, TierPromotedShare)
 [[vk::binding(9, 0)]]  Texture2D<float4>                          tRawGtao;         // (BentN.xyz, AoVis)
 [[vk::binding(10, 0)]] Texture2D<float4>                          tPrevHistDiff;    // (LocalDiff.rgb, HistAge)
 [[vk::binding(11, 0)]] Texture2D<float4>                          tPrevHistSpec;    // (LocalSpec.rgb, LocalScalarVis)
@@ -28,7 +28,7 @@
 [[vk::binding(16, 0)]] RWTexture2D<float4>                        outCurrSunMoments;// Pristine temporal history (SunVis, SunBlockerM, M1, M2)
 [[vk::binding(17, 0)]] RWTexture2D<float4>                        outCurrGtaoHist;  // Pristine temporal history (BentN.xyz, AoVis)
 [[vk::binding(18, 0)]] RWTexture2D<float4>                        outSvgfDiff0;     // SVGF Step 0 input (LocalDiff.rgb, LocalVariance)
-[[vk::binding(19, 0)]] RWTexture2D<float2>                        outSvgfSun0;      // SVGF Step 0 input (SunVis, SunBlockerM)
+[[vk::binding(19, 0)]] RWTexture2D<float4>                        outSvgfSun0;      // SVGF Step 0 input (SunVis, SunBlockerM, LocalPenumbraM, TierPromotedShare)
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -49,7 +49,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         outCurrSunMoments[Px] = float4(1.0, 0.0, 0.0, 0.0);
         outCurrGtaoHist[Px]   = float4(0.0, 0.0, 1.0, 1.0);
         outSvgfDiff0[Px]      = float4(0.0, 0.0, 0.0, 0.0);
-        outSvgfSun0[Px]       = float2(1.0, 0.0);
+        outSvgfSun0[Px]       = float4(1.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -63,16 +63,18 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 
     float4 RawDiff  = tRawLocalDiff.Load(int3(Px, 0));
     float4 RawSpec  = tRawLocalSpec.Load(int3(Px, 0));
-    float2 RawSun   = tRawSunVis.Load(int3(Px, 0));
+    float4 RawSun   = tRawSunVis.Load(int3(Px, 0));
     float4 RawGtao  = tRawGtao.Load(int3(Px, 0));
 
-    float3 CurrDiff     = RawDiff.xyz;
-    float3 CurrSpec     = RawSpec.xyz;
-    float  CurrLocalVis = RawSpec.w;
-    float  CurrSunVis   = RawSun.x;
-    float  CurrSunBlock = RawSun.y;
-    float3 CurrBentN    = (dot(RawGtao.xyz, RawGtao.xyz) > 1.0e-5) ? normalize(RawGtao.xyz) : ShadeN;
-    float  CurrAo       = saturate(RawGtao.w);
+    float3 CurrDiff      = RawDiff.xyz;
+    float3 CurrSpec      = RawSpec.xyz;
+    float  CurrLocalVis  = RawSpec.w;
+    float  CurrSunVis    = RawSun.x;
+    float  CurrSunBlock  = RawSun.y;
+    float  CurrLocalPen  = RawSun.z;
+    float  CurrPromShare = RawSun.w;
+    float3 CurrBentN     = (dot(RawGtao.xyz, RawGtao.xyz) > 1.0e-5) ? normalize(RawGtao.xyz) : ShadeN;
+    float  CurrAo        = saturate(RawGtao.w);
 
     uint FlagsMask       = uint(uFrame.SkyGroundAndFlags.w + 0.5);
     bool HasPrevHist     = ((FlagsMask & 8u)    != 0u);
@@ -84,14 +86,18 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     bool ShadowSettle    = ((FlagsMask & 4096u) != 0u);
     bool AnyDynamic      = LumTopoChanged || LightsChanged || GeomMoved || SunMoved;
 
-    // 3x3 edge-aware neighborhood statistics for variance clamping & cold-start spatial variance
-    float3 DiffM1  = CurrDiff;
-    float3 DiffM2  = CurrDiff * CurrDiff;
-    float3 SpecM1  = CurrSpec;
-    float3 SpecM2  = CurrSpec * CurrSpec;
-    float  LumaM1S = dot(CurrDiff, float3(0.2126, 0.7152, 0.0722));
-    float  LumaM2S = LumaM1S * LumaM1S;
-    float  StatW   = 1.0;
+    // 3x3 edge-aware neighborhood statistics + contact-preserving blocker/penumbra dilation
+    float3 DiffM1       = CurrDiff;
+    float3 DiffM2       = CurrDiff * CurrDiff;
+    float3 SpecM1       = CurrSpec;
+    float3 SpecM2       = CurrSpec * CurrSpec;
+    float  LumaM1S      = dot(CurrDiff, float3(0.2126, 0.7152, 0.0722));
+    float  LumaM2S      = LumaM1S * LumaM1S;
+    float  StatW        = 1.0;
+    float  MinSunBlock  = (CurrSunBlock > 0.0) ? CurrSunBlock : 1.0e6;
+    float  MaxSunBlock  = CurrSunBlock;
+    float  MinLocalPen  = (CurrLocalPen > 0.0) ? CurrLocalPen : 1.0e6;
+    float  MaxLocalPen  = CurrLocalPen;
 
     int2 MaxCoord = int2(Dims) - int2(1, 1);
     for (int Dy = -1; Dy <= 1; ++Dy)
@@ -107,9 +113,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             if (PlaneDist > max(0.03, NormDep.w * 0.025)) continue;
             if (dot(normalize(Qnd.xyz), ShadeN) < 0.85) continue;
 
-            float3 Qd = tRawLocalDiff.Load(int3(Q, 0)).xyz;
-            float3 Qs = tRawLocalSpec.Load(int3(Q, 0)).xyz;
-            float  Ql = dot(Qd, float3(0.2126, 0.7152, 0.0722));
+            float3 Qd   = tRawLocalDiff.Load(int3(Q, 0)).xyz;
+            float3 Qs   = tRawLocalSpec.Load(int3(Q, 0)).xyz;
+            float4 QSun = tRawSunVis.Load(int3(Q, 0));
+            float  Ql   = dot(Qd, float3(0.2126, 0.7152, 0.0722));
             DiffM1  += Qd;
             DiffM2  += Qd * Qd;
             SpecM1  += Qs;
@@ -117,7 +124,30 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             LumaM1S += Ql;
             LumaM2S += Ql * Ql;
             StatW   += 1.0;
+
+            if (QSun.y > 0.0)
+            {
+                MinSunBlock = min(MinSunBlock, QSun.y);
+                MaxSunBlock = max(MaxSunBlock, QSun.y);
+            }
+            if (QSun.z > 0.0)
+            {
+                MinLocalPen = min(MinLocalPen, QSun.z);
+                MaxLocalPen = max(MaxLocalPen, QSun.z);
+            }
         }
+    }
+
+    // Contact-preserving 3x3 blocker dilation: sub-centimeter (<9 mm) contacts stay sharp,
+    // while elevated blockers dilate outward into adjacent lit pixels so penumbras soften symmetrically!
+    if (MaxSunBlock > 0.0)
+    {
+        CurrSunBlock = (MinSunBlock < 0.09) ? MinSunBlock : ((CurrSunBlock > 0.0) ? CurrSunBlock : MaxSunBlock);
+    }
+    float DilatedLocalPen = CurrLocalPen;
+    if (MaxLocalPen > 0.0)
+    {
+        DilatedLocalPen = (MinLocalPen < 0.009) ? MinLocalPen : max(CurrLocalPen, MaxLocalPen * 0.94);
     }
 
     float3 DiffMean = DiffM1 / StatW;
@@ -132,6 +162,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  OutHistAge   = 1.0;
     float  OutSunVis    = CurrSunVis;
     float  OutSunBlock  = CurrSunBlock;
+    float  OutLocalPen  = DilatedLocalPen;
     float  OutM1        = dot(CurrDiff, float3(0.2126, 0.7152, 0.0722));
     float  OutM2        = OutM1 * OutM1;
     float3 OutBentN     = CurrBentN;
@@ -248,7 +279,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                     OutM1 = lerp(HistM1, CurrLuma,            MomAlpha);
                     OutM2 = lerp(HistM2, CurrLuma * CurrLuma, MomAlpha);
                     float TempVar = max(0.0, OutM2 - OutM1 * OutM1);
-                    OutVariance   = (NewAge < 4.0) ? max(TempVar, SpatialLumaVar) : TempVar;
+                    OutVariance   = (NewAge < 5.0) ? max(TempVar, SpatialLumaVar) : max(TempVar, SpatialLumaVar * 0.25);
 
                     //--------------------------------------------------------------------------------------------------
                     // 3. HI-Z GTAO TEMPORAL STABILIZATION (Feeds Joint SVGF A-Trous -> Zero Blue-Noise Stipple!)
@@ -267,5 +298,5 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     outCurrSunMoments[Px] = float4(OutSunVis, OutSunBlock, OutM1, OutM2);
     outCurrGtaoHist[Px]   = float4(OutBentN, OutAo);
     outSvgfDiff0[Px]      = float4(OutDiff, OutVariance);
-    outSvgfSun0[Px]       = float2(OutSunVis, OutSunBlock);
+    outSvgfSun0[Px]       = float4(OutSunVis, OutSunBlock, OutLocalPen, CurrPromShare);
 }

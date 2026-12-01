@@ -422,7 +422,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             const float MaxS = std::max({ std::abs(Sx), std::abs(Sy), std::abs(Sz), 1.0e-4f });
             if (MaxS <= 1.0e-4f) continue;
 
-            // Fast exact analytical sphere path (e.g. Dynamic Emissive Orb): true 360-deg PointLight
+            // Fast exact analytical sphere / stretched capsule tube path (e.g. Dynamic Emissive Orb or scaled 360-deg LED Tube)
             if (Inst.AnalyticalShapeCode == 2u && Inst.MaterialSlot < MatSlotCount && EmissiveMatLuma[Inst.MaterialSlot] > 0.15f)
             {
                 const float Wx = Inst.WorldTranslation.X;
@@ -432,25 +432,73 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                 {
                     const auto  Emit     = EmissiveMatRad[Inst.MaterialSlot];
                     const float EmitLuma = EmissiveMatLuma[Inst.MaterialSlot];
-                    const float Rad      = std::clamp(std::max(0.04f, Inst.LocalHalfExtents.X * MaxS), 0.04f, 1.2f);
-                    const float Flux     = EmitLuma * (4.0f * kPiLocal * Rad * Rad) * 0.40f;
-                    if (Flux >= 0.04f)
+                    const float Ex       = std::max(0.02f, std::abs(Inst.LocalHalfExtents.X * Sx));
+                    const float Ey       = std::max(0.02f, std::abs(Inst.LocalHalfExtents.Y * Sy));
+                    const float Ez       = std::max(0.02f, std::abs(Inst.LocalHalfExtents.Z * Sz));
+                    float HExt[3]        = { Ex, Ey, Ez };
+                    uint32_t HOrd[3]     = { 0u, 1u, 2u };
+                    if (HExt[0] > HExt[1]) { std::swap(HExt[0], HExt[1]); std::swap(HOrd[0], HOrd[1]); }
+                    if (HExt[1] > HExt[2]) { std::swap(HExt[1], HExt[2]); std::swap(HOrd[1], HOrd[2]); }
+                    if (HExt[0] > HExt[1]) { std::swap(HExt[0], HExt[1]); std::swap(HOrd[0], HOrd[1]); }
+
+                    if (HExt[2] >= 0.15f && HExt[2] >= HExt[1] * 2.8f)
                     {
-                        LumRecordInternal R {};
-                        R.Gpu.CenterAndCategory[0] = Wx;
-                        R.Gpu.CenterAndCategory[1] = Wy;
-                        R.Gpu.CenterAndCategory[2] = Wz;
-                        R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryPoint);
-                        R.Gpu.AxisUAndParamU[3]    = Rad;
-                        R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 26.0f + 4.0f, 5.0f, 18.0f);
-                        R.Gpu.RadianceAndExtra[0]  = Emit.R * Rad * Rad * 0.55f;
-                        R.Gpu.RadianceAndExtra[1]  = Emit.G * Rad * Rad * 0.55f;
-                        R.Gpu.RadianceAndExtra[2]  = Emit.B * Rad * Rad * 0.55f;
-                        R.Gpu.RadianceAndExtra[3]  = 1.0f;
-                        R.FluxPower   = Flux;
-                        R.BoundRadius = Rad;
-                        R.StableKey   = (5ull << 56u) | (static_cast<uint64_t>(InstIdx) << 24u) | 0xFFFFFu;
-                        EmissiveCands.push_back(R);
+                        const float RadYaw = Inst.RotationZDegrees * (kPiLocal / 180.0f);
+                        const float CosZ   = std::cos(RadYaw), SinZ = std::sin(RadYaw);
+                        float Ax = 0.0f, Ay = 0.0f, Az = 0.0f;
+                        if (HOrd[2] == 0u)      { Ax =  CosZ; Ay = SinZ; Az = 0.0f; }
+                        else if (HOrd[2] == 1u) { Ax = -SinZ; Ay = CosZ; Az = 0.0f; }
+                        else                    { Ax =  0.0f; Ay = 0.0f; Az = 1.0f; }
+
+                        const float HalfLen = std::clamp(HExt[2], 0.15f, 8.0f);
+                        const float TubeRad = std::clamp(0.5f * (HExt[0] + HExt[1]), 0.015f, 0.60f);
+                        const float CylArea = 4.0f * kPiLocal * TubeRad * HalfLen;
+                        const float Flux    = EmitLuma * CylArea * 0.45f;
+                        if (Flux >= 0.04f)
+                        {
+                            LumRecordInternal R {};
+                            R.Gpu.CenterAndCategory[0] = Wx;
+                            R.Gpu.CenterAndCategory[1] = Wy;
+                            R.Gpu.CenterAndCategory[2] = Wz;
+                            R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryTube);
+                            R.Gpu.AxisUAndParamU[0]    = Ax * HalfLen;
+                            R.Gpu.AxisUAndParamU[1]    = Ay * HalfLen;
+                            R.Gpu.AxisUAndParamU[2]    = Az * HalfLen;
+                            R.Gpu.AxisUAndParamU[3]    = TubeRad;
+                            R.Gpu.AxisVAndParamV[0]    = HalfLen;
+                            R.Gpu.AxisVAndParamV[3]    = std::clamp(HalfLen * 10.0f + 5.0f, 6.0f, 24.0f);
+                            R.Gpu.RadianceAndExtra[0]  = Emit.R * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[1]  = Emit.G * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[2]  = Emit.B * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[3]  = 1.0f;
+                            R.FluxPower   = Flux;
+                            R.BoundRadius = std::sqrt(HalfLen * HalfLen + TubeRad * TubeRad);
+                            R.StableKey   = (2ull << 56u) | (static_cast<uint64_t>(InstIdx) << 24u) | 0xFFFFEu;
+                            EmissiveCands.push_back(R);
+                        }
+                    }
+                    else
+                    {
+                        const float Rad  = std::clamp(std::max(0.04f, Inst.LocalHalfExtents.X * MaxS), 0.04f, 1.2f);
+                        const float Flux = EmitLuma * (4.0f * kPiLocal * Rad * Rad) * 0.40f;
+                        if (Flux >= 0.04f)
+                        {
+                            LumRecordInternal R {};
+                            R.Gpu.CenterAndCategory[0] = Wx;
+                            R.Gpu.CenterAndCategory[1] = Wy;
+                            R.Gpu.CenterAndCategory[2] = Wz;
+                            R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryPoint);
+                            R.Gpu.AxisUAndParamU[3]    = Rad;
+                            R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 26.0f + 4.0f, 5.0f, 18.0f);
+                            R.Gpu.RadianceAndExtra[0]  = Emit.R * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[1]  = Emit.G * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[2]  = Emit.B * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[3]  = 1.0f;
+                            R.FluxPower   = Flux;
+                            R.BoundRadius = Rad;
+                            R.StableKey   = (5ull << 56u) | (static_cast<uint64_t>(InstIdx) << 24u) | 0xFFFFFu;
+                            EmissiveCands.push_back(R);
+                        }
                     }
                 }
                 continue;
@@ -711,33 +759,82 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                     }
                     else
                     {
-                        // Omnidirectional 360-deg emissive mesh (non-analytical glowing bulb/orb)
-                        float MaxR2 = 0.0f;
+                        // Omnidirectional 360-deg emissive mesh: classify elongated cylindrical tubes (Category 2) vs spherical orbs (Category 4)
+                        float MaxR2    = 0.0f;
+                        float WMinX    =  1.0e30f, WMaxX = -1.0e30f;
+                        float WMinY    =  1.0e30f, WMaxY = -1.0e30f;
+                        float WMinZ    =  1.0e30f, WMaxZ = -1.0e30f;
                         for (size_t Ti : Isl.TriIndices)
                         {
                             const auto& T = Grp.Tris[Ti];
                             const float Dx = T.Cx - LCx, Dy = T.Cy - LCy, Dz = T.Cz - LCz;
                             MaxR2 = std::max(MaxR2, Dx * Dx + Dy * Dy + Dz * Dz);
-                        }
-                        const float Rad  = std::clamp(std::sqrt(MaxR2) * 0.85f, 0.04f, 1.2f);
-                        const float Flux = EmitLuma * (4.0f * kPiLocal * Rad * Rad) * 0.35f;
-                        if (Flux < 0.05f) continue;
 
-                        LumRecordInternal R {};
-                        R.Gpu.CenterAndCategory[0] = WCx;
-                        R.Gpu.CenterAndCategory[1] = WCy;
-                        R.Gpu.CenterAndCategory[2] = WCz;
-                        R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryPoint);
-                        R.Gpu.AxisUAndParamU[3]    = Rad;
-                        R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 26.0f + 4.0f, 5.0f, 18.0f);
-                        R.Gpu.RadianceAndExtra[0]  = Emit.R * Rad * Rad * 0.55f;
-                        R.Gpu.RadianceAndExtra[1]  = Emit.G * Rad * Rad * 0.55f;
-                        R.Gpu.RadianceAndExtra[2]  = Emit.B * Rad * Rad * 0.55f;
-                        R.Gpu.RadianceAndExtra[3]  = 1.0f;
-                        R.FluxPower   = Flux;
-                        R.BoundRadius = Rad;
-                        R.StableKey   = Key;
-                        EmissiveCands.push_back(R);
+                            float Twx = 0.0f, Twy = 0.0f, Twz = 0.0f;
+                            LocalToWorldPos(T.Cx, T.Cy, T.Cz, Twx, Twy, Twz);
+                            WMinX = std::min(WMinX, Twx); WMaxX = std::max(WMaxX, Twx);
+                            WMinY = std::min(WMinY, Twy); WMaxY = std::max(WMaxY, Twy);
+                            WMinZ = std::min(WMinZ, Twz); WMaxZ = std::max(WMaxZ, Twz);
+                        }
+
+                        const float SpanX = std::max(0.01f, WMaxX - WMinX);
+                        const float SpanY = std::max(0.01f, WMaxY - WMinY);
+                        const float SpanZ = std::max(0.01f, WMaxZ - WMinZ);
+                        float Spans[3] = { SpanX, SpanY, SpanZ };
+                        if (Spans[0] > Spans[1]) std::swap(Spans[0], Spans[1]);
+                        if (Spans[1] > Spans[2]) std::swap(Spans[1], Spans[2]);
+                        if (Spans[0] > Spans[1]) std::swap(Spans[0], Spans[1]);
+
+                        if (Spans[2] >= 0.30f && Spans[2] >= Spans[1] * 2.8f)
+                        {
+                            const float HalfLen = std::clamp(0.5f * Spans[2], 0.15f, 3.5f);
+                            const float TubeRad = std::clamp(0.5f * Spans[1], 0.02f, 0.35f);
+                            const float Flux    = EmitLuma * (2.0f * kPiLocal * TubeRad * (2.0f * HalfLen)) * 0.45f;
+                            if (Flux < 0.05f) continue;
+
+                            const bool MajorX = (SpanX >= SpanY && SpanX >= SpanZ);
+                            const bool MajorY = (!MajorX && SpanY >= SpanZ);
+                            LumRecordInternal R {};
+                            R.Gpu.CenterAndCategory[0] = WCx;
+                            R.Gpu.CenterAndCategory[1] = WCy;
+                            R.Gpu.CenterAndCategory[2] = WCz;
+                            R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryTube);
+                            R.Gpu.AxisUAndParamU[0]    = MajorX ? HalfLen : 0.0f;
+                            R.Gpu.AxisUAndParamU[1]    = MajorY ? HalfLen : 0.0f;
+                            R.Gpu.AxisUAndParamU[2]    = (!MajorX && !MajorY) ? HalfLen : 0.0f;
+                            R.Gpu.AxisUAndParamU[3]    = TubeRad;
+                            R.Gpu.AxisVAndParamV[3]    = std::clamp(HalfLen * 10.0f + 5.0f, 6.0f, 22.0f);
+                            R.Gpu.RadianceAndExtra[0]  = Emit.R * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[1]  = Emit.G * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[2]  = Emit.B * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[3]  = 1.0f;
+                            R.FluxPower   = Flux;
+                            R.BoundRadius = std::sqrt(HalfLen * HalfLen + TubeRad * TubeRad);
+                            R.StableKey   = Key;
+                            EmissiveCands.push_back(R);
+                        }
+                        else
+                        {
+                            const float Rad  = std::clamp(std::sqrt(MaxR2) * 0.85f, 0.04f, 1.2f);
+                            const float Flux = EmitLuma * (4.0f * kPiLocal * Rad * Rad) * 0.35f;
+                            if (Flux < 0.05f) continue;
+
+                            LumRecordInternal R {};
+                            R.Gpu.CenterAndCategory[0] = WCx;
+                            R.Gpu.CenterAndCategory[1] = WCy;
+                            R.Gpu.CenterAndCategory[2] = WCz;
+                            R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryPoint);
+                            R.Gpu.AxisUAndParamU[3]    = Rad;
+                            R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 26.0f + 4.0f, 5.0f, 18.0f);
+                            R.Gpu.RadianceAndExtra[0]  = Emit.R * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[1]  = Emit.G * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[2]  = Emit.B * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[3]  = 1.0f;
+                            R.FluxPower   = Flux;
+                            R.BoundRadius = Rad;
+                            R.StableKey   = Key;
+                            EmissiveCands.push_back(R);
+                        }
                     }
                 }
             }

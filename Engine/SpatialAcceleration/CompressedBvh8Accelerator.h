@@ -60,6 +60,7 @@ static_assert(sizeof(GpuCwbvhTlasInstance128) == 128u, "GpuCwbvhTlasInstance128 
 inline constexpr uint32_t kCwbvhInstanceFlagVisible          = 1u << 0u;
 inline constexpr uint32_t kCwbvhInstanceFlagCastShadows      = 1u << 1u;
 inline constexpr uint32_t kCwbvhInstanceFlagOverrideMaterial = 1u << 2u;
+inline constexpr uint32_t kCwbvhInstanceThinGlassShadowBit   = 1u << 3u;
 inline constexpr uint32_t kCwbvhOpaqueShadowBit              = 1u << 31u;
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -90,6 +91,7 @@ struct CwbvhInstancePlacementInput
     bool                OverrideMaterial      = false;
     bool                Visible               = true;
     bool                CastShadows           = true;
+    bool                ThinGlassShadow       = false;
     uint32_t            InstanceOrdinal       = 0u;
 };
 

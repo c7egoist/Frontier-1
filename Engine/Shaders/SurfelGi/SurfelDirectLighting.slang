@@ -31,18 +31,84 @@
 [[vk::binding(19, 0)]] Texture2D<float4>                          tStaticCoarseDir;
 [[vk::binding(20, 0)]] RWTexture2D<float4>                        outRawLocalDiff; // (LocalDiffIrr.rgb, AvgLocalPenumbraM)
 [[vk::binding(21, 0)]] RWTexture2D<float4>                        outRawLocalSpec; // (LocalDirectSpec.rgb, LocalScalarVis)
-[[vk::binding(22, 0)]] RWTexture2D<float2>                        outSunVisRaw;    // (Deterministic SunVis [0..1], SunBlockerDistM)
+[[vk::binding(22, 0)]] RWTexture2D<float4>                        outSunVisRaw;    // (SunVis, SunBlockerDistM, AvgLocalPenumbraM, TierPromotedShare)
 
-// Deterministic spatial-temporal low-discrepancy jitter (4-frame steady R2 micro-jitter when static; 100% locked center when moving!)
-float2 ComputeDeterministicShadowXi(uint2 Px, uint FrameIdx, uint RayOrdinal, bool LockDeterministicCenter)
+// Deterministic spatial-temporal low-discrepancy jitter (16-frame R2 + 64x64 Void-and-Cluster STBN -> 4x denser emitter stratification!)
+float2 ComputeDeterministicShadowXi(uint2 Px, uint FrameIdx, uint RayOrdinal, bool LockDeterministicCenter, bool FastMotionCycle)
 {
     if (LockDeterministicCenter)
     {
         return float2(0.5, 0.5);
     }
-    // Periodic 4-frame R2 + 64x64 STBN spatial rank -> zero white-noise scintillation, smooth 4-frame SVGF penumbra convergence
-    uint Phase = (FrameIdx & 3u) * 4u + (RayOrdinal & 3u);
+    uint CycleMask = FastMotionCycle ? 3u : 15u;
+    uint Phase     = (FrameIdx & CycleMask) * 5u + (RayOrdinal & 7u);
     return SurfelSampleBlueNoise2D(sBlueNoise, Px, Phase);
+}
+
+// Exact 3D G-Buffer contact-tube check: seals the 4-18 mm CWBVH normal-offset gap under tyres, tripod feet,
+// and panel seams while rejecting unrelated foreground silhouettes via 3D ray-to-surface perpendicular distance!
+float EvaluateScreenContactVisibility(
+    float3 WorldPos,
+    float3 GeomN,
+    float  ViewZ,
+    float3 RayDir,
+    float  MaxRayDist,
+    out float OutContactDistM)
+{
+    OutContactDistM = -1.0;
+    if (dot(RayDir, GeomN) <= 0.16 || ViewZ <= 0.05 || ViewZ >= 24.0)
+    {
+        return 1.0;
+    }
+
+    float ContactRange = min(MaxRayDist, clamp(0.012 + ViewZ * 0.0022, 0.014, 0.026));
+    if (ContactRange <= 0.005)
+    {
+        return 1.0;
+    }
+
+    uint2  Dims       = uFrame.ViewportAndFrame.xy;
+    float2 DimsF      = float2(max(1u, Dims.x), max(1u, Dims.y));
+    float  InvTanX    = 1.0 / max(1.0e-5, uFrame.CamOriginTanX.w);
+    float  InvTanY    = 1.0 / max(1.0e-5, uFrame.CamRightTanY.w);
+    float  PixelSizeW = max(0.004, (2.0 * ViewZ * uFrame.CamRightTanY.w) / max(1.0, DimsF.y));
+    float  MaxPerpR   = max(0.007, PixelSizeW * 1.15);
+    float3 BaseOrig   = WorldPos + GeomN * max(0.0012, ViewZ * 0.0003);
+
+    [unroll]
+    for (uint StepIdx = 0u; StepIdx < 4u; ++StepIdx)
+    {
+        float  FracT    = (float(StepIdx) + 0.5) * 0.25;
+        float  StepDist = ContactRange * FracT;
+        float3 SampleP  = BaseOrig + RayDir * StepDist;
+        float3 CamRel   = SampleP - uFrame.CamOriginTanX.xyz;
+        float  RayVz    = dot(CamRel, uFrame.CamForwardFarZ.xyz);
+        if (RayVz <= 1.0e-3) continue;
+
+        float NdcX = (dot(CamRel, uFrame.CamRightTanY.xyz) / RayVz) * InvTanX;
+        float NdcY = (dot(CamRel, uFrame.CamUpNearZ.xyz)   / RayVz) * InvTanY;
+        int2  SPx  = int2(floor(float2(NdcX * 0.5 + 0.5, 0.5 - NdcY * 0.5) * DimsF));
+        if (SPx.x < 0 || SPx.y < 0 || SPx.x >= int(Dims.x) || SPx.y >= int(Dims.y)) continue;
+
+        float SurfVz = tGBufNormDep.Load(int3(SPx, 0)).w;
+        float Dz     = RayVz - SurfVz;
+        if (Dz > 0.002 && Dz < ContactRange)
+        {
+            float3 SurfWorld = tGBufPosMat.Load(int3(SPx, 0)).xyz;
+            float3 ToSurf    = SurfWorld - BaseOrig;
+            float  AlongRay  = dot(ToSurf, RayDir);
+            if (AlongRay > 0.002 && AlongRay <= ContactRange && dot(SurfWorld - WorldPos, GeomN) > 0.0035)
+            {
+                float3 ClosestP = BaseOrig + RayDir * AlongRay;
+                if (length(SurfWorld - ClosestP) <= MaxPerpR)
+                {
+                    OutContactDistM = max(0.004, AlongRay);
+                    return 0.12;
+                }
+            }
+        }
+    }
+    return 1.0;
 }
 
 // Evaluates one baked Tier-2 Cube-Grid Pod (LOD 1 bimodal 2-pole or LOD 2/3 single octahedral tile read)
@@ -138,7 +204,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     {
         outRawLocalDiff[Px] = float4(0.0, 0.0, 0.0, 0.0);
         outRawLocalSpec[Px] = float4(0.0, 0.0, 0.0, 1.0);
-        outSunVisRaw[Px]    = float2(1.0, 0.0);
+        outSunVisRaw[Px]    = float4(1.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -153,7 +219,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     {
         outRawLocalDiff[Px] = float4(0.0, 0.0, 0.0, 0.0);
         outRawLocalSpec[Px] = float4(0.0, 0.0, 0.0, 1.0);
-        outSunVisRaw[Px]    = float2(1.0, 0.0);
+        outSunVisRaw[Px]    = float4(1.0, 0.0, 0.0, 0.0);
         return;
     }
 
@@ -163,9 +229,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 
     uint   FrameIdx      = uFrame.ViewportAndFrame.z;
     uint   FlagsMask     = uint(uFrame.SkyGroundAndFlags.w + 0.5);
+    bool   LightsChanged = ((FlagsMask & 128u)  != 0u);
     bool   SunMoved      = ((FlagsMask & 2048u) != 0u);
     bool   GeomMoved     = ((FlagsMask & 256u)  != 0u);
     bool   ShadowSettle  = ((FlagsMask & 4096u) != 0u);
+    bool   MotionActive  = GeomMoved || LightsChanged || ShadowSettle;
     float  SoftnessScale = clamp(uFrame.QualityKnobs.y, 0.1, 2.5);
     float3 ShadowOrig    = WorldPos + GeomN * clamp(0.0025 + NormDep.w * 0.0005, 0.002, 0.015);
 
@@ -194,9 +262,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         else
         {
             // Lock to sharp deterministic sun center ray while Sun/objects are moving -> instant zero-ghost response!
-            // When static, periodic 4-frame R2 disk jitter yields physically accurate contact-hardening penumbras via SVGF!
+            // When static, periodic 16-frame R2 disk jitter yields physically accurate contact-hardening penumbras via SVGF!
             bool   LockSunCenter = SunMoved || GeomMoved || ShadowSettle;
-            float2 XiSun         = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, 0u, LockSunCenter);
+            float2 XiSun         = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, 0u, LockSunCenter, false);
             float  AngR          = clamp(uFrame.SunDirAndRadius.w * SoftnessScale, 0.004, 0.25);
             float3 SunRayDir     = SunDir;
             if (!LockSunCenter && AngR > 0.005)
@@ -215,13 +283,22 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             {
                 SunBlockerDistM = clamp(SunTr.FirstBlockerT, 0.01, 64.0);
             }
-            else
+            else if (SunVisRaw > 0.01)
             {
-                SunBlockerDistM = 0.0;
+                float ContactT = -1.0;
+                float ContactV = EvaluateScreenContactVisibility(WorldPos, GeomN, NormDep.w, SunRayDir, 0.026, ContactT);
+                if (ContactV < 0.5)
+                {
+                    SunVisRaw       *= ContactV;
+                    SunBlockerDistM  = clamp(ContactT, 0.006, 0.03);
+                }
+                else
+                {
+                    SunBlockerDistM = 0.0;
+                }
             }
         }
     }
-    outSunVisRaw[Px] = float2(saturate(SunVisRaw), SunBlockerDistM);
 
     //==================================================================================================================
     // TIER 3 PRE-SAMPLE: STATIC TOROIDAL LIGHT CLIPMAP (Error-Guided Promotion Gate)
@@ -331,8 +408,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  PenumbraWidthSum  = 0.0;
     float  BlockerWeightSum  = 0.0;
 
-    bool LockLocalCenter = GeomMoved || ShadowSettle;
-    float3 KeyVis = float3(1.0);
+    // Keep physical area/orb/tube penumbra sampling active continuously (including gizmo/vehicle motion, smoothed by blocker-guided SVGF!)
+    bool   LockLocalCenter = false;
+    float3 KeyVis          = float3(1.0);
 
     [unroll]
     for (uint Slot = 0u; Slot < 4u; ++Slot)
@@ -349,7 +427,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         if (ShouldTrace)
         {
             GpuSurfelLuminaire64 LumS = Luminaires[Li];
-            float2 Xi = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, Slot + 1u, LockLocalCenter);
+            float2 Xi = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, Slot + 1u, LockLocalCenter, MotionActive);
             SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, ShadowOrig, Xi, SoftnessScale);
             if (dot(Sp.RayDir, GeomN) <= -0.08)
             {
@@ -361,9 +439,24 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                     CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
                     ShadowOrig, Sp.RayDir, 0.004, Sp.RayDist);
                 Vis = Tr.Transmittance;
-                if (Tr.FirstBlockerT >= 0.0)
+                float BlockerT = Tr.FirstBlockerT;
+                if (BlockerT < 0.0 && Slot == 0u && dot(Vis, float3(0.3333)) > 0.25)
                 {
-                    float Wp = clamp(((Sp.RayDist - max(0.04, Tr.FirstBlockerT)) / max(0.25, Sp.RayDist)) * Sp.SourceRadius * 2.5, 0.0, 1.5);
+                    float ContactT = -1.0;
+                    float ContactV = EvaluateScreenContactVisibility(WorldPos, GeomN, NormDep.w, Sp.RayDir, Sp.RayDist, ContactT);
+                    if (ContactV < 0.5)
+                    {
+                        Vis      *= ContactV;
+                        BlockerT  = ContactT;
+                    }
+                }
+                if (BlockerT >= 0.0)
+                {
+                    // Exact PCSS receiver-to-blocker ratio: 0 m penumbra at contact (BlockerT -> Sp.RayDist), wide penumbra near emitter!
+                    // Note: shadow ray travels FROM receiver (Origin, T=0) TO emitter (T=Sp.RayDist), so BlockerT IS receiver-to-blocker distance!
+                    float RecvToBlocker = clamp(BlockerT, 0.005, Sp.RayDist);
+                    float LightToBlock  = max(0.08, Sp.RayDist - RecvToBlocker);
+                    float Wp = clamp((RecvToBlocker / LightToBlock) * Sp.SourceRadius * 1.15, 0.002, 1.5);
                     PenumbraWidthSum += Wp * TopImp[Slot];
                     BlockerWeightSum += TopImp[Slot];
                 }
@@ -388,6 +481,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     ShadowedLocalDiff += ResidualDiff * ResidScale;
     ShadowedLocalSpec += ResidualSpec * ResidScale;
 
+    float Tier1ShadowedLuma = dot(ShadowedLocalDiff, float3(0.2126, 0.7152, 0.0722));
+    float PromotedLuma      = 0.0;
+
     //==================================================================================================================
     // TIER 2: MID/FAR BAKED OCTAHEDRAL LIGHT PODS (CubeGridPodAtlas — 1-2 Bleed-Free Texture Loads!)
     //==================================================================================================================
@@ -407,6 +503,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             EvaluateTier2BakedPod(Pod, WorldPos, ShadeN, ViewDir, Mat, PodWeight, PodDiff, PodSpec);
             ShadowedLocalDiff += PodDiff;
             ShadowedLocalSpec += PodSpec;
+            PromotedLuma      += dot(PodDiff, float3(0.2126, 0.7152, 0.0722));
         }
     }
 
@@ -418,9 +515,14 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float ClipW = 1.0 - StaticPromoteW;
         ShadowedLocalDiff += StaticClipDiff * ClipW;
         ShadowedLocalSpec += StaticClipSpec * ClipW;
+        PromotedLuma      += dot(StaticClipDiff * ClipW, float3(0.2126, 0.7152, 0.0722));
     }
 
-    float AvgWorldPenumbra = (BlockerWeightSum > 1.0e-5) ? (PenumbraWidthSum / BlockerWeightSum) : 0.0;
+    float AvgWorldPenumbra  = (BlockerWeightSum > 1.0e-5) ? (PenumbraWidthSum / BlockerWeightSum) : 0.0;
+    float TotalLocalLuma    = Tier1ShadowedLuma + PromotedLuma;
+    float TierPromotedShare = (TotalLocalLuma > 1.0e-5) ? saturate(PromotedLuma / TotalLocalLuma) : 0.0;
+
     outRawLocalDiff[Px] = float4(min(ShadowedLocalDiff, float3(64.0)), AvgWorldPenumbra);
     outRawLocalSpec[Px] = float4(min(ShadowedLocalSpec, float3(64.0)), LocalScalarVis);
+    outSunVisRaw[Px]    = float4(saturate(SunVisRaw), SunBlockerDistM, AvgWorldPenumbra, TierPromotedShare);
 }

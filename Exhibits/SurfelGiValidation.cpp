@@ -1329,6 +1329,195 @@ int main()
                      "Tier 0 Dedicated SunVis responds instantaneously on Sun rotation with zero shadow-trail ghosting");
     }
 
+    // 22. Shadow Realism Audit: Penumbra Stipple Elimination, Cylindrical Tube Luminaire, & Thin-Glass Colored Shadows
+    {
+        const uint32_t Rw = 240u, Rh = 135u;
+        PerspectiveCameraBasis RealCam = Cam;
+        RealCam.ViewportWidthPx  = Rw;
+        RealCam.ViewportHeightPx = Rh;
+
+        // 22a: Measure 4-neighbor high-frequency Laplacian stipple energy across cyclorama floor penumbra in Mode 2 (Shadows Clay)
+        WorldRenderConfiguration ClayCfg = MakeSurfelCfg(2u);
+        std::vector<uint8_t> ClayImg {};
+        Renderer.SynchronizeSceneResources(Scene, true);
+        const bool OkClay = Renderer.RenderWorldViewportWithEngine(ClayCfg, 960u, RealCam, Scene, ClayImg) &&
+                            Renderer.RenderWorldViewportWithEngine(ClayCfg, 961u, RealCam, Scene, ClayImg);
+        double LapSum = 0.0;
+        std::size_t LapCount = 0u;
+        if (OkClay && ClayImg.size() >= static_cast<std::size_t>(Rw) * Rh * 4u)
+        {
+            for (uint32_t Y = (Rh * 3u) / 5u; Y + 1u < Rh; ++Y)
+            {
+                for (uint32_t X = 4u; X + 4u < Rw / 3u; ++X)
+                {
+                    auto LumaAt = [&](uint32_t Px, uint32_t Py) -> double {
+                        const std::size_t Idx = (static_cast<std::size_t>(Py) * Rw + Px) * 4u;
+                        return 0.2126 * ClayImg[Idx] + 0.7152 * ClayImg[Idx + 1u] + 0.0722 * ClayImg[Idx + 2u];
+                    };
+                    const double CenterL = LumaAt(X, Y);
+                    const double Avg4    = 0.25 * (LumaAt(X - 1u, Y) + LumaAt(X + 1u, Y) + LumaAt(X, Y - 1u) + LumaAt(X, Y + 1u));
+                    LapSum += std::abs(CenterL - Avg4);
+                    ++LapCount;
+                }
+            }
+        }
+        const double FloorPenumbraLap = (LapCount > 0u) ? (LapSum / static_cast<double>(LapCount)) : 99.0;
+
+        // 22b: Elongated 360-deg cylindrical emissive LED tube -> kSurfelLumCategoryTube classification & anisotropic render
+        WorldSceneSpecification TubeScene = Scene;
+        MaterialSpace::SurfaceMaterial TubeMat {};
+        TubeMat.Diffuse.BaseColor                   = { 0.95f, 0.88f, 0.75f };
+        TubeMat.PorosityLight.EmissionLuminanceNits = 28.0f;
+        const uint16_t TubeMatSlot = TubeScene.MaterialRegister.RegisterMaterial(TubeMat);
+        for (const auto& Inst : TubeScene.ClusterInstances)
+        {
+            // Clone the AnalyticalShapeCode == 2u emissive orb or a default-slot mesh into a 20:1 elongated 360-deg studio LED tube
+            if (Inst.PyramidAsset != nullptr && !Inst.PyramidAsset->Clusters.empty() &&
+                (Inst.AnalyticalShapeCode == 2u || (!Inst.PyramidAsset->Triangles.empty() && Inst.PyramidAsset->Triangles[0].MaterialOrdinal == 0u)))
+            {
+                RigidClusterInstance TubeInst = Inst;
+                TubeInst.WorldTranslation  = { -1.20f, -2.10f, 1.35f };
+                TubeInst.UniformScale      = 1.0f;
+                TubeInst.NonUniformScale   = { 2.40f, 0.12f, 0.12f };
+                TubeInst.MaterialSlot      = TubeMatSlot;
+                TubeInst.VisibilityEnabled = true;
+                TubeInst.CastShadows       = false;
+                TubeScene.ClusterInstances.push_back(TubeInst);
+                break;
+            }
+        }
+        const PackedSurfelLuminaires TubePack = PackUnifiedSurfelLuminaires(TubeScene);
+        uint32_t TubeCount = 0u;
+        for (const auto& Lum : TubePack.Luminaires)
+        {
+            const uint32_t Cat = static_cast<uint32_t>(Lum.CenterAndCategory[3] + 0.5f);
+            if (Cat == kSurfelLumCategoryTube)
+            {
+                ++TubeCount;
+            }
+        }
+        std::vector<uint8_t> TubeImg {};
+        const bool OkTube = Renderer.RenderWorldViewportWithEngine(MakeSurfelCfg(3u), 965u, RealCam, TubeScene, TubeImg);
+        const double TubeLuma = OkTube ? ComputeMeanLuma(TubeImg, Rw, Rh) : 0.0;
+
+        // 22c: Thin-Glass colored partial shadow transmittance vs opaque blocker vs unoccluded floor
+        WorldSceneSpecification SolarFloorScene = Scene;
+        SolarFloorScene.AreaLights.clear();
+        SolarFloorScene.PointLights.clear();
+        SolarFloorScene.PhotometricRadiators.clear();
+        for (auto& Inst : SolarFloorScene.ClusterInstances)
+        {
+            if (Inst.PyramidAsset == nullptr || Inst.PyramidAsset->Positions.empty()) continue;
+            float MinZ = 1.0e9f, MaxZ = -1.0e9f;
+            for (const auto& P : Inst.PyramidAsset->Positions)
+            {
+                const float Wz = Inst.WorldTranslation.Z + P.Z * Inst.UniformScale * Inst.NonUniformScale.Z;
+                MinZ = std::min(MinZ, Wz);
+                MaxZ = std::max(MaxZ, Wz);
+            }
+            // Keep only the cyclorama floor/walls; hide ceiling & props for an isolated floor shadow patch measurement
+            if (MinZ > 0.08f)
+            {
+                Inst.VisibilityEnabled = false;
+            }
+        }
+        SolarFloorScene.Sun.DirectionToSun          = { 0.0f, 0.0f, 1.0f }; // Overhead sun -> casts straight down onto (0, -2.0, 0)
+        SolarFloorScene.Sun.SolarIrradiance         = { 4.2f, 4.2f, 4.2f };
+        SolarFloorScene.Sun.SunAngularRadiusRadians = 0.008f;
+
+        PerspectiveCameraBasis PatchCam = RealCam;
+        PatchCam.CameraOrigin = { 0.0f, -4.2f, 1.6f };
+        PatchCam.TargetPoint  = { 0.0f, -2.0f, 0.0f };
+
+        RigidClusterInstance BlockerPrototype {};
+        bool FoundBlockerPrototype = false;
+        for (const auto& Inst : Scene.ClusterInstances)
+        {
+            if (Inst.PyramidAsset != nullptr && !Inst.PyramidAsset->Clusters.empty() && !Inst.PyramidAsset->Positions.empty() &&
+                (Inst.AnalyticalShapeCode == 2u || (Inst.LocalHalfExtents.X > 0.05f && Inst.LocalHalfExtents.X < 1.0f)))
+            {
+                BlockerPrototype      = Inst;
+                FoundBlockerPrototype = true;
+                break;
+            }
+        }
+
+        double OpenPatchLuma = 0.0, GlassPatchLuma = 0.0, OpaquePatchLuma = 0.0;
+        bool OkGlassTest = false;
+        if (FoundBlockerPrototype)
+        {
+            WorldRenderConfiguration DirCfg = MakeSurfelCfg(3u);
+            std::vector<uint8_t> OpenImg {}, GlassImg {}, OpaqueImg {};
+
+            Renderer.SynchronizeSceneResources(SolarFloorScene, true);
+            const bool OkOpen = Renderer.RenderWorldViewportWithEngine(DirCfg, 970u, PatchCam, SolarFloorScene, OpenImg);
+
+            MaterialSpace::SurfaceMaterial GlassMat {};
+            GlassMat.Diffuse.BaseColor               = { 0.85f, 0.92f, 0.96f };
+            GlassMat.Specular.Roughness              = 0.04f;
+            GlassMat.Transmission.TransmissionWeight = 0.92f;
+            GlassMat.Transmission.ThinWalledSlab     = true;
+            const uint16_t GlassSlot = SolarFloorScene.MaterialRegister.RegisterMaterial(GlassMat);
+
+            WorldSceneSpecification GlassScene = SolarFloorScene;
+            RigidClusterInstance GlassPane = BlockerPrototype;
+            GlassPane.WorldTranslation  = { 0.0f, -2.0f, 0.85f };
+            GlassPane.UniformScale      = 1.0f;
+            GlassPane.NonUniformScale   = { 1.8f, 1.8f, 0.06f };
+            GlassPane.MaterialSlot      = GlassSlot;
+            GlassPane.TransparentGlass  = true;
+            GlassPane.CastShadows       = true;
+            GlassPane.VisibilityEnabled = true;
+            GlassScene.ClusterInstances.push_back(GlassPane);
+            Renderer.SynchronizeSceneResources(GlassScene, true);
+            const bool OkGlass = Renderer.RenderWorldViewportWithEngine(DirCfg, 971u, PatchCam, GlassScene, GlassImg);
+
+            MaterialSpace::SurfaceMaterial OpaqueMat {};
+            OpaqueMat.Diffuse.BaseColor  = { 0.2f, 0.2f, 0.2f };
+            OpaqueMat.Specular.Roughness = 0.5f;
+            const uint16_t OpaqueSlot = SolarFloorScene.MaterialRegister.RegisterMaterial(OpaqueMat);
+
+            WorldSceneSpecification OpaqueScene = SolarFloorScene;
+            RigidClusterInstance OpaquePane = GlassPane;
+            OpaquePane.MaterialSlot     = OpaqueSlot;
+            OpaquePane.TransparentGlass = false;
+            OpaqueScene.ClusterInstances.push_back(OpaquePane);
+            Renderer.SynchronizeSceneResources(OpaqueScene, true);
+            const bool OkOpq = Renderer.RenderWorldViewportWithEngine(DirCfg, 972u, PatchCam, OpaqueScene, OpaqueImg);
+
+            auto SampleCenterPatchLuma = [&](const std::vector<uint8_t>& Img) -> double {
+                double Sum = 0.0;
+                uint32_t Cnt = 0u;
+                for (uint32_t Y = Rh / 2u - 6u; Y <= Rh / 2u + 6u; ++Y)
+                {
+                    for (uint32_t X = Rw / 2u - 8u; X <= Rw / 2u + 8u; ++X)
+                    {
+                        const std::size_t Idx = (static_cast<std::size_t>(Y) * Rw + X) * 4u;
+                        Sum += 0.2126 * Img[Idx] + 0.7152 * Img[Idx + 1u] + 0.0722 * Img[Idx + 2u];
+                        ++Cnt;
+                    }
+                }
+                return (Cnt > 0u) ? (Sum / static_cast<double>(Cnt)) : 0.0;
+            };
+            if (OkOpen && OkGlass && OkOpq)
+            {
+                OpenPatchLuma   = SampleCenterPatchLuma(OpenImg);
+                GlassPatchLuma  = SampleCenterPatchLuma(GlassImg);
+                OpaquePatchLuma = SampleCenterPatchLuma(OpaqueImg);
+                OkGlassTest     = true;
+            }
+        }
+
+        std::printf("[SurfelGiValidation] ShadowRealism: FloorPenumbraLap=%.3f | TubeLuminaires=%u (Luma=%.1f) | GlassShadow Open=%.1f Glass=%.1f Opaque=%.1f\n",
+                    FloorPenumbraLap, TubeCount, TubeLuma, OpenPatchLuma, GlassPatchLuma, OpaquePatchLuma);
+        Tally.Verify(OkClay && FloorPenumbraLap < 3.0,
+                     "Blocker-guided SVGF reconstructs smooth cyclorama penumbra gradients free of salt-and-pepper stipple");
+        Tally.Verify(TubeCount >= 1u && OkTube && TubeLuma >= 60.0,
+                     "Elongated 360-deg studio LED emitters pack as kSurfelLumCategoryTube and evaluate anisotropic shadows cleanly");
+        Tally.Verify(OkGlassTest && GlassPatchLuma < OpenPatchLuma - 4.0 && GlassPatchLuma > OpaquePatchLuma + 8.0,
+                     "ThinGlass shadow rays transmit partial tinted irradiance (neither 100% invisible nor 100% pitch-black)");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

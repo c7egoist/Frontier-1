@@ -141,10 +141,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, RayOrigin, Xi, uFrame.QualityKnobs.y);
         if (dot(Sp.RayDir, SNorm) > -0.05)
         {
-            SurfelShadowHit Sh = TraceSurfelShadowTransmittance(
+            bool Occluded = TraceSurfelShadowOccludedFast(
                 CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
                 RayOrigin, Sp.RayDir, 0.006, Sp.RayDist);
-            DirectNeeIrr += TopDiff[Sr] * Sh.Transmittance;
+            if (!Occluded)
+            {
+                DirectNeeIrr += TopDiff[Sr];
+            }
         }
     }
 

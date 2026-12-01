@@ -478,19 +478,24 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
     float3 SafeD = select(abs(Dir) > float3(1.0e-10), Dir, float3(1.0e-10));
     float3 InvD  = 1.0 / SafeD;
 
-    uint  TlasStack[32];
-    float TlasNear[32];
-    int   Sp = 0;
+    uint   TlasStack[32];
+    float  TlasNear[32];
+    int    Sp            = 0;
+    float  ClosestMaxT   = TMax;
+    float3 GlassTransmit = float3(1.0, 1.0, 1.0);
+    uint   GlassHits     = 0u;
+    bool   HitOpaque     = false;
     TlasStack[0] = 0u;
     TlasNear[0]  = TMin;
 
     [loop]
     while (Sp >= 0)
     {
-        uint  NodeIdx = TlasStack[Sp];
-        float EntryT  = TlasNear[Sp];
+        uint  NodeIdx   = TlasStack[Sp];
+        float EntryT    = TlasNear[Sp];
         Sp -= 1;
-        if (EntryT >= TMax || NodeIdx >= TlasNodeCount)
+        float PruneMaxT = HitOpaque ? min(ClosestMaxT, 0.85) : ClosestMaxT;
+        if (EntryT >= PruneMaxT || NodeIdx >= TlasNodeCount)
         {
             continue;
         }
@@ -505,9 +510,9 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
             uint RightIdx = LeftFirst + 1u;
             float TL = 1.0e30, TR = 1.0e30;
             bool HitL = (LeftIdx < TlasNodeCount) &&
-                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[LeftIdx].BoundsMinLeftFirst.xyz, TlasNodes[LeftIdx].BoundsMaxCount.xyz, TMin, TMax, TL);
+                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[LeftIdx].BoundsMinLeftFirst.xyz, TlasNodes[LeftIdx].BoundsMaxCount.xyz, TMin, PruneMaxT, TL);
             bool HitR = (RightIdx < TlasNodeCount) &&
-                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[RightIdx].BoundsMinLeftFirst.xyz, TlasNodes[RightIdx].BoundsMaxCount.xyz, TMin, TMax, TR);
+                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[RightIdx].BoundsMinLeftFirst.xyz, TlasNodes[RightIdx].BoundsMaxCount.xyz, TMin, PruneMaxT, TR);
 
             if (HitL && HitR)
             {
@@ -529,13 +534,15 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
         {
             for (uint P = 0u; P < PrimCount; ++P)
             {
-                uint InstSlot = TlasPrimIndices[LeftFirst + P];
+                uint InstSlot        = TlasPrimIndices[LeftFirst + P];
                 GpuCwbvhTlasInstance128 Inst = TlasInstances[InstSlot];
-                if ((Inst.InstanceFlags.x & (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows)) !=
-                    (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows))
+                uint InstanceBitmask = Inst.InstanceFlags.x;
+                if ((InstanceBitmask & kCwbvhInstanceFlagVisible) == 0u ||
+                    (InstanceBitmask & (kCwbvhInstanceFlagCastShadows | kCwbvhInstanceThinGlassShadowBit)) == 0u)
                 {
                     continue;
                 }
+                bool ForceGlass = ((InstanceBitmask & kCwbvhInstanceThinGlassShadowBit) != 0u);
 
                 float3 LocalO = float3(
                     dot(Inst.WorldToLocalRow0.xyz, Origin) + Inst.WorldToLocalRow0.w,
@@ -546,25 +553,132 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
                     dot(Inst.WorldToLocalRow1.xyz, Dir),
                     dot(Inst.WorldToLocalRow2.xyz, Dir));
 
-                float2 Uv;
-                uint   LocalPrim;
-                float3 LocalGeomN;
-                float  HitT = TMax;
-                // AnyHit=false with early return on opaque hit gives exact FirstBlockerT for PCSS blocker penumbra!
-                if (TraverseSingleBlasCwbvh8(
+                float HitT = HitOpaque ? min(ClosestMaxT, 0.85) : ClosestMaxT;
+                if (IntersectBlasShadowTransmittanceCwbvh8(
                         CwbvhNodes, CwbvhTris,
                         Inst.BlasOffsets.x, Inst.BlasOffsets.y,
-                        LocalO, LocalD, TMin, HitT, true,
-                        Uv, LocalPrim, LocalGeomN))
+                        LocalO, LocalD, TMin, ForceGlass, HitT,
+                        GlassTransmit, GlassHits))
                 {
-                    Out.Transmittance = float3(0.0, 0.0, 0.0);
-                    Out.FirstBlockerT = max(TMin, HitT);
-                    return Out;
+                    ClosestMaxT = min(ClosestMaxT, HitT);
+                    HitOpaque   = true;
+                    if (ClosestMaxT <= 0.22)
+                    {
+                        Out.Transmittance = float3(0.0, 0.0, 0.0);
+                        Out.FirstBlockerT = max(TMin, ClosestMaxT);
+                        return Out;
+                    }
                 }
             }
         }
     }
+
+    if (HitOpaque)
+    {
+        Out.Transmittance = float3(0.0, 0.0, 0.0);
+        Out.FirstBlockerT = max(TMin, ClosestMaxT);
+    }
+    else if (GlassHits > 0u)
+    {
+        Out.Transmittance = GlassTransmit;
+    }
     return Out;
+}
+
+// Fast AnyHit-only shadow query for diffuse surfel NEE integration (zero PCSS blocker/glass overhead!)
+bool TraceSurfelShadowOccludedFast(
+    StructuredBuffer<float4>                 CwbvhNodes,
+    StructuredBuffer<float4>                 CwbvhTris,
+    StructuredBuffer<GpuCwbvhTlasNode32>     TlasNodes,
+    StructuredBuffer<GpuCwbvhTlasInstance128> TlasInstances,
+    StructuredBuffer<uint>                   TlasPrimIndices,
+    uint                                     TlasNodeCount,
+    float3                                   Origin,
+    float3                                   Dir,
+    float                                    TMin,
+    float                                    TMax)
+{
+    if (TlasNodeCount == 0u || TMax <= TMin)
+    {
+        return false;
+    }
+
+    float3 SafeD = select(abs(Dir) > float3(1.0e-10), Dir, float3(1.0e-10));
+    float3 InvD  = 1.0 / SafeD;
+
+    uint  TlasStack[32];
+    float TlasNear[32];
+    int   Sp = 0;
+    TlasStack[0] = 0u;
+    TlasNear[0]  = TMin;
+
+    [loop]
+    while (Sp >= 0)
+    {
+        uint  NodeIdx = TlasStack[Sp];
+        float EntryT  = TlasNear[Sp];
+        Sp -= 1;
+        if (EntryT >= TMax || NodeIdx >= TlasNodeCount) continue;
+
+        GpuCwbvhTlasNode32 Node = TlasNodes[NodeIdx];
+        uint PrimCount = asuint(Node.BoundsMaxCount.w);
+        uint LeftFirst = asuint(Node.BoundsMinLeftFirst.w);
+
+        if (PrimCount == 0u)
+        {
+            uint LeftIdx = LeftFirst, RightIdx = LeftFirst + 1u;
+            float TL = 1.0e30, TR = 1.0e30;
+            bool HitL = (LeftIdx < TlasNodeCount) &&
+                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[LeftIdx].BoundsMinLeftFirst.xyz, TlasNodes[LeftIdx].BoundsMaxCount.xyz, TMin, TMax, TL);
+            bool HitR = (RightIdx < TlasNodeCount) &&
+                CwbvhIntersectAabbSlab(Origin, InvD, TlasNodes[RightIdx].BoundsMinLeftFirst.xyz, TlasNodes[RightIdx].BoundsMaxCount.xyz, TMin, TMax, TR);
+            if (HitL && HitR)
+            {
+                if (TL <= TR)
+                {
+                    if (Sp < 30) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                    if (Sp < 30) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                }
+                else
+                {
+                    if (Sp < 30) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                    if (Sp < 30) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                }
+            }
+            else if (HitL && Sp < 31) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+            else if (HitR && Sp < 31) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+        }
+        else
+        {
+            for (uint P = 0u; P < PrimCount; ++P)
+            {
+                GpuCwbvhTlasInstance128 Inst = TlasInstances[TlasPrimIndices[LeftFirst + P]];
+                if ((Inst.InstanceFlags.x & (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows)) !=
+                    (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows))
+                {
+                    continue;
+                }
+                float3 LocalO = float3(
+                    dot(Inst.WorldToLocalRow0.xyz, Origin) + Inst.WorldToLocalRow0.w,
+                    dot(Inst.WorldToLocalRow1.xyz, Origin) + Inst.WorldToLocalRow1.w,
+                    dot(Inst.WorldToLocalRow2.xyz, Origin) + Inst.WorldToLocalRow2.w);
+                float3 LocalD = float3(
+                    dot(Inst.WorldToLocalRow0.xyz, Dir),
+                    dot(Inst.WorldToLocalRow1.xyz, Dir),
+                    dot(Inst.WorldToLocalRow2.xyz, Dir));
+
+                float2 Uv;
+                uint   Prim;
+                float3 Gn;
+                float  HitT = TMax;
+                if (TraverseSingleBlasCwbvh8(CwbvhNodes, CwbvhTris, Inst.BlasOffsets.x, Inst.BlasOffsets.y, LocalO, LocalD, TMin, HitT, true, Uv, Prim, Gn))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -598,6 +712,19 @@ float3 SurfelGtaoMultiBounce(float Visibility, float3 Albedo)
 float SurfelSpecularOcclusion(float NDotV, float Ao, float Roughness)
 {
     return saturate(pow(max(0.0, NDotV + Ao), exp2(-16.0 * Roughness - 1.0)) - 1.0 + Ao);
+}
+
+// Spherical-cap bent-normal cone visibility for unshadowed Tier-2 Pods & Tier-3 Static Clipmap
+float EvaluateBentNormalConeVisibility(float3 ShadeN, float3 BentN, float Ao, float PromotedShare)
+{
+    float Share = saturate(PromotedShare);
+    if (Share <= 1.0e-3)
+    {
+        return 1.0;
+    }
+    float CosAlign = saturate(dot(ShadeN, BentN));
+    float ConeVis  = saturate(Ao * (0.45 + 0.55 * CosAlign));
+    return lerp(1.0, lerp(0.28, 1.0, ConeVis), Share * 0.85);
 }
 
 float ReconstructGeomericsSh1Channel(float L0, float3 L1, float3 N)
@@ -1186,6 +1313,52 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
             }
         }
     }
+    else if (Category == 2u) // Cylindrical Tube / Linear Strip Batten
+    {
+        float3 HalfSeg  = Lum.AxisUAndParamU.xyz;
+        float  TubeRad  = max(0.02, Lum.AxisUAndParamU.w);
+        float  Range    = max(0.5,  Lum.AxisVAndParamV.w);
+        float  RngSq    = Range * Range;
+        float3 P0       = (Lum.CenterAndCategory.xyz - HalfSeg) - P;
+        float3 P1       = (Lum.CenterAndCategory.xyz + HalfSeg) - P;
+        float3 Seg      = P1 - P0;
+        float  SegLenSq = max(1.0e-5, dot(Seg, Seg));
+
+        // Diffuse representative point biased toward receiver normal + Karis closest-ray point for specular
+        float  TDiff     = saturate(-dot(P0, Seg) / SegLenSq);
+        float3 CloseDiff = P0 + Seg * TDiff;
+        float  DistSq    = max(TubeRad * TubeRad, dot(CloseDiff, CloseDiff));
+        if (DistSq < RngSq)
+        {
+            float  InvD  = rsqrt(DistSq);
+            float3 LDir  = CloseDiff * InvD;
+            float  NDotL = saturate(dot(N, LDir) * 0.88 + 0.12 * saturate(dot(N, normalize(P0 + P1))));
+            if (NDotL > 0.0)
+            {
+                float  R2  = DistSq / RngSq;
+                float  W1  = saturate(1.0 - R2 * R2);
+                float  Win = W1 * W1;
+                float  SegLen = sqrt(SegLenSq);
+                float  LineFalloff = Win / max(0.04, DistSq + 0.35 * SegLen * sqrt(DistSq));
+                float3 Li = Lum.RadianceAndExtra.xyz * LineFalloff;
+                Out.DiffuseIrradiance = Li * NDotL;
+                if (ComputeSpec)
+                {
+                    float  RoLd  = dot(ReflDir, Seg);
+                    float  Denom = SegLenSq - RoLd * RoLd;
+                    float  TSpec = (abs(Denom) > 1.0e-5)
+                        ? saturate((dot(P0, ReflDir) * RoLd - dot(P0, Seg)) / Denom)
+                        : TDiff;
+                    float3 CloseSpec = P0 + Seg * TSpec;
+                    float  SpecDSq   = max(TubeRad * TubeRad, dot(CloseSpec, CloseSpec));
+                    float  InvSD     = rsqrt(SpecDSq);
+                    SpecDir  = CloseSpec * InvSD;
+                    SpecLi   = Lum.RadianceAndExtra.xyz * (Win / SpecDSq);
+                    SpecAngR = clamp(TubeRad * min(InvSD, 4.0), 0.015, 0.45);
+                }
+            }
+        }
+    }
     else if (Category == 3u) // Directional Sun
     {
         float3 LDir  = normalize(Lum.CenterAndCategory.xyz);
@@ -1276,6 +1449,74 @@ struct SurfelEmitterSample
     float  SourceRadius;
 };
 
+// Ureña et al. (EGSR 2013) constant-solid-angle spherical-rectangle sampler for close/grazing AreaQuad luminaires
+float3 SampleSphericalRectangleSolidAngle(float3 Origin, float3 Center, float3 AxisU, float3 AxisV, float HalfW, float HalfH, float2 Xi)
+{
+    float3 Ex = AxisU / max(1.0e-4, HalfW);
+    float3 Ey = AxisV / max(1.0e-4, HalfH);
+    float3 Ez = normalize(cross(Ex, Ey));
+
+    float3 S0 = (Center - AxisU - AxisV) - Origin;
+    float  Z0 = dot(S0, Ez);
+    if (Z0 > 0.0)
+    {
+        Ez = -Ez;
+        Z0 = -Z0;
+    }
+
+    float WRect = 2.0 * HalfW;
+    float HRect = 2.0 * HalfH;
+    float DistC = length(Center - Origin);
+    if (Z0 > -0.035 || (WRect + HRect) < DistC * 0.14)
+    {
+        return Center + AxisU * (Xi.x * 2.0 - 1.0) + AxisV * (Xi.y * 2.0 - 1.0);
+    }
+
+    float X0   = dot(S0, Ex);
+    float Y0   = dot(S0, Ey);
+    float X1   = X0 + WRect;
+    float Y1   = Y0 + HRect;
+    float Z0Sq = Z0 * Z0;
+
+    float3 V00 = float3(X0, Y0, Z0);
+    float3 V10 = float3(X1, Y0, Z0);
+    float3 V11 = float3(X1, Y1, Z0);
+    float3 V01 = float3(X0, Y1, Z0);
+
+    float3 N0 = normalize(cross(V00, V10));
+    float3 N1 = normalize(cross(V10, V11));
+    float3 N2 = normalize(cross(V11, V01));
+    float3 N3 = normalize(cross(V01, V00));
+
+    float G0 = acos(clamp(-dot(N0, N1), -0.99999, 0.99999));
+    float G1 = acos(clamp(-dot(N1, N2), -0.99999, 0.99999));
+    float G2 = acos(clamp(-dot(N2, N3), -0.99999, 0.99999));
+    float G3 = acos(clamp(-dot(N3, N0), -0.99999, 0.99999));
+
+    float KSum       = G2 + G3 - kSurfelTau;
+    float SolidAngle = G0 + G1 + KSum;
+    if (SolidAngle <= 1.0e-3)
+    {
+        return Center + AxisU * (Xi.x * 2.0 - 1.0) + AxisV * (Xi.y * 2.0 - 1.0);
+    }
+
+    float B0   = N0.z;
+    float B1   = N2.z;
+    float Au   = Xi.x * SolidAngle - KSum;
+    float SinA = sin(Au);
+    float Fu   = (abs(SinA) > 1.0e-5) ? ((cos(Au) * B0 - B1) / SinA) : 0.0;
+    float Cu   = clamp(rsqrt(Fu * Fu + B0 * B0) * ((Fu >= 0.0) ? 1.0 : -1.0), -0.99999, 0.99999);
+    float Xu   = clamp(-(Cu * Z0) * rsqrt(max(1.0e-6, 1.0 - Cu * Cu)), X0, X1);
+
+    float DLen = sqrt(Xu * Xu + Z0Sq);
+    float H0   = Y0 * rsqrt(DLen * DLen + Y0 * Y0);
+    float H1   = Y1 * rsqrt(DLen * DLen + Y1 * Y1);
+    float Hv   = clamp(H0 + Xi.y * (H1 - H0), -0.99999, 0.99999);
+    float Yv   = clamp((Hv * DLen) * rsqrt(max(1.0e-6, 1.0 - Hv * Hv)), Y0, Y1);
+
+    return Origin + Ex * Xu + Ey * Yv + Ez * Z0;
+}
+
 SurfelEmitterSample SampleSurfelLuminaireShadowRay(GpuSurfelLuminaire64 Lum, float3 Origin, float2 Xi, float SoftnessScale)
 {
     SurfelEmitterSample Out;
@@ -1298,12 +1539,20 @@ SurfelEmitterSample SampleSurfelLuminaireShadowRay(GpuSurfelLuminaire64 Lum, flo
 
     float3 TargetPos = Lum.CenterAndCategory.xyz;
     float  SrcRad    = 0.15;
-    if (Cat == 0u) // AreaQuad
+    if (Cat == 0u) // AreaQuad (Ureña solid-angle spherical rectangle sampling)
     {
-        float Su = (Xi.x * 2.0 - 1.0) * min(1.0, S);
-        float Sv = (Xi.y * 2.0 - 1.0) * min(1.0, S);
-        TargetPos = Lum.CenterAndCategory.xyz + Lum.AxisUAndParamU.xyz * Su + Lum.AxisVAndParamV.xyz * Sv;
-        SrcRad    = length(float2(Lum.AxisUAndParamU.w, Lum.AxisVAndParamV.w)) * 0.5 * S;
+        float  QuadScale = min(1.25, S);
+        float  EffW      = max(0.01, Lum.AxisUAndParamU.w * QuadScale);
+        float  EffH      = max(0.01, Lum.AxisVAndParamV.w * QuadScale);
+        TargetPos = SampleSphericalRectangleSolidAngle(
+            Origin,
+            Lum.CenterAndCategory.xyz,
+            Lum.AxisUAndParamU.xyz * QuadScale,
+            Lum.AxisVAndParamV.xyz * QuadScale,
+            EffW,
+            EffH,
+            Xi);
+        SrcRad = length(float2(Lum.AxisUAndParamU.w, Lum.AxisVAndParamV.w)) * 0.5 * S;
     }
     else if (Cat == 1u) // IES
     {
@@ -1314,7 +1563,23 @@ SurfelEmitterSample SampleSurfelLuminaireShadowRay(GpuSurfelLuminaire64 Lum, flo
         TargetPos = Lum.CenterAndCategory.xyz + (T * cos(Phi) + B * sin(Phi)) * R;
         SrcRad    = Lum.AxisUAndParamU.w * S;
     }
-    else // Point
+    else if (Cat == 2u) // Cylindrical Tube / Linear Strip Batten (anisotropic axial + radial sampling)
+    {
+        float3 HalfSeg  = Lum.AxisUAndParamU.xyz * min(1.15, S);
+        float  SegHalfL = length(HalfSeg);
+        float  TubeRad  = max(0.015, Lum.AxisUAndParamU.w) * S;
+        float3 AxisDir  = (SegHalfL > 1.0e-4) ? (HalfSeg / SegHalfL) : float3(1.0, 0.0, 0.0);
+        float3 SpinePos = Lum.CenterAndCategory.xyz + HalfSeg * (Xi.x * 2.0 - 1.0);
+        float3 ToSpine  = SpinePos - Origin;
+        float3 ViewAxis = (dot(ToSpine, ToSpine) > 1.0e-6) ? normalize(ToSpine) : float3(0.0, 0.0, 1.0);
+        float3 Ortho    = cross(AxisDir, ViewAxis);
+        float  OrthoLen = length(Ortho);
+        Ortho           = (OrthoLen > 1.0e-4) ? (Ortho / OrthoLen) : float3(0.0, 1.0, 0.0);
+        TargetPos       = SpinePos + Ortho * ((Xi.y * 2.0 - 1.0) * TubeRad);
+        float  SinAxial = sqrt(saturate(1.0 - pow(dot(AxisDir, ViewAxis), 2.0)));
+        SrcRad          = max(TubeRad, SegHalfL * SinAxial * 0.65);
+    }
+    else // Point / Spherical Orb
     {
         float3 ToL = Lum.CenterAndCategory.xyz - Origin;
         float3 Dir = (dot(ToL, ToL) > 1.0e-6) ? normalize(ToL) : float3(0.0, 0.0, 1.0);

@@ -9,6 +9,7 @@
 static const uint kCwbvhInstanceFlagVisible          = 1u << 0u;
 static const uint kCwbvhInstanceFlagCastShadows      = 1u << 1u;
 static const uint kCwbvhInstanceFlagOverrideMaterial = 1u << 2u;
+static const uint kCwbvhInstanceThinGlassShadowBit   = 1u << 3u;
 static const uint kCwbvhOpaqueShadowBit              = 1u << 31u;
 
 struct GpuCwbvhTriShading64
@@ -230,14 +231,14 @@ bool TraverseSingleBlasCwbvh8(
             float T = F * dot(E1, Q);
             if (T > MinT && T < InOutTMax)
             {
-                if (AnyHit)
-                {
-                    return true;
-                }
                 InOutTMax     = T;
                 OutUV         = float2(U, V);
                 OutLocalPrim  = TaggedPrim & 0x7FFFFFFFu;
                 OutLocalGeomN = cross(E2, E1);
+                if (AnyHit)
+                {
+                    return true;
+                }
                 HitAny        = true;
             }
         }
@@ -256,6 +257,159 @@ bool TraverseSingleBlasCwbvh8(
         }
     }
     return HitAny;
+}
+
+// Shadow-specific CWBVH8 traversal:
+//   - Tightens InOutTMax across opaque hits so FirstBlockerT accurately reflects closest contact/penumbra blockers
+//     (early-exiting immediately once a sub-8 cm contact blocker is confirmed).
+//   - Accumulates grazing-aware Schlick Fresnel + tinted crown-glass Beer-Lambert transmittance across ThinGlass triangles
+//     ((TaggedPrim & kCwbvhOpaqueShadowBit) == 0u) instead of treating automotive glass as 100% invisible or 100% opaque.
+[noinline]
+bool IntersectBlasShadowTransmittanceCwbvh8(
+    StructuredBuffer<float4> CwbvhNodes,
+    StructuredBuffer<float4> CwbvhTris,
+    uint                     SectionStartIdx,
+    uint                     TriStartFloat4,
+    float3                   O,
+    float3                   D,
+    float                    MinT,
+    bool                     ForceThinGlass,
+    inout float              InOutTMax,
+    inout float3             InOutGlassTransmittance,
+    inout uint               InOutGlassHits)
+{
+    float3 SafeD    = select(abs(D) > float3(1.0e-12), D, float3(1.0e-12));
+    float3 DirUnit  = normalize(SafeD);
+    float3 RD       = 1.0 / SafeD;
+    float3 RDs      = RD * 256.0;
+    uint   OctInv4  = (7u - (((asuint(SafeD.x) >> 29u) & 4u) | ((asuint(SafeD.y) >> 30u) & 2u) | (asuint(SafeD.z) >> 31u))) * 0x01010101u;
+    uint   SignMx   = 0u - (asuint(RD.x) >> 31u);
+    uint   SignMy   = 0u - (asuint(RD.y) >> 31u);
+    uint   SignMz   = 0u - (asuint(RD.z) >> 31u);
+
+    static const uint kBlasStackMax = 24u;
+    uint Stack[kBlasStackMax];
+    Stack[0]            = 0u;
+    uint StackPtr       = 0u;
+    uint2 NGroup        = uint2(0u, 0x80000000u);
+    uint2 TGroup        = uint2(0u, 0u);
+    uint EnclosingIndex = 0u;
+    bool HitOpaque      = false;
+
+    [loop]
+    while (true)
+    {
+        if (NGroup.y > 0x00FFFFFFu)
+        {
+            uint IMask            = NGroup.y;
+            uint NestedBitIdx     = firstbithigh(NGroup.y);
+            uint NestedEntryStart = NGroup.x;
+            NGroup.y &= ~(1u << NestedBitIdx);
+            if (NGroup.y > 0x00FFFFFFu && StackPtr < kBlasStackMax)
+            {
+                Stack[StackPtr++] = (EnclosingIndex << 8u) | (NGroup.y >> 24u);
+            }
+            uint SlotIdx    = (NestedBitIdx - 24u) ^ (OctInv4 & 255u);
+            uint RelIdx     = countbits(IMask & ~(0xFFFFFFFFu << SlotIdx));
+            uint LocalEntry = NestedEntryStart + RelIdx;
+            uint GlobalAddr = (SectionStartIdx + LocalEntry) * 5u;
+
+            float4 N0 = CwbvhNodes[GlobalAddr + 0u];
+            float4 N1 = CwbvhNodes[GlobalAddr + 1u];
+            float4 N2 = CwbvhNodes[GlobalAddr + 2u];
+            float4 N3 = CwbvhNodes[GlobalAddr + 3u];
+            float4 N4 = CwbvhNodes[GlobalAddr + 4u];
+
+            uint E4        = asuint(N0.w);
+            EnclosingIndex = LocalEntry;
+            NGroup.x       = asuint(N1.x);
+            TGroup         = uint2(asuint(N1.y), 0u);
+
+            float3 IDir = float3(
+                asfloat((E4 & 255u) << 23u) * RDs.x,
+                asfloat(((E4 >> 8u) & 255u) << 23u) * RDs.y,
+                asfloat(((E4 >> 16u) & 255u) << 23u) * RDs.z);
+            float3 Orig = (N0.xyz - O) * RD - IDir;
+
+            float PruneTMax = HitOpaque ? min(InOutTMax, 0.85) : InOutTMax;
+            uint U2x = asuint(N2.x), U3z = asuint(N3.z), Dx0 = (U2x ^ U3z) & SignMx;
+            uint U2z = asuint(N2.z), U4x = asuint(N4.x), Dy0 = (U2z ^ U4x) & SignMy;
+            uint U3x = asuint(N3.x), U4z = asuint(N4.z), Dz0 = (U3x ^ U4z) & SignMz;
+            uint HitMask = CwbvhChildHits4(
+                asuint(N1.z), OctInv4,
+                CwbvhUnpackQ8x4(U2x ^ Dx0), CwbvhUnpackQ8x4(U3z ^ Dx0),
+                CwbvhUnpackQ8x4(U2z ^ Dy0), CwbvhUnpackQ8x4(U4x ^ Dy0),
+                CwbvhUnpackQ8x4(U3x ^ Dz0), CwbvhUnpackQ8x4(U4z ^ Dz0),
+                IDir, Orig, PruneTMax);
+            uint U2y = asuint(N2.y), U3w = asuint(N3.w), Dx1 = (U2y ^ U3w) & SignMx;
+            uint U2w = asuint(N2.w), U4y = asuint(N4.y), Dy1 = (U2w ^ U4y) & SignMy;
+            uint U3y = asuint(N3.y), U4w = asuint(N4.w), Dz1 = (U3y ^ U4w) & SignMz;
+            HitMask |= CwbvhChildHits4(
+                asuint(N1.w), OctInv4,
+                CwbvhUnpackQ8x4(U2y ^ Dx1), CwbvhUnpackQ8x4(U3w ^ Dx1),
+                CwbvhUnpackQ8x4(U2w ^ Dy1), CwbvhUnpackQ8x4(U4y ^ Dy1),
+                CwbvhUnpackQ8x4(U3y ^ Dz1), CwbvhUnpackQ8x4(U4w ^ Dz1),
+                IDir, Orig, PruneTMax);
+
+            NGroup.y = (HitMask & 0xFF000000u) | (E4 >> 24u);
+            TGroup.y = HitMask & 0x00FFFFFFu;
+        }
+
+        while (TGroup.y != 0u)
+        {
+            uint TriBit  = firstbithigh(TGroup.y);
+            uint TriAddr = TriStartFloat4 + TGroup.x + TriBit * 3u;
+            TGroup.y &= ~(1u << TriBit);
+
+            float3 E1 = CwbvhTris[TriAddr + 0u].xyz;
+            float3 E2 = CwbvhTris[TriAddr + 1u].xyz;
+            float4 V0 = CwbvhTris[TriAddr + 2u];
+
+            float3 R = cross(D, E1);
+            float  A = dot(E2, R);
+            if (abs(A) <= 1.0e-11) continue;
+            float  F = 1.0 / A;
+            float3 S = O - V0.xyz;
+            float  U = F * dot(S, R);
+            if (U < 0.0 || U > 1.0) continue;
+            float3 Q = cross(S, E2);
+            float  V = F * dot(D, Q);
+            if (V < 0.0 || (U + V) > 1.0) continue;
+            float  T = F * dot(E1, Q);
+            if (T <= MinT || T >= InOutTMax) continue;
+
+            uint TaggedPrim = asuint(V0.w);
+            if (!ForceThinGlass && ((TaggedPrim & kCwbvhOpaqueShadowBit) != 0u))
+            {
+                InOutTMax = T;
+                HitOpaque = true;
+                if (T <= 0.22)
+                {
+                    return true;
+                }
+            }
+            else if (InOutGlassHits < 4u)
+            {
+                float3 TriN = cross(E2, E1);
+                float  NLen = length(TriN);
+                float  CosI = (NLen > 1.0e-8) ? abs(dot(DirUnit, TriN / NLen)) : 0.7;
+                float  Fres = 0.05 + 0.82 * pow(saturate(1.0 - CosI), 4.0);
+                InOutGlassTransmittance *= float3(0.72, 0.77, 0.81) * (1.0 - Fres);
+                InOutGlassHits += 1u;
+            }
+        }
+
+        if (NGroup.y <= 0x00FFFFFFu)
+        {
+            if (StackPtr == 0u) break;
+            uint Entry          = Stack[--StackPtr];
+            EnclosingIndex      = Entry >> 8u;
+            uint EnclosingAddr  = (SectionStartIdx + EnclosingIndex) * 5u;
+            NGroup.x = asuint(CwbvhNodes[EnclosingAddr + 1u].x);
+            NGroup.y = ((Entry & 255u) << 24u) | (asuint(CwbvhNodes[EnclosingAddr + 0u].w) >> 24u);
+        }
+    }
+    return HitOpaque;
 }
 
 #endif // FRONTIER_TINYBVH8_TRAVERSAL_SLANG

@@ -7033,9 +7033,11 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                 // Only force per-instance material override when the asset itself uses a uniform single material
                 // (multi-material vehicles & studio props carry per-triangle MaterialOrdinal in CwbvhTriShading!)
                 const bool SingleMatAsset = (Inst.PyramidAsset->Clusters.size() <= 1u) && (Inst.MaterialSlot != 0u);
-                P.OverrideMaterial     = SingleMatAsset && (Inst.TransparentGlass || Inst.AnalyticalShapeCode != DistanceShapeBakedVolume);
+                P.OverrideMaterial     = (Inst.TransparentGlass && Inst.MaterialSlot != 0u)
+                                      || (SingleMatAsset && Inst.AnalyticalShapeCode != DistanceShapeBakedVolume);
                 P.Visible              = true;
                 P.CastShadows          = Inst.CastShadows && !Inst.TransparentGlass;
+                P.ThinGlassShadow      = Inst.CastShadows && Inst.TransparentGlass;
                 P.InstanceOrdinal      = InstIdx;
                 Placements.push_back(P);
 
@@ -7049,6 +7051,7 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                 MixF32(TransformSig, P.NonUniformScale.Y);
                 MixF32(TransformSig, P.NonUniformScale.Z);
                 MixU64(TransformSig, P.CastShadows ? 1u : 0u);
+                MixU64(TransformSig, P.ThinGlassShadow ? 1u : 0u);
                 MixU64(TransformSig, P.OverrideMaterial ? (0x10000u | P.OverrideMaterialSlot) : 0u);
             }
             RunningClusterBase += InstClusterSpan;
