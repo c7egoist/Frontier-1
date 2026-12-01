@@ -8,10 +8,10 @@ MaterialPalette = [
     'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace',
     'Content/Materials/StudioChromeMetal_58d5b212.MaterialSpace',
     'Content/Materials/StudioRubberMat_acf3ad19.MaterialSpace',
-    'Content/Materials/StudioEmissiveDiffuser_213cc099.MaterialSpace',
+    'Content/Materials/StudioEmissiveDiffuser_205d7991.MaterialSpace',
     'Content/Materials/DynamicEmissiveOrb_abaa321b.MaterialSpace',
     'Content/Materials/StudioUmbrellaSilver_ca35f068.MaterialSpace',
-    'Content/Materials/StudioTetherScreen_f034f3cc.MaterialSpace',
+    'Content/Materials/StudioTetherScreen_9e5033e0.MaterialSpace',
     'Content/Materials/StudioPelicanCase_3e487a3e.MaterialSpace',
     'Content/Materials/StudioForestBackdrop_4e663842.MaterialSpace',
     'Content/Materials/StudioBlackFlag_0d208fbc.MaterialSpace',
@@ -88,7 +88,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 0.0, 0.34999999403953552, 0.0 ]
 DimensionsMeters = [ 5.0767917633056641, 3.5269415378570557, 1.3796015977859497 ]
-GeometrySpacePath = 'Content/Geometry/Hero_Vehicle_Forest_Stage_4b4b3886.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Hero_Vehicle_Forest_Stage_eeee62dc.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Hero Vehicle · Forest Stage'
@@ -107,7 +107,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -11.800000190734863, -4.1999998092651367, 0.0 ]
 DimensionsMeters = [ 4.8124470710754395, 3.4624605178833008, 1.3088527917861938 ]
-GeometrySpacePath = 'Content/Geometry/Obsidian_Coupe_Left_Stage_3cf3dff7.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Obsidian_Coupe_Left_Stage_995685ad.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Obsidian Coupe · Left Stage'
@@ -126,7 +126,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 11.800000190734863, -4.1999998092651367, 0.0 ]
 DimensionsMeters = [ 4.8124470710754395, 3.4624602794647217, 1.3088527917861938 ]
-GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Stage_98a6167d.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Stage_3d034c27.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Alpine GT · Right Stage'
@@ -145,7 +145,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 10.800000190734863, -9.3999996185302734, 0.0 ]
 DimensionsMeters = [ 4.51556396484375, 4.3158679008483887, 1.3088527917861938 ]
-GeometrySpacePath = 'Content/Geometry/Liquid_Tourer_Reserve_Bay_b2033eef.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Liquid_Tourer_Reserve_Bay_17a664b5.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Liquid Tourer · Reserve Bay'
@@ -221,7 +221,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -5.25, -1.6499999761581421, 0.0 ]
 DimensionsMeters = [ 1.4528043270111084, 1.4731049537658691, 1.8087972402572632 ]
-GeometrySpacePath = 'Content/Geometry/Studio_Wind_Fan_Blower_a927d75d.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Studio_Wind_Fan_Blower_0c828d07.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Studio Wind Fan (Blower)'
@@ -259,7 +259,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 6.4000000953674316, -6.8499999046325684, 0.0 ]
 DimensionsMeters = [ 2.9092807769775391, 1.8427338600158691, 1.0634919404983521 ]
-GeometrySpacePath = 'Content/Geometry/Tether_Workstation_Desk_f4eb3686.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Tether_Workstation_Desk_514e6cdc.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Tether Workstation & Desk'
@@ -278,7 +278,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -6.8000001907348633, -6.5500001907348633, 0.0 ]
 DimensionsMeters = [ 1.6066615581512451, 0.75927090644836426, 0.54199999570846558 ]
-GeometrySpacePath = 'Content/Geometry/Grip_Cases_Cables_62ea54c7.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Grip_Cases_Cables_c74f0e9d.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Grip Cases & Cables'

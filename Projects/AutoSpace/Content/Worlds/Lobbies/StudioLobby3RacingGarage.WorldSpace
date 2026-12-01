@@ -8,10 +8,10 @@ MaterialPalette = [
     'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace',
     'Content/Materials/StudioChromeMetal_58d5b212.MaterialSpace',
     'Content/Materials/StudioRubberMat_acf3ad19.MaterialSpace',
-    'Content/Materials/StudioEmissiveDiffuser_213cc099.MaterialSpace',
+    'Content/Materials/StudioEmissiveDiffuser_205d7991.MaterialSpace',
     'Content/Materials/DynamicEmissiveOrb_a5933cf7.MaterialSpace',
     'Content/Materials/StudioUmbrellaSilver_ca35f068.MaterialSpace',
-    'Content/Materials/StudioTetherScreen_f034f3cc.MaterialSpace',
+    'Content/Materials/StudioTetherScreen_9e5033e0.MaterialSpace',
     'Content/Materials/StudioPelicanCase_3e487a3e.MaterialSpace',
     'Content/Materials/StudioForestBackdrop_4e663842.MaterialSpace',
     'Content/Materials/StudioBlackFlag_0d208fbc.MaterialSpace',
@@ -87,7 +87,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 0.34999999403953552, -0.25, 0.0 ]
 DimensionsMeters = [ 4.9591798782348633, 4.1941728591918945, 1.3796015977859497 ]
-GeometrySpacePath = 'Content/Geometry/Hero_GT_Pit_Bay_Center_92b671ba.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Hero_GT_Pit_Bay_Center_37132be0.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Hero GT · Pit Bay Center'
@@ -106,7 +106,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 5.4499998092651367, -8.6499996185302734, 0.0 ]
 DimensionsMeters = [ 4.6839237213134766, 4.2132778167724609, 1.3265399932861328 ]
-GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Pit_Bay_40ce9f5b.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Pit_Bay_e56bc501.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Alpine GT · Right Pit Bay'
@@ -125,7 +125,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -5.3499999046325684, -8.75, 0.0 ]
 DimensionsMeters = [ 4.7290639877319336, 4.1251072883605957, 1.3265399932861328 ]
-GeometrySpacePath = 'Content/Geometry/Midnight_Cobalt_Outer_Paddock_6515f282.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Midnight_Cobalt_Outer_Paddock_c0b0a8d8.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Midnight Cobalt · Outer Paddock'
@@ -163,7 +163,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 0.0, -0.0, 0.0 ]
 DimensionsMeters = [ 22.600000381469727, 27.0, 7.3691449165344238 ]
-GeometrySpacePath = 'Content/Geometry/Pit_Garage_Cages_Mezzanine_eacdee25.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Pit_Garage_Cages_Mezzanine_4f68b47f.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Pit Garage, Cages & Mezzanine'
@@ -182,7 +182,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -5.5500001907348633, 1.5499999523162842, 0.0 ]
 DimensionsMeters = [ 3.372800350189209, 5.7408747673034668, 3.869999885559082 ]
-GeometrySpacePath = 'Content/Geometry/Hydraulic_4_Post_Car_Lift_e52aedb4.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Hydraulic_4_Post_Car_Lift_408fb7ee.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Hydraulic 4-Post Car Lift'
@@ -201,7 +201,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -5.5500001907348633, 1.5499999523162842, 2.119999885559082 ]
 DimensionsMeters = [ 1.8497189283370972, 4.602933406829834, 1.3088527917861938 ]
-GeometrySpacePath = 'Content/Geometry/Track_Coupe_On_Hydraulic_Lift_c4bd9291.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Track_Coupe_On_Hydraulic_Lift_6118c8cb.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Track Coupe · On Hydraulic Lift'
@@ -239,7 +239,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 7.0999999046325684, 2.4000000953674316, 0.0 ]
 DimensionsMeters = [ 0.85957157611846924, 2.0144684314727783, 1.6144957542419434 ]
-GeometrySpacePath = 'Content/Geometry/Double_Bank_Cherry_Red_Tool_Chest_1fa0f0b8.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Double_Bank_Cherry_Red_Tool_Chest_ba05aae2.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Double-Bank Cherry-Red Tool Chest'
@@ -258,7 +258,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 5.3499999046325684, -2.2000000476837158, 0.0 ]
 DimensionsMeters = [ 1.9202667474746704, 1.5612211227416992, 1.4800000190734863 ]
-GeometrySpacePath = 'Content/Geometry/Rolling_Cherry_Red_Tool_Cart_0130c8ec.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Rolling_Cherry_Red_Tool_Cart_a49592b6.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Rolling Cherry-Red Tool Cart'
@@ -277,7 +277,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 9.75, 0.34999999403953552, 0.0 ]
 DimensionsMeters = [ 0.82000011205673218, 2.9749999046325684, 2.0399999618530273 ]
-GeometrySpacePath = 'Content/Geometry/Mechanic_s_Workbench_Pegboard_29677c27.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Mechanic_s_Workbench_Pegboard_8cc2267d.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = "Mechanic's Workbench & Pegboard"
@@ -296,7 +296,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -9.6499996185302734, -3.8499999046325684, 0.0 ]
 DimensionsMeters = [ 0.68000006675720215, 1.5299999713897705, 2.0900001525878906 ]
-GeometrySpacePath = 'Content/Geometry/Air_Compressor_Welding_Cart_9e8b158d.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Air_Compressor_Welding_Cart_3b2e4fd7.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Air Compressor & Welding Cart'
@@ -315,7 +315,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 4.0500001907348633, 4.5500001907348633, 0.0 ]
 DimensionsMeters = [ 2.5884029865264893, 1.6309399604797363, 2.059999942779541 ]
-GeometrySpacePath = 'Content/Geometry/Racing_Slick_Tire_Rack_Jack_dea31010.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Racing_Slick_Tire_Rack_Jack_7b064a4a.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Racing Slick Tire Rack & Jack'
@@ -334,7 +334,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -1.5499999523162842, 4.6500000953674316, 0.0 ]
 DimensionsMeters = [ 1.3627998828887939, 1.1573472023010254, 1.6800000667572021 ]
-GeometrySpacePath = 'Content/Geometry/Diagnostic_Telemetry_Cabinet_847a4914.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Diagnostic_Telemetry_Cabinet_21df134e.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Diagnostic Telemetry Cabinet'

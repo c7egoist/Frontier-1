@@ -1052,11 +1052,14 @@ float SampleSurfelIesCandela(StructuredBuffer<float> IesProfiles, uint IesCount,
 
 float3 SurfelClippedEdgeFormFactor(float3 A, float3 B)
 {
-    float  CosTh    = clamp(dot(A, B), -0.9999, 0.9999);
-    float  Theta    = acos(CosTh);
-    float3 CrossVec = cross(A, B);
-    float  SinSq    = dot(CrossVec, CrossVec);
-    return (SinSq > 1.0e-12) ? (CrossVec * (Theta * rsqrt(SinSq))) : float3(0.0);
+    float3 CrossProduct  = cross(A, B - A);
+    float  SineSquared   = dot(CrossProduct, CrossProduct);
+    float  CosineAngle   = dot(A, B);
+    float  SineMagnitude = sqrt(max(1.0e-30, SineSquared));
+    float  SeriesFactor  = 1.0 + SineSquared * ((1.0 / 6.0) + SineSquared * (3.0 / 40.0));
+    float  ExactFactor   = (SineSquared > 1.0e-20) ? (atan2(SineMagnitude, CosineAngle) / SineMagnitude) : 0.0;
+    float  EdgeScale     = (CosineAngle >= 0.0 && SineSquared < 1.0e-3) ? SeriesFactor : ExactFactor;
+    return CrossProduct * EdgeScale;
 }
 
 void SurfelStreamClipEdge(
@@ -1092,11 +1095,12 @@ void SurfelStreamClipEdge(
 // Zero-array streaming Lambertian polygon form-factor integration (0 bytes Private scratch memory)
 float3 EvaluateSurfelAreaQuadIrradianceFast(float3 P, float3 N, GpuSurfelLuminaire64 Lum, float3 EmitN)
 {
-    float3 AxisU    = Lum.AxisUAndParamU.xyz;
-    float3 AxisV    = Lum.AxisVAndParamV.xyz;
-    float3 Center   = Lum.CenterAndCategory.xyz;
-    float3 ToCenter = Center - P;
-    if (Lum.RadianceAndExtra.w < 0.5 && dot(-ToCenter, EmitN) <= 0.0)
+    float3 AxisU      = Lum.AxisUAndParamU.xyz;
+    float3 AxisV      = Lum.AxisVAndParamV.xyz;
+    float3 Center     = Lum.CenterAndCategory.xyz;
+    float3 ToCenter   = Center - P;
+    float  FacingDot  = dot(-ToCenter, EmitN);
+    if (Lum.RadianceAndExtra.w < 0.5 && FacingDot <= 0.0)
     {
         return float3(0.0);
     }
@@ -1116,35 +1120,29 @@ float3 EvaluateSurfelAreaQuadIrradianceFast(float3 P, float3 N, GpuSurfelLuminai
         return float3(0.0);
     }
 
-    float3 VecSum = float3(0.0);
-    if (D0 >= 0.0 && D1 >= 0.0 && D2 >= 0.0 && D3 >= 0.0)
+    float3 VecSum    = float3(0.0);
+    float3 FirstDir  = float3(0.0);
+    float3 PrevDir   = float3(0.0);
+    uint   EmitCount = 0u;
+
+    [loop]
+    for (uint EdgeIdx = 0u; EdgeIdx < 4u; ++EdgeIdx)
     {
-        float3 Q0 = P0 * rsqrt(max(1.0e-12, dot(P0, P0)));
-        float3 Q1 = P1 * rsqrt(max(1.0e-12, dot(P1, P1)));
-        float3 Q2 = P2 * rsqrt(max(1.0e-12, dot(P2, P2)));
-        float3 Q3 = P3 * rsqrt(max(1.0e-12, dot(P3, P3)));
-        VecSum = SurfelClippedEdgeFormFactor(Q0, Q1)
-               + SurfelClippedEdgeFormFactor(Q1, Q2)
-               + SurfelClippedEdgeFormFactor(Q2, Q3)
-               + SurfelClippedEdgeFormFactor(Q3, Q0);
-    }
-    else
-    {
-        float3 FirstDir  = float3(0.0);
-        float3 PrevDir   = float3(0.0);
-        uint   EmitCount = 0u;
-        SurfelStreamClipEdge(P0, D0, P1, D1, FirstDir, PrevDir, VecSum, EmitCount);
-        SurfelStreamClipEdge(P1, D1, P2, D2, FirstDir, PrevDir, VecSum, EmitCount);
-        SurfelStreamClipEdge(P2, D2, P3, D3, FirstDir, PrevDir, VecSum, EmitCount);
-        SurfelStreamClipEdge(P3, D3, P0, D0, FirstDir, PrevDir, VecSum, EmitCount);
-        if (EmitCount < 3u)
-        {
-            return float3(0.0);
-        }
-        VecSum += SurfelClippedEdgeFormFactor(PrevDir, FirstDir);
+        float3 VA = (EdgeIdx == 0u) ? P0 : ((EdgeIdx == 1u) ? P1 : ((EdgeIdx == 2u) ? P2 : P3));
+        float  DA = (EdgeIdx == 0u) ? D0 : ((EdgeIdx == 1u) ? D1 : ((EdgeIdx == 2u) ? D2 : D3));
+        float3 VB = (EdgeIdx == 0u) ? P1 : ((EdgeIdx == 1u) ? P2 : ((EdgeIdx == 2u) ? P3 : P0));
+        float  DB = (EdgeIdx == 0u) ? D1 : ((EdgeIdx == 1u) ? D2 : ((EdgeIdx == 2u) ? D3 : D0));
+        SurfelStreamClipEdge(VA, DA, VB, DB, FirstDir, PrevDir, VecSum, EmitCount);
     }
 
-    float HalfForm = max(0.0, abs(dot(VecSum, N)) * 0.5);
+    if (EmitCount < 3u)
+    {
+        return float3(0.0);
+    }
+    VecSum += SurfelClippedEdgeFormFactor(PrevDir, FirstDir);
+
+    float OrientSign = (FacingDot >= 0.0) ? -1.0 : 1.0;
+    float HalfForm   = max(0.0, dot(VecSum, N) * OrientSign * 0.5);
     return Lum.RadianceAndExtra.xyz * HalfForm;
 }
 

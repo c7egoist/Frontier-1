@@ -1741,18 +1741,14 @@ void RegisterShowcaseGalleryInOutliner(
         for (std::size_t ObjIdx = 0u; ObjIdx < InOutBundle.Objects.size(); ++ObjIdx)
         {
             const auto& Obj = InOutBundle.Objects[ObjIdx];
-            const bool FixtureTitle =
+            // Couple only architectural overhead/ceiling diffuser banks so floor-standing tripod light props stay visible with emissives
+            const bool OverheadDiffuserTitle =
                 ContainsCaseInsensitive(Obj.Title, "softbox") ||
-                ContainsCaseInsensitive(Obj.Title, "umbrella") ||
-                ContainsCaseInsensitive(Obj.Title, "fresnel") ||
-                ContainsCaseInsensitive(Obj.Title, "led panel") ||
-                ContainsCaseInsensitive(Obj.Title, "strobe") ||
                 ContainsCaseInsensitive(Obj.Title, "diffuser") ||
-                ContainsCaseInsensitive(Obj.Title, "fixture") ||
                 ContainsCaseInsensitive(Obj.Title, "light bank") ||
                 ContainsCaseInsensitive(Obj.Title, "skylight") ||
-                ContainsCaseInsensitive(Obj.Title, "lamp");
-            if (!FixtureTitle)
+                ContainsCaseInsensitive(Obj.Title, "ceiling");
+            if (!OverheadDiffuserTitle)
             {
                 continue;
             }
@@ -2006,7 +2002,8 @@ void RebuildShowcaseSceneAcceleration(ShowcaseWorldSceneBundle& InOutBundle)
 
 bool SynchronizeShowcaseGalleryFromOutliner(
     const OutlinerPanel&      SourceOutliner,
-    ShowcaseWorldSceneBundle& InOutBundle)
+    ShowcaseWorldSceneBundle& InOutBundle,
+    bool                      DeferCpuAcceleration)
 {
     bool Changed         = false;
     bool AccelInvalidated = false;
@@ -2362,7 +2359,7 @@ bool SynchronizeShowcaseGalleryFromOutliner(
         SyncCoupledDiffuserVisibility(Binding.CoupledDiffuserEntryIndex, LampOn, Binding.DiffuserSuppressedByLight);
     }
 
-    if (AccelInvalidated)
+    if (AccelInvalidated && !DeferCpuAcceleration)
     {
         RebuildShowcaseSceneAcceleration(InOutBundle);
     }
@@ -2597,7 +2594,7 @@ bool SynchronizeShowcaseGallerySceneLive(
         OutRequiresAccelerationRebuild = true;
     }
 
-    if (SynchronizeShowcaseGalleryFromOutliner(InOutOutliner, InOutBundle))
+    if (SynchronizeShowcaseGalleryFromOutliner(InOutOutliner, InOutBundle, DeferCpuAccelerationForGpuDynamic))
     {
         Changed = true;
     }

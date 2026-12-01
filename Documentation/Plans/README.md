@@ -72,6 +72,7 @@
 | File | Purpose |
 | :--- | :--- |
 | [AuditRemediationReport.md](AuditRemediationReport.md) | Historical cross-repo naming & structural audit report (`2026-11-15`) |
+| [UnrealComparisonVulkanOptimizationCycloramaAudit.md](UnrealComparisonVulkanOptimizationCycloramaAudit.md) | Frontier vs UE5 low-end GPU comparison, `FrontierTiming-4.log` spike audit, Vulkan roadmap & Lobby 1 Cyclorama wall root-cause/fix plan |
 | [GeometryCompilerFindingsReport.md](GeometryCompilerFindingsReport.md) | Geometry compiler audit & diagnostic findings |
 | [VehicleHmiRendererReflectionReport.md](VehicleHmiRendererReflectionReport.md) | Vehicle HMI renderer reflection & parity notes |
 | [Note-1608.md](Note-1608.md) | Engineering note 1608 |

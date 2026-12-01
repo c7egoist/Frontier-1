@@ -42,10 +42,12 @@
 static const uint kDirectTlasStackMax = 14u;
 static const uint kDirectBlasStackMax = 16u;
 
-groupshared uint sTileBoundsU[6];
-groupshared uint sActiveLumMask[4];
-groupshared uint sShadowTlasStack[64][kDirectTlasStackMax];
-groupshared uint sShadowBlasStack[64][kDirectBlasStackMax];
+groupshared uint   sTileBoundsU[6];
+groupshared uint   sActiveLumMask[4];
+groupshared float4 sTileRefPlane;
+groupshared uint   sTileRayConsensus[3];
+groupshared uint   sShadowTlasStack[64][kDirectTlasStackMax];
+groupshared uint   sShadowBlasStack[64][kDirectBlasStackMax];
 
 uint DirectFloatToOrderedUint(float V)
 {
@@ -420,7 +422,7 @@ float EvaluateScreenContactVisibility(
     float  BaseUy     = dot(BaseRel, CamU) * InvTanY;
     float  StepUy     = dot(RayDir,  CamU) * InvTanY;
 
-    [unroll]
+    [loop]
     for (uint StepIdx = 0u; StepIdx < 4u; ++StepIdx)
     {
         float  FracT    = (float(StepIdx) + 0.5) * 0.25;
@@ -492,7 +494,7 @@ void EvaluateTier2BakedPod(
 
     if (UseBimodal)
     {
-        [unroll]
+        [loop]
         for (uint P = 0u; P < 2u; ++P)
         {
             float4 AnchorRad = (P == 0u) ? Pod.Pole0AnchorAndRad : Pod.Pole1AnchorAndRad;
@@ -630,7 +632,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
         bool Reachable = true;
         if (Cat == 0u) // AreaQuad
         {
-            if (Lum.RadianceAndExtra.w < 0.5)
+            float  QuadArea  = 4.0 * Lum.AxisUAndParamU.w * Lum.AxisVAndParamV.w;
+            float  PeakRad   = max(Lum.RadianceAndExtra.x, max(Lum.RadianceAndExtra.y, Lum.RadianceAndExtra.z));
+            float  QuadReach = clamp(sqrt(PeakRad * QuadArea * 500.0), 3.0, 64.0);
+            float3 ClampedP  = clamp(Lum.CenterAndCategory.xyz, TileMin, TileMax);
+            float3 DeltaP    = Lum.CenterAndCategory.xyz - ClampedP;
+            Reachable        = (dot(DeltaP, DeltaP) < QuadReach * QuadReach);
+            if (Reachable && Lum.RadianceAndExtra.w < 0.5)
             {
                 float3 EmitN      = normalize(cross(Lum.AxisUAndParamU.xyz, Lum.AxisVAndParamV.xyz));
                 float3 BestCorner = select(EmitN >= float3(0.0), TileMax, TileMin);
@@ -662,6 +670,22 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
             InterlockedOr(sActiveLumMask[Li >> 5u], 1u << (Li & 31u), PrevMask);
         }
     }
+
+    float3 GeomN = ValidSurface ? normalize(tGBufGeomNorm.Load(int3(Px, 0)).xyz) : float3(0.0, 0.0, 1.0);
+    if (GroupIdx == 0u)
+    {
+        sTileRefPlane        = float4(GeomN, dot(GeomN, TileCenter));
+        sTileRayConsensus[0] = (InBounds && ValidSurface) ? 0u : 1u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (!InBounds || !ValidSurface ||
+        dot(GeomN, sTileRefPlane.xyz) < 0.965 ||
+        abs(dot(PosMat.xyz, sTileRefPlane.xyz) - sTileRefPlane.w) > 0.055)
+    {
+        uint PrevSmooth;
+        InterlockedOr(sTileRayConsensus[0], 1u, PrevSmooth);
+    }
     GroupMemoryBarrierWithGroupSync();
 
     if (!InBounds)
@@ -676,9 +700,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
         return;
     }
 
+    bool   TilePlanarSmooth = (DirectMode == 0u) && (sTileRayConsensus[0] == 0u);
     float3 WorldPos = PosMat.xyz;
     float3 ShadeN   = normalize(NormDep.xyz);
-    float3 GeomN    = normalize(tGBufGeomNorm.Load(int3(Px, 0)).xyz);
     float3 ViewDir  = normalize(uFrame.CamOriginTanX.xyz - WorldPos);
 
     uint   FrameIdx      = uFrame.ViewportAndFrame.z;
@@ -829,10 +853,18 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
     float3 KeyVis            = float3(1.0);
     float3 SunDirNorm        = SunEnabled ? normalize(uFrame.SunDirAndRadius.xyz) : float3(0.0, 0.0, 1.0);
 
+    bool LeaderLane = ((Tid.x & 1u) == 0u) && ((Tid.y & 1u) == 0u);
+    uint PhaseLimit = TilePlanarSmooth ? 2u : 1u;
+
     [loop]
     for (uint RayOrd = 0u; RayOrd < 5u; ++RayOrd)
     {
-        bool   IsSunRay     = (RayOrd == 0u);
+        bool IsSunRay = (RayOrd == 0u);
+        if (IsSunRay && !SunEnabled)
+        {
+            continue;
+        }
+
         uint   Slot         = RayOrd - 1u;
         uint   Li           = 0xFFFFFFFFu;
         float  SlotImp      = 0.0;
@@ -841,33 +873,33 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
         float  SourceRadius = 0.0;
         bool   HeroGlass    = false;
         bool   DoTrace      = false;
+        bool   ActiveSlot   = true;
         float3 Vis          = float3(1.0);
 
         if (IsSunRay)
         {
-            if (!SunEnabled)
-            {
-                continue;
-            }
             if (dot(SunDirNorm, GeomN) <= -0.02 || dot(SunDirNorm, ShadeN) <= 0.0)
             {
                 SunVisRaw       = 0.0;
                 SunBlockerDistM = 0.02;
-                continue;
+                ActiveSlot      = false;
             }
-            bool   LockSunCenter = SunMoved || GeomMoved || ShadowSettle;
-            float2 XiSun         = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, 0u, LockSunCenter, false);
-            float  AngR          = clamp(uFrame.SunDirAndRadius.w * SoftnessScale, 0.004, 0.25);
-            if (!LockSunCenter && AngR > 0.005)
+            else
             {
-                float3 T, B;
-                SurfelBuildOrthonormalBasis(SunDirNorm, T, B);
-                float R   = sqrt(XiSun.x) * AngR;
-                float Phi = kSurfelTau * XiSun.y;
-                RayDir    = normalize(SunDirNorm + (T * cos(Phi) + B * sin(Phi)) * R);
+                bool   LockSunCenter = SunMoved || GeomMoved || ShadowSettle;
+                float2 XiSun         = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, 0u, LockSunCenter, false);
+                float  AngR          = clamp(uFrame.SunDirAndRadius.w * SoftnessScale, 0.004, 0.25);
+                if (!LockSunCenter && AngR > 0.005)
+                {
+                    float3 T, B;
+                    SurfelBuildOrthonormalBasis(SunDirNorm, T, B);
+                    float R   = sqrt(XiSun.x) * AngR;
+                    float Phi = kSurfelTau * XiSun.y;
+                    RayDir    = normalize(SunDirNorm + (T * cos(Phi) + B * sin(Phi)) * R);
+                }
+                HeroGlass = true;
+                DoTrace   = true;
             }
-            HeroGlass = true;
-            DoTrace   = true;
         }
         else
         {
@@ -875,92 +907,159 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
             SlotImp = (Slot == 0u) ? TopImp0 : ((Slot == 1u) ? TopImp1 : ((Slot == 2u) ? TopImp2 : TopImp3));
             if (Li == 0xFFFFFFFFu)
             {
-                continue;
+                ActiveSlot = false;
+            }
+            else
+            {
+                float PerceptualFloor = max((DirectMode == 0u) ? 4.0e-4 : 1.0e-6, VisibleDirectLuma * 0.010);
+                bool  ShouldTrace     = TraceLocalShadows &&
+                                        (Slot < LocalRayBudget) &&
+                                        (SlotImp > PerceptualFloor) &&
+                                        (Slot == 0u || SlotImp > TopImp0 * 0.04);
+                if (ShouldTrace)
+                {
+                    GpuSurfelLuminaire64 LumS = Luminaires[Li];
+                    float2 Xi = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, Slot + 1u, false, MotionActive);
+                    SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, ShadowOrig, Xi, SoftnessScale);
+                    RayDir       = Sp.RayDir;
+                    RayMaxT      = Sp.RayDist;
+                    SourceRadius = Sp.SourceRadius;
+                    HeroGlass    = (Slot == 0u);
+                    if (dot(RayDir, GeomN) <= -0.08)
+                    {
+                        Vis = float3(0.0);
+                        if (Slot == 0u) KeyVis = Vis;
+                    }
+                    else
+                    {
+                        DoTrace = true;
+                    }
+                }
+                else if (TraceLocalShadows && Slot > 0u)
+                {
+                    Vis = lerp(float3(0.35), float3(1.0), KeyVis);
+                }
+            }
+        }
+
+        uint RayKey = IsSunRay ? 0xFFFEu : Li;
+        if (TilePlanarSmooth)
+        {
+            if (GroupIdx == 0u)
+            {
+                sTileRayConsensus[1] = 0u;
+                sTileRayConsensus[2] = RayKey;
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+
+        float BlockerT   = -1.0;
+        bool  TracedSlot = DoTrace;
+        [loop]
+        for (uint PhaseIdx = 0u; PhaseIdx < PhaseLimit; ++PhaseIdx)
+        {
+            bool ExecutePhase = !TilePlanarSmooth || ((PhaseIdx == 0u) ? LeaderLane : !LeaderLane);
+            if (ExecutePhase && TilePlanarSmooth && PhaseIdx == 1u)
+            {
+                uint ConsensusBits = sTileRayConsensus[1];
+                if (DoTrace && RayKey == sTileRayConsensus[2])
+                {
+                    if (ConsensusBits == 1u)
+                    {
+                        Vis      = float3(1.0);
+                        BlockerT = -1.0;
+                        DoTrace  = false;
+                    }
+                    else if (ConsensusBits == 2u)
+                    {
+                        Vis      = float3(0.0);
+                        BlockerT = max(0.25, RayMaxT * 0.35);
+                        DoTrace  = false;
+                    }
+                }
             }
 
-            float PerceptualFloor = VisibleDirectLuma * 0.010;
-            bool  ShouldTrace     = TraceLocalShadows &&
-                                    (Slot < LocalRayBudget) &&
-                                    (Slot == 0u || SlotImp > max(TopImp0 * 0.04, PerceptualFloor));
-            if (ShouldTrace)
+            if (ExecutePhase && DoTrace)
             {
-                GpuSurfelLuminaire64 LumS = Luminaires[Li];
-                float2 Xi = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, Slot + 1u, false, MotionActive);
-                SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, ShadowOrig, Xi, SoftnessScale);
-                RayDir       = Sp.RayDir;
-                RayMaxT      = Sp.RayDist;
-                SourceRadius = Sp.SourceRadius;
-                HeroGlass    = (Slot == 0u);
-                if (dot(RayDir, GeomN) <= -0.08)
+                SurfelShadowHit Tr = TraceDirectShadowSharedSram(GroupIdx, ShadowOrig, RayDir, 0.004, RayMaxT, HeroGlass);
+                Vis      = Tr.Transmittance;
+                BlockerT = Tr.FirstBlockerT;
+                if (HeroGlass && BlockerT < 0.0 && max(Vis.x, max(Vis.y, Vis.z)) > 0.05)
                 {
-                    Vis = float3(0.0);
+                    float ContactT = -1.0;
+                    float ContactV = EvaluateScreenContactVisibility(WorldPos, GeomN, NormDep.w, RayDir, RayMaxT, ContactT);
+                    if (ContactV < 0.5)
+                    {
+                        Vis      *= ContactV;
+                        BlockerT  = ContactT;
+                    }
+                }
+            }
+
+            if (TilePlanarSmooth && PhaseIdx == 0u)
+            {
+                if (LeaderLane)
+                {
+                    uint VoteBit = 4u;
+                    if (DoTrace && RayKey == sTileRayConsensus[2])
+                    {
+                        float MinVis = min(Vis.x, min(Vis.y, Vis.z));
+                        float MaxVis = max(Vis.x, max(Vis.y, Vis.z));
+                        if (BlockerT < 0.0 && MinVis > 0.999)
+                        {
+                            VoteBit = 1u;
+                        }
+                        else if (MaxVis < 0.001 && BlockerT > max(0.10, SourceRadius * 1.5))
+                        {
+                            VoteBit = 2u;
+                        }
+                    }
+                    uint PrevVote;
+                    InterlockedOr(sTileRayConsensus[1], VoteBit, PrevVote);
+                }
+                GroupMemoryBarrierWithGroupSync();
+            }
+        }
+
+        if (ActiveSlot)
+        {
+            if (IsSunRay)
+            {
+                SunVisRaw       = dot(Vis, float3(0.2126, 0.7152, 0.0722));
+                SunBlockerDistM = (BlockerT >= 0.0)
+                    ? (TracedSlot && BlockerT <= 0.03 ? clamp(BlockerT, 0.006, 0.03) : clamp(BlockerT, 0.01, 64.0))
+                    : 0.0;
+                float SunLuma = max(0.0, dot(ShadeN, SunDirNorm)) * dot(uFrame.SunIrradianceAndMode.xyz, float3(0.2126, 0.7152, 0.0722));
+                VisibleDirectLuma += SunVisRaw * SunLuma;
+            }
+            else
+            {
+                if (TracedSlot)
+                {
                     if (Slot == 0u) KeyVis = Vis;
+                    if (BlockerT >= 0.0)
+                    {
+                        float RecvToBlocker = clamp(BlockerT, 0.005, RayMaxT);
+                        float LightToBlock  = max(0.08, RayMaxT - RecvToBlocker);
+                        float Wp = clamp((RecvToBlocker / LightToBlock) * SourceRadius * 1.15, 0.002, 1.5);
+                        PenumbraWidthSum += Wp * SlotImp;
+                        BlockerWeightSum += SlotImp;
+                    }
                 }
-                else
-                {
-                    DoTrace = true;
-                }
-            }
-            else if (TraceLocalShadows && Slot > 0u)
-            {
-                Vis = lerp(float3(0.35), float3(1.0), KeyVis);
-            }
-        }
 
-        float BlockerT = -1.0;
-        if (DoTrace)
-        {
-            SurfelShadowHit Tr = TraceDirectShadowSharedSram(GroupIdx, ShadowOrig, RayDir, 0.004, RayMaxT, HeroGlass);
-            Vis      = Tr.Transmittance;
-            BlockerT = Tr.FirstBlockerT;
-            if (HeroGlass && BlockerT < 0.0 && max(Vis.x, max(Vis.y, Vis.z)) > 0.05)
-            {
-                float ContactT = -1.0;
-                float ContactV = EvaluateScreenContactVisibility(WorldPos, GeomN, NormDep.w, RayDir, RayMaxT, ContactT);
-                if (ContactV < 0.5)
-                {
-                    Vis      *= ContactV;
-                    BlockerT  = ContactT;
-                }
+                uint   SlotD  = (Slot == 0u) ? TopD0 : ((Slot == 1u) ? TopD1 : ((Slot == 2u) ? TopD2 : TopD3));
+                uint   SlotS  = (Slot == 0u) ? TopS0 : ((Slot == 1u) ? TopS1 : ((Slot == 2u) ? TopS2 : TopS3));
+                float3 DiffW  = UnpackRgb9e5(SlotD);
+                float3 SpecW  = UnpackRgb9e5(SlotS);
+                float3 D      = DiffW * Vis;
+                float3 S      = SpecW * Vis;
+                ShadowedLocalDiff += D;
+                ShadowedLocalSpec += S;
+                float DLuma = dot(D, float3(0.2126, 0.7152, 0.0722));
+                UnoccludedLumaSum += dot(DiffW, float3(0.2126, 0.7152, 0.0722));
+                ShadowedLumaSum   += DLuma;
+                VisibleDirectLuma += DLuma + dot(S, float3(0.2126, 0.7152, 0.0722));
             }
-        }
-
-        if (IsSunRay)
-        {
-            SunVisRaw       = dot(Vis, float3(0.2126, 0.7152, 0.0722));
-            SunBlockerDistM = (BlockerT >= 0.0)
-                ? (DoTrace && BlockerT <= 0.03 ? clamp(BlockerT, 0.006, 0.03) : clamp(BlockerT, 0.01, 64.0))
-                : 0.0;
-            float SunLuma = max(0.0, dot(ShadeN, SunDirNorm)) * dot(uFrame.SunIrradianceAndMode.xyz, float3(0.2126, 0.7152, 0.0722));
-            VisibleDirectLuma += SunVisRaw * SunLuma;
-        }
-        else
-        {
-            if (DoTrace)
-            {
-                if (Slot == 0u) KeyVis = Vis;
-                if (BlockerT >= 0.0)
-                {
-                    float RecvToBlocker = clamp(BlockerT, 0.005, RayMaxT);
-                    float LightToBlock  = max(0.08, RayMaxT - RecvToBlocker);
-                    float Wp = clamp((RecvToBlocker / LightToBlock) * SourceRadius * 1.15, 0.002, 1.5);
-                    PenumbraWidthSum += Wp * SlotImp;
-                    BlockerWeightSum += SlotImp;
-                }
-            }
-
-            uint   SlotD  = (Slot == 0u) ? TopD0 : ((Slot == 1u) ? TopD1 : ((Slot == 2u) ? TopD2 : TopD3));
-            uint   SlotS  = (Slot == 0u) ? TopS0 : ((Slot == 1u) ? TopS1 : ((Slot == 2u) ? TopS2 : TopS3));
-            float3 DiffW  = UnpackRgb9e5(SlotD);
-            float3 SpecW  = UnpackRgb9e5(SlotS);
-            float3 D      = DiffW * Vis;
-            float3 S      = SpecW * Vis;
-            ShadowedLocalDiff += D;
-            ShadowedLocalSpec += S;
-            float DLuma = dot(D, float3(0.2126, 0.7152, 0.0722));
-            UnoccludedLumaSum += dot(DiffW, float3(0.2126, 0.7152, 0.0722));
-            ShadowedLumaSum   += DLuma;
-            VisibleDirectLuma += DLuma + dot(S, float3(0.2126, 0.7152, 0.0722));
         }
     }
 

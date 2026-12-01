@@ -7252,9 +7252,9 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
                 SynchronizeStokesSurfelPortalBuffers(Scene, true);
             }
         }
-        else if (!LastRenderedUsedSurfelGi || UploadedEmissiveClusterCount > 0u || !Scene.Portals.empty())
+        else if (!LastRenderedUsedSurfelGi || !Scene.Portals.empty())
         {
-            // Host-visible memcpy of emissive triangles/clusters/portals (0 CPU surfel rebuild, 0 GPU waits!)
+            // Host-visible memcpy of portals when active (Surfel GI never reads Stokes buffers; LegacyFlatSceneNeedsSync refreshes on engine switch)
             SynchronizeStokesSurfelPortalBuffers(Scene, false);
         }
         SceneUploadedOnce        = true;

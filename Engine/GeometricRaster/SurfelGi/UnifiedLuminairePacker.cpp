@@ -9,8 +9,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <map>
+#include <unordered_map>
 
 namespace Frontier::GeometricRaster
 {
@@ -398,11 +400,6 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             float Nx, Ny, Nz; // Local-space unit outward normal
             float Area;
         };
-        struct EmissiveMatGroup
-        {
-            uint16_t                       MatSlot = 0u;
-            std::vector<EmissiveTriSample> Tris    {};
-        };
         struct LampIsland
         {
             float               SumArea = 0.0f;
@@ -410,6 +407,66 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             float               Nx = 0.0f, Ny = 0.0f, Nz = 0.0f; // Local-space area-weighted normal sum
             std::vector<size_t> TriIndices {};
         };
+        struct EmissiveMatGroup
+        {
+            uint16_t                       MatSlot = 0u;
+            std::vector<EmissiveTriSample> Tris    {};
+            std::vector<LampIsland>        Islands {};
+        };
+        struct PyramidEmissiveLookupKey
+        {
+            const void* PyramidPtr    = nullptr;
+            std::size_t TriCount      = 0u;
+            std::size_t PosCount      = 0u;
+            uint16_t    InstMatSlot   = 0u;
+            uint32_t    ScaleBitsX    = 0u;
+            uint32_t    ScaleBitsY    = 0u;
+            uint32_t    ScaleBitsZ    = 0u;
+            uint64_t    ActiveEmitSig = 0ull;
+
+            bool operator==(const PyramidEmissiveLookupKey& Other) const noexcept
+            {
+                return PyramidPtr == Other.PyramidPtr &&
+                       TriCount == Other.TriCount &&
+                       PosCount == Other.PosCount &&
+                       InstMatSlot == Other.InstMatSlot &&
+                       ScaleBitsX == Other.ScaleBitsX &&
+                       ScaleBitsY == Other.ScaleBitsY &&
+                       ScaleBitsZ == Other.ScaleBitsZ &&
+                       ActiveEmitSig == Other.ActiveEmitSig;
+            }
+        };
+        struct PyramidEmissiveLookupHasher
+        {
+            std::size_t operator()(const PyramidEmissiveLookupKey& K) const noexcept
+            {
+                uint64_t H = reinterpret_cast<std::uintptr_t>(K.PyramidPtr) * 11400714819323198485ull;
+                H ^= (static_cast<uint64_t>(K.TriCount) << 17u) ^ static_cast<uint64_t>(K.PosCount);
+                H ^= (static_cast<uint64_t>(K.InstMatSlot) * 0x9E3779B97F4A7C15ull);
+                H ^= (static_cast<uint64_t>(K.ScaleBitsX) << 32u) ^ K.ScaleBitsY;
+                H ^= (static_cast<uint64_t>(K.ScaleBitsZ) * 0xBF58476D1CE4E5B9ull) ^ K.ActiveEmitSig;
+                return static_cast<std::size_t>(H);
+            }
+        };
+
+        uint64_t ActiveEmitSig = 14695981039346656037ull;
+        for (uint32_t SlotI = 0u; SlotI < MatSlotCount; ++SlotI)
+        {
+            if (EmissiveMatLuma[SlotI] > 0.15f)
+            {
+                ActiveEmitSig ^= (static_cast<uint64_t>(SlotI) + 0x9E3779B97F4A7C15ull);
+                ActiveEmitSig *= 1099511628211ull;
+            }
+        }
+
+        static thread_local std::unordered_map<
+            PyramidEmissiveLookupKey,
+            std::vector<EmissiveMatGroup>,
+            PyramidEmissiveLookupHasher> sPyramidEmissiveLookup {};
+        if (sPyramidEmissiveLookup.size() > 256u)
+        {
+            sPyramidEmissiveLookup.clear();
+        }
 
         for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
         {
@@ -505,68 +562,146 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             }
 
             const auto& Pyr = *Inst.PyramidAsset;
-            const uint32_t FinestCount = (Pyr.FinestClusterCount > 0u)
-                ? std::min<uint32_t>(Pyr.FinestClusterCount, static_cast<uint32_t>(Pyr.Clusters.size()))
-                : static_cast<uint32_t>(Pyr.Clusters.size());
+            uint32_t SxBits = 0u, SyBits = 0u, SzBits = 0u;
+            std::memcpy(&SxBits, &Sx, sizeof(uint32_t));
+            std::memcpy(&SyBits, &Sy, sizeof(uint32_t));
+            std::memcpy(&SzBits, &Sz, sizeof(uint32_t));
+            const PyramidEmissiveLookupKey LookupKey {
+                Inst.PyramidAsset,
+                Pyr.Triangles.size(),
+                Pyr.Positions.size(),
+                Inst.MaterialSlot,
+                SxBits,
+                SyBits,
+                SzBits,
+                ActiveEmitSig
+            };
 
-            std::vector<EmissiveMatGroup> Groups {};
-            for (uint32_t C = 0u; C < FinestCount; ++C)
+            auto LookupIt = sPyramidEmissiveLookup.find(LookupKey);
+            if (LookupIt == sPyramidEmissiveLookup.end())
             {
-                const auto& Cl = Pyr.Clusters[C];
-                if (Cl.HierarchyLevel != 0u || Cl.TriangleCount == 0u) continue;
-                for (uint32_t K = 0u; K < Cl.TriangleCount; ++K)
+                const uint32_t FinestCount = (Pyr.FinestClusterCount > 0u)
+                    ? std::min<uint32_t>(Pyr.FinestClusterCount, static_cast<uint32_t>(Pyr.Clusters.size()))
+                    : static_cast<uint32_t>(Pyr.Clusters.size());
+
+                std::vector<EmissiveMatGroup> BuiltGroups {};
+                for (uint32_t C = 0u; C < FinestCount; ++C)
                 {
-                    const uint32_t TriIdx = Cl.TriangleStartOffset + K;
-                    if (TriIdx >= Pyr.Triangles.size()) break;
-                    const auto& Tri = Pyr.Triangles[TriIdx];
-                    const uint16_t MatSlot = (Tri.MaterialOrdinal != 0u && Tri.MaterialOrdinal < MatSlotCount)
-                        ? Tri.MaterialOrdinal
-                        : Inst.MaterialSlot;
-                    if (MatSlot >= MatSlotCount || EmissiveMatLuma[MatSlot] <= 0.15f) continue;
-                    if (Tri.VertexIndex0 >= Pyr.Positions.size() ||
-                        Tri.VertexIndex1 >= Pyr.Positions.size() ||
-                        Tri.VertexIndex2 >= Pyr.Positions.size()) continue;
-
-                    const auto& P0 = Pyr.Positions[Tri.VertexIndex0];
-                    const auto& P1 = Pyr.Positions[Tri.VertexIndex1];
-                    const auto& P2 = Pyr.Positions[Tri.VertexIndex2];
-                    const float V0x = P0.X * Sx, V0y = P0.Y * Sy, V0z = P0.Z * Sz;
-                    const float V1x = P1.X * Sx, V1y = P1.Y * Sy, V1z = P1.Z * Sz;
-                    const float V2x = P2.X * Sx, V2y = P2.Y * Sy, V2z = P2.Z * Sz;
-
-                    const float E1x = V1x - V0x, E1y = V1y - V0y, E1z = V1z - V0z;
-                    const float E2x = V2x - V0x, E2y = V2y - V0y, E2z = V2z - V0z;
-                    const float Crx = E1y * E2z - E1z * E2y;
-                    const float Cry = E1z * E2x - E1x * E2z;
-                    const float Crz = E1x * E2y - E1y * E2x;
-                    const float CrL = std::sqrt(Crx * Crx + Cry * Cry + Crz * Crz);
-                    const float Area = 0.5f * CrL;
-                    if (Area <= 1.0e-6f) continue;
-
-                    EmissiveMatGroup* Grp = nullptr;
-                    for (auto& G : Groups)
+                    const auto& Cl = Pyr.Clusters[C];
+                    if (Cl.HierarchyLevel != 0u || Cl.TriangleCount == 0u) continue;
+                    for (uint32_t K = 0u; K < Cl.TriangleCount; ++K)
                     {
-                        if (G.MatSlot == MatSlot) { Grp = &G; break; }
+                        const uint32_t TriIdx = Cl.TriangleStartOffset + K;
+                        if (TriIdx >= Pyr.Triangles.size()) break;
+                        const auto& Tri = Pyr.Triangles[TriIdx];
+                        const uint16_t MatSlot = (Tri.MaterialOrdinal != 0u && Tri.MaterialOrdinal < MatSlotCount)
+                            ? Tri.MaterialOrdinal
+                            : Inst.MaterialSlot;
+                        if (MatSlot >= MatSlotCount || EmissiveMatLuma[MatSlot] <= 0.15f) continue;
+                        if (Tri.VertexIndex0 >= Pyr.Positions.size() ||
+                            Tri.VertexIndex1 >= Pyr.Positions.size() ||
+                            Tri.VertexIndex2 >= Pyr.Positions.size()) continue;
+
+                        const auto& P0 = Pyr.Positions[Tri.VertexIndex0];
+                        const auto& P1 = Pyr.Positions[Tri.VertexIndex1];
+                        const auto& P2 = Pyr.Positions[Tri.VertexIndex2];
+                        const float V0x = P0.X * Sx, V0y = P0.Y * Sy, V0z = P0.Z * Sz;
+                        const float V1x = P1.X * Sx, V1y = P1.Y * Sy, V1z = P1.Z * Sz;
+                        const float V2x = P2.X * Sx, V2y = P2.Y * Sy, V2z = P2.Z * Sz;
+
+                        const float E1x = V1x - V0x, E1y = V1y - V0y, E1z = V1z - V0z;
+                        const float E2x = V2x - V0x, E2y = V2y - V0y, E2z = V2z - V0z;
+                        const float Crx = E1y * E2z - E1z * E2y;
+                        const float Cry = E1z * E2x - E1x * E2z;
+                        const float Crz = E1x * E2y - E1y * E2x;
+                        const float CrL = std::sqrt(Crx * Crx + Cry * Cry + Crz * Crz);
+                        const float Area = 0.5f * CrL;
+                        if (Area <= 1.0e-6f) continue;
+
+                        EmissiveMatGroup* Grp = nullptr;
+                        for (auto& G : BuiltGroups)
+                        {
+                            if (G.MatSlot == MatSlot) { Grp = &G; break; }
+                        }
+                        if (Grp == nullptr)
+                        {
+                            if (BuiltGroups.size() >= 8u) continue;
+                            BuiltGroups.push_back(EmissiveMatGroup { MatSlot, {}, {} });
+                            Grp = &BuiltGroups.back();
+                        }
+
+                        Grp->Tris.push_back(EmissiveTriSample {
+                            V0x, V0y, V0z,
+                            V1x, V1y, V1z,
+                            V2x, V2y, V2z,
+                            (V0x + V1x + V2x) * (1.0f / 3.0f),
+                            (V0y + V1y + V2y) * (1.0f / 3.0f),
+                            (V0z + V1z + V2z) * (1.0f / 3.0f),
+                            Crx / CrL, Cry / CrL, Crz / CrL,
+                            Area
+                        });
                     }
-                    if (Grp == nullptr)
+                }
+
+                constexpr float kLampSplitRadiusSq = 0.55f * 0.55f;
+                for (auto& Grp : BuiltGroups)
+                {
+                    auto& Islands = Grp.Islands;
+                    for (size_t Ti = 0u; Ti < Grp.Tris.size(); ++Ti)
                     {
-                        if (Groups.size() >= 8u) continue;
-                        Groups.push_back(EmissiveMatGroup { MatSlot, {} });
-                        Grp = &Groups.back();
+                        const auto& T = Grp.Tris[Ti];
+                        int32_t BestIdx = -1;
+                        float   BestD2  = kLampSplitRadiusSq;
+                        for (size_t Ii = 0u; Ii < Islands.size(); ++Ii)
+                        {
+                            const auto& Isl = Islands[Ii];
+                            const float InvA = 1.0f / std::max(1.0e-7f, Isl.SumArea);
+                            const float Dx = T.Cx - Isl.Cx * InvA;
+                            const float Dy = T.Cy - Isl.Cy * InvA;
+                            const float Dz = T.Cz - Isl.Cz * InvA;
+                            const float D2 = Dx * Dx + Dy * Dy + Dz * Dz;
+                            if (D2 < BestD2)
+                            {
+                                BestD2  = D2;
+                                BestIdx = static_cast<int32_t>(Ii);
+                            }
+                        }
+                        if (BestIdx < 0 && Islands.size() < 8u)
+                        {
+                            BestIdx = static_cast<int32_t>(Islands.size());
+                            Islands.emplace_back();
+                        }
+                        else if (BestIdx < 0)
+                        {
+                            BestIdx = 0;
+                        }
+                        auto& Isl = Islands[static_cast<size_t>(BestIdx)];
+                        Isl.SumArea += T.Area;
+                        Isl.Cx += T.Cx * T.Area;
+                        Isl.Cy += T.Cy * T.Area;
+                        Isl.Cz += T.Cz * T.Area;
+                        Isl.Nx += T.Nx * T.Area;
+                        Isl.Ny += T.Ny * T.Area;
+                        Isl.Nz += T.Nz * T.Area;
+                        Isl.TriIndices.push_back(Ti);
                     }
 
-                    Grp->Tris.push_back(EmissiveTriSample {
-                        V0x, V0y, V0z,
-                        V1x, V1y, V1z,
-                        V2x, V2y, V2z,
-                        (V0x + V1x + V2x) * (1.0f / 3.0f),
-                        (V0y + V1y + V2y) * (1.0f / 3.0f),
-                        (V0z + V1z + V2z) * (1.0f / 3.0f),
-                        Crx / CrL, Cry / CrL, Crz / CrL,
-                        Area
+                    std::sort(Islands.begin(), Islands.end(), [](const LampIsland& A, const LampIsland& B)
+                    {
+                        const float InvA = 1.0f / std::max(1.0e-7f, A.SumArea);
+                        const float InvB = 1.0f / std::max(1.0e-7f, B.SumArea);
+                        const float Ax = A.Cx * InvA, Bx = B.Cx * InvB;
+                        if (std::abs(Ax - Bx) > 0.05f) return Ax < Bx;
+                        const float Ay = A.Cy * InvA, By = B.Cy * InvB;
+                        if (std::abs(Ay - By) > 0.05f) return Ay < By;
+                        return (A.Cz * InvA) < (B.Cz * InvB);
                     });
                 }
+
+                LookupIt = sPyramidEmissiveLookup.emplace(LookupKey, std::move(BuiltGroups)).first;
             }
+
+            const auto& Groups = LookupIt->second;
             if (Groups.empty()) continue;
 
             const float YawRad = Inst.RotationZDegrees * (kPiLocal / 180.0f);
@@ -586,61 +721,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
 
             for (const auto& Grp : Groups)
             {
-                // Split spatially separated sub-lamps (e.g. Left vs Right taillights / headlights) in local space
-                // so a Left + Right lamp pair NEVER merges into a single midpoint buried inside the car trunk/hood!
-                constexpr float kLampSplitRadiusSq = 0.55f * 0.55f;
-                std::vector<LampIsland> Islands {};
-                for (size_t Ti = 0u; Ti < Grp.Tris.size(); ++Ti)
-                {
-                    const auto& T = Grp.Tris[Ti];
-                    int32_t BestIdx = -1;
-                    float   BestD2  = kLampSplitRadiusSq;
-                    for (size_t Ii = 0u; Ii < Islands.size(); ++Ii)
-                    {
-                        const auto& Isl = Islands[Ii];
-                        const float InvA = 1.0f / std::max(1.0e-7f, Isl.SumArea);
-                        const float Dx = T.Cx - Isl.Cx * InvA;
-                        const float Dy = T.Cy - Isl.Cy * InvA;
-                        const float Dz = T.Cz - Isl.Cz * InvA;
-                        const float D2 = Dx * Dx + Dy * Dy + Dz * Dz;
-                        if (D2 < BestD2)
-                        {
-                            BestD2  = D2;
-                            BestIdx = static_cast<int32_t>(Ii);
-                        }
-                    }
-                    if (BestIdx < 0 && Islands.size() < 8u)
-                    {
-                        BestIdx = static_cast<int32_t>(Islands.size());
-                        Islands.emplace_back();
-                    }
-                    else if (BestIdx < 0)
-                    {
-                        BestIdx = 0;
-                    }
-                    auto& Isl = Islands[static_cast<size_t>(BestIdx)];
-                    Isl.SumArea += T.Area;
-                    Isl.Cx += T.Cx * T.Area;
-                    Isl.Cy += T.Cy * T.Area;
-                    Isl.Cz += T.Cz * T.Area;
-                    Isl.Nx += T.Nx * T.Area;
-                    Isl.Ny += T.Ny * T.Area;
-                    Isl.Nz += T.Nz * T.Area;
-                    Isl.TriIndices.push_back(Ti);
-                }
-
-                // Deterministic local-space island order (pose-invariant StableKey -> zero jitter during motion!)
-                std::sort(Islands.begin(), Islands.end(), [](const LampIsland& A, const LampIsland& B)
-                {
-                    const float InvA = 1.0f / std::max(1.0e-7f, A.SumArea);
-                    const float InvB = 1.0f / std::max(1.0e-7f, B.SumArea);
-                    const float Ax = A.Cx * InvA, Bx = B.Cx * InvB;
-                    if (std::abs(Ax - Bx) > 0.05f) return Ax < Bx;
-                    const float Ay = A.Cy * InvA, By = B.Cy * InvB;
-                    if (std::abs(Ay - By) > 0.05f) return Ay < By;
-                    return (A.Cz * InvA) < (B.Cz * InvB);
-                });
-
+                const auto& Islands  = Grp.Islands;
                 const auto  Emit     = EmissiveMatRad[Grp.MatSlot];
                 const float EmitLuma = EmissiveMatLuma[Grp.MatSlot];
 

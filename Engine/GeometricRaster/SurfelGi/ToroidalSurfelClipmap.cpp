@@ -862,9 +862,10 @@ bool AdaptiveSurfelField::Update(
         }
     }
 
-    const uint32_t ShiftedMask = (FreezeLod && !Force && CentersValid) ? 0u : UpdateCenters(CameraPos, Force);
-    const bool     LodChanged  = std::abs(LodDetail - LastLodDetail) > 1.0e-4f;
-    const bool     ReselectAll = Force || (ShiftedMask != 0u) || (LodChanged && !FreezeLod);
+    const uint32_t ShiftedMask  = (FreezeLod && !Force && CentersValid) ? 0u : UpdateCenters(CameraPos, Force);
+    const bool     LodChanged   = std::abs(LodDetail - LastLodDetail) > 1.0e-4f;
+    const bool     FullLodReset = Force || (LodChanged && !FreezeLod) || !PackedGridWords.size();
+    const bool     ReselectAll  = FullLodReset || (ShiftedMask != 0u);
 
     if (!ReselectAll && MovedForests.empty() && GeomDirtyMax < 0)
     {
@@ -875,16 +876,80 @@ bool AdaptiveSurfelField::Update(
     for (uint32_t S : PendingFree) FreeList.push_back(S);
     PendingFree.clear();
 
-    ScratchNeedsReselect.assign(Forests.size(), ReselectAll ? 1u : 0u);
+    uint32_t MaxShiftedLevel = 0u;
+    if (ShiftedMask != 0u)
+    {
+        for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
+        {
+            if (ShiftedMask & (1u << L)) MaxShiftedLevel = L;
+        }
+    }
+    const uint32_t GuardWindowLevel = std::min<uint32_t>(MaxShiftedLevel + 1u, kSurfelClipmapLevels - 1u);
+    const double   ShiftGuardMargin = 2.5 * CellSize[MaxShiftedLevel];
+
+    float LodScale = AutoLodScale;
+    if (FullLodReset || AutoLodScale <= 0.0f)
+    {
+        LodScale = 1.0f;
+    }
+    else if (ShiftedMask != 0u && ResidentCount * 100u < Capacity * 70u)
+    {
+        LodScale = std::min(1.0f, AutoLodScale / 0.8f);
+    }
+
+    const bool UnshiftedForestCullingEnabled =
+        !FullLodReset && (ShiftedMask != 0u) && (MaxShiftedLevel + 2u < kSurfelClipmapLevels) &&
+        (std::abs(LodScale - AutoLodScale) <= 1.0e-6f);
+
+    ScratchNeedsReselect.assign(Forests.size(), FullLodReset ? 1u : 0u);
     auto& NeedsReselect = ScratchNeedsReselect;
     for (uint32_t Fi : MovedForests) NeedsReselect[Fi] = 1u;
+
+    if (!FullLodReset && ShiftedMask != 0u)
+    {
+        for (uint32_t Fi = 0u; Fi < static_cast<uint32_t>(Forests.size()); ++Fi)
+        {
+            if (NeedsReselect[Fi] != 0u) continue;
+            if (!UnshiftedForestCullingEnabled)
+            {
+                NeedsReselect[Fi] = 1u;
+                continue;
+            }
+            const auto& Fs = Forests[Fi];
+            if (!Fs.Pose.Visible || Fs.Forest == nullptr)
+            {
+                continue;
+            }
+            const auto& F        = *Fs.Forest;
+            const auto& P        = Fs.Pose;
+            const float CosY     = std::cos(P.YawRadians);
+            const float SinY     = std::sin(P.YawRadians);
+            const float MaxScale = std::max({ std::abs(P.Scale.X), std::abs(P.Scale.Y), std::abs(P.Scale.Z), 1.0e-4f });
+            bool TouchesShifted  = false;
+            for (int32_t RootIdx : F.Roots)
+            {
+                const uint32_t Ru = static_cast<uint32_t>(RootIdx);
+                const float    Lx = F.Px[Ru] * P.Scale.X;
+                const float    Ly = F.Py[Ru] * P.Scale.Y;
+                const float    Wx = P.WorldTranslation.X + Lx * CosY - Ly * SinY;
+                const float    Wy = P.WorldTranslation.Y + Lx * SinY + Ly * CosY;
+                const float    Wz = P.WorldTranslation.Z + F.Pz[Ru] * P.Scale.Z;
+                const double   R  = static_cast<double>(F.Bound[Ru] * MaxScale) + ShiftGuardMargin;
+                if (SphereBoxDist2(Wx, Wy, Wz, GuardWindowLevel) <= R * R)
+                {
+                    TouchesShifted = true;
+                    break;
+                }
+            }
+            if (TouchesShifted) NeedsReselect[Fi] = 1u;
+        }
+    }
 
     if (ScratchSelections.size() != Forests.size())
     {
         ScratchSelections.resize(Forests.size());
     }
     auto& Selections = ScratchSelections;
-    float LodScale = ReselectAll ? 1.0f : AutoLodScale;
     for (uint32_t Attempt = 0u; Attempt < 10u; ++Attempt)
     {
         ++Epoch;
@@ -904,6 +969,10 @@ bool AdaptiveSurfelField::Update(
         }
         if (Total <= Capacity) break;
         LodScale *= 0.8f;
+        if (ReselectAll)
+        {
+            std::fill(NeedsReselect.begin(), NeedsReselect.end(), uint8_t(1u));
+        }
     }
     AutoLodScale = LodScale;
 
@@ -930,13 +999,22 @@ bool AdaptiveSurfelField::Update(
         }
     }
 
-    uint32_t DirtyMask = 0u;
-    auto MarkSpanDirty = [&](uint32_t Slot)
+    uint32_t DirtyMask           = 0u;
+    uint32_t StaticSpanDirtyMask = 0u;
+    auto SpanBitsFromRange = [](int8_t Lo, int8_t Hi) -> uint32_t
     {
-        for (int32_t L = std::max<int32_t>(0, SlotLvMin[Slot]); L <= static_cast<int32_t>(SlotLvMax[Slot]); ++L)
+        uint32_t Bits = 0u;
+        for (int32_t L = std::max<int32_t>(0, Lo); L <= static_cast<int32_t>(Hi); ++L)
         {
-            DirtyMask |= (1u << static_cast<uint32_t>(L));
+            Bits |= (1u << static_cast<uint32_t>(L));
         }
+        return Bits;
+    };
+    auto MarkSpanDirty = [&](uint32_t Slot, bool IsStaticSlot)
+    {
+        const uint32_t Bits = SpanBitsFromRange(SlotLvMin[Slot], SlotLvMax[Slot]);
+        DirtyMask |= Bits;
+        if (IsStaticSlot) StaticSpanDirtyMask |= Bits;
     };
 
     std::vector<uint32_t> TransferWords(Added.size() * kSurfelTransferRecordWords, 0u);
@@ -979,7 +1057,7 @@ bool AdaptiveSurfelField::Update(
         Fs.SlotOf[static_cast<std::size_t>(Pair.N)] = -1;
         if (SlotI < 0) continue;
         const uint32_t Slot = static_cast<uint32_t>(SlotI);
-        MarkSpanDirty(Slot);
+        MarkSpanDirty(Slot, !Fs.IsDynamic);
         SlotForest[Slot] = -1;
         SlotRing[Slot]   = -1;
         SlotLvMin[Slot]  = -1;
@@ -994,6 +1072,8 @@ bool AdaptiveSurfelField::Update(
         Forests[P.Fi].SlotOf[static_cast<std::size_t>(P.N)] = static_cast<int32_t>(P.Slot);
         SlotForest[P.Slot] = static_cast<int32_t>(P.Fi);
         SlotNode[P.Slot]   = P.N;
+        SlotLvMin[P.Slot]  = -1;
+        SlotLvMax[P.Slot]  = -2;
         WriteSlotGeometry(P.Slot, Forests[P.Fi], P.N, Materials);
     }
 
@@ -1018,30 +1098,54 @@ bool AdaptiveSurfelField::Update(
         for (int32_t N : Fs.Resident)
         {
             const uint32_t Slot = static_cast<uint32_t>(Fs.SlotOf[static_cast<std::size_t>(N)]);
-            MarkSpanDirty(Slot);
+            MarkSpanDirty(Slot, PromotedStaticForest);
             WriteSlotGeometry(Slot, Fs, N, Materials);
         }
     }
 
+    uint32_t ShiftedNeighborMask = 0u;
     for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
     {
         if (ShiftedMask & (1u << L))
         {
-            DirtyMask |= (1u << L);
-            if (L + 1u < kSurfelClipmapLevels) DirtyMask |= (1u << (L + 1u));
+            ShiftedNeighborMask |= (1u << L);
+            if (L + 1u < kSurfelClipmapLevels) ShiftedNeighborMask |= (1u << (L + 1u));
         }
     }
+    DirtyMask |= ShiftedNeighborMask;
+
+    const int8_t InvariantMinLevel = (!Force && ShiftedMask != 0u && MaxShiftedLevel + 2u < kSurfelClipmapLevels)
+        ? static_cast<int8_t>(MaxShiftedLevel + 2u)
+        : static_cast<int8_t>(127);
+
     if (ShiftedMask != 0u || Force)
     {
         for (uint32_t S = 0u; S < HighWater; ++S)
         {
-            if (SlotForest[S] >= 0) ComputeSlotSpan(S);
+            const int32_t Fi = SlotForest[S];
+            if (Fi < 0) continue;
+            const int8_t OldMin = SlotLvMin[S];
+            const int8_t OldMax = SlotLvMax[S];
+            if (!Force && OldMin >= InvariantMinLevel)
+            {
+                continue;
+            }
+            ComputeSlotSpan(S);
+            if (!Force && OldMax >= 0 && (OldMin != SlotLvMin[S] || OldMax != SlotLvMax[S]))
+            {
+                const uint32_t DeltaBits = SpanBitsFromRange(OldMin, OldMax) | SpanBitsFromRange(SlotLvMin[S], SlotLvMax[S]);
+                DirtyMask |= DeltaBits;
+                if (!Forests[static_cast<std::size_t>(Fi)].IsDynamic)
+                {
+                    StaticSpanDirtyMask |= DeltaBits;
+                }
+            }
         }
     }
     for (const auto& P : PendingSlots)
     {
         if (!(ShiftedMask != 0u || Force)) ComputeSlotSpan(P.Slot);
-        MarkSpanDirty(P.Slot);
+        MarkSpanDirty(P.Slot, !Forests[P.Fi].IsDynamic);
     }
     for (uint32_t Fi : MovedForests)
     {
@@ -1049,40 +1153,23 @@ bool AdaptiveSurfelField::Update(
         for (int32_t N : Fs.Resident)
         {
             const uint32_t Slot = static_cast<uint32_t>(Fs.SlotOf[static_cast<std::size_t>(N)]);
-            if (!(ShiftedMask != 0u || Force)) ComputeSlotSpan(Slot);
-            MarkSpanDirty(Slot);
+            if (!(ShiftedMask != 0u || Force) || SlotLvMin[Slot] >= InvariantMinLevel)
+            {
+                ComputeSlotSpan(Slot);
+            }
+            MarkSpanDirty(Slot, PromotedStaticForest);
         }
     }
     if (Force || PackedGridWords.empty()) DirtyMask = (1u << kSurfelClipmapLevels) - 1u;
 
     uint32_t InvalidateStaticMask = 0u;
-    if (Force || PackedGridWords.empty() || ReselectAll || PromotedStaticForest)
+    if (Force || PackedGridWords.empty())
     {
         InvalidateStaticMask = DirtyMask;
     }
     else
     {
-        for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
-        {
-            if (ShiftedMask & (1u << L))
-            {
-                InvalidateStaticMask |= (1u << L);
-                if (L + 1u < kSurfelClipmapLevels) InvalidateStaticMask |= (1u << (L + 1u));
-            }
-        }
-        bool StaticTopologyChanged = false;
-        for (const auto& P : PendingSlots)
-        {
-            if (!Forests[P.Fi].IsDynamic) { StaticTopologyChanged = true; break; }
-        }
-        if (!StaticTopologyChanged)
-        {
-            for (const auto& Pair : Removed)
-            {
-                if (!Forests[Pair.Fi].IsDynamic) { StaticTopologyChanged = true; break; }
-            }
-        }
-        if (StaticTopologyChanged) InvalidateStaticMask |= DirtyMask;
+        InvalidateStaticMask = (ShiftedNeighborMask | StaticSpanDirtyMask) & DirtyMask;
     }
 
     ResidentCount = 0u;

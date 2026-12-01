@@ -158,7 +158,8 @@ void RegisterShowcaseGalleryInOutliner(
 // Synchronizes OutlinerPanel visibility, shadow-caster switches, and transforms back into ShowcaseWorldSceneBundle
 bool SynchronizeShowcaseGalleryFromOutliner(
     const OutlinerPanel&      SourceOutliner,
-    ShowcaseWorldSceneBundle& InOutBundle);
+    ShowcaseWorldSceneBundle& InOutBundle,
+    bool                      DeferCpuAcceleration = false);
 
 // Live bidirectional sync: adopts newly constructed Outliner entries, prunes deleted entries, and reports BVH rebuild need
 bool SynchronizeShowcaseGallerySceneLive(

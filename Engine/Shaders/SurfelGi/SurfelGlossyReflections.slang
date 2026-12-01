@@ -59,7 +59,7 @@ float3 SampleGgxReflectDir(float2 Xi, float3 N, float3 V, float Alpha, out float
     return L;
 }
 
-float3 EvaluateReflHitRadiance(SurfelRayHit Hit, float3 IncomingDir)
+float3 EvaluateReflHitRadiance(SurfelRayHit Hit, float3 IncomingDir, float ConeSpread)
 {
     SurfelPbrMaterial HMat = UnpackSurfelMaterial(Materials, Hit.MatSlot, uFrame.GridAndVisMeta.z);
     if ((HMat.Flags & kSurfelMatFlagSkyDome) != 0u)
@@ -69,7 +69,8 @@ float3 EvaluateReflHitRadiance(SurfelRayHit Hit, float3 IncomingDir)
     SurfelGatherResult Gi = EvaluateWorldSurfelGi(
         uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
         Hit.WorldPos, Hit.WorldNormal, Hit.GeomNormal, Hit.InstIdx, false, false);
-    return max(HMat.Emission, Gi.TotalRadiosity);
+    float3 ConeFilteredEmission = HMat.Emission / (1.0 + ConeSpread * 5.0);
+    return max(ConeFilteredEmission, Gi.TotalRadiosity);
 }
 
 [shader("compute")]
@@ -262,8 +263,9 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
         Materials, uFrame.GridAndVisMeta.z,
         RayOrig, RayDir, 0.006, RayTMax, false);
 
-    float3 HitRad  = Hit.Hit ? EvaluateReflHitRadiance(Hit, RayDir) : EvaluateSurfelSkyEnvironment(uFrame, RayDir);
-    float  HitDist = Hit.Hit ? clamp(Hit.Distance, 0.05, 64.0) : 64.0;
+    float  ConeSpread = FullResBvhDirect ? 0.0 : (Hit.Hit ? Hit.Distance * max(0.0, EffRough - 0.025) : 0.0);
+    float3 HitRad     = Hit.Hit ? EvaluateReflHitRadiance(Hit, RayDir, ConeSpread) : EvaluateSurfelSkyEnvironment(uFrame, RayDir);
+    float  HitDist    = Hit.Hit ? clamp(Hit.Distance, 0.05, 64.0) : 64.0;
 
     if (FullResBvhDirect)
     {
@@ -271,7 +273,8 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
     }
     else
     {
-        outHalfReflRadDist[OutPx] = float4(min(HitRad * RisWeight, float3(16.0)), HitDist);
+        float RoughConeCap = lerp(16.0, 3.8, saturate((EffRough - 0.03) * 6.0));
+        outHalfReflRadDist[OutPx] = float4(min(HitRad * RisWeight, float3(RoughConeCap)), HitDist);
         outHalfReflMeta[OutPx]    = float4(float(SubIdx), EffRough, BrdfPdf, float(MatSlot));
     }
 }

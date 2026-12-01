@@ -2571,11 +2571,8 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
         }
         else if (InstantLightFlush)
         {
-            for (uint32_t B = 0u; B < 2u; ++B)
-            {
-                const uint64_t ReseedUboOff = WriteUboSlice(B, 1.0f, false);
-                if (!RecordRadiositySweepIndirect(Cmd, UboBuf, ReseedUboOff, HighWater, Ext)) return false;
-            }
+            const uint64_t ReseedUboOff = WriteUboSlice(0u, 1.0f, false);
+            if (!RecordRadiositySweepIndirect(Cmd, UboBuf, ReseedUboOff, HighWater, Ext)) return false;
         }
         else
         {

@@ -8,10 +8,10 @@ MaterialPalette = [
     'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace',
     'Content/Materials/StudioChromeMetal_58d5b212.MaterialSpace',
     'Content/Materials/StudioRubberMat_acf3ad19.MaterialSpace',
-    'Content/Materials/StudioEmissiveDiffuser_213cc099.MaterialSpace',
+    'Content/Materials/StudioEmissiveDiffuser_205d7991.MaterialSpace',
     'Content/Materials/DynamicEmissiveOrb_62e73215.MaterialSpace',
     'Content/Materials/StudioUmbrellaSilver_ca35f068.MaterialSpace',
-    'Content/Materials/StudioTetherScreen_f034f3cc.MaterialSpace',
+    'Content/Materials/StudioTetherScreen_9e5033e0.MaterialSpace',
     'Content/Materials/StudioPelicanCase_3e487a3e.MaterialSpace',
     'Content/Materials/StudioForestBackdrop_4e663842.MaterialSpace',
     'Content/Materials/StudioBlackFlag_0d208fbc.MaterialSpace',
@@ -71,14 +71,14 @@ VolumetricCloudsEnabled = false
 ['.WorldReferences']
 AreaLuminaireCount = 0
 EnvironmentVolumetricPath = ''
-GeometryPlacementCount = 4
+GeometryPlacementCount = 12
 MeasuredLuminaireCount = 0
 RenderSettingsPath = ''
 SolarPhotometryPath = 'Content/Photometry/StudioLobby4TrainingGround_Solar.PhotometrySpace'
 
 [['.SectionDirectory']]
-ByteLength = 128
-ChecksumFnv1a64 = '0x54FB2CB0E89E4947'
+ByteLength = 384
+ChecksumFnv1a64 = '0x2375DF6BD120FC17'
 RelativeAlignedOffset = 0
 SectionIdentifier = 'WorldPlacementTransforms'
 SubFormatTag = '.WorldPlacement'
@@ -88,8 +88,8 @@ AnalyticalShapeCode = 0
 AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
 CastShadows = true
 CenterWorld = [ 0.0, 0.0, 0.0 ]
-DimensionsMeters = [ 6.2201800346374512, 2.4996199607849121, 1.7687200307846069 ]
-GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Training_Ground_7b261531.GeometrySpace'
+DimensionsMeters = [ 6.2201800346374512, 2.4996199607849121, 1.4574201107025146 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Training_Ground_5b8c082d.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Hero Coupe Â· Training Ground'
@@ -98,7 +98,83 @@ PrimitiveShapeOrdinal = 0
 RotationZDegrees = 0.0
 SphericalPrimitive = false
 StableIdentifier = 'vehicle-hero'
-Subtitle = 'Live drivable Jolt vehicle (1:1 scale, +X heading) with GT cockpit & HMI'
+Subtitle = 'Live drivable Jolt vehicle chassis (1:1 scale, +X heading) with GT cockpit & HMI'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.7273849248886108, 1.0474750995635986, 0.50855493545532227 ]
+DimensionsMeters = [ 1.0171101093292236, 0.3957899808883667, 1.0171098709106445 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Wheel_Front_Left_4768c063.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Wheel Â· Front Left'
+PrimaryMaterialPath = 'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-wheel-fl'
+Subtitle = 'Live articulated Jolt wheel/tyre assembly (steering + rolling spin + suspension)'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.7273849248886108, -1.0474750995635986, 0.50855493545532227 ]
+DimensionsMeters = [ 1.0171101093292236, 0.3957899808883667, 1.0171098709106445 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Wheel_Front_Right_5bdc7b11.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Wheel Â· Front Right'
+PrimaryMaterialPath = 'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-wheel-fr'
+Subtitle = 'Live articulated Jolt wheel/tyre assembly (steering + rolling spin + suspension)'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -1.6686149835586548, 1.0474750995635986, 0.50855493545532227 ]
+DimensionsMeters = [ 1.0171101093292236, 0.3957899808883667, 1.0171098709106445 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Wheel_Rear_Left_acd18b13.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Wheel Â· Rear Left'
+PrimaryMaterialPath = 'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-wheel-rl'
+Subtitle = 'Live articulated Jolt wheel/tyre assembly (steering + rolling spin + suspension)'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -1.6686149835586548, -1.0474750995635986, 0.50855493545532227 ]
+DimensionsMeters = [ 1.0171101093292236, 0.3957899808883667, 1.0171098709106445 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Wheel_Rear_Right_bb186e4c.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Wheel Â· Rear Right'
+PrimaryMaterialPath = 'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-wheel-rr'
+Subtitle = 'Live articulated Jolt wheel/tyre assembly (steering + rolling spin + suspension)'
 UniformScale = 1.0
 VisibilityEnabled = true
 
@@ -107,8 +183,8 @@ AnalyticalShapeCode = 0
 AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
 CastShadows = true
 CenterWorld = [ 0.0, -680.0, 0.0 ]
-DimensionsMeters = [ 6.2201800346374512, 2.4996199607849121, 1.7687200307846069 ]
-GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Portal_Exit_Projection_208255ee.GeometrySpace'
+DimensionsMeters = [ 6.2201800346374512, 2.4996199607849121, 1.4574201107025146 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Portal_Exit_Projection_858ed97d.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Hero Coupe Â· Portal Exit Projection'
@@ -118,6 +194,82 @@ RotationZDegrees = 0.0
 SphericalPrimitive = false
 StableIdentifier = 'vehicle-hero-portal-clone'
 Subtitle = 'Synchronized half-clipped exit projection active only while straddling a multi-world portal'
+UniformScale = 1.0
+VisibilityEnabled = false
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.7273849248886108, -678.9525146484375, 0.50855493545532227 ]
+DimensionsMeters = [ 1.0171101093292236, 0.3957899808883667, 1.0171098709106445 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Wheel_Front_Left_4768c063.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Wheel Â· Portal Exit Projection'
+PrimaryMaterialPath = 'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-portal-clone-wheel-fl'
+Subtitle = 'Synchronized half-clipped exit wheel active only while straddling a multi-world portal'
+UniformScale = 1.0
+VisibilityEnabled = false
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.7273849248886108, -681.0474853515625, 0.50855493545532227 ]
+DimensionsMeters = [ 1.0171101093292236, 0.3957899808883667, 1.0171098709106445 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Wheel_Front_Right_5bdc7b11.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Wheel Â· Portal Exit Projection'
+PrimaryMaterialPath = 'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-portal-clone-wheel-fr'
+Subtitle = 'Synchronized half-clipped exit wheel active only while straddling a multi-world portal'
+UniformScale = 1.0
+VisibilityEnabled = false
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -1.6686149835586548, -678.9525146484375, 0.50855493545532227 ]
+DimensionsMeters = [ 1.0171101093292236, 0.3957899808883667, 1.0171098709106445 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Wheel_Rear_Left_acd18b13.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Wheel Â· Portal Exit Projection'
+PrimaryMaterialPath = 'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-portal-clone-wheel-rl'
+Subtitle = 'Synchronized half-clipped exit wheel active only while straddling a multi-world portal'
+UniformScale = 1.0
+VisibilityEnabled = false
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -1.6686149835586548, -681.0474853515625, 0.50855493545532227 ]
+DimensionsMeters = [ 1.0171101093292236, 0.3957899808883667, 1.0171098709106445 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Wheel_Rear_Right_bb186e4c.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Wheel Â· Portal Exit Projection'
+PrimaryMaterialPath = 'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-portal-clone-wheel-rr'
+Subtitle = 'Synchronized half-clipped exit wheel active only while straddling a multi-world portal'
 UniformScale = 1.0
 VisibilityEnabled = false
 
@@ -146,7 +298,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 0.0, -680.0, 0.0 ]
 DimensionsMeters = [ 72.0, 60.0, 9.5 ]
-GeometrySpacePath = 'Content/Geometry/World_B_Sunset_Proving_Deck_3e447ef7.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/World_B_Sunset_Proving_Deck_9be124ad.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'World B Â· Sunset Proving Deck'
@@ -204,4 +356,6 @@ TargetPoint = [ 0.34999999403953552, -680.0, 1.0499999523162842 ]
 VerticalFovRadians = 0.83775806427001953
 WorldUpAxis = [ 0.0, 0.0, 1.0 ]
 # === FRONTIER_BINARY_BOUNDARY ===
-                                         ·Ç@Æù@keâ?         *Ä        ·Ç@Æù@keâ?                     pC  pCÍÌL=         *Ä          B  pB  A   
+                                                                  ·Ç@Æù@¾Œº?   óÝ?ª†?¨0?    ª0‚?ü¤Ê>¨0‚?   óÝ?ª†¿¨0?    ª0‚?ü¤Ê>¨0‚?   -•Õ¿ª†?¨0?    ª0‚?ü¤Ê>¨0‚?   -•Õ¿ª†¿¨0?    ª0‚?ü¤Ê>¨0‚?         *Ä        ·Ç@Æù@¾Œº?   óÝ?ö¼)Ä¨0?    ª0‚?ü¤Ê>¨0‚?   óÝ?
+C*Ä¨0?    ª0‚?ü¤Ê>¨0‚?   -•Õ¿ö¼)Ä¨0?    ª0‚?ü¤Ê>¨0‚?   -•Õ¿
+C*Ä¨0?    ª0‚?ü¤Ê>¨0‚?                     pC  pCÍÌL=         *Ä          B  pB  A   

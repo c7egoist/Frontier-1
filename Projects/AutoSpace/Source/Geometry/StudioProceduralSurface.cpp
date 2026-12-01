@@ -512,12 +512,12 @@ void RegisterStudioBaseMaterials(
         Reg(StudioMaterialCode::RubberMat, "StudioRubberMat", M);
     }
 
-    // Luminous studio softbox silk diffuser (~7,000 nits -> ~2.45 linear HDR radiance; bright white to camera + balanced glossy reflections)
+    // Luminous studio softbox silk diffuser (~11,500 nits -> crisp studio white diffuser & glossy specular highlight)
     {
         SurfaceMaterial M {};
-        M.Diffuse.BaseColor                        = { 0.95f, 0.96f, 0.99f };
-        M.Specular.Roughness                       = 0.55f;
-        M.PorosityLight.EmissionLuminanceNits      = 7000.0f;
+        M.Diffuse.BaseColor                        = { 0.96f, 0.97f, 1.00f };
+        M.Specular.Roughness                       = 0.52f;
+        M.PorosityLight.EmissionLuminanceNits      = 11500.0f;
         M.PorosityLight.BlackbodyTemperatureKelvin = 5600.0f;
         Reg(StudioMaterialCode::EmissiveDiffuser, "StudioEmissiveDiffuser", M);
     }
@@ -542,14 +542,14 @@ void RegisterStudioBaseMaterials(
         Reg(StudioMaterialCode::UmbrellaSilver, "StudioUmbrellaSilver", M);
     }
 
-    // Calibrated tether laptop & telemetry monitor LCD (9,500 nits -> ~3.3 HDR glowing blue-cyan studio display)
+    // Calibrated tether laptop, DMX ballast OLED & cinema camera director monitor (13,500 nits glowing studio OLED)
     {
         SurfaceMaterial M {};
         M.Diffuse.BaseColor                        = SrgbHexToLinearRgb(0x224c78);
         M.Specular.Roughness                       = 0.12f;
-        M.PorosityLight.EmissionLuminanceNits      = 9500.0f;
+        M.PorosityLight.EmissionLuminanceNits      = 13500.0f;
         M.PorosityLight.BlackbodyTemperatureKelvin = 6500.0f;
-        M.PorosityLight.EmissionTint               = { 0.36f, 0.72f, 1.00f };
+        M.PorosityLight.EmissionTint               = { 0.36f, 0.76f, 1.00f };
         Reg(StudioMaterialCode::TetherScreen, "StudioTetherScreen", M);
     }
 
@@ -1105,6 +1105,12 @@ StudioBuiltMesh BuildTripodSurface(
     B.AddBox({ 0.0f, ColTopY + 0.035f, 0.0f }, { 0.068f, 0.038f, 0.068f }, StudioMaterialCode::DarkMetal, HeadTilt, 0.0f, 0.0f);
     B.AddTube({ 0.05f, ColTopY + 0.03f, -0.02f }, { 0.07f, ColTopY - 0.09f, -0.28f }, 0.008f, 0.011f, 8u, StudioMaterialCode::DarkMetal);
 
+    // Clamp-on DMX ballast pack on riser column with luminous OLED channel display & active tally LED
+    const float BallastY = ApexY + (StandH - (ApexY - BaseY)) * 0.45f;
+    B.AddBox({ 0.0f, BallastY, -0.068f }, { 0.062f, 0.095f, 0.042f }, StudioMaterialCode::DarkMetal);
+    B.AddBox({ 0.0f, BallastY + 0.018f, -0.112f }, { 0.046f, 0.034f, 0.005f }, StudioMaterialCode::TetherScreen);
+    B.AddBox({ 0.0f, BallastY - 0.042f, -0.112f }, { 0.036f, 0.009f, 0.005f }, StudioMaterialCode::VehicleTaillightOptic);
+
     if (Params.PowerCable)
     {
         const std::array<Axis3D, 7u> CablePts {{
@@ -1123,6 +1129,7 @@ StudioBuiltMesh BuildTripodSurface(
         if (Params.Casters)
         {
             B.AddBox({ 0.24f, 0.055f, -0.58f }, { 0.11f, 0.055f, 0.075f }, StudioMaterialCode::PelicanCase, 0.0f, 0.3f, 0.0f);
+            B.AddBox({ 0.24f, 0.113f, -0.58f }, { 0.065f, 0.005f, 0.038f }, StudioMaterialCode::TetherScreen, 0.0f, 0.3f, 0.0f);
         }
     }
 
@@ -1158,16 +1165,28 @@ StudioBuiltMesh BuildCinemaCameraSurface(
         }
         B.AddTube(AimPt(-0.115f, 0.16f, 0.04f), AimPt(-0.155f, 0.16f, 0.04f), 0.045f, 0.045f, 14u, StudioMaterialCode::RubberMat);
         B.AddTube(AimPt(-0.07f, 0.21f, -0.18f), AimPt(-0.09f, 0.22f, -0.32f), 0.026f, 0.036f, 12u, StudioMaterialCode::RubberMat);
+
+        // Rear camera telemetry OLED + side operator timecode OLED + articulated 5.5" SDI director monitor
+        B.AddBox(AimPt(0.015f, 0.165f, -0.204f), { 0.068f, 0.052f, 0.006f }, StudioMaterialCode::TetherScreen, Tilt, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.114f, 0.175f, -0.02f),  { 0.006f, 0.046f, 0.078f }, StudioMaterialCode::TetherScreen, Tilt, 0.0f, 0.0f);
+        B.AddTube(AimPt(0.10f, 0.25f, 0.02f), AimPt(0.19f, 0.31f, 0.00f), 0.009f, 0.009f, 8u, StudioMaterialCode::ChromeMetal);
+        B.AddBox(AimPt(0.22f, 0.33f, -0.01f),  { 0.092f, 0.058f, 0.012f }, StudioMaterialCode::DarkMetal,             Tilt - 0.14f, -0.38f, 0.0f);
+        B.AddBox(AimPt(0.215f, 0.33f, -0.024f),{ 0.082f, 0.048f, 0.005f }, StudioMaterialCode::TetherScreen,          Tilt - 0.14f, -0.38f, 0.0f);
+        B.AddBox(AimPt(0.225f, 0.33f,  0.004f),{ 0.076f, 0.042f, 0.005f }, StudioMaterialCode::TetherScreen,          Tilt - 0.14f, -0.38f, 0.0f);
+        B.AddBox(AimPt(0.22f, 0.394f, -0.01f), { 0.042f, 0.007f, 0.014f }, StudioMaterialCode::VehicleTaillightOptic, Tilt - 0.14f, -0.38f, 0.0f);
     }
     else if (Params.CameraStyle == "Medium Format Tether")
     {
-        B.AddBox(AimPt(0.0f, 0.15f, -0.01f),  { 0.095f, 0.095f, 0.11f },  StudioMaterialCode::DarkMetal,    Tilt, 0.0f, 0.0f);
-        B.AddBox(AimPt(0.0f, 0.26f, -0.04f),  { 0.065f, 0.035f, 0.075f }, StudioMaterialCode::DarkMetal,    Tilt, 0.0f, 0.0f);
-        B.AddBox(AimPt(0.0f, 0.15f, -0.125f), { 0.065f, 0.045f, 0.008f }, StudioMaterialCode::TetherScreen, Tilt, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.0f, 0.15f, -0.01f),  { 0.095f, 0.095f, 0.11f },  StudioMaterialCode::DarkMetal,             Tilt, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.0f, 0.26f, -0.04f),  { 0.065f, 0.035f, 0.075f }, StudioMaterialCode::DarkMetal,             Tilt, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.0f, 0.15f, -0.125f), { 0.065f, 0.045f, 0.008f }, StudioMaterialCode::TetherScreen,          Tilt, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.0f, 0.302f, -0.04f), { 0.028f, 0.007f, 0.014f }, StudioMaterialCode::VehicleTaillightOptic, Tilt, 0.0f, 0.0f);
     }
     else
     {
-        B.AddBox(AimPt(0.0f, 0.12f, 0.0f), { 0.075f, 0.065f, 0.055f }, StudioMaterialCode::DarkMetal, Tilt, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.0f, 0.12f, 0.0f),    { 0.075f, 0.065f, 0.055f }, StudioMaterialCode::DarkMetal,             Tilt, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.0f, 0.12f, -0.060f), { 0.056f, 0.040f, 0.006f }, StudioMaterialCode::TetherScreen,          Tilt, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.0f, 0.192f, 0.0f),   { 0.024f, 0.006f, 0.012f }, StudioMaterialCode::VehicleTaillightOptic, Tilt, 0.0f, 0.0f);
     }
 
     constexpr float LensStartZ = 0.14f;
@@ -1181,10 +1200,12 @@ StudioBuiltMesh BuildCinemaCameraSurface(
         const float Mz = LensEndZ + 0.045f;
         B.AddBox(AimPt(0.0f, 0.16f, Mz), { 0.13f, 0.095f, 0.045f }, StudioMaterialCode::DarkMetal, Tilt, 0.0f, 0.0f);
         B.AddBox(AimPt(0.0f, 0.265f, Mz + 0.055f), { 0.135f, 0.006f, 0.065f }, StudioMaterialCode::DarkMetal, Tilt - 0.35f, 0.0f, 0.0f);
+        B.AddBox(AimPt(0.088f, 0.245f, Mz + 0.046f), { 0.024f, 0.008f, 0.010f }, StudioMaterialCode::VehicleTaillightOptic, Tilt, 0.0f, 0.0f);
     }
     if (Params.TopHandle)
     {
         B.AddTube(AimPt(0.0f, 0.29f, -0.09f), AimPt(0.0f, 0.29f, 0.10f), 0.014f, 0.014f, 10u, StudioMaterialCode::DarkMetal);
+        B.AddBox(AimPt(0.0f, 0.308f, -0.095f), { 0.018f, 0.008f, 0.018f }, StudioMaterialCode::VehicleTaillightOptic, Tilt, 0.0f, 0.0f);
     }
 
     return B.Finish();
@@ -1297,6 +1318,12 @@ StudioBuiltMesh BuildLightFixtureSurface(
         const Axis3D LensPt { 0.0f, FrontPt.Y + Fwd.Y * 0.018f, FrontPt.Z + Fwd.Z * 0.018f };
         B.AddTube(FrontPt, LensPt, Radius * 0.82f, Radius * 0.82f, 18u, StudioMaterialCode::EmissiveDiffuser);
 
+        // Rear DMX OLED panel & active lamp tally on Fresnel housing backplate
+        const Axis3D RearPlate { 0.0f, BackPt.Y - Fwd.Y * 0.014f, BackPt.Z - Fwd.Z * 0.014f };
+        B.AddBox(RearPlate, { Radius * 0.42f, Radius * 0.28f, 0.008f }, StudioMaterialCode::TetherScreen, Tilt, 0.0f, 0.0f);
+        const Axis3D RearTally { 0.0f, RearPlate.Y + Up.Y * (Radius * 0.42f), RearPlate.Z + Up.Z * (Radius * 0.42f) };
+        B.AddBox(RearTally, { Radius * 0.26f, 0.010f, 0.009f }, StudioMaterialCode::VehicleTaillightOptic, Tilt, 0.0f, 0.0f);
+
         const float LeafLen = Radius * 1.15f;
         for (const float Sy : { -1.0f, 1.0f })
         {
@@ -1334,7 +1361,15 @@ StudioBuiltMesh BuildLightFixtureSurface(
         const Axis3D Tip   { 0.0f, Cy - Fwd.Y * (BowlDepth + 0.12f), -Fwd.Z * (BowlDepth + 0.12f) };
         const Axis3D Mouth { 0.0f, Cy + Fwd.Y * 0.14f,                Fwd.Z * 0.14f };
         B.AddTube(Tip, Mouth, 0.009f, 0.009f, 8u, StudioMaterialCode::ChromeMetal);
-        B.AddSphere({ 0.0f, Cy + Fwd.Y * 0.04f, Fwd.Z * 0.04f }, 0.065f, 10u, 12u, StudioMaterialCode::EmissiveDiffuser);
+        B.AddSphere({ 0.0f, Cy + Fwd.Y * 0.04f, Fwd.Z * 0.04f }, 0.092f, 12u, 12u, StudioMaterialCode::EmissiveDiffuser);
+
+        // Rear monolight strobe pack + glowing OLED power display & ready tally behind umbrella apex
+        const Axis3D PackPos { 0.0f, Tip.Y + Fwd.Y * 0.06f, Tip.Z + Fwd.Z * 0.06f };
+        B.AddBox(PackPos, { 0.072f, 0.068f, 0.088f }, StudioMaterialCode::DarkMetal, Tilt, 0.0f, 0.0f);
+        const Axis3D PackScreen { 0.0f, PackPos.Y - Fwd.Y * 0.092f, PackPos.Z - Fwd.Z * 0.092f };
+        B.AddBox(PackScreen, { 0.052f, 0.036f, 0.006f }, StudioMaterialCode::TetherScreen, Tilt, 0.0f, 0.0f);
+        const Axis3D PackTally { 0.0f, PackScreen.Y + Up.Y * 0.050f, PackScreen.Z + Up.Z * 0.050f };
+        B.AddBox(PackTally, { 0.032f, 0.009f, 0.007f }, StudioMaterialCode::VehicleTaillightOptic, Tilt, 0.0f, 0.0f);
 
         constexpr uint32_t Rings = 5u;
         std::vector<std::vector<Axis3D>> InnerPts(Rings + 1u);
@@ -1396,6 +1431,9 @@ StudioBuiltMesh BuildLightFixtureSurface(
         const float SinT = std::sin(Tilt);
         const float FaceOff = Depth * 0.46f;
         B.AddBox({ 0.0f, Cy - SinT * FaceOff, CosT * FaceOff }, { Hw * 0.92f, Hh * 0.9f, 0.008f }, StudioMaterialCode::EmissiveDiffuser, Tilt, 0.0f, 0.0f);
+        // Rear V-mount DMX controller OLED screen & status tally on back of LED panel
+        B.AddBox({ 0.0f, Cy + SinT * FaceOff, -CosT * FaceOff }, { Hw * 0.34f, Hh * 0.28f, 0.008f }, StudioMaterialCode::TetherScreen, Tilt, 0.0f, 0.0f);
+        B.AddBox({ 0.0f, Cy + SinT * FaceOff + CosT * (Hh * 0.42f), -CosT * FaceOff + SinT * (Hh * 0.42f) }, { Hw * 0.22f, 0.011f, 0.009f }, StudioMaterialCode::VehicleTaillightOptic, Tilt, 0.0f, 0.0f);
         return B.Finish();
     }
 
@@ -1409,6 +1447,12 @@ StudioBuiltMesh BuildLightFixtureSurface(
     const Axis3D Back  { 0.0f, Cy - Fwd.Y * Depth * 0.65f, -Fwd.Z * Depth * 0.65f };
     const Axis3D Front { 0.0f, Cy + Fwd.Y * Depth * 0.35f,  Fwd.Z * Depth * 0.35f };
     B.AddBox({ 0.0f, 0.08f, 0.0f }, { 0.06f, 0.08f, 0.09f }, StudioMaterialCode::DarkMetal, Tilt, 0.0f, 0.0f);
+    const Axis3D OctaPack { 0.0f, Back.Y - Fwd.Y * 0.065f, Back.Z - Fwd.Z * 0.065f };
+    B.AddBox(OctaPack, { 0.075f, 0.072f, 0.065f }, StudioMaterialCode::DarkMetal, Tilt, 0.0f, 0.0f);
+    const Axis3D OctaOled { 0.0f, OctaPack.Y - Fwd.Y * 0.068f, OctaPack.Z - Fwd.Z * 0.068f };
+    B.AddBox(OctaOled, { 0.054f, 0.038f, 0.006f }, StudioMaterialCode::TetherScreen, Tilt, 0.0f, 0.0f);
+    const Axis3D OctaTally { 0.0f, OctaOled.Y + Up.Y * 0.052f, OctaOled.Z + Up.Z * 0.052f };
+    B.AddBox(OctaTally, { 0.034f, 0.009f, 0.007f }, StudioMaterialCode::VehicleTaillightOptic, Tilt, 0.0f, 0.0f);
 
     constexpr uint32_t Sides = 8u;
     std::array<Axis3D, Sides> BackRing {}, FrontRing {};
