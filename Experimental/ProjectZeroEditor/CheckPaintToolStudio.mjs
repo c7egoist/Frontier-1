@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+const url=process.env.FRONTIER_EDITOR_URL||'http://127.0.0.1:8093/';
+const browser=await chromium.launch({executablePath:process.env.FRONTIER_BROWSER_EXECUTABLE||'/tmp/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page=await browser.newPage({viewport:{width:1500,height:950},reducedMotion:'reduce'});page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>errors.push(e.stack));
+try {
+ await page.goto(url,{waitUntil:'domcontentloaded'});await page.evaluate(()=>localStorage.clear());await page.goto(url+'?inspect=cube',{waitUntil:'domcontentloaded'});
+ await page.getByLabel('Edit workspace').selectOption('object-paint');
+ await page.getByRole('button',{name:'Create texture document'}).click();
+ const toolbar=page.getByRole('toolbar',{name:'Digital surface painting'}), family=page.getByRole('toolbar',{name:'Paint instrument families'});
+ assert.equal(await page.getByRole('button',{name:'Open paint tool menu'}).count(),0);assert.equal(await toolbar.getByRole('button',{name:'Digital brush settings'}).count(),0);
+ assert.equal(await toolbar.evaluate(n=>getComputedStyle(n).borderTopWidth),'0px');
+ const open=async (button,name)=>{await button.click({button:'right'});const d=page.getByRole('dialog',{name:`${name} settings`});await d.waitFor();return d;};
+ let dialog=await open(toolbar.getByRole('button',{name:'Paint layer channels'}),'Paint');
+ assert(await dialog.getByRole('navigation',{name:'Tool settings sections'}).count());
+ assert(await dialog.getByText('Stroke preview').count());
+ await dialog.getByLabel('Digital brush Size',{exact:true}).fill('55');
+ await dialog.getByLabel('Paint brush preset').selectOption('soft'); await dialog.getByLabel('Digital brush Size',{exact:true}).fill('32');
+ await dialog.getByLabel('Paint brush preset').selectOption('round'); assert.equal(await dialog.getByLabel('Digital brush Size',{exact:true}).inputValue(),'55');
+ await dialog.getByLabel('Paint brush preset').selectOption('soft'); assert.equal(await dialog.getByLabel('Digital brush Size',{exact:true}).inputValue(),'32'); await dialog.getByLabel('Paint brush preset').selectOption('round');
+ await dialog.getByRole('button',{name:'Shape',exact:true}).click(); await dialog.getByLabel('Digital brush tip shape').selectOption('square');
+ await dialog.getByRole('button',{name:'Channels',exact:true}).click(); assert(await dialog.locator('.digital-channel-panel').count());
+ await dialog.getByRole('button',{name:'Done'}).click();
+ dialog=await open(toolbar.getByRole('button',{name:'Erase layer channels'}),'Erase');
+ assert.notEqual(await dialog.getByLabel('Digital brush Size',{exact:true}).inputValue(),'55');
+ await dialog.getByLabel('Digital brush Size',{exact:true}).fill('12'); await dialog.getByRole('button',{name:'Done'}).click();
+ dialog=await open(toolbar.getByRole('button',{name:'Paint layer channels'}),'Paint');
+ assert.equal(await dialog.getByLabel('Digital brush Size',{exact:true}).inputValue(),'55');
+ await dialog.getByRole('button',{name:'Shape',exact:true}).click();assert.equal(await dialog.getByLabel('Digital brush tip shape').inputValue(),'square');
+ await page.keyboard.press('Escape'); assert.equal(await dialog.count(),0);
+ dialog=await open(toolbar.getByRole('button',{name:'Fill layer channels'}),'Fill'); await dialog.getByLabel('Fill region').selectOption('island');await dialog.getByRole('button',{name:'Done'}).click();
+ dialog=await open(toolbar.getByRole('button',{name:'Erase layer channels'}),'Erase'); assert.equal(await dialog.getByLabel('Digital brush Size',{exact:true}).inputValue(),'12');await dialog.getByRole('button',{name:'Done'}).click();
+ for(const name of ['Stamp','Text','Gradient']) {
+  dialog=await open(page.getByRole('button',{name:`${name} tool`}),name); assert.match(await dialog.innerText(),/configuration preview only/i);
+  if(name==='Text') await dialog.getByLabel('Text content').fill('Hello');
+  if(name==='Gradient') await dialog.getByLabel('Gradient type').selectOption('Radial');
+  if(name==='Stamp') await dialog.getByLabel('Stamp Size',{exact:true}).fill('80');
+  await dialog.getByRole('button',{name:'Done'}).click();
+ }
+ await family.getByRole('button',{name:'Pens instruments'}).click({button:'right'}); dialog=page.getByRole('dialog',{name:'Instrument settings'});await dialog.waitFor();
+ const options=dialog.getByLabel('Paint instrument'); const first=await options.inputValue(); const ids=await options.locator('option').evaluateAll(nodes=>nodes.map(n=>n.value)); assert(ids.length>1);
+ const size=dialog.locator('.paint-control-group input[type=range]').first(); const old=await size.inputValue(); const max=await size.getAttribute('max'); await size.fill(max);
+ await options.selectOption(ids[1]); await options.selectOption(first); assert.equal(await size.inputValue(),max); assert.notEqual(old,max);
+ await dialog.getByRole('button',{name:'Done'}).click();
+ await page.reload({waitUntil:'domcontentloaded'});await page.getByLabel('Edit workspace').selectOption('object-paint');
+ dialog=await open(page.getByRole('button',{name:'Text tool'}),'Text'); assert.equal(await dialog.getByLabel('Text content').inputValue(),'Hello');await dialog.getByRole('button',{name:'Done'}).click();
+ dialog=await open(page.getByRole('button',{name:'Paint layer channels'}),'Paint');assert.equal(await dialog.getByLabel('Digital brush Size',{exact:true}).inputValue(),'55');await dialog.getByRole('button',{name:'Done'}).click();
+ dialog=await open(page.getByRole('button',{name:'Fill layer channels'}),'Fill');assert.equal(await dialog.getByLabel('Fill region').inputValue(),'island');await dialog.getByRole('button',{name:'Done'}).click();
+ await page.setViewportSize({width:950,height:700});const text=page.getByRole('button',{name:'Text tool'});await text.focus();await page.keyboard.press('Shift+F10'); dialog=page.getByRole('dialog',{name:'Text settings'});await dialog.waitFor();assert.equal(await dialog.evaluate(n=>n.scrollWidth<=n.clientWidth+1),true);await page.keyboard.press('Escape');
+ assert.deepEqual(errors,[]);console.log('PASS: per-tool context studios, independent saved settings, tool families and additional paint tools.');
+}finally{await browser.close();}

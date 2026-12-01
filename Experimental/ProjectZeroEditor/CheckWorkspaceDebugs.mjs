@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+const url=process.env.FRONTIER_EDITOR_URL||'http://127.0.0.1:8093/';
+const browser=await chromium.launch({executablePath:process.env.FRONTIER_BROWSER_EXECUTABLE||'/tmp/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page=await browser.newPage({viewport:{width:1500,height:950},reducedMotion:'reduce'});page.setDefaultTimeout(45000);const errors=[];page.on('pageerror',e=>errors.push(e.stack));
+try {
+ await page.goto(url,{waitUntil:'domcontentloaded'});await page.evaluate(()=>localStorage.clear());await page.goto(url+'?inspect=cube',{waitUntil:'domcontentloaded'});
+ const mode=page.getByLabel('Edit workspace'), debug=page.getByLabel('Workspace debug view'), canvas=page.locator('.viewport-3d-canvas');await canvas.waitFor();await canvas.evaluate(n=>n.dataset.retained='yes');
+ await mode.selectOption('object-uv');await debug.selectOption('checker');
+ await page.waitForFunction(()=>Number(document.querySelector('.viewport-3d-canvas')?.dataset.uvCheckerMeshes)>5);
+ assert.equal(await debug.inputValue(),'checker');await debug.selectOption('seams');
+ assert.equal(await page.getByLabel('Viewport UV debug').inputValue(),'seams');
+ assert.equal(await mode.locator('option[value=object-sdf]').count(),0);
+ await mode.selectOption('object-lod');await page.getByRole('region',{name:'LOD cluster hierarchy'}).waitFor();
+ const tree=page.getByRole('tree',{name:'Cluster hierarchy levels'});assert((await tree.getByRole('treeitem').count())>1);await tree.getByRole('treeitem').last().click();await page.getByRole('img',{name:/cluster cut/}).waitFor(); await page.getByRole('button',{name:'Expand level 0 clusters'}).click(); await page.getByRole('group',{name:'Level 0 clusters'}).getByRole('treeitem').first().click(); assert.match(await page.locator('.lod-cluster-detail').innerText(),/Cluster/);
+ await debug.selectOption('level');assert.equal(await debug.inputValue(),'level');
+ await mode.selectOption('object-bake');const warning=page.getByRole('button',{name:/Cannot bake Cube/});await warning.waitFor();assert(await warning.evaluate(n=>!!n.closest('[data-outliner-row="cube"]')));assert.equal(await page.locator('.scene-bake-refusal, .outliner-bake-warning').count(),0);
+ await page.getByLabel('Mesh bake resolution').waitFor();assert.equal(await page.getByLabel('Mesh normal convention').isDisabled(),true);await page.getByLabel('Mesh bake resolution').selectOption('128');
+ await warning.click(); await page.locator('.ws-panel').getByRole('switch',{name:'Use this layout for paint and baking'}).click(); await mode.selectOption('object-bake');
+ await page.getByLabel('Mesh bake resolution').selectOption('128'); await page.getByRole('button',{name:'Show Maps'}).click();
+ await page.locator('.workspace-channel-page .ao-stats button').nth(1).click(); await page.getByRole('button',{name:'Show UV islands map'}).click();
+ await page.getByRole('button',{name:'Bake 1 map'}).click(); await page.getByText(/Baked 1 map · 128²/).first().waitFor({timeout:90000});
+ await debug.selectOption('uv-island'); await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.workspaceDebug==='uv-island');
+ await page.getByRole('button',{name:'Show Outliner'}).click();
+ await mode.selectOption('object-paint');await page.getByRole('heading',{name:'No texture document'}).waitFor();assert.equal(await page.getByRole('button',{name:'Scene painter'}).count(),0);
+ await page.getByRole('button',{name:'Create texture document'}).click();await page.getByRole('button',{name:'Paint layer channels'}).waitFor();
+ assert.match(await page.locator('[data-workspace-heading=object-paint] strong').innerText(),/Cube/);
+ await debug.selectOption('roughness');await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.workspaceDebug==='roughness');
+ await page.locator('[data-outliner-row="sphere"] .row-name').click();await page.getByRole('heading',{name:'No texture document'}).waitFor();await page.getByRole('button',{name:'Create texture document'}).click();await page.getByRole('button',{name:'Paint layer channels'}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('[data-workspace-heading=object-paint] strong')?.textContent=== 'Sphere');
+ await page.locator('[data-outliner-row="cube"] .row-name').click();await page.getByRole('button',{name:'Paint layer channels'}).waitFor();await page.waitForFunction(()=>document.querySelector('[data-workspace-heading=object-paint] strong')?.textContent=== 'Cube');
+ assert.equal(await canvas.getAttribute('data-retained'),'yes');assert.deepEqual(errors,[]);console.log('PASS: scene-wide UV checker, workspace debug controls, LOD hierarchy, bake inspector and object texture drafts.');
+}finally{await browser.close()}

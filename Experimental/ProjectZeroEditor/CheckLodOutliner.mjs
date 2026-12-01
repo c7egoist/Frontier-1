@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+const url = process.env.FRONTIER_EDITOR_URL || 'http://127.0.0.1:8093/';
+const browser = await chromium.launch({executablePath:process.env.FRONTIER_BROWSER_EXECUTABLE || '/tmp/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page = await browser.newPage({viewport:{width:1400,height:900},reducedMotion:'reduce'});
+page.setDefaultTimeout(45000);
+const errors=[]; page.on('pageerror', e=>errors.push(e.stack));
+try {
+  await page.goto(url,{waitUntil:'domcontentloaded'}); await page.evaluate(()=>localStorage.clear());
+  await page.goto(url+'?inspect=cube',{waitUntil:'domcontentloaded'});
+  const mode=page.getByLabel('Edit workspace');
+  const hierarchy=page.getByRole('region',{name:'LOD cluster hierarchy'});
+  await mode.selectOption('object-bake'); await page.getByRole('button',{name:'Show Maps'}).click();
+  await page.getByRole('tree',{name:'Geometry maps'}).waitFor();
+  await mode.selectOption('object-lod');
+  await hierarchy.waitFor(); assert.match(await hierarchy.innerText(),/Cube/);
+  assert.equal(await page.getByText('Material channels',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Show Channels'}).count(),0);
+  const levels=page.getByRole('tree',{name:'Cluster hierarchy levels'});
+  await levels.getByRole('treeitem',{name:/Level 0/}).click();
+  await page.getByRole('img',{name:/cluster cut/}).waitFor();
+  const expand=page.getByRole('button',{name:'Expand level 0 clusters'}); await expand.click();
+  await page.getByRole('group',{name:'Level 0 clusters'}).getByRole('treeitem').first().click();
+  await page.locator('.lod-cluster-detail').waitFor();
+  await page.locator('[data-outliner-row="sphere"] .row-name').click();
+  await page.waitForFunction(()=>document.querySelector('.lod-outliner header strong')?.textContent==='Sphere');
+  assert.equal(await page.locator('.lod-cluster-detail').count(),0);
+  assert.equal(await page.getByRole('group',{name:'Level 0 clusters'}).count(),0);
+  await page.locator('[data-outliner-row="sun"] .row-name').click();
+  await page.getByText('No cluster hierarchy').waitFor();
+  await page.locator('[data-outliner-row="cube"] .row-name').click();
+  await page.waitForFunction(()=>document.querySelector('.lod-outliner header strong')?.textContent==='Cube');
+  await mode.selectOption('object-paint'); await page.getByRole('button',{name:'Create texture document'}).click();
+  // The prior baking page is still selected; switch to the paint layer stack if needed.
+  if (await page.getByRole('button',{name:'Show LayerStack'}).count()) await page.getByRole('button',{name:'Show LayerStack'}).click();
+  await page.getByRole('complementary',{name:'Layer stack'}).waitFor();
+  await mode.selectOption('object-lod'); await hierarchy.waitFor();
+  assert.equal(await page.getByRole('complementary',{name:'Layer stack'}).count(),0);
+  assert.equal(await page.getByText('Material channels',{exact:true}).count(),0);
+  assert.deepEqual(errors,[]); console.log('PASS: LOD Outliner from bake and paint, cluster selection, object switching and unsupported selections.');
+} finally { await browser.close(); }

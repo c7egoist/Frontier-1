@@ -1,0 +1,20 @@
+.note-collection { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.note-collection-head { display: flex; align-items: center; justify-content: space-between; color: #8d8d8d; font-size: 10px; }
+.note-collection .note-add { min-height: 27px; padding: 4px 10px; border: 1px dashed #ffffff30; border-radius: 99px; color: #c7c7c7; background: transparent; font-size: 11px; }
+.note-item { padding: 10px; border: 1px solid #ffffff0d; border-radius: 15px; background: #111; }
+.note-item-head { display: flex; align-items: center; gap: 5px; margin-bottom: 8px; }
+.note-item .note-title { flex: 1; width: 0; padding: 3px 5px; background: transparent; border: 1px solid transparent; border-radius: 6px; font-size: 12px; color: #ededed; }
+.note-item .note-title:focus { border-color: #ffffff30; }
+.note-collection .note-icon-button { width: 26px; height: 26px; min-height: 26px; flex: none; padding: 0; border-radius: 50%; background: #252525; color: #bcbcbc; font-size: 13px; }
+.note-collection .note-remove { font-size: 17px; }
+.note-collection button:hover { background: #333; color: #fff; }
+.note-editor { min-height: 72px; padding: 10px; border-radius: 10px; border: 1px solid #ffffff0d; background: #191919; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; outline: none; }
+.note-editor:focus { border-color: #ffffff40; }
+.note-editor:empty:before { content: attr(data-placeholder); color: #6a6a6a; pointer-events: none; }
+.note-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; margin-bottom: 8px; border: 1px solid #ffffff12; border-radius: 10px; background: #242424; color: #c2c2c2; font-size: 10px; }
+.note-settings label { display: flex; gap: 4px; align-items: center; }
+.note-settings input[type=color] { width: 24px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.note-settings select { width: 52px; padding: 4px; border-radius: 5px; background: #111; font-size: 11px; }
+.note-settings button { min-height: 25px; height: 25px; width: 25px; padding: 0; border-radius: 7px; }
+.note-settings small { flex-basis: 100%; color: #888; font-size: 10px; }
+.note-empty { margin: 0; color: #888; font-size: 11px; }

@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { SunColour, KelvinTint } from './SkyShader.js';
+const reader = values => key => values[key];
+assert.deepEqual(SunColour(reader({'Colour source':0, 'Sun Tint':'#ff0000',Temperature:6500})),[1,0,0]);
+assert.deepEqual(SunColour(reader({'Colour source':1, 'Sun Tint':'#ff0000',Temperature:5800})),KelvinTint(5800));
+assert.deepEqual(SunColour(reader({})),[1,1,1]);
+const url=process.env.FRONTIER_EDITOR_URL||'http://127.0.0.1:8092/';
+const browser=await chromium.launch({executablePath:process.env.FRONTIER_BROWSER_EXECUTABLE||'/tmp/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page=await browser.newPage({viewport:{width:1400,height:950},reducedMotion:'reduce'});page.setDefaultTimeout(30000);
+const errors=[];page.on('pageerror',e=>errors.push(e.stack));
+try {
+ await page.goto(url);await page.evaluate(()=>localStorage.clear());await page.goto(url+'?inspect=sun');
+ const quick=page.getByRole('region',{name:'Sun quick controls'});await quick.waitFor();
+ assert.deepEqual(await quick.locator('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['Enabled','Real time','Day cycle','Manual direction']);
+ assert.equal(await page.locator('.sun-ref-presence, .sun-ref-light').count(),0);
+ assert(await quick.evaluate(n=>n.compareDocumentPosition(document.querySelector('.sun-reference-cards')) & Node.DOCUMENT_POSITION_PRECEDING));
+ for (const name of ['Enabled','Real time','Day cycle','Manual direction']) assert(await quick.getByRole('button',{name,exact:true}).isEnabled());
+ const enabled=quick.getByRole('button',{name:'Enabled',exact:true});const before=await enabled.getAttribute('aria-pressed');await enabled.click();assert.notEqual(await enabled.getAttribute('aria-pressed'),before);await enabled.click();
+ await quick.getByRole('button',{name:'Real time'}).click(); assert.equal(await quick.getByRole('button',{name:'Real time'}).getAttribute('aria-pressed'),'true');
+ await quick.getByRole('button',{name:'Day cycle'}).click();assert.equal(await quick.getByRole('button',{name:'Real time'}).getAttribute('aria-pressed'),'false');assert.equal(await quick.getByRole('button',{name:'Day cycle'}).getAttribute('aria-pressed'),'true');
+ await quick.getByRole('button',{name:'Manual direction'}).click();assert.equal(await quick.getByRole('button',{name:'Day cycle'}).getAttribute('aria-pressed'),'false');
+ const sizes=await quick.locator('.quick-tile').evaluateAll(ns=>ns.map(n=>[n.getBoundingClientRect().x,n.getBoundingClientRect().y]));assert.equal(new Set(sizes.map(s=>s[1])).size,1,'four quick cells share a row');
+ await page.getByRole('tab',{name:'Temperature',exact:true}).click();const panel=page.locator('[data-tab-page="sun:temperature"]'); const ramp=panel.getByRole('slider',{name:'Colour Temperature'});await ramp.waitFor();
+ const source=panel.getByLabel('Colour source');await source.selectOption('0');assert.equal(await ramp.isEnabled(),true);await panel.getByLabel('Temperature value').focus();await panel.getByLabel('Temperature value').blur();assert.equal(await source.inputValue(),'0','viewing the value does not change the colour source');assert.match(await panel.locator('.metric').innerText(),/6500/);assert(!/RGB/.test(await panel.locator('.metric').innerText()));
+ assert(await ramp.evaluate(n=>getComputedStyle(n).backgroundImage.includes('gradient')));
+ assert(await panel.locator('.sun-temperature-control').evaluate(n=>n.getBoundingClientRect().top > n.parentElement.querySelector('[aria-label="Sun colour spectrum"]').getBoundingClientRect().bottom));
+ await ramp.fill('5800');assert.equal(await source.inputValue(),'1');assert.equal(await panel.getByLabel('Temperature value').inputValue(),'5800');
+ await page.waitForFunction(()=>{const v=JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1')).Values.sun;return v?.Temperature===5800&&v?.['Colour source']===1});
+ const numeric=panel.getByLabel('Temperature value');await numeric.fill('4200');await numeric.press('Enter');assert.equal(await ramp.inputValue(),'4200');
+ await source.selectOption('0');assert.equal(await panel.getByLabel('Sun Tint').isEnabled(),true);await panel.getByLabel('Sun Tint').fill('#ff0000');await ramp.fill('6100');
+ await page.waitForFunction(()=>{const v=JSON.parse(localStorage.getItem('Frontier.ProjectZeroHtml.v1')).Values.sun;return v?.Temperature===6100&&v?.['Colour source']===1&&v?.['Sun Tint']==='#ff0000'});
+ await page.reload();await page.getByRole('tab',{name:'Temperature',exact:true}).click();assert.equal(await ramp.inputValue(),'6100');assert.equal(await source.inputValue(),'1');await source.selectOption('0');assert.equal(await panel.getByLabel('Sun Tint').inputValue(),'#ff0000');assert(await ramp.isEnabled());
+ assert.deepEqual(errors,[]);console.log('PASS: Sun quick cells, temperature ramp, RGB/Kelvin switching and persistence.');
+}finally {await browser.close();}

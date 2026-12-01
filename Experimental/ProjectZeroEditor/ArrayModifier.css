@@ -1,0 +1,7 @@
+.array-card .array-mode { display:flex; gap:4px; background:#111; padding:4px; border-radius:12px; }
+.array-card .array-mode button { flex:1; border:0; border-radius:9px; background:transparent; color:#8c8c8c; font-size:11px; }
+.array-card .array-mode button.active { background:#353535; color:#f2f2f2; }
+.array-card .array-field { display:flex; gap:8px; align-items:center; justify-content:space-between; color:#aaa; font-size:11px; min-width:0; }
+.array-card .array-field input { width:64px; padding:7px 8px; border-radius:8px; background:#101010; color:#eee; }
+.array-card .array-axis { display:grid; gap:8px; }
+.array-card .array-check { color:#aaa; font-size:11px; display:flex; gap:8px; align-items:center; }

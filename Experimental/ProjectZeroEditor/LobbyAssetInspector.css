@@ -1,0 +1,26 @@
+.lobby-inspector .inspector-heading p { color:#8d9799; line-height:1.5; font-size:11px; }
+.lobby-asset-card { margin:0 14px 12px; background:#1a1e20; border:1px solid #353e40; border-radius:14px; padding:14px; }
+.lobby-asset-card header { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.lobby-asset-card small { color:#8da3a2; letter-spacing:.09em; font-size:9px; }
+.lobby-asset-card h2 { margin:4px 0; font-size:15px; font-weight:500; }
+.lobby-asset-card header button { padding:6px 12px; border-radius:8px; color:#bde1d6; background:#283b37; }
+.lobby-asset-visual { position:relative; min-height:120px; display:grid; place-items:center; background:radial-gradient(ellipse,#304443,#1a1e20 70%); }
+.lobby-asset-visual svg { width:100%; height:110px; fill:none; stroke:#7ec3b1; stroke-width:1; opacity:.75; }
+.lobby-asset-visual > div { position:absolute; display:flex; flex-direction:column; align-items:center; background:#1b2929d9; padding:7px 12px; border-radius:9px; }
+.lobby-asset-visual strong { font-size:21px; font-weight:500; color:#c3ebdc; }.lobby-asset-visual span { color:#9bb8ad; font-size:10px; }
+.lobby-asset-facts { display:grid; grid-template-columns:1fr 1.5fr 1fr; gap:6px; }.lobby-asset-facts div { display:grid; gap:5px; min-width:0; }.lobby-asset-facts b { font-size:10px; font-weight:500; overflow-wrap:anywhere; }
+.lobby-asset-card p { color:#99a5a3; font-size:10px; line-height:1.5; margin:12px 0 0; }
+.lobby-reset-transform { margin:0 14px 16px; border-radius:8px; padding:8px 12px; color:#a7d4c4; }
+
+.lobby-asset-visual canvas { width:100%; height:120px; object-fit:contain; }
+.lobby-dimensions { margin-top:12px; color:#b8d6ca; font-size:9px; letter-spacing:.06em; }
+.lobby-thumbnail { object-fit:cover; border-radius:5px; flex:none; background:transparent; }
+.lobby-material-slot { display:grid; gap:8px; margin:10px 14px; padding:12px; background:#1a1e20; border:1px solid #353e40; border-radius:12px; }
+.lobby-material-slot h3 { margin:0; font-size:12px; font-weight:500; }
+.lobby-material-slot label { display:flex; gap:8px; align-items:center; justify-content:space-between; font-size:11px; color:#bac8c5; }
+.lobby-material-slot input[type=number] { width:70px; }
+.lobby-lod-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.lobby-lod-actions button { padding:7px 10px; border-radius:8px; background:#283b37; color:#bde1d6; }
+.lobby-lod-actions button[aria-pressed=true] { outline:1px solid #8bc9ba; }
+.lobby-asset-visual img { width:120px; height:120px; object-fit:contain; }
+.lobby-card-note { color:#95a9a3; font-size:11px; line-height:1.5; margin:12px 15px; }

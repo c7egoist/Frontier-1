@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { pickLevel } from './CheckLevelPickerHelpers.mjs';
+const browser=await chromium.launch({executablePath:process.env.FRONTIER_BROWSER_EXECUTABLE||'/tmp/chromium',args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const page=await browser.newPage({viewport:{width:1400,height:900},reducedMotion:'reduce'});page.setDefaultTimeout(60000);
+const errors=[];page.on('pageerror',e=>errors.push(e.stack));
+const trigger=page.getByRole('button',{name:'Switch level'}),menu=page.getByRole('region',{name:'Available levels'});
+try {
+ await page.goto(process.env.FRONTIER_EDITOR_URL||'http://127.0.0.1:8092/');await page.evaluate(()=>localStorage.clear());await page.goto((process.env.FRONTIER_EDITOR_URL||'http://127.0.0.1:8092/')+'?inspect=cube');
+ assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+ assert.equal(await trigger.locator('[data-native-icon=folder-scene]').count(),1,'uses the editor scene icon');
+ assert.equal(await trigger.evaluate(n=>{const s=getComputedStyle(n);return s.backgroundColor==='rgba(0, 0, 0, 0)' && parseFloat(s.borderTopWidth)===0;}),true,'level heading is unboxed');
+ assert.equal(await page.locator('.viewport-action-row').getByLabel('Edit workspace').count(),0);
+ assert.equal(await page.locator('.viewport-action-row').getByLabel('Workspace debug view').count(),0);
+ assert(await page.getByRole('tablist',{name:'Edit workspaces'}).isVisible());assert(await page.getByLabel('Workspace debug view').isVisible());
+ for(const label of ['Construct','Frame selected','Viewport projection','Split viewport','Viewport diagnostics','Grid and debug']) assert(await page.getByLabel(label).count(),label);
+ await trigger.focus();await page.keyboard.press('Enter');await menu.waitFor();
+ assert.equal(await trigger.getAttribute('aria-expanded'),'true');
+ assert.deepEqual(await menu.locator('[data-level-id]').evaluateAll(nodes=>nodes.map(n=>n.dataset.levelId)),['lobby-3','lobby-2','lobby-1','scene','training-arena','thunderdrome']);
+ assert.equal(await menu.locator('[data-level-id=scene]').getAttribute('aria-current'),'true');
+ await page.keyboard.press('Escape');assert.equal(await menu.count(),0);assert(await trigger.evaluate(n=>document.activeElement===n));
+ await trigger.click();await page.locator('.viewport-modes').click();assert.equal(await menu.count(),0,'outside click closes picker');
+ await pickLevel(page,'training-arena');await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='training-arena');assert.match(await trigger.innerText(),/Vector Yard/);
+ await trigger.click();assert.equal(await menu.locator('[data-level-id=training-arena]').getAttribute('aria-current'),'true');await page.keyboard.press('Escape');
+ await page.setViewportSize({width:950,height:700});await trigger.click();
+ const sizes=await page.evaluate(()=>{const menu=document.querySelector('.level-menu').getBoundingClientRect(), toolbar=document.querySelector('.viewport-toolbar').getBoundingClientRect();return {left:menu.left,right:menu.right,tleft:toolbar.left,tright:toolbar.right};});
+ assert(sizes.left>=sizes.tleft && sizes.right<=sizes.tright+1,`picker stays inside viewport at narrow widths: ${JSON.stringify(sizes)}`);
+ await page.keyboard.press('Escape');await pickLevel(page,'');await page.waitForFunction(()=>document.querySelector('.viewport-3d-canvas')?.dataset.lobby==='');assert(await page.locator('[data-outliner-row=cube]').count());
+ assert.deepEqual(errors,[]);console.log('PASS: compact header, picker groups, keyboard dismissal, responsive bounds, switching and original scene.');
+}finally{await browser.close();}
