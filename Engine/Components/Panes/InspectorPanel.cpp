@@ -1862,6 +1862,10 @@ void InspectorPanel::PresentInImGuiPane(double Δt, float ScaleFactor)
     {
         return RetainedCanvasCache::MixHash(Seed, static_cast<uint64_t>(std::llround(Quantity * 1000.0f)));
     };
+    auto MixTransformFloat = [](uint64_t Seed, float Quantity) noexcept -> uint64_t
+    {
+        return RetainedCanvasCache::MixHash(Seed, static_cast<uint64_t>(std::llround(Quantity * 100.0f)));
+    };
     auto PackRgba = [](ColorRgba C) noexcept -> uint64_t
     {
         return (static_cast<uint64_t>(C.Red) << 24u) |
@@ -1905,15 +1909,21 @@ void InspectorPanel::PresentInImGuiPane(double Δt, float ScaleFactor)
                     OutSig = MixString(OutSig, Rec->CategoryLabel);
                     OutSig = MixString(OutSig, Rec->Subtitle);
                     OutSig = MixString(OutSig, Rec->AuthorNotes);
-                    OutSig = MixFloat(OutSig, Rec->PositionX);
-                    OutSig = MixFloat(OutSig, Rec->PositionY);
-                    OutSig = MixFloat(OutSig, Rec->PositionZ);
-                    OutSig = MixFloat(OutSig, Rec->RotationX);
-                    OutSig = MixFloat(OutSig, Rec->RotationY);
-                    OutSig = MixFloat(OutSig, Rec->RotationZ);
-                    OutSig = MixFloat(OutSig, Rec->ScaleX);
-                    OutSig = MixFloat(OutSig, Rec->ScaleY);
-                    OutSig = MixFloat(OutSig, Rec->ScaleZ);
+                    const bool DisplaysTransformFields =
+                        (Rec->Category != ConstructSlotCategory::OpticsCamera) &&
+                        (Rec->Category != ConstructSlotCategory::Folder);
+                    if (DisplaysTransformFields)
+                    {
+                        OutSig = MixTransformFloat(OutSig, Rec->PositionX);
+                        OutSig = MixTransformFloat(OutSig, Rec->PositionY);
+                        OutSig = MixTransformFloat(OutSig, Rec->PositionZ);
+                        OutSig = MixTransformFloat(OutSig, Rec->RotationX);
+                        OutSig = MixTransformFloat(OutSig, Rec->RotationY);
+                        OutSig = MixTransformFloat(OutSig, Rec->RotationZ);
+                        OutSig = MixTransformFloat(OutSig, Rec->ScaleX);
+                        OutSig = MixTransformFloat(OutSig, Rec->ScaleY);
+                        OutSig = MixTransformFloat(OutSig, Rec->ScaleZ);
+                    }
                     const uint64_t CapBits =
                         (Rec->VisibilityEnabled ? 1ull : 0ull) |
                         (Rec->Expanded ? 2ull : 0ull) |

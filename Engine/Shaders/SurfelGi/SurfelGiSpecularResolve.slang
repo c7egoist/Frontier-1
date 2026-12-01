@@ -697,8 +697,7 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
 
         // 3. Optional Full-Res CWBVH8 Contact Crevice Ray + Thin-Glass Cabin Refraction
         float ContactRange  = uFrame.GiTraceKnobs.w;
-        bool  RunContactRay = EnableContactRay && ContactRange > 0.02 && !IsThinGlass && !PureGtaoDebug &&
-                              (!EnableHiZGtao || QualityTier >= 4u);
+        bool  RunContactRay = EnableContactRay && ContactRange > 0.02 && !IsThinGlass && !PureGtaoDebug && !EnableHiZGtao;
         bool  RunGlassRay   = IsThinGlass && !PureGtaoDebug;
 
         if (RunContactRay || RunGlassRay)

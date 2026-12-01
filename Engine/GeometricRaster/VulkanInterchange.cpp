@@ -503,7 +503,20 @@ bool VulkanInterchange::InitializeInterchange(
         return false;
     }
 
-    NextTimelineTick = 1ull;
+    NextTimelineTick     = 1ull;
+    DeviceLocalVramBytes = 0ull;
+    if (PhysicalAdapter != VK_NULL_HANDLE)
+    {
+        VkPhysicalDeviceMemoryProperties MemProps {};
+        vkGetPhysicalDeviceMemoryProperties(PhysicalAdapter, &MemProps);
+        for (uint32_t HeapIdx = 0u; HeapIdx < MemProps.memoryHeapCount; ++HeapIdx)
+        {
+            if ((MemProps.memoryHeaps[HeapIdx].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
+            {
+                DeviceLocalVramBytes += static_cast<uint64_t>(MemProps.memoryHeaps[HeapIdx].size);
+            }
+        }
+    }
     InitializeSharedPipelineCache();
     return true;
 }
@@ -571,6 +584,42 @@ void VulkanInterchange::InitializeSharedPipelineCache() noexcept
     {
         SharedPipelineCache = VK_NULL_HANDLE;
     }
+}
+
+std::vector<uint8_t> VulkanInterchange::ExportSharedIsaRepositoryBytes() const
+{
+    std::vector<uint8_t> Exported {};
+    if (LogicalDevice == VK_NULL_HANDLE || SharedPipelineCache == VK_NULL_HANDLE)
+    {
+        return Exported;
+    }
+    std::size_t ByteCount = 0u;
+    if (vkGetPipelineCacheData(LogicalDevice, SharedPipelineCache, &ByteCount, nullptr) != VK_SUCCESS ||
+        ByteCount < sizeof(VkPipelineCacheHeaderVersionOne))
+    {
+        return Exported;
+    }
+    Exported.resize(ByteCount);
+    if (vkGetPipelineCacheData(LogicalDevice, SharedPipelineCache, &ByteCount, Exported.data()) != VK_SUCCESS ||
+        ByteCount < sizeof(VkPipelineCacheHeaderVersionOne))
+    {
+        Exported.clear();
+        return Exported;
+    }
+    Exported.resize(ByteCount);
+    return Exported;
+}
+
+void VulkanInterchange::MergeExternalIsaRepository(VkPipelineCache ExternalRepository) noexcept
+{
+    if (LogicalDevice == VK_NULL_HANDLE ||
+        SharedPipelineCache == VK_NULL_HANDLE ||
+        ExternalRepository == VK_NULL_HANDLE ||
+        ExternalRepository == SharedPipelineCache)
+    {
+        return;
+    }
+    (void)vkMergePipelineCaches(LogicalDevice, SharedPipelineCache, 1u, &ExternalRepository);
 }
 
 void VulkanInterchange::PersistSharedPipelineCache() const noexcept
@@ -646,6 +695,7 @@ void VulkanInterchange::TeardownInterchange() noexcept
         vkDestroyDevice(LogicalDevice, nullptr);
         LogicalDevice = VK_NULL_HANDLE;
     }
+    DeviceLocalVramBytes = 0ull;
     DeviceLostObserved.store(false, std::memory_order_relaxed);
     LastSubmitResult.store(VK_SUCCESS, std::memory_order_relaxed);
 

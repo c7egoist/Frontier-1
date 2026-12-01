@@ -776,6 +776,8 @@ void SurfelGiRenderPass::Teardown() noexcept
     PrevInstancePoses.clear();
     CachedStaticClipmapSourcesYUp.clear();
     StaticClipmap                     = {};
+    PriorStaticClipmapSignature64     = 0ull;
+    PriorPodAtlasSignature64          = 0ull;
     StaticClipmapActive               = false;
     UploadedPodCount                  = 0u;
     BoundDevice                       = nullptr;
@@ -1778,36 +1780,69 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         (void)EnsureDeviceBuffer(SurfelLumTierMetaBuffer, Packed.LuminaireTierMeta.size() * sizeof(uint32_t), SsbUsage);
         StageCopyToDevice(Cmd, RingSlot, SurfelLumTierMetaBuffer.BufferHandle, 0ull, Packed.LuminaireTierMeta.data(), Packed.LuminaireTierMeta.size() * sizeof(uint32_t));
 
-        // Tier 2: Upload CubeGridPodAtlas descriptors + RGBA32F baked octahedral sheet (ONLY when lights change!)
+        // Tier 2: Upload CubeGridPodAtlas descriptors + RGBA32F baked octahedral sheet ONLY when pod luminaires change
+        uint64_t PodHash64 = MixHash64(0x9E3779B97F4A7C15ull, UploadedPodCount);
+        for (const GpuSurfelLightPod96& PodDesc : Packed.LightPods)
+        {
+            const auto* RawWords = reinterpret_cast<const uint32_t*>(&PodDesc);
+            for (std::size_t WIdx = 0u; WIdx < sizeof(GpuSurfelLightPod96) / sizeof(uint32_t); ++WIdx)
+            {
+                PodHash64 = MixHash64(PodHash64, RawWords[WIdx]);
+            }
+        }
         if (Packed.LightPods.empty())
         {
             Packed.LightPods.emplace_back();
         }
-        (void)EnsureDeviceBuffer(SurfelLightPodBuffer, Packed.LightPods.size() * sizeof(GpuSurfelLightPod96), SsbUsage);
-        StageCopyToDevice(Cmd, RingSlot, SurfelLightPodBuffer.BufferHandle, 0ull, Packed.LightPods.data(), Packed.LightPods.size() * sizeof(GpuSurfelLightPod96));
-
         const uint32_t AtlasW = std::max(1u, Packed.PodAtlasSheet.WidthPx);
         const uint32_t AtlasH = std::max(1u, Packed.PodAtlasSheet.HeightPx);
-        if (EnsurePodAtlasImage(AtlasW, AtlasH))
+        PodHash64 = MixHash64(PodHash64, AtlasW);
+        PodHash64 = MixHash64(PodHash64, AtlasH);
+
+        if (Force || PodAtlasNeedsInit || PodHash64 != PriorPodAtlasSignature64)
         {
-            if (Packed.PodAtlasSheet.Rgba32F.size() < static_cast<std::size_t>(AtlasW) * AtlasH * 4u)
+            PriorPodAtlasSignature64 = PodHash64;
+            (void)EnsureDeviceBuffer(SurfelLightPodBuffer, Packed.LightPods.size() * sizeof(GpuSurfelLightPod96), SsbUsage);
+            StageCopyToDevice(Cmd, RingSlot, SurfelLightPodBuffer.BufferHandle, 0ull, Packed.LightPods.data(), Packed.LightPods.size() * sizeof(GpuSurfelLightPod96));
+            if (EnsurePodAtlasImage(AtlasW, AtlasH))
             {
-                Packed.PodAtlasSheet.Rgba32F.assign(static_cast<std::size_t>(AtlasW) * AtlasH * 4u, 0.0f);
+                if (Packed.PodAtlasSheet.Rgba32F.size() < static_cast<std::size_t>(AtlasW) * AtlasH * 4u)
+                {
+                    Packed.PodAtlasSheet.Rgba32F.assign(static_cast<std::size_t>(AtlasW) * AtlasH * 4u, 0.0f);
+                }
+                StageCopyToImage2D(
+                    Cmd, RingSlot, PodAtlasImage.ImageHandle, AtlasW, AtlasH,
+                    Packed.PodAtlasSheet.Rgba32F.data(), Packed.PodAtlasSheet.Rgba32F.size() * sizeof(float), PodAtlasNeedsInit);
+                PodAtlasNeedsInit = false;
             }
-            StageCopyToImage2D(
-                Cmd, RingSlot, PodAtlasImage.ImageHandle, AtlasW, AtlasH,
-                Packed.PodAtlasSheet.Rgba32F.data(), Packed.PodAtlasSheet.Rgba32F.size() * sizeof(float), PodAtlasNeedsInit);
-            PodAtlasNeedsInit = false;
         }
 
         (void)EnsureDeviceBuffer(SurfelIesBuffer, Packed.IesProfiles.size() * sizeof(float), SsbUsage);
         StageCopyToDevice(Cmd, RingSlot, SurfelIesBuffer.BufferHandle, 0ull, Packed.IesProfiles.data(), Packed.IesProfiles.size() * sizeof(float));
 
-        // Cache Tier 3 static clipmap sources (swizzled Z-up -> Y-up) and bump generation
+        // Retain Tier 3 static clipmap sources (swizzled Z-up -> Y-up) and bump generation ONLY if static lights changed
+        uint64_t StaticSourcesHash64 = MixHash64(0x517CC1B727220A95ull, Packed.StaticClipmapSourcesYUp.size());
+        for (const UnifiedLightSource& Src : Packed.StaticClipmapSourcesYUp)
+        {
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, Src.RigGroupId);
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.PositionWorld[0]));
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.PositionWorld[1]));
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.PositionWorld[2]));
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.ColorLinear[0]));
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.ColorLinear[1]));
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.ColorLinear[2]));
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.LuminousFlux));
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.ApertureRadiusM));
+            StaticSourcesHash64 = MixHash64(StaticSourcesHash64, std::bit_cast<uint32_t>(Src.InfluenceRadiusM));
+        }
         CachedStaticClipmapSourcesYUp = std::move(Packed.StaticClipmapSourcesYUp);
         StaticClipmapActive           = !CachedStaticClipmapSourcesYUp.empty();
-        ++StaticClipmapGenCounter;
-        StaticSourcesUpdated          = true;
+        if (Force || StaticSourcesHash64 != PriorStaticClipmapSignature64)
+        {
+            PriorStaticClipmapSignature64 = StaticSourcesHash64;
+            ++StaticClipmapGenCounter;
+            StaticSourcesUpdated          = true;
+        }
     }
 
     // 4. Tier 3: Automatic incremental StaticToroidalLightClipmap bake/scroll (0.000 ms O(1) return on static frames!)

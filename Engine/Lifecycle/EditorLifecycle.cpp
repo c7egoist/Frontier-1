@@ -4109,10 +4109,14 @@ void EditorLifecycle::RecordFramePresentationTiming(
         TimingLogInitialized = true;
     }
 
+    const WorkspaceSessionPanes* ActivePanes = Workspaces.AccessActivePanes();
+    const bool OfflinePathTraceMode =
+        (ActivePanes != nullptr) && (ActivePanes->Viewport.QueryDisplaySettings().RenderEngineIndex >= 4u);
+    const float SpikeThresholdMilliseconds = OfflinePathTraceMode ? 100.0f : 30.0f;
     const bool LogStartup  = (TimingFrameCounter <= 5ull);
     const bool LogPeriodic = LatestViewportTiming.WorldDispatched && ((TimingFrameCounter % 60ull) == 0ull);
     const bool LogSpike    = LatestViewportTiming.WorldDispatched &&
-                             ((TotalFrameMs > 30.0f) || (LatestViewportTiming.SceneSyncGpuMs > 10.0f));
+                             ((TotalFrameMs > SpikeThresholdMilliseconds) || (LatestViewportTiming.SceneSyncGpuMs > 10.0f));
     if (LogStartup || LogPeriodic || LogSpike)
     {
         const char* Tag = LogStartup ? "INIT" : (LogSpike ? "SPIKE" : "SAMPLE");

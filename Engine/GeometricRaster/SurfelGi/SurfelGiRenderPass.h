@@ -323,7 +323,9 @@ private:
     bool                       StaticClipmapNeedsInit  = true;
     StaticToroidalLightClipmap StaticClipmap           {};
     std::vector<UnifiedLightSource> CachedStaticClipmapSourcesYUp {};
-    uint64_t                   StaticClipmapGenCounter = 1ull;
+    uint64_t                   StaticClipmapGenCounter       = 1ull;
+    uint64_t                   PriorStaticClipmapSignature64 = 0ull;
+    uint64_t                   PriorPodAtlasSignature64      = 0ull;
     uint32_t                   UploadedPodCount        = 0u;
     bool                       StaticClipmapActive     = false;
 

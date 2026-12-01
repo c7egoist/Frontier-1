@@ -16,6 +16,7 @@
 #include "Engine/SpatialAcceleration/CompressedBvh8Accelerator.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -24,6 +25,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -657,6 +659,13 @@ private:
     bool                                    LastRenderedUsedSurfelGi     = false;
     bool                                    HasValidRadiometricPickGBuf  = false;
     bool                                    LegacyFlatSceneNeedsSync     = false;
+    bool                                    LowVramBudgetAdapter         = true;
+    std::thread                             BackgroundIsaPrewarmThread   {};
+    std::atomic<bool>                       BackgroundIsaCancelRequested { false };
+    std::atomic<bool>                       BackgroundIsaReady           { false };
+    VkPipelineCache                         BackgroundIsaRepository      = VK_NULL_HANDLE;
+    void LaunchBackgroundIsaPrewarm();
+    void HarvestBackgroundIsaPrewarm(bool BlockUntilFinished) noexcept;
     [[nodiscard]] bool ExecuteSurfelGiDispatch(
         const WorldRenderConfiguration& Config,
         uint32_t                        FrameIndex,

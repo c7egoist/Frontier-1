@@ -93,6 +93,7 @@ public:
     [[nodiscard]] VkSemaphore      AccessTimelineSemaphore() const noexcept { return TimelineSyncHandle; }
     [[nodiscard]] std::string_view QueryAdapterName() const noexcept     { return AdapterName; }
     [[nodiscard]] bool             QueryHardwareAccelerated() const noexcept { return HardwareAccelerated; }
+    [[nodiscard]] uint64_t         QueryDeviceLocalVramBytes() const noexcept { return DeviceLocalVramBytes; }
     [[nodiscard]] bool             QueryHardwareRayQuerySupported() const noexcept { return HardwareRayQuerySupported; }
     [[nodiscard]] bool             QueryUsesKhrDynamicRendering() const noexcept { return DynamicRenderingEnabled; }
     [[nodiscard]] bool             QueryUsesKhrSynchronization2() const noexcept { return Synchronization2Enabled; }
@@ -178,8 +179,10 @@ public:
     [[nodiscard]] bool            QueryDeviceLost() const noexcept { return DeviceLostObserved.load(std::memory_order_relaxed); }
     [[nodiscard]] VkResult        QueryLastSubmitResult() const noexcept { return LastSubmitResult.load(std::memory_order_relaxed); }
 
-    [[nodiscard]] VkPipelineCache AccessSharedPipelineCache() const noexcept { return SharedPipelineCache; }
-    void                          PersistSharedPipelineCache() const noexcept;
+    [[nodiscard]] VkPipelineCache      AccessSharedPipelineCache() const noexcept { return SharedPipelineCache; }
+    [[nodiscard]] std::vector<uint8_t> ExportSharedIsaRepositoryBytes() const;
+    void                               MergeExternalIsaRepository(VkPipelineCache ExternalRepository) noexcept;
+    void                               PersistSharedPipelineCache() const noexcept;
 
 private:
     void                          InitializeSharedPipelineCache() noexcept;
@@ -195,6 +198,7 @@ private:
     VkPipelineCache  SharedPipelineCache            = VK_NULL_HANDLE; // [-]     - Single device-wide persistent ISA pipeline cache
     std::filesystem::path SharedPipelineCachePath   {};               // [-]     - Driver-UUID validated cache path in OS temp directory
     uint64_t         NextTimelineTick               = 1ull;           // [count] - Next timeline signal counter
+    uint64_t         DeviceLocalVramBytes           = 0ull;           // [B]     - Sum of VK_MEMORY_HEAP_DEVICE_LOCAL_BIT heaps
     mutable std::atomic<bool>     DeviceLostObserved { false };       // [-]     - Latched true on VK_ERROR_DEVICE_LOST
     mutable std::atomic<VkResult> LastSubmitResult   { VK_SUCCESS };  // [-]     - Most recent vkQueueSubmit VkResult
     uint32_t         QueueOrdinal                   = 0u;             // [idx]   - Selected queue family index
