@@ -53,63 +53,64 @@ struct ParentClusterAccum
     std::vector<uint32_t> Children     {};
 };
 
-[[nodiscard]] inline uint64_t PackLodVoxelKey(int32_t Vx, int32_t Vy, int32_t Vz) noexcept
+struct VoxelClusterSlots
 {
-    const uint64_t Ux = static_cast<uint64_t>(Vx + 1048576) & 0x1FFFFFull;
-    const uint64_t Uy = static_cast<uint64_t>(Vy + 1048576) & 0x1FFFFFull;
-    const uint64_t Uz = static_cast<uint64_t>(Vz + 1048576) & 0x1FFFFFull;
-    return (Ux << 42u) | (Uy << 21u) | Uz;
-}
+    uint8_t                 SlotCount = 0u;
+    std::array<int32_t, 6u> Indices   {};
+};
 
 void ClusterOneLevel(
-    const std::vector<BuildNode>&   Nodes,
-    float                           ParentSpacing,
-    uint32_t                        MaxPerVoxel,
-    std::vector<ParentClusterAccum>& OutParents,
-    std::vector<int32_t>&           OutParentOf)
+    const std::vector<BuildNode>&    Entries,
+    float                            EnclosingSpacing,
+    uint32_t                         MaxPerVoxel,
+    std::vector<ParentClusterAccum>& OutClusters,
+    std::vector<int32_t>&            OutEnclosingOf)
 {
-    OutParents.clear();
-    OutParentOf.assign(Nodes.size(), -1);
-    const float InvH = 1.0f / std::max(1.0e-4f, ParentSpacing);
-    std::unordered_map<uint64_t, std::vector<int32_t>> VoxelMap {};
-    VoxelMap.reserve(Nodes.size() / 2u + 16u);
+    OutClusters.clear();
+    OutEnclosingOf.assign(Entries.size(), -1);
+    const float    InvH     = 1.0f / std::max(1.0e-4f, EnclosingSpacing);
+    const uint32_t VoxelCap = std::clamp(MaxPerVoxel, 1u, 6u);
+    std::unordered_map<uint64_t, VoxelClusterSlots> VoxelSlotLookup {};
+    VoxelSlotLookup.reserve(Entries.size() / 2u + 16u);
 
-    for (uint32_t I = 0u; I < static_cast<uint32_t>(Nodes.size()); ++I)
+    for (uint32_t I = 0u; I < static_cast<uint32_t>(Entries.size()); ++I)
     {
-        const auto& C = Nodes[I];
-        const int32_t Vx = static_cast<int32_t>(std::floor(C.X * InvH));
-        const int32_t Vy = static_cast<int32_t>(std::floor(C.Y * InvH));
-        const int32_t Vz = static_cast<int32_t>(std::floor(C.Z * InvH));
-        const uint64_t Key = PackLodVoxelKey(Vx, Vy, Vz);
-        const uint32_t Nb  = SurfelNormalBucket6(C.Nx, C.Ny, C.Nz);
+        const auto& C = Entries[I];
+        const int32_t  Vx          = static_cast<int32_t>(std::floor(C.X * InvH));
+        const int32_t  Vy          = static_cast<int32_t>(std::floor(C.Y * InvH));
+        const int32_t  Vz          = static_cast<int32_t>(std::floor(C.Z * InvH));
+        const uint64_t PackedCoord = PackSurfelVoxelCoord64(Vx, Vy, Vz);
+        const uint32_t Nb          = SurfelNormalBucket6(C.Nx, C.Ny, C.Nz);
 
-        auto& List = VoxelMap[Key];
+        auto& Span  = VoxelSlotLookup[PackedCoord];
         int32_t Match = -1;
-        for (int32_t Pid : List)
+        for (uint32_t Si = 0u; Si < Span.SlotCount; ++Si)
         {
-            if (OutParents[static_cast<std::size_t>(Pid)].NormalBucket == Nb)
+            const int32_t Pid = Span.Indices[Si];
+            if (OutClusters[static_cast<std::size_t>(Pid)].NormalBucket == Nb)
             {
                 Match = Pid;
                 break;
             }
         }
-        if (Match < 0 && List.size() < MaxPerVoxel)
+        if (Match < 0 && Span.SlotCount < VoxelCap)
         {
-            Match = static_cast<int32_t>(OutParents.size());
+            Match = static_cast<int32_t>(OutClusters.size());
             ParentClusterAccum P {};
             P.NormalBucket = Nb;
             P.Slot         = C.Slot;
-            OutParents.push_back(std::move(P));
-            List.push_back(Match);
+            OutClusters.push_back(std::move(P));
+            Span.Indices[Span.SlotCount++] = Match;
         }
         else if (Match < 0)
         {
             float BestDot = -2.0f;
-            Match = List[0];
-            for (int32_t Pid : List)
+            Match = Span.Indices[0];
+            for (uint32_t Si = 0u; Si < Span.SlotCount; ++Si)
             {
-                const auto& P = OutParents[static_cast<std::size_t>(Pid)];
-                const float D = P.Nx * C.Nx + P.Ny * C.Ny + P.Nz * C.Nz;
+                const int32_t Pid = Span.Indices[Si];
+                const auto&   P   = OutClusters[static_cast<std::size_t>(Pid)];
+                const float   D   = P.Nx * C.Nx + P.Ny * C.Ny + P.Nz * C.Nz;
                 if (D > BestDot)
                 {
                     BestDot = D;
@@ -118,7 +119,7 @@ void ClusterOneLevel(
             }
         }
 
-        auto& P = OutParents[static_cast<std::size_t>(Match)];
+        auto& P = OutClusters[static_cast<std::size_t>(Match)];
         const float W = C.Area;
         P.WeightSum += W;
         P.X  += C.X * W;  P.Y  += C.Y * W;  P.Z  += C.Z * W;
@@ -126,7 +127,7 @@ void ClusterOneLevel(
         if (W > P.SlotArea) { P.SlotArea = W; P.Slot = C.Slot; }
         if (C.Err > P.ChildErr) P.ChildErr = C.Err;
         P.Children.push_back(I);
-        OutParentOf[I] = Match;
+        OutEnclosingOf[I] = Match;
     }
 }
 

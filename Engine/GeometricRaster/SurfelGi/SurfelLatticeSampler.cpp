@@ -6,6 +6,7 @@
 #include "Engine/GeometricRaster/SurfelGi/SurfelLatticeSampler.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
@@ -56,13 +57,11 @@ struct VoxelNormalBin
     float    SlotAreas[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 };
 
-[[nodiscard]] inline uint64_t PackVoxelKey(int32_t Vx, int32_t Vy, int32_t Vz) noexcept
+struct VoxelBinSpan
 {
-    const uint64_t Ux = static_cast<uint64_t>(Vx + 1048576) & 0x1FFFFFull;
-    const uint64_t Uy = static_cast<uint64_t>(Vy + 1048576) & 0x1FFFFFull;
-    const uint64_t Uz = static_cast<uint64_t>(Vz + 1048576) & 0x1FFFFFull;
-    return (Ux << 42u) | (Uy << 21u) | Uz;
-}
+    uint8_t                  BinCount   = 0u;
+    std::array<uint32_t, 6u> BinIndices {};
+};
 
 } // namespace
 
@@ -127,14 +126,16 @@ std::vector<LatticeSurfelLeaf> GenerateLatticeSurfelsForPyramid(
         return Result;
     }
 
-    const float    H           = std::max(0.02f, LocalSpacingM);
-    const float    InvH        = 1.0f / H;
-    const float    SubStep     = H * 0.68f;
-    const uint32_t VoxelCap    = std::clamp(MaxPerVoxel, 1u, 6u);
+    const float    H            = std::max(0.02f, LocalSpacingM);
+    const float    InvH         = 1.0f / H;
+    const float    SubStep      = H * 0.68f;
+    const uint32_t VoxelCap     = std::clamp(MaxPerVoxel, 1u, 6u);
     const uint32_t MatSlotCount = Materials.QuerySlotCount();
 
-    std::unordered_map<uint64_t, std::vector<VoxelNormalBin>> VoxelMap {};
-    VoxelMap.reserve(4096u);
+    std::vector<VoxelNormalBin>                ContiguousBins {};
+    std::unordered_map<uint64_t, VoxelBinSpan> VoxelBinLookup {};
+    ContiguousBins.reserve(8192u);
+    VoxelBinLookup.reserve(4096u);
 
     const uint32_t FinestCount = (Pyramid.FinestClusterCount > 0u)
         ? std::min<uint32_t>(Pyramid.FinestClusterCount, static_cast<uint32_t>(Pyramid.Clusters.size()))
@@ -211,10 +212,10 @@ std::vector<LatticeSurfelLeaf> GenerateLatticeSurfelsForPyramid(
             {
                 for (uint32_t J = 0u; J < NSub - I; ++J)
                 {
-                    const uint32_t Passes = (I + J < NSub - 1u) ? 2u : 1u;
-                    for (uint32_t Pass = 0u; Pass < Passes; ++Pass)
+                    const uint32_t SubTriCount = (I + J < NSub - 1u) ? 2u : 1u;
+                    for (uint32_t SubTriOrdinal = 0u; SubTriOrdinal < SubTriCount; ++SubTriOrdinal)
                     {
-                        const float Off = (Pass == 0u) ? (1.0f / 3.0f) : (2.0f / 3.0f);
+                        const float Off = (SubTriOrdinal == 0u) ? (1.0f / 3.0f) : (2.0f / 3.0f);
                         const float U = (static_cast<float>(I) + Off) * InvNSub;
                         const float V = (static_cast<float>(J) + Off) * InvNSub;
                         const float W = 1.0f - U - V;
@@ -236,45 +237,51 @@ std::vector<LatticeSurfelLeaf> GenerateLatticeSurfelsForPyramid(
                             Snx = Fnx; Sny = Fny; Snz = Fnz;
                         }
 
-                        const int32_t  Vx  = static_cast<int32_t>(std::floor(Sx * InvH));
-                        const int32_t  Vy  = static_cast<int32_t>(std::floor(Sy * InvH));
-                        const int32_t  Vz  = static_cast<int32_t>(std::floor(Sz * InvH));
-                        const uint64_t Key = PackVoxelKey(Vx, Vy, Vz);
-                        const uint32_t Nb6 = SurfelNormalBucket6(Snx, Sny, Snz);
+                        const int32_t  Vx          = static_cast<int32_t>(std::floor(Sx * InvH));
+                        const int32_t  Vy          = static_cast<int32_t>(std::floor(Sy * InvH));
+                        const int32_t  Vz          = static_cast<int32_t>(std::floor(Sz * InvH));
+                        const uint64_t PackedCoord = PackSurfelVoxelCoord64(Vx, Vy, Vz);
+                        const uint32_t Nb6         = SurfelNormalBucket6(Snx, Sny, Snz);
 
-                        auto& List = VoxelMap[Key];
-                        VoxelNormalBin* Match = nullptr;
-                        for (auto& Bin : List)
+                        auto& Span  = VoxelBinLookup[PackedCoord];
+                        int32_t MatchIdx = -1;
+                        for (uint32_t Bi = 0u; Bi < Span.BinCount; ++Bi)
                         {
-                            if (Bin.NormalBucket == Nb6)
+                            const uint32_t CandIdx = Span.BinIndices[Bi];
+                            if (ContiguousBins[CandIdx].NormalBucket == Nb6)
                             {
-                                Match = &Bin;
+                                MatchIdx = static_cast<int32_t>(CandIdx);
                                 break;
                             }
                         }
-                        if (Match == nullptr && List.size() < VoxelCap)
+                        if (MatchIdx < 0 && Span.BinCount < VoxelCap)
                         {
+                            const uint32_t NewIdx = static_cast<uint32_t>(ContiguousBins.size());
                             VoxelNormalBin NewBin {};
                             NewBin.NormalBucket = Nb6;
                             NewBin.BestSlot     = Slot;
-                            List.push_back(NewBin);
-                            Match = &List.back();
+                            ContiguousBins.push_back(NewBin);
+                            Span.BinIndices[Span.BinCount++] = NewIdx;
+                            MatchIdx = static_cast<int32_t>(NewIdx);
                         }
-                        else if (Match == nullptr)
+                        else if (MatchIdx < 0)
                         {
                             float BestDot = -2.0f;
-                            Match = &List[0];
-                            for (auto& Cand : List)
+                            MatchIdx = static_cast<int32_t>(Span.BinIndices[0]);
+                            for (uint32_t Bi = 0u; Bi < Span.BinCount; ++Bi)
                             {
-                                const float D = Cand.Nx * Snx + Cand.Ny * Sny + Cand.Nz * Snz;
+                                const uint32_t CandIdx = Span.BinIndices[Bi];
+                                const auto&    Cand    = ContiguousBins[CandIdx];
+                                const float    D       = Cand.Nx * Snx + Cand.Ny * Sny + Cand.Nz * Snz;
                                 if (D > BestDot)
                                 {
-                                    BestDot = D;
-                                    Match   = &Cand;
+                                    BestDot  = D;
+                                    MatchIdx = static_cast<int32_t>(CandIdx);
                                 }
                             }
                         }
 
+                        VoxelNormalBin* Match = &ContiguousBins[static_cast<std::size_t>(MatchIdx)];
                         Match->WeightSum += SampleWeight;
                         Match->Px += Sx * SampleWeight;
                         Match->Py += Sy * SampleWeight;
@@ -314,26 +321,22 @@ std::vector<LatticeSurfelLeaf> GenerateLatticeSurfelsForPyramid(
         }
     }
 
-    Result.reserve(VoxelMap.size() * 2u);
-    for (const auto& [Key, List] : VoxelMap)
+    Result.reserve(ContiguousBins.size());
+    for (const auto& Bin : ContiguousBins)
     {
-        (void)Key;
-        for (const auto& Bin : List)
-        {
-            const float InvW = 1.0f / std::max(1.0e-12f, Bin.WeightSum);
-            float Nl = std::sqrt(Bin.Nx * Bin.Nx + Bin.Ny * Bin.Ny + Bin.Nz * Bin.Nz);
-            if (Nl <= 1.0e-9f) Nl = 1.0f;
-            Result.push_back(LatticeSurfelLeaf {
-                Bin.Px * InvW,
-                Bin.Py * InvW,
-                Bin.Pz * InvW,
-                Bin.Nx / Nl,
-                Bin.Ny / Nl,
-                Bin.Nz / Nl,
-                Bin.WeightSum,
-                Bin.BestSlot,
-            });
-        }
+        const float InvW = 1.0f / std::max(1.0e-12f, Bin.WeightSum);
+        float Nl = std::sqrt(Bin.Nx * Bin.Nx + Bin.Ny * Bin.Ny + Bin.Nz * Bin.Nz);
+        if (Nl <= 1.0e-9f) Nl = 1.0f;
+        Result.push_back(LatticeSurfelLeaf {
+            Bin.Px * InvW,
+            Bin.Py * InvW,
+            Bin.Pz * InvW,
+            Bin.Nx / Nl,
+            Bin.Ny / Nl,
+            Bin.Nz / Nl,
+            Bin.WeightSum,
+            Bin.BestSlot,
+        });
     }
     return Result;
 }

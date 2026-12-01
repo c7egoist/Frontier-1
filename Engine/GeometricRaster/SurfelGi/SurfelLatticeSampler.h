@@ -44,6 +44,14 @@ struct SurfelLatticeParams
     return (Nz >= 0.0f) ? 4u : 5u;
 }
 
+[[nodiscard]] inline uint64_t PackSurfelVoxelCoord64(int32_t Vx, int32_t Vy, int32_t Vz) noexcept
+{
+    const uint64_t Ux = static_cast<uint64_t>(Vx + 1048576) & 0x1FFFFFull;
+    const uint64_t Uy = static_cast<uint64_t>(Vy + 1048576) & 0x1FFFFFull;
+    const uint64_t Uz = static_cast<uint64_t>(Vz + 1048576) & 0x1FFFFFull;
+    return (Ux << 42u) | (Uy << 21u) | Uz;
+}
+
 // Selects adaptive lattice parameters matching HTML WorldSurfelCompiler.js categories based on asset physical extent & triangle density.
 [[nodiscard]] SurfelLatticeParams SelectAdaptiveLatticeParamsForBounds(
     const SpatialAcceleration::ClusterPyramid& Pyramid,

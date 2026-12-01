@@ -6,6 +6,7 @@
 #include "Engine/GeometricRaster/SurfelGi/ToroidalSurfelClipmap.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -22,24 +23,10 @@ constexpr float    kMergeSampleCap          = 20.0f;
 constexpr uint32_t kKindRefine              = 1u;
 constexpr uint32_t kKindMerge               = 2u;
 
-[[nodiscard]] inline uint32_t FloatToBits(float V) noexcept
-{
-    uint32_t U = 0u;
-    std::memcpy(&U, &V, sizeof(U));
-    return U;
-}
-
-[[nodiscard]] inline float BitsToFloat(uint32_t U) noexcept
-{
-    float V = 0.0f;
-    std::memcpy(&V, &U, sizeof(V));
-    return V;
-}
-
 [[nodiscard]] inline float PackSurfelMetaF32(uint32_t MatSlot, uint32_t LodLevel, uint32_t InstanceIdx) noexcept
 {
     const uint32_t Word = (MatSlot & 0x0FFFu) | ((LodLevel & 0xFu) << 12u) | ((InstanceIdx & 0xFFFFu) << 16u);
-    return BitsToFloat(Word);
+    return std::bit_cast<float>(Word);
 }
 
 [[nodiscard]] inline bool PoseChanged(const SurfelInstancePose& A, const SurfelInstancePose& B) noexcept
@@ -687,10 +674,13 @@ void AdaptiveSurfelField::PackLevel(uint32_t L)
     }
 }
 
-std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint32_t DirtyMask, uint32_t InvalidateStaticMask)
+void AdaptiveSurfelField::RebuildDirtyLevels(
+    uint32_t                            DirtyMask,
+    uint32_t                            InvalidateStaticMask,
+    std::vector<SurfelGridUploadSlice>& OutUploads)
 {
-    std::vector<SurfelGridUploadSlice> Uploads {};
-    if (DirtyMask == 0u) return Uploads;
+    OutUploads.clear();
+    if (DirtyMask == 0u) return;
 
     for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
     {
@@ -719,12 +709,12 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
         {
             const int32_t Fi = SlotForest[S];
             if (Fi < 0) continue;
-            const bool   IsDyn = Forests[static_cast<std::size_t>(Fi)].IsDynamic;
-            const int8_t Hi    = SlotLvMax[S];
+            const bool   DynForest = Forests[static_cast<std::size_t>(Fi)].IsDynamic;
+            const int8_t Hi        = SlotLvMax[S];
             for (int32_t L = std::max<int32_t>(0, SlotLvMin[S]); L <= static_cast<int32_t>(Hi); ++L)
             {
                 const uint32_t Bit = 1u << static_cast<uint32_t>(L);
-                if (IsDyn)
+                if (DynForest)
                 {
                     if (DirtyMask & Bit) ScratchCandDynamic[static_cast<std::size_t>(L)].push_back(S);
                 }
@@ -778,7 +768,7 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
 
     if (!Relayout && ChangedMask == 0u)
     {
-        return Uploads;
+        return;
     }
 
     if (Relayout)
@@ -794,10 +784,11 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
         for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L) PackLevel(L);
 
         SurfelGridUploadSlice Full {};
+        Full.WordSpan   = PackedGridWords.data();
         Full.WordOffset = 0u;
-        Full.Data       = PackedGridWords;
+        Full.WordCount  = static_cast<uint32_t>(PackedGridWords.size());
         Full.FullUpload = true;
-        Uploads.push_back(std::move(Full));
+        OutUploads.push_back(Full);
     }
     else
     {
@@ -808,25 +799,22 @@ std::vector<SurfelGridUploadSlice> AdaptiveSurfelField::RebuildDirtyLevels(uint3
 
             const uint32_t HOff = L * kSurfelClipmapCellsPerLevel * 2u;
             SurfelGridUploadSlice HdrSlice {};
+            HdrSlice.WordSpan   = PackedGridWords.data() + HOff;
             HdrSlice.WordOffset = HOff;
-            HdrSlice.Data.assign(
-                PackedGridWords.begin() + HOff,
-                PackedGridWords.begin() + HOff + kSurfelClipmapCellsPerLevel * 2u);
-            Uploads.push_back(std::move(HdrSlice));
+            HdrSlice.WordCount  = kSurfelClipmapCellsPerLevel * 2u;
+            OutUploads.push_back(HdrSlice);
 
             if (LevelEntryCount[L] > 0u)
             {
                 const uint32_t IOff = kSurfelHeaderWordCount + LevelPoolOffset[L];
                 SurfelGridUploadSlice IdxSlice {};
+                IdxSlice.WordSpan   = PackedGridWords.data() + IOff;
                 IdxSlice.WordOffset = IOff;
-                IdxSlice.Data.assign(
-                    PackedGridWords.begin() + IOff,
-                    PackedGridWords.begin() + IOff + LevelEntryCount[L]);
-                Uploads.push_back(std::move(IdxSlice));
+                IdxSlice.WordCount  = LevelEntryCount[L];
+                OutUploads.push_back(IdxSlice);
             }
         }
     }
-    return Uploads;
 }
 
 bool AdaptiveSurfelField::Update(
@@ -838,10 +826,28 @@ bool AdaptiveSurfelField::Update(
     const MaterialSpace::CompactMaterialRegister& Materials,
     SurfelResidencyDelta&                         OutDelta)
 {
-    OutDelta = {};
+    OutDelta.HighWater           = 0u;
+    OutDelta.ResidentCount       = 0u;
+    OutDelta.HeaderWordCount     = kSurfelHeaderWordCount;
+    OutDelta.Origins.fill(0);
+    OutDelta.GeometrySpanUpdated = false;
+    OutDelta.GeometryMinSlot     = 0u;
+    OutDelta.GeometryFloatSpan   = nullptr;
+    OutDelta.GeometryFloatCount  = 0u;
+    OutDelta.GridUploads.clear();
+    OutDelta.GridTotalWords      = 0u;
+    OutDelta.TransferWords.clear();
+    OutDelta.TransferCount       = 0u;
+    OutDelta.AddedCount          = 0u;
+    OutDelta.RemovedCount        = 0u;
+    OutDelta.RefinedCount        = 0u;
+    OutDelta.MergedCount         = 0u;
+    OutDelta.DirtyLevelMask      = 0u;
+    OutDelta.AutoLodScale        = 1.0f;
     if (Forests.empty()) return false;
 
-    std::vector<uint32_t> MovedForests {};
+    ScratchMovedForests.clear();
+    auto& MovedForests = ScratchMovedForests;
     bool PromotedStaticForest = false;
     for (uint32_t Fi = 0u; Fi < static_cast<uint32_t>(Forests.size()); ++Fi)
     {
@@ -976,9 +982,10 @@ bool AdaptiveSurfelField::Update(
     }
     AutoLodScale = LodScale;
 
-    struct ForestNodePair { uint32_t Fi; int32_t N; };
-    std::vector<ForestNodePair> Added {};
-    std::vector<ForestNodePair> Removed {};
+    ScratchAddedEntries.clear();
+    ScratchRemovedEntries.clear();
+    auto& Added   = ScratchAddedEntries;
+    auto& Removed = ScratchRemovedEntries;
     for (uint32_t Fi = 0u; Fi < static_cast<uint32_t>(Forests.size()); ++Fi)
     {
         if (NeedsReselect[Fi] == 0u) continue;
@@ -1010,40 +1017,41 @@ bool AdaptiveSurfelField::Update(
         }
         return Bits;
     };
-    auto MarkSpanDirty = [&](uint32_t Slot, bool IsStaticSlot)
+    auto MarkSpanDirty = [&](uint32_t Slot, bool StaticSlot)
     {
         const uint32_t Bits = SpanBitsFromRange(SlotLvMin[Slot], SlotLvMax[Slot]);
         DirtyMask |= Bits;
-        if (IsStaticSlot) StaticSpanDirtyMask |= Bits;
+        if (StaticSlot) StaticSpanDirtyMask |= Bits;
     };
 
-    std::vector<uint32_t> TransferWords(Added.size() * kSurfelTransferRecordWords, 0u);
+    auto& TransferWords = OutDelta.TransferWords;
+    TransferWords.assign(Added.size() * kSurfelTransferRecordWords, 0u);
     uint32_t TransferCount = 0u;
     uint32_t RefinedCount  = 0u;
     uint32_t MergedCount   = 0u;
 
-    struct PendingSlotEntry { uint32_t Fi; int32_t N; uint32_t Slot; };
-    std::vector<PendingSlotEntry> PendingSlots {};
+    ScratchPendingSlots.clear();
+    auto& PendingSlots = ScratchPendingSlots;
     PendingSlots.reserve(Added.size());
 
     TransferSourceInfo SrcInfo {};
     for (const auto& Pair : Added)
     {
-        FindTransferSources(Forests[Pair.Fi], Pair.N, SrcInfo);
+        FindTransferSources(Forests[Pair.ForestIdx], Pair.EntryIdx, SrcInfo);
         const int32_t SlotI = AllocSlot();
         if (SlotI < 0) continue;
         const uint32_t Slot = static_cast<uint32_t>(SlotI);
-        PendingSlots.push_back({ Pair.Fi, Pair.N, Slot });
+        PendingSlots.push_back({ Pair.ForestIdx, Pair.EntryIdx, Slot });
 
         const std::size_t Rec = static_cast<std::size_t>(TransferCount) * kSurfelTransferRecordWords;
         TransferWords[Rec + 0u] = Slot;
         TransferWords[Rec + 1u] = SrcInfo.Count;
-        TransferWords[Rec + 2u] = FloatToBits((SrcInfo.Kind == kKindRefine) ? kRefineSampleCap : kMergeSampleCap);
+        TransferWords[Rec + 2u] = std::bit_cast<uint32_t>((SrcInfo.Kind == kKindRefine) ? kRefineSampleCap : kMergeSampleCap);
         TransferWords[Rec + 3u] = SrcInfo.Kind;
         for (uint32_t K = 0u; K < kSurfelTransferMaxSources; ++K)
         {
             TransferWords[Rec + 4u + K]  = (K < SrcInfo.Count) ? SrcInfo.Src[K] : 0u;
-            TransferWords[Rec + 12u + K] = FloatToBits((K < SrcInfo.Count) ? SrcInfo.Weight[K] : 0.0f);
+            TransferWords[Rec + 12u + K] = std::bit_cast<uint32_t>((K < SrcInfo.Count) ? SrcInfo.Weight[K] : 0.0f);
         }
         ++TransferCount;
         if (SrcInfo.Kind == kKindRefine) ++RefinedCount;
@@ -1052,9 +1060,9 @@ bool AdaptiveSurfelField::Update(
 
     for (const auto& Pair : Removed)
     {
-        auto& Fs = Forests[Pair.Fi];
-        const int32_t SlotI = Fs.SlotOf[static_cast<std::size_t>(Pair.N)];
-        Fs.SlotOf[static_cast<std::size_t>(Pair.N)] = -1;
+        auto& Fs = Forests[Pair.ForestIdx];
+        const int32_t SlotI = Fs.SlotOf[static_cast<std::size_t>(Pair.EntryIdx)];
+        Fs.SlotOf[static_cast<std::size_t>(Pair.EntryIdx)] = -1;
         if (SlotI < 0) continue;
         const uint32_t Slot = static_cast<uint32_t>(SlotI);
         MarkSpanDirty(Slot, !Fs.IsDynamic);
@@ -1069,12 +1077,12 @@ bool AdaptiveSurfelField::Update(
 
     for (const auto& P : PendingSlots)
     {
-        Forests[P.Fi].SlotOf[static_cast<std::size_t>(P.N)] = static_cast<int32_t>(P.Slot);
-        SlotForest[P.Slot] = static_cast<int32_t>(P.Fi);
-        SlotNode[P.Slot]   = P.N;
-        SlotLvMin[P.Slot]  = -1;
-        SlotLvMax[P.Slot]  = -2;
-        WriteSlotGeometry(P.Slot, Forests[P.Fi], P.N, Materials);
+        Forests[P.ForestIdx].SlotOf[static_cast<std::size_t>(P.EntryIdx)] = static_cast<int32_t>(P.SlotIdx);
+        SlotForest[P.SlotIdx] = static_cast<int32_t>(P.ForestIdx);
+        SlotNode[P.SlotIdx]   = P.EntryIdx;
+        SlotLvMin[P.SlotIdx]  = -1;
+        SlotLvMax[P.SlotIdx]  = -2;
+        WriteSlotGeometry(P.SlotIdx, Forests[P.ForestIdx], P.EntryIdx, Materials);
     }
 
     for (uint32_t Fi = 0u; Fi < static_cast<uint32_t>(Forests.size()); ++Fi)
@@ -1144,8 +1152,8 @@ bool AdaptiveSurfelField::Update(
     }
     for (const auto& P : PendingSlots)
     {
-        if (!(ShiftedMask != 0u || Force)) ComputeSlotSpan(P.Slot);
-        MarkSpanDirty(P.Slot, !Forests[P.Fi].IsDynamic);
+        if (!(ShiftedMask != 0u || Force)) ComputeSlotSpan(P.SlotIdx);
+        MarkSpanDirty(P.SlotIdx, !Forests[P.ForestIdx].IsDynamic);
     }
     for (uint32_t Fi : MovedForests)
     {
@@ -1175,7 +1183,7 @@ bool AdaptiveSurfelField::Update(
     ResidentCount = 0u;
     for (const auto& Fs : Forests) ResidentCount += static_cast<uint32_t>(Fs.Resident.size());
 
-    auto GridUploads = RebuildDirtyLevels(DirtyMask, InvalidateStaticMask);
+    RebuildDirtyLevels(DirtyMask, InvalidateStaticMask, OutDelta.GridUploads);
 
     OutDelta.HighWater       = HighWater;
     OutDelta.ResidentCount   = ResidentCount;
@@ -1190,28 +1198,28 @@ bool AdaptiveSurfelField::Update(
 
     if (Force)
     {
-        OutDelta.HasGeometryDelta = true;
-        OutDelta.GeometryMinSlot  = 0u;
-        const std::size_t CountF  = static_cast<std::size_t>(std::max<uint32_t>(1u, HighWater)) * 12u;
-        OutDelta.GeometryF32.assign(GeometryF32.begin(), GeometryF32.begin() + CountF);
+        const std::size_t CountF     = static_cast<std::size_t>(std::max<uint32_t>(1u, HighWater)) * 12u;
+        OutDelta.GeometrySpanUpdated = true;
+        OutDelta.GeometryMinSlot     = 0u;
+        OutDelta.GeometryFloatSpan   = GeometryF32.data();
+        OutDelta.GeometryFloatCount  = static_cast<uint32_t>(CountF);
         GeomDirtyMin = 0x7FFFFFFF;
         GeomDirtyMax = -1;
     }
     else if (GeomDirtyMax >= 0)
     {
-        OutDelta.HasGeometryDelta = true;
-        OutDelta.GeometryMinSlot  = static_cast<uint32_t>(GeomDirtyMin);
-        OutDelta.GeometryF32.assign(
-            GeometryF32.begin() + static_cast<std::size_t>(GeomDirtyMin) * 12u,
-            GeometryF32.begin() + static_cast<std::size_t>(GeomDirtyMax + 1) * 12u);
+        const std::size_t FirstFloat = static_cast<std::size_t>(GeomDirtyMin) * 12u;
+        const std::size_t EndFloat   = static_cast<std::size_t>(GeomDirtyMax + 1) * 12u;
+        OutDelta.GeometrySpanUpdated = true;
+        OutDelta.GeometryMinSlot     = static_cast<uint32_t>(GeomDirtyMin);
+        OutDelta.GeometryFloatSpan   = GeometryF32.data() + FirstFloat;
+        OutDelta.GeometryFloatCount  = static_cast<uint32_t>(EndFloat - FirstFloat);
         GeomDirtyMin = 0x7FFFFFFF;
         GeomDirtyMax = -1;
     }
 
     TransferWords.resize(static_cast<std::size_t>(TransferCount) * kSurfelTransferRecordWords);
-    OutDelta.GridUploads     = std::move(GridUploads);
     OutDelta.GridTotalWords  = static_cast<uint32_t>(PackedGridWords.size());
-    OutDelta.TransferWords   = std::move(TransferWords);
     OutDelta.TransferCount   = TransferCount;
     OutDelta.AddedCount      = TransferCount;
     OutDelta.RemovedCount    = static_cast<uint32_t>(Removed.size());

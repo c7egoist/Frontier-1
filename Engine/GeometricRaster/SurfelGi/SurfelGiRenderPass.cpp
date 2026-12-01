@@ -4,13 +4,16 @@
 // Modular Native Vulkan 3D Surfel GI Render Pass (4-Tier Deterministic Direct Lighting + 3-Step Joint SVGF + Hi-Z GTAO).
 
 #include "Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h"
+#include "Engine/Constants/MathConstants.h"
 #include "Engine/GeometricRaster/SurfelGi/SurfelBlueNoiseData.h"
 #include "Engine/GeometricRaster/SurfelGi/SurfelLatticeSampler.h"
 #include "Engine/GeometricRaster/Visibility/DepthPyramidSequence.h"
 #include "Engine/MaterialSpace/Scattering/BlackbodyEmission.h"
+#include "Engine/Mathematics/LinearColors.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -22,26 +25,10 @@ namespace Frontier::GeometricRaster
 namespace
 {
 
-constexpr float kPiF = 3.14159265358979323846f;
-
 [[nodiscard]] inline uint64_t MixHash64(uint64_t H, uint64_t V) noexcept
 {
     H ^= V + 0x9E3779B97F4A7C15ull + (H << 6u) + (H >> 2u);
     return H;
-}
-
-[[nodiscard]] inline uint32_t FloatBits(float V) noexcept
-{
-    uint32_t U = 0u;
-    std::memcpy(&U, &V, sizeof(U));
-    return U;
-}
-
-[[nodiscard]] inline float U32BitsToFloat(uint32_t U) noexcept
-{
-    float V = 0.0f;
-    std::memcpy(&V, &U, sizeof(V));
-    return V;
 }
 
 void RecordComputeToComputeBarrier(VkCommandBuffer Cmd) noexcept
@@ -72,31 +59,44 @@ void RecordComputeToIndirectAndComputeBarrier(VkCommandBuffer Cmd) noexcept
 
 void TransitionImagesToGeneral(VkCommandBuffer Cmd, std::span<const VkImage> Images, VkImageLayout OldLayout) noexcept
 {
-    std::vector<VkImageMemoryBarrier> Barriers {};
-    Barriers.reserve(Images.size());
+    const VkPipelineStageFlags OriginBarrierMask =
+        (OldLayout == VK_IMAGE_LAYOUT_UNDEFINED)
+            ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
+            : (VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT);
+    const VkAccessFlags SrcAccessMask =
+        (OldLayout == VK_IMAGE_LAYOUT_UNDEFINED)
+            ? 0u
+            : (VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+
+    std::array<VkImageMemoryBarrier, 32u> Barriers {};
+    uint32_t BarrierCount = 0u;
     for (VkImage Img : Images)
     {
         if (Img == VK_NULL_HANDLE) continue;
-        VkImageMemoryBarrier B {};
-        B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        B.srcAccessMask       = (OldLayout == VK_IMAGE_LAYOUT_UNDEFINED) ? 0u : (VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-        B.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        B.oldLayout           = OldLayout;
-        B.newLayout           = VK_IMAGE_LAYOUT_GENERAL;
-        B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        B.image               = Img;
-        B.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
-        Barriers.push_back(B);
+        VkImageMemoryBarrier& B = Barriers[BarrierCount++];
+        B                       = {};
+        B.sType                 = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        B.srcAccessMask         = SrcAccessMask;
+        B.dstAccessMask         = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        B.oldLayout             = OldLayout;
+        B.newLayout             = VK_IMAGE_LAYOUT_GENERAL;
+        B.srcQueueFamilyIndex   = VK_QUEUE_FAMILY_IGNORED;
+        B.dstQueueFamilyIndex   = VK_QUEUE_FAMILY_IGNORED;
+        B.image                 = Img;
+        B.subresourceRange      = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+        if (BarrierCount == Barriers.size())
+        {
+            vkCmdPipelineBarrier(
+                Cmd, OriginBarrierMask, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                0u, 0u, nullptr, 0u, nullptr, BarrierCount, Barriers.data());
+            BarrierCount = 0u;
+        }
     }
-    if (!Barriers.empty())
+    if (BarrierCount > 0u)
     {
         vkCmdPipelineBarrier(
-            Cmd,
-            (OldLayout == VK_IMAGE_LAYOUT_UNDEFINED) ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : (VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT),
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0u, 0u, nullptr, 0u, nullptr,
-            static_cast<uint32_t>(Barriers.size()), Barriers.data());
+            Cmd, OriginBarrierMask, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 0u, nullptr, 0u, nullptr, BarrierCount, Barriers.data());
     }
 }
 
@@ -1326,7 +1326,7 @@ void SurfelGiRenderPass::PopulateSharedSceneUniforms(
     const uint32_t ClipBit        = ClipmapReady ? (1u << 12u) : 0u;
     const uint32_t SunBit         = ((Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f) ? (1u << 13u) : 0u;
     const uint32_t RayBudgetBits  = ((Configuration.SurfelGiTier == SurfelGiQualityTier::LowStaticBaked) ? 2u : 4u) << 16u;
-    U.SunIrradianceAndMode[3]     = U32BitsToFloat(DirectModeBits | PodBits | ClipBit | SunBit | RayBudgetBits);
+    U.SunIrradianceAndMode[3]     = std::bit_cast<float>(DirectModeBits | PodBits | ClipBit | SunBit | RayBudgetBits);
 
     if (ClipmapReady)
     {
@@ -1336,7 +1336,7 @@ void SurfelGiRenderPass::PopulateSharedSceneUniforms(
         U.ClipmapFineParams[0]    = Fine.CenterWorldX;
         U.ClipmapFineParams[1]    = Fine.CenterWorldZ;
         U.ClipmapFineParams[2]    = Fine.HalfSpanMeters;
-        U.ClipmapFineParams[3]    = U32BitsToFloat(PackedClipRes);
+        U.ClipmapFineParams[3]    = std::bit_cast<float>(PackedClipRes);
         U.ClipmapCoarseAndGate[0] = Coarse.CenterWorldX;
         U.ClipmapCoarseAndGate[1] = Coarse.CenterWorldZ;
         U.ClipmapCoarseAndGate[2] = Coarse.HalfSpanMeters;
@@ -1347,7 +1347,7 @@ void SurfelGiRenderPass::PopulateSharedSceneUniforms(
         U.ClipmapFineParams[0]    = 0.0f;
         U.ClipmapFineParams[1]    = 0.0f;
         U.ClipmapFineParams[2]    = 0.0f;
-        U.ClipmapFineParams[3]    = U32BitsToFloat(1u | (1u << 16u));
+        U.ClipmapFineParams[3]    = std::bit_cast<float>(1u | (1u << 16u));
         U.ClipmapCoarseAndGate[0] = 0.0f;
         U.ClipmapCoarseAndGate[1] = 0.0f;
         U.ClipmapCoarseAndGate[2] = 0.0f;
@@ -1361,7 +1361,7 @@ void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
     OutRebuilt = false;
     uint64_t TopoSig = 14695981039346656037ull;
     TopoSig = MixHash64(TopoSig, Scene.ClusterInstances.size());
-    TopoSig = MixHash64(TopoSig, FloatBits(BaseSpacingM));
+    TopoSig = MixHash64(TopoSig, std::bit_cast<uint32_t>(BaseSpacingM));
     for (const auto& Inst : Scene.ClusterInstances)
     {
         TopoSig = MixHash64(TopoSig, reinterpret_cast<uintptr_t>(Inst.PyramidAsset));
@@ -1476,7 +1476,7 @@ void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
             Idx,
             Inst.WorldTranslation,
             { Sx, Sy, Sz },
-            Inst.RotationZDegrees * (kPiF / 180.0f),
+            Inst.RotationZDegrees * Constants::DegToRadFloat,
             Inst.MaterialSlot,
             Inst.VisibilityEnabled,
         };
@@ -1514,20 +1514,21 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
     for (uint32_t I = 0u; I < MatSlotCount; ++I)
     {
         const auto& M = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(I));
-        MatSig = MixHash64(MatSig, FloatBits(M.Diffuse.BaseColor.R));
-        MatSig = MixHash64(MatSig, FloatBits(M.Diffuse.BaseColor.G));
-        MatSig = MixHash64(MatSig, FloatBits(M.Diffuse.BaseColor.B));
-        MatSig = MixHash64(MatSig, FloatBits(M.Specular.Roughness));
-        MatSig = MixHash64(MatSig, FloatBits(M.Specular.Metalness));
-        MatSig = MixHash64(MatSig, FloatBits(M.PorosityLight.EmissionLuminanceNits));
-        MatSig = MixHash64(MatSig, FloatBits(M.PorosityLight.BlackbodyTemperatureKelvin));
+        MatSig = MixHash64(MatSig, std::bit_cast<uint32_t>(M.Diffuse.BaseColor.R));
+        MatSig = MixHash64(MatSig, std::bit_cast<uint32_t>(M.Diffuse.BaseColor.G));
+        MatSig = MixHash64(MatSig, std::bit_cast<uint32_t>(M.Diffuse.BaseColor.B));
+        MatSig = MixHash64(MatSig, std::bit_cast<uint32_t>(M.Specular.Roughness));
+        MatSig = MixHash64(MatSig, std::bit_cast<uint32_t>(M.Specular.Metalness));
+        MatSig = MixHash64(MatSig, std::bit_cast<uint32_t>(M.PorosityLight.EmissionLuminanceNits));
+        MatSig = MixHash64(MatSig, std::bit_cast<uint32_t>(M.PorosityLight.BlackbodyTemperatureKelvin));
     }
 
     if (Force || MatSig != CachedMaterialSig)
     {
         CachedMaterialSig = MatSig;
         const uint32_t MatCount = std::max<uint32_t>(1u, MatSlotCount);
-        std::vector<GpuSurfelMaterial80> PackedMats(MatCount);
+        MaterialUploadScratch.assign(MatCount, GpuSurfelMaterial80 {});
+        auto& PackedMats = MaterialUploadScratch;
         for (uint32_t I = 0u; I < MatSlotCount; ++I)
         {
             const auto& M = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(I));
@@ -1541,16 +1542,16 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
             G.MetalCoatSpecIor[2] = M.Clearcoat.CoatRoughness;
             G.MetalCoatSpecIor[3] = M.Specular.DielectricIOR;
 
-            const auto Emit = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(M.PorosityLight);
-            G.EmissiveRadiancePad[0] = Emit.R;
-            G.EmissiveRadiancePad[1] = Emit.G;
-            G.EmissiveRadiancePad[2] = Emit.B;
+            const auto BlackbodyRad = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(M.PorosityLight);
+            G.EmissiveRadiancePad[0] = BlackbodyRad.R;
+            G.EmissiveRadiancePad[1] = BlackbodyRad.G;
+            G.EmissiveRadiancePad[2] = BlackbodyRad.B;
             G.EmissiveRadiancePad[3] = M.Specular.SpecularWeight;
 
-            uint32_t Flags = 0u;
-            if (M.Transmission.TransmissionWeight > 0.35f && M.Transmission.ThinWalledSlab) Flags |= 1u;
+            uint32_t MatMaskBits = 0u;
+            if (M.Transmission.TransmissionWeight > 0.35f && M.Transmission.ThinWalledSlab) MatMaskBits |= 1u;
             G.TransmissionFlags[0] = M.Transmission.TransmissionWeight;
-            G.TransmissionFlags[1] = U32BitsToFloat(Flags);
+            G.TransmissionFlags[1] = std::bit_cast<float>(MatMaskBits);
             G.TransmissionFlags[2] = M.Diffuse.DiffuseRoughness;
             G.TransmissionFlags[3] = M.Clearcoat.CoatIOR;
         }
@@ -1565,13 +1566,13 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
 
     // 2. Separate Sun signature for instant SunVis temporal reset (zero sun-shadow trailing!)
     uint64_t SunSig = 0x243F6A8885A308D3ull;
-    SunSig = MixHash64(SunSig, FloatBits(Scene.Sun.SolarIrradiance.R));
-    SunSig = MixHash64(SunSig, FloatBits(Scene.Sun.SolarIrradiance.G));
-    SunSig = MixHash64(SunSig, FloatBits(Scene.Sun.SolarIrradiance.B));
-    SunSig = MixHash64(SunSig, FloatBits(Scene.Sun.DirectionToSun.X));
-    SunSig = MixHash64(SunSig, FloatBits(Scene.Sun.DirectionToSun.Y));
-    SunSig = MixHash64(SunSig, FloatBits(Scene.Sun.DirectionToSun.Z));
-    SunSig = MixHash64(SunSig, FloatBits(Scene.Sun.SunAngularRadiusRadians));
+    SunSig = MixHash64(SunSig, std::bit_cast<uint32_t>(Scene.Sun.SolarIrradiance.R));
+    SunSig = MixHash64(SunSig, std::bit_cast<uint32_t>(Scene.Sun.SolarIrradiance.G));
+    SunSig = MixHash64(SunSig, std::bit_cast<uint32_t>(Scene.Sun.SolarIrradiance.B));
+    SunSig = MixHash64(SunSig, std::bit_cast<uint32_t>(Scene.Sun.DirectionToSun.X));
+    SunSig = MixHash64(SunSig, std::bit_cast<uint32_t>(Scene.Sun.DirectionToSun.Y));
+    SunSig = MixHash64(SunSig, std::bit_cast<uint32_t>(Scene.Sun.DirectionToSun.Z));
+    SunSig = MixHash64(SunSig, std::bit_cast<uint32_t>(Scene.Sun.SunAngularRadiusRadians));
     if (!Force && CachedSunSig != 0ull && SunSig != CachedSunSig)
     {
         OutSunMoved = true;
@@ -1579,13 +1580,14 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
     CachedSunSig = SunSig;
 
     // 3. Luminaires + Tier 2 PodAtlas + Tier 3 StaticClipmap + IES profiles signature & upload
-    std::vector<uint8_t> EmissiveMatMask(MatSlotCount, 0u);
+    EmissiveSlotMaskScratch.assign(MatSlotCount, 0u);
+    auto& EmissiveMatMask = EmissiveSlotMaskScratch;
     bool AnyEmissiveMat = false;
     for (uint32_t I = 0u; I < MatSlotCount; ++I)
     {
-        const auto& M = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(I));
-        const auto Emit = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(M.PorosityLight);
-        if (Emit.R * 0.2126f + Emit.G * 0.7152f + Emit.B * 0.0722f > 0.15f)
+        const auto& M            = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(I));
+        const auto  BlackbodyRad = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(M.PorosityLight);
+        if (Mathematics::EvaluateRec709Luminance(BlackbodyRad.R, BlackbodyRad.G, BlackbodyRad.B) > 0.15f)
         {
             EmissiveMatMask[I] = 1u;
             AnyEmissiveMat     = true;
@@ -1603,40 +1605,40 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
 
     for (const auto& Q : Scene.AreaLights)
     {
-        LumSig = MixHash64(LumSig, FloatBits(Q.CenterWorld.X));
-        LumSig = MixHash64(LumSig, FloatBits(Q.CenterWorld.Y));
-        LumSig = MixHash64(LumSig, FloatBits(Q.CenterWorld.Z));
-        LumSig = MixHash64(LumSig, FloatBits(Q.RightTangent.X));
-        LumSig = MixHash64(LumSig, FloatBits(Q.RightTangent.Y));
-        LumSig = MixHash64(LumSig, FloatBits(Q.RightTangent.Z));
-        LumSig = MixHash64(LumSig, FloatBits(Q.UpBitangent.X));
-        LumSig = MixHash64(LumSig, FloatBits(Q.UpBitangent.Y));
-        LumSig = MixHash64(LumSig, FloatBits(Q.UpBitangent.Z));
-        LumSig = MixHash64(LumSig, FloatBits(Q.HalfWidthMeters));
-        LumSig = MixHash64(LumSig, FloatBits(Q.HalfHeightMeters));
-        LumSig = MixHash64(LumSig, FloatBits(Q.EmittedRadiance.R));
-        LumSig = MixHash64(LumSig, FloatBits(Q.EmittedRadiance.G));
-        LumSig = MixHash64(LumSig, FloatBits(Q.EmittedRadiance.B));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.CenterWorld.X));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.CenterWorld.Y));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.CenterWorld.Z));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.RightTangent.X));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.RightTangent.Y));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.RightTangent.Z));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.UpBitangent.X));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.UpBitangent.Y));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.UpBitangent.Z));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.HalfWidthMeters));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.HalfHeightMeters));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.EmittedRadiance.R));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.EmittedRadiance.G));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Q.EmittedRadiance.B));
         LumSig = MixHash64(LumSig, Q.TwoSidedEmission ? 1ull : 0ull);
         LumSig = MixHash64(LumSig, static_cast<uint64_t>(Q.Mobility));
     }
 
     for (const auto& Ies : Scene.PhotometricRadiators)
     {
-        LumSig = MixHash64(LumSig, FloatBits(Ies.PositionWorld.X));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.PositionWorld.Y));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.PositionWorld.Z));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.BeamAxis.X));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.BeamAxis.Y));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.BeamAxis.Z));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.ZeroAzimuthAxis.X));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.ZeroAzimuthAxis.Y));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.ZeroAzimuthAxis.Z));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.PeakIntensityRgb.R));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.PeakIntensityRgb.G));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.PeakIntensityRgb.B));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.RadiusMeters));
-        LumSig = MixHash64(LumSig, FloatBits(Ies.RangeMeters));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.PositionWorld.X));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.PositionWorld.Y));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.PositionWorld.Z));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.BeamAxis.X));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.BeamAxis.Y));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.BeamAxis.Z));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.ZeroAzimuthAxis.X));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.ZeroAzimuthAxis.Y));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.ZeroAzimuthAxis.Z));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.PeakIntensityRgb.R));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.PeakIntensityRgb.G));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.PeakIntensityRgb.B));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.RadiusMeters));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Ies.RangeMeters));
         LumSig = MixHash64(LumSig, Ies.ProfileOrdinal);
         LumSig = MixHash64(LumSig, Ies.LightRigGroupId);
         LumSig = MixHash64(LumSig, static_cast<uint64_t>(Ies.Mobility));
@@ -1644,15 +1646,15 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
 
     for (const auto& Pt : Scene.PointLights)
     {
-        LumSig = MixHash64(LumSig, FloatBits(Pt.PositionWorld.X));
-        LumSig = MixHash64(LumSig, FloatBits(Pt.PositionWorld.Y));
-        LumSig = MixHash64(LumSig, FloatBits(Pt.PositionWorld.Z));
-        LumSig = MixHash64(LumSig, FloatBits(Pt.Color.R));
-        LumSig = MixHash64(LumSig, FloatBits(Pt.Color.G));
-        LumSig = MixHash64(LumSig, FloatBits(Pt.Color.B));
-        LumSig = MixHash64(LumSig, FloatBits(Pt.Intensity));
-        LumSig = MixHash64(LumSig, FloatBits(Pt.RadiusMeters));
-        LumSig = MixHash64(LumSig, FloatBits(Pt.RangeMeters));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.PositionWorld.X));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.PositionWorld.Y));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.PositionWorld.Z));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.Color.R));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.Color.G));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.Color.B));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.Intensity));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.RadiusMeters));
+        LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Pt.RangeMeters));
         LumSig = MixHash64(LumSig, static_cast<uint64_t>(Pt.Mobility));
     }
 
@@ -1731,14 +1733,14 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
                 LumSig = MixHash64(LumSig, Idx);
                 LumSig = MixHash64(LumSig, EmVisible ? 1ull : 0ull);
                 LumSig = MixHash64(LumSig, Inst.MaterialSlot);
-                LumSig = MixHash64(LumSig, FloatBits(Inst.UniformScale));
-                LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.X));
-                LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.Y));
-                LumSig = MixHash64(LumSig, FloatBits(Inst.WorldTranslation.Z));
-                LumSig = MixHash64(LumSig, FloatBits(Inst.RotationZDegrees));
-                LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.X));
-                LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.Y));
-                LumSig = MixHash64(LumSig, FloatBits(Inst.NonUniformScale.Z));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.UniformScale));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.WorldTranslation.X));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.WorldTranslation.Y));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.WorldTranslation.Z));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.RotationZDegrees));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.NonUniformScale.X));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.NonUniformScale.Y));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.NonUniformScale.Z));
             }
         }
     }
@@ -1868,6 +1870,72 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
     }
 }
 
+void SurfelGiRenderPass::PopulateCurrentInstancePoses(const WorldSceneSpecification& Scene)
+{
+    ScratchCurrPoses.resize(Scene.ClusterInstances.size());
+    for (uint32_t I = 0u; I < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++I)
+    {
+        const auto& Inst = Scene.ClusterInstances[I];
+        ScratchCurrPoses[I] = SurfelInstancePose {
+            I,
+            Inst.WorldTranslation,
+            {
+                Inst.UniformScale * Inst.NonUniformScale.X,
+                Inst.UniformScale * Inst.NonUniformScale.Y,
+                Inst.UniformScale * Inst.NonUniformScale.Z,
+            },
+            Inst.RotationZDegrees * Constants::DegToRadFloat,
+            Inst.MaterialSlot,
+            Inst.VisibilityEnabled,
+        };
+    }
+}
+
+void SurfelGiRenderPass::UploadResidencyDeltaBuffers(
+    VkCommandBuffer             Cmd,
+    uint32_t                    RingSlot,
+    const SurfelResidencyDelta& Delta)
+{
+    ActiveClipmapOrigins = Delta.Origins;
+    if (Delta.GeometrySpanUpdated && Delta.GeometryFloatSpan != nullptr && Delta.GeometryFloatCount > 0u)
+    {
+        StageCopyToDevice(
+            Cmd, RingSlot, SurfelGeomBuffer.BufferHandle,
+            static_cast<uint64_t>(Delta.GeometryMinSlot) * 48ull,
+            Delta.GeometryFloatSpan,
+            static_cast<uint64_t>(Delta.GeometryFloatCount) * sizeof(float));
+    }
+    if (Delta.GridTotalWords > 0u)
+    {
+        const uint64_t NeedBytes = static_cast<uint64_t>(Delta.GridTotalWords) * sizeof(uint32_t);
+        if (NeedBytes > SurfelGridBuffer.ByteCapacity)
+        {
+            (void)EnsureDeviceBuffer(
+                SurfelGridBuffer,
+                NeedBytes + NeedBytes / 2ull + 262144ull,
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        }
+        for (const auto& Slice : Delta.GridUploads)
+        {
+            if (Slice.WordSpan != nullptr && Slice.WordCount > 0u)
+            {
+                StageCopyToDevice(
+                    Cmd, RingSlot, SurfelGridBuffer.BufferHandle,
+                    static_cast<uint64_t>(Slice.WordOffset) * sizeof(uint32_t),
+                    Slice.WordSpan,
+                    static_cast<uint64_t>(Slice.WordCount) * sizeof(uint32_t));
+            }
+        }
+    }
+    if (Delta.TransferCount > 0u && !Delta.TransferWords.empty())
+    {
+        StageCopyToDevice(
+            Cmd, RingSlot, SurfelTransferBuffer.BufferHandle, 0ull,
+            Delta.TransferWords.data(),
+            Delta.TransferWords.size() * sizeof(uint32_t));
+    }
+}
+
 bool SurfelGiRenderPass::PrepareSceneAndRunSplitWarmupIfNeeded(
     uint32_t                        FrameSlot,
     const WorldRenderConfiguration& Config,
@@ -1918,21 +1986,9 @@ bool SurfelGiRenderPass::PrepareSceneAndRunSplitWarmupIfNeeded(
         UploadCmd, RingSlot, Config, Camera, Scene, FieldRebuilt || NeedsWarmup,
         DummyLightsChanged, DummyLumTopo, DummySunMoved);
 
-    ScratchCurrPoses.resize(Scene.ClusterInstances.size());
-    for (uint32_t I = 0u; I < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++I)
-    {
-        const auto& Inst = Scene.ClusterInstances[I];
-        ScratchCurrPoses[I] = SurfelInstancePose {
-            I,
-            Inst.WorldTranslation,
-            { Inst.UniformScale * Inst.NonUniformScale.X, Inst.UniformScale * Inst.NonUniformScale.Y, Inst.UniformScale * Inst.NonUniformScale.Z },
-            Inst.RotationZDegrees * (kPiF / 180.0f),
-            Inst.MaterialSlot,
-            Inst.VisibilityEnabled,
-        };
-    }
+    PopulateCurrentInstancePoses(Scene);
 
-    SurfelResidencyDelta Delta {};
+    auto& Delta = ResidencyDeltaScratch;
     const bool HasDelta = Field.Update(
         Camera.CameraOrigin,
         std::clamp(Config.SurfelLodDetail, 0.25f, 2.0f),
@@ -1943,32 +1999,7 @@ bool SurfelGiRenderPass::PrepareSceneAndRunSplitWarmupIfNeeded(
         Delta);
     if (HasDelta)
     {
-        ActiveClipmapOrigins = Delta.Origins;
-        if (Delta.HasGeometryDelta && !Delta.GeometryF32.empty())
-        {
-            StageCopyToDevice(
-                UploadCmd, RingSlot, SurfelGeomBuffer.BufferHandle,
-                static_cast<uint64_t>(Delta.GeometryMinSlot) * 48ull,
-                Delta.GeometryF32.data(), Delta.GeometryF32.size() * sizeof(float));
-        }
-        if (Delta.GridTotalWords > 0u)
-        {
-            const uint64_t NeedBytes = static_cast<uint64_t>(Delta.GridTotalWords) * sizeof(uint32_t);
-            if (NeedBytes > SurfelGridBuffer.ByteCapacity)
-            {
-                (void)EnsureDeviceBuffer(SurfelGridBuffer, NeedBytes + NeedBytes / 2ull + 262144ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-            }
-            for (const auto& Slice : Delta.GridUploads)
-            {
-                if (!Slice.Data.empty())
-                {
-                    StageCopyToDevice(
-                        UploadCmd, RingSlot, SurfelGridBuffer.BufferHandle,
-                        static_cast<uint64_t>(Slice.WordOffset) * sizeof(uint32_t),
-                        Slice.Data.data(), Slice.Data.size() * sizeof(uint32_t));
-                }
-            }
-        }
+        UploadResidencyDeltaBuffers(UploadCmd, RingSlot, Delta);
     }
 
     NeedsInitialPersistentBufferClear = true;
@@ -2185,7 +2216,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
 
     // 5. Build per-instance pose & motion records (Z-up yaw + translation)
     const uint32_t InstCount = std::max<uint32_t>(1u, static_cast<uint32_t>(Scene.ClusterInstances.size()));
-    ScratchCurrPoses.resize(Scene.ClusterInstances.size());
+    PopulateCurrentInstancePoses(Scene);
     ScratchMotionRecs.assign(InstCount, GpuSurfelInstanceMotion32 {});
     auto& CurrPoses  = ScratchCurrPoses;
     auto& MotionRecs = ScratchMotionRecs;
@@ -2193,29 +2224,21 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
 
     for (uint32_t I = 0u; I < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++I)
     {
-        const auto& Inst = Scene.ClusterInstances[I];
-        const float YawRad = Inst.RotationZDegrees * (kPiF / 180.0f);
-        CurrPoses[I] = SurfelInstancePose {
-            I,
-            Inst.WorldTranslation,
-            { Inst.UniformScale * Inst.NonUniformScale.X, Inst.UniformScale * Inst.NonUniformScale.Y, Inst.UniformScale * Inst.NonUniformScale.Z },
-            YawRad,
-            Inst.MaterialSlot,
-            Inst.VisibilityEnabled,
-        };
-        const bool HasPrev = (I < PrevInstancePoses.size());
-        const auto PrevP   = HasPrev ? PrevInstancePoses[I] : CurrPoses[I];
-        if (HasPrev && (std::abs(PrevP.WorldTranslation.X - CurrPoses[I].WorldTranslation.X) > 1.0e-5f ||
-                        std::abs(PrevP.WorldTranslation.Y - CurrPoses[I].WorldTranslation.Y) > 1.0e-5f ||
-                        std::abs(PrevP.WorldTranslation.Z - CurrPoses[I].WorldTranslation.Z) > 1.0e-5f ||
-                        std::abs(PrevP.YawRadians - YawRad) > 1.0e-5f))
+        const auto& CurrP                = CurrPoses[I];
+        const bool  PreviousPosePresent  = (I < PrevInstancePoses.size());
+        const auto  PrevP                = PreviousPosePresent ? PrevInstancePoses[I] : CurrP;
+        if (PreviousPosePresent &&
+            (std::abs(PrevP.WorldTranslation.X - CurrP.WorldTranslation.X) > 1.0e-5f ||
+             std::abs(PrevP.WorldTranslation.Y - CurrP.WorldTranslation.Y) > 1.0e-5f ||
+             std::abs(PrevP.WorldTranslation.Z - CurrP.WorldTranslation.Z) > 1.0e-5f ||
+             std::abs(PrevP.YawRadians - CurrP.YawRadians) > 1.0e-5f))
         {
             AnyInstanceMoved = true;
         }
-        MotionRecs[I].CurrTransAndYaw[0] = Inst.WorldTranslation.X;
-        MotionRecs[I].CurrTransAndYaw[1] = Inst.WorldTranslation.Y;
-        MotionRecs[I].CurrTransAndYaw[2] = Inst.WorldTranslation.Z;
-        MotionRecs[I].CurrTransAndYaw[3] = YawRad;
+        MotionRecs[I].CurrTransAndYaw[0] = CurrP.WorldTranslation.X;
+        MotionRecs[I].CurrTransAndYaw[1] = CurrP.WorldTranslation.Y;
+        MotionRecs[I].CurrTransAndYaw[2] = CurrP.WorldTranslation.Z;
+        MotionRecs[I].CurrTransAndYaw[3] = CurrP.YawRadians;
         MotionRecs[I].PrevTransAndYaw[0] = PrevP.WorldTranslation.X;
         MotionRecs[I].PrevTransAndYaw[1] = PrevP.WorldTranslation.Y;
         MotionRecs[I].PrevTransAndYaw[2] = PrevP.WorldTranslation.Z;
@@ -2227,7 +2250,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
     StageCopyToDevice(Cmd, RingSlot, SurfelInstanceMotionBuffer.BufferHandle, 0ull, MotionRecs.data(), MotionRecs.size() * sizeof(GpuSurfelInstanceMotion32));
 
     // 6. Update Toroidal Clipmap Residency & stage delta uploads
-    SurfelResidencyDelta Delta {};
+    auto& Delta = ResidencyDeltaScratch;
     const bool HasDelta = Field.Update(
         Camera.CameraOrigin,
         std::clamp(Config.SurfelLodDetail, 0.25f, 2.0f),
@@ -2239,38 +2262,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
 
     if (HasDelta)
     {
-        ActiveClipmapOrigins = Delta.Origins;
-        if (Delta.HasGeometryDelta && !Delta.GeometryF32.empty())
-        {
-            StageCopyToDevice(
-                Cmd, RingSlot, SurfelGeomBuffer.BufferHandle,
-                static_cast<uint64_t>(Delta.GeometryMinSlot) * 48ull,
-                Delta.GeometryF32.data(), Delta.GeometryF32.size() * sizeof(float));
-        }
-        if (Delta.GridTotalWords > 0u)
-        {
-            const uint64_t NeedBytes = static_cast<uint64_t>(Delta.GridTotalWords) * sizeof(uint32_t);
-            if (NeedBytes > SurfelGridBuffer.ByteCapacity)
-            {
-                (void)EnsureDeviceBuffer(SurfelGridBuffer, NeedBytes + NeedBytes / 2ull + 262144ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-            }
-            for (const auto& Slice : Delta.GridUploads)
-            {
-                if (!Slice.Data.empty())
-                {
-                    StageCopyToDevice(
-                        Cmd, RingSlot, SurfelGridBuffer.BufferHandle,
-                        static_cast<uint64_t>(Slice.WordOffset) * sizeof(uint32_t),
-                        Slice.Data.data(), Slice.Data.size() * sizeof(uint32_t));
-                }
-            }
-        }
-        if (Delta.TransferCount > 0u && !Delta.TransferWords.empty())
-        {
-            StageCopyToDevice(
-                Cmd, RingSlot, SurfelTransferBuffer.BufferHandle, 0ull,
-                Delta.TransferWords.data(), Delta.TransferWords.size() * sizeof(uint32_t));
-        }
+        UploadResidencyDeltaBuffers(Cmd, RingSlot, Delta);
     }
 
     RecordComputeToComputeBarrier(Cmd);
@@ -2328,7 +2320,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                 const float Sx   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.X);
                 const float Sy   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.Y);
                 const float Sz   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.Z);
-                const float YawR = SelInst.RotationZDegrees * (kPiF / 180.0f);
+                const float YawR = SelInst.RotationZDegrees * Constants::DegToRadFloat;
                 const float CosY = std::cos(YawR);
                 const float SinY = std::sin(YawR);
                 const float* Mn  = CacheIt->second.LocalMin;
@@ -2459,7 +2451,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
         U.DebugAndGtaoMeta[3] = std::min<uint32_t>(Config.QualityTier, 4u);
 
         U.SelectionOutlineMeta[0]  = Config.SelectedClusterInstanceIndex;
-        U.SelectionOutlineMeta[1]  = FloatBits(std::clamp(Config.SelectionOutlineWidthPx, 1.0f, 3.0f));
+        U.SelectionOutlineMeta[1]  = std::bit_cast<uint32_t>(std::clamp(Config.SelectionOutlineWidthPx, 1.0f, 3.0f));
         U.SelectionOutlineMeta[2]  = OutlineMinXY;
         U.SelectionOutlineMeta[3]  = OutlineMaxXY;
         U.SelectionOutlineColor[0] = std::max(0.0f, Config.SelectionOutlineColor.X);

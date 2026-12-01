@@ -6002,10 +6002,11 @@ void VulkanWorldRenderSequence::UploadSolarCascadeDepth(const WorldSceneSpecific
     if (!CachedFineSunCascade.ClosestLightDepth.empty() && !CachedSunCascade.ClosestLightDepth.empty())
     {
         CoarseShadowOffsetTexels = static_cast<uint32_t>(CachedFineSunCascade.ClosestLightDepth.size());
-        std::vector<float> Combined(CachedFineSunCascade.ClosestLightDepth.size() + CachedSunCascade.ClosestLightDepth.size());
-        std::memcpy(Combined.data(), CachedFineSunCascade.ClosestLightDepth.data(), CachedFineSunCascade.ClosestLightDepth.size() * sizeof(float));
-        std::memcpy(Combined.data() + CachedFineSunCascade.ClosestLightDepth.size(), CachedSunCascade.ClosestLightDepth.data(), CachedSunCascade.ClosestLightDepth.size() * sizeof(float));
-        UploadToDeviceBuffer(SolarShadowDepthBuffer, Combined.data(), Combined.size() * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        static thread_local std::vector<float> CombinedShadowDepthScratch {};
+        CombinedShadowDepthScratch.resize(CachedFineSunCascade.ClosestLightDepth.size() + CachedSunCascade.ClosestLightDepth.size());
+        std::memcpy(CombinedShadowDepthScratch.data(), CachedFineSunCascade.ClosestLightDepth.data(), CachedFineSunCascade.ClosestLightDepth.size() * sizeof(float));
+        std::memcpy(CombinedShadowDepthScratch.data() + CachedFineSunCascade.ClosestLightDepth.size(), CachedSunCascade.ClosestLightDepth.data(), CachedSunCascade.ClosestLightDepth.size() * sizeof(float));
+        UploadToDeviceBuffer(SolarShadowDepthBuffer, CombinedShadowDepthScratch.data(), CombinedShadowDepthScratch.size() * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     }
     else
     {
@@ -6060,9 +6061,11 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
     EmissiveInputSig = HashBytes64(&CachedMaterialEntriesSignature, sizeof(CachedMaterialEntriesSignature), EmissiveInputSig);
     EmissiveInputSig = HashBytes64(&MatSlotCount, sizeof(MatSlotCount), EmissiveInputSig);
     // Mix live emissive material properties directly in case materials mutated without SynchronizeMaterialEntriesIfChanged
-    std::vector<Mathematics::LinearRGB> EmissiveMatRadiance(MatSlotCount);
-    std::vector<float>                  EmissiveMatLum(MatSlotCount, 0.0f);
-    bool                                AnyEmissiveMaterial = false;
+    static thread_local std::vector<Mathematics::LinearRGB> EmissiveMatRadiance {};
+    static thread_local std::vector<float>                  EmissiveMatLum      {};
+    EmissiveMatRadiance.assign(MatSlotCount, Mathematics::LinearRGB {});
+    EmissiveMatLum.assign(MatSlotCount, 0.0f);
+    bool AnyEmissiveMaterial = false;
     for (uint32_t MIdx = 0u; MIdx < MatSlotCount; ++MIdx)
     {
         const auto& Mat = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(MIdx));
@@ -6114,8 +6117,10 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
 
     if (EmissiveInputSig != LastEmissiveInputSignature || EmissiveClusterBuffer.BufferHandle == VK_NULL_HANDLE)
     {
-    std::vector<GpuEmissiveTriangle80> EmissiveTris;
-    std::vector<GpuEmissiveCluster64>  EmissiveClusters;
+    static thread_local std::vector<GpuEmissiveTriangle80> EmissiveTris     {};
+    static thread_local std::vector<GpuEmissiveCluster64>  EmissiveClusters {};
+    EmissiveTris.clear();
+    EmissiveClusters.clear();
     EmissiveTris.reserve(512u);
     EmissiveClusters.reserve(32u);
 
@@ -6494,7 +6499,8 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
     // -------------------------------------------------------------------------
     // 2. Multi-World 2D Planar Portals (all 5 shapes + custom 32-vert cutouts)
     // -------------------------------------------------------------------------
-    std::vector<GpuPortalPair544> GpuPortals;
+    static thread_local std::vector<GpuPortalPair544> GpuPortals {};
+    GpuPortals.clear();
     const uint32_t PortalCount = std::min<uint32_t>(8u, static_cast<uint32_t>(Scene.Portals.size()));
     GpuPortals.reserve(std::max(1u, PortalCount));
     for (uint32_t PIdx = 0u; PIdx < PortalCount; ++PIdx)
@@ -6604,7 +6610,8 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
     // -------------------------------------------------------------------------
     // 4. Per-Instance Exact Half-Space Clipping Planes (hidden clones are masked in ActiveClusterBitmask)
     // -------------------------------------------------------------------------
-    std::vector<GpuClipPlaneRange32> ClipRanges;
+    static thread_local std::vector<GpuClipPlaneRange32> ClipRanges {};
+    ClipRanges.clear();
     ClipRanges.reserve(16u);
     for (const ResidentClusterInstanceSpan& Span : ResidentClusterInstances)
     {

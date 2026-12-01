@@ -253,6 +253,11 @@ private:
         bool&                           OutLightsChanged,
         bool&                           OutLumTopologyChanged,
         bool&                           OutSunMoved);
+    void PopulateCurrentInstancePoses(const WorldSceneSpecification& Scene);
+    void UploadResidencyDeltaBuffers(
+        VkCommandBuffer              Cmd,
+        uint32_t                     RingSlot,
+        const SurfelResidencyDelta&  Delta);
 
     VulkanInterchange*     BoundDevice      = nullptr;
     ComputeDispatchEncoder ComputeEncoder   {};
@@ -437,9 +442,12 @@ private:
     uint32_t BakedLodCacheHits        = 0u;
     uint32_t BakedLodCacheMisses      = 0u;
     DeviceBufferResource PickReadbackBuffer {};
-    std::vector<SurfelInstancePose>        PrevInstancePoses {};
-    std::vector<SurfelInstancePose>        ScratchCurrPoses  {};
-    std::vector<GpuSurfelInstanceMotion32> ScratchMotionRecs {};
+    std::vector<SurfelInstancePose>        PrevInstancePoses       {};
+    std::vector<SurfelInstancePose>        ScratchCurrPoses        {};
+    std::vector<GpuSurfelInstanceMotion32> ScratchMotionRecs       {};
+    std::vector<GpuSurfelMaterial80>       MaterialUploadScratch   {};
+    std::vector<uint8_t>                   EmissiveSlotMaskScratch {};
+    SurfelResidencyDelta                   ResidencyDeltaScratch   {};
 };
 
 } // namespace Frontier::GeometricRaster

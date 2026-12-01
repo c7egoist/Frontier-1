@@ -42,30 +42,32 @@ struct SurfelInstancePose
 
 struct SurfelGridUploadSlice
 {
-    uint32_t              WordOffset = 0u;
-    std::vector<uint32_t> Data       {};
-    bool                  FullUpload = false;
+    const uint32_t* WordSpan   = nullptr;
+    uint32_t        WordOffset = 0u;
+    uint32_t        WordCount  = 0u;
+    bool            FullUpload = false;
 };
 
 struct SurfelResidencyDelta
 {
-    uint32_t                            HighWater          = 0u;
-    uint32_t                            ResidentCount      = 0u;
-    uint32_t                            HeaderWordCount    = kSurfelHeaderWordCount;
-    std::array<int32_t, kSurfelClipmapLevels * 4u> Origins {};
-    bool                                HasGeometryDelta   = false;
-    uint32_t                            GeometryMinSlot    = 0u;
-    std::vector<float>                  GeometryF32        {}; // 12 floats (3 x float4) per slot
-    std::vector<SurfelGridUploadSlice>  GridUploads        {};
-    uint32_t                            GridTotalWords     = 0u;
-    std::vector<uint32_t>               TransferWords      {}; // 20 x u32 per record
-    uint32_t                            TransferCount      = 0u;
-    uint32_t                            AddedCount         = 0u;
-    uint32_t                            RemovedCount       = 0u;
-    uint32_t                            RefinedCount       = 0u;
-    uint32_t                            MergedCount        = 0u;
-    uint32_t                            DirtyLevelMask     = 0u;
-    float                               AutoLodScale       = 1.0f;
+    uint32_t                            HighWater           = 0u;
+    uint32_t                            ResidentCount       = 0u;
+    uint32_t                            HeaderWordCount     = kSurfelHeaderWordCount;
+    std::array<int32_t, kSurfelClipmapLevels * 4u> Origins  {};
+    bool                                GeometrySpanUpdated = false;
+    uint32_t                            GeometryMinSlot     = 0u;
+    const float*                        GeometryFloatSpan   = nullptr; // Zero-copy span into AdaptiveSurfelField::GeometryF32
+    uint32_t                            GeometryFloatCount  = 0u;
+    std::vector<SurfelGridUploadSlice>  GridUploads         {};        // Zero-copy slices into AdaptiveSurfelField::PackedGridWords
+    uint32_t                            GridTotalWords      = 0u;
+    std::vector<uint32_t>               TransferWords       {};        // 20 x u32 per record (retains capacity across updates)
+    uint32_t                            TransferCount       = 0u;
+    uint32_t                            AddedCount          = 0u;
+    uint32_t                            RemovedCount        = 0u;
+    uint32_t                            RefinedCount        = 0u;
+    uint32_t                            MergedCount         = 0u;
+    uint32_t                            DirtyLevelMask      = 0u;
+    float                               AutoLodScale        = 1.0f;
 };
 
 struct SurfelForestEntry
@@ -135,7 +137,7 @@ private:
     void SplatSlotIntoPairs(uint32_t Slot, uint32_t L, std::vector<uint32_t>& OutCell, std::vector<uint32_t>& OutSlot);
     [[nodiscard]] bool RebuildLevel(uint32_t L, const std::vector<uint32_t>& CandDynamic, const std::vector<uint32_t>& CandStatic);
     void PackLevel(uint32_t L);
-    std::vector<SurfelGridUploadSlice> RebuildDirtyLevels(uint32_t DirtyMask, uint32_t InvalidateStaticMask);
+    void RebuildDirtyLevels(uint32_t DirtyMask, uint32_t InvalidateStaticMask, std::vector<SurfelGridUploadSlice>& OutUploads);
 
     uint32_t                      Capacity       = kSurfelPoolCapacity;
     std::vector<float>            GeometryF32    {};
@@ -174,12 +176,27 @@ private:
     int32_t                       GeomDirtyMin    = 0x7FFFFFFF;
     int32_t                       GeomDirtyMax    = -1;
 
-    // Persistent scratch buffers (avoids per-move heap allocations on camera orbits!)
-    std::vector<uint8_t>                              ScratchNeedsReselect {};
-    std::vector<std::vector<int32_t>>                 ScratchSelections    {};
-    std::vector<int32_t>                              ScratchSelectStack   {};
-    std::vector<int32_t>                              ScratchTransferFound {};
-    std::vector<int32_t>                              ScratchTransferQueue {};
+    // Persistent scratch buffers (avoids per-move heap allocations on camera orbits & dynamic drags!)
+    struct ForestEntryPair
+    {
+        uint32_t ForestIdx = 0u;
+        int32_t  EntryIdx  = 0;
+    };
+    struct PendingSlotAssignment
+    {
+        uint32_t ForestIdx = 0u;
+        int32_t  EntryIdx  = 0;
+        uint32_t SlotIdx   = 0u;
+    };
+    std::vector<uint8_t>                              ScratchNeedsReselect  {};
+    std::vector<std::vector<int32_t>>                 ScratchSelections     {};
+    std::vector<int32_t>                              ScratchSelectStack    {};
+    std::vector<int32_t>                              ScratchTransferFound  {};
+    std::vector<int32_t>                              ScratchTransferQueue  {};
+    std::vector<uint32_t>                             ScratchMovedForests   {};
+    std::vector<ForestEntryPair>                      ScratchAddedEntries   {};
+    std::vector<ForestEntryPair>                      ScratchRemovedEntries {};
+    std::vector<PendingSlotAssignment>                ScratchPendingSlots   {};
     std::array<std::vector<uint32_t>, kSurfelClipmapLevels> ScratchCandDynamic {};
     std::array<std::vector<uint32_t>, kSurfelClipmapLevels> ScratchCandStatic  {};
 

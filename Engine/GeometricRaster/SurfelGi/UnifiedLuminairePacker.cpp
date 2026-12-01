@@ -4,14 +4,16 @@
 // Packs AreaQuads, Photometric IES, PointLights, Directional Sun, and top-10 Emissive Clusters + Binary Importance Light Tree.
 
 #include "Engine/GeometricRaster/SurfelGi/UnifiedLuminairePacker.h"
+#include "Engine/Constants/MathConstants.h"
 #include "Engine/MaterialSpace/Scattering/BlackbodyEmission.h"
+#include "Engine/Mathematics/LinearColors.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <map>
 #include <unordered_map>
 
 namespace Frontier::GeometricRaster
@@ -19,29 +21,15 @@ namespace Frontier::GeometricRaster
 namespace
 {
 
-constexpr float kPiLocal = 3.14159265358979323846f;
-
-[[nodiscard]] inline float U32ToF32Bits(uint32_t U) noexcept
-{
-    float F = 0.0f;
-    std::memcpy(&F, &U, sizeof(F));
-    return F;
-}
-
-[[nodiscard]] inline float LumaRgb(float R, float G, float B) noexcept
-{
-    return R * 0.2126f + G * 0.7152f + B * 0.0722f;
-}
-
 struct LumRecordInternal
 {
-    GpuSurfelLuminaire64 Gpu           {};
-    float                FluxPower     = 0.0f;
-    float                BoundRadius   = 0.25f;
-    uint64_t             StableKey     = 0ull;
-    uint32_t             RigGroupId    = 0u;
-    LightMobility        Mobility      = LightMobility::Dynamic;
-    bool                 PodEligible   = false; // IES & Point rigs eligible for Tier 2 CubeGridPodAtlas
+    GpuSurfelLuminaire64 Gpu            {};
+    float                FluxPower      = 0.0f;
+    float                BoundRadius    = 0.25f;
+    uint64_t             StableKey      = 0ull;
+    uint32_t             RigGroupId     = 0u;
+    LightMobility        Mobility       = LightMobility::Dynamic;
+    bool                 PodEligible    = false; // IES & Point rigs eligible for Tier 2 CubeGridPodAtlas
     bool                 StaticEligible = false; // Static ambient fixtures eligible for Tier 3 StaticToroidalLightClipmap
 };
 
@@ -54,88 +42,112 @@ struct LumRecordInternal
     float                     Phi) noexcept
 {
     if (IesCount == 0u || IesProfiles.empty()) return 1.0f;
-    const uint32_t SafeProf = std::min(ProfileIdx, IesCount - 1u);
-    const float    U        = std::clamp(Theta / kPiLocal, 0.0f, 1.0f) * 127.0f;
-    const float    V        = std::clamp(Phi / (2.0f * kPiLocal), 0.0f, 1.0f) * 31.0f;
-    const uint32_t T0       = static_cast<uint32_t>(std::floor(U));
-    const uint32_t T1       = std::min(127u, T0 + 1u);
-    const uint32_t P0       = static_cast<uint32_t>(std::floor(V)) & 31u;
-    const uint32_t P1       = (P0 + 1u) & 31u;
-    const float    Ft       = U - static_cast<float>(T0);
-    const float    Fp       = V - std::floor(V);
-    const std::size_t Base  = static_cast<std::size_t>(SafeProf) * Codecs::PhotometricGridStride;
+    const uint32_t SafeProf  = std::min(ProfileIdx, IesCount - 1u);
+    const float    U         = std::clamp(Theta / Constants::PiFloat, 0.0f, 1.0f) * 127.0f;
+    const float    V         = std::clamp(Phi / (2.0f * Constants::PiFloat), 0.0f, 1.0f) * 31.0f;
+    const uint32_t T0        = static_cast<uint32_t>(std::floor(U));
+    const uint32_t T1        = std::min(127u, T0 + 1u);
+    const uint32_t P0        = static_cast<uint32_t>(std::floor(V)) & 31u;
+    const uint32_t P1        = (P0 + 1u) & 31u;
+    const float    Ft        = U - static_cast<float>(T0);
+    const float    Fp        = V - std::floor(V);
+    const std::size_t Stride = static_cast<std::size_t>(SafeProf) * Codecs::PhotometricGridStride;
 
-    const float C00 = IesProfiles[Base + P0 * 128u + T0];
-    const float C10 = IesProfiles[Base + P0 * 128u + T1];
-    const float C01 = IesProfiles[Base + P1 * 128u + T0];
-    const float C11 = IesProfiles[Base + P1 * 128u + T1];
+    const float C00 = IesProfiles[Stride + P0 * 128u + T0];
+    const float C10 = IesProfiles[Stride + P0 * 128u + T1];
+    const float C01 = IesProfiles[Stride + P1 * 128u + T0];
+    const float C11 = IesProfiles[Stride + P1 * 128u + T1];
     const float Top = C00 + (C10 - C00) * Ft;
     const float Bot = C01 + (C11 - C01) * Ft;
     return Top + (Bot - Top) * Fp;
 }
 
+struct PreparedPodLuminaire
+{
+    uint32_t Category   = 0u;
+    uint32_t ProfileIdx = 0u;
+    float    Bx = 0.0f, By = 0.0f, Bz = -1.0f;
+    float    Ux = 1.0f, Uy = 0.0f, Uz = 0.0f;
+    float    Tx = 0.0f, Ty = 1.0f, Tz = 0.0f;
+    float    PeakR = 0.0f, PeakG = 0.0f, PeakB = 0.0f;
+};
+
 // Re-bakes a CompiledCubeGridPod's octahedral tile using exact IES 128x32 LUT + Point candela so Tier 2 matches Tier 1 1:1
 void BakeExactPhotometricOctahedralTile(
-    OctahedralDirectionalTile&           Tile,
-    const std::vector<const LumRecordInternal*>& Members,
-    const std::vector<float>&            IesProfiles,
-    uint32_t                             IesCount)
+    OctahedralDirectionalTile&                   Tile,
+    const std::vector<const LumRecordInternal*>& RigEntries,
+    const std::vector<float>&                    IesProfiles,
+    uint32_t                                     IesCount)
 {
     const uint32_t Res = Tile.Resolution;
-    if (Res == 0u || Members.empty()) return;
+    if (Res == 0u || RigEntries.empty()) return;
     Tile.TexelsRgb.assign(static_cast<std::size_t>(Res) * Res * 3u, 0.0f);
+
+    std::vector<PreparedPodLuminaire> Prepared {};
+    Prepared.reserve(RigEntries.size());
+    for (const LumRecordInternal* M : RigEntries)
+    {
+        const uint32_t Cat = static_cast<uint32_t>(M->Gpu.CenterAndCategory[3] + 0.5f);
+        if (Cat != kSurfelLumCategoryIes && Cat != kSurfelLumCategoryPoint) continue;
+        PreparedPodLuminaire Prep {};
+        Prep.Category = Cat;
+        Prep.PeakR    = M->Gpu.RadianceAndExtra[0];
+        Prep.PeakG    = M->Gpu.RadianceAndExtra[1];
+        Prep.PeakB    = M->Gpu.RadianceAndExtra[2];
+        if (Cat == kSurfelLumCategoryIes)
+        {
+            Prep.Bx = M->Gpu.AxisVAndParamV[0];
+            Prep.By = M->Gpu.AxisVAndParamV[1];
+            Prep.Bz = M->Gpu.AxisVAndParamV[2];
+            Prep.Ux = M->Gpu.AxisUAndParamU[0];
+            Prep.Uy = M->Gpu.AxisUAndParamU[1];
+            Prep.Uz = M->Gpu.AxisUAndParamU[2];
+            // Bitangent = cross(BeamAxis, ZeroAzimuthAxis) hoisted once per luminaire!
+            Prep.Tx = Prep.By * Prep.Uz - Prep.Bz * Prep.Uy;
+            Prep.Ty = Prep.Bz * Prep.Ux - Prep.Bx * Prep.Uz;
+            Prep.Tz = Prep.Bx * Prep.Uy - Prep.By * Prep.Ux;
+            Prep.ProfileIdx = static_cast<uint32_t>(M->Gpu.RadianceAndExtra[3] + 0.5f);
+        }
+        Prepared.push_back(Prep);
+    }
 
     for (uint32_t Y = 0u; Y < Res; ++Y)
     {
+        const float V = (static_cast<float>(Y) + 0.5f) / static_cast<float>(Res);
         for (uint32_t X = 0u; X < Res; ++X)
         {
             const float U   = (static_cast<float>(X) + 0.5f) / static_cast<float>(Res);
-            const float V   = (static_cast<float>(Y) + 0.5f) / static_cast<float>(Res);
             const auto  Dir = OctahedralDecodeMinusY(U, V);
 
             float Cr = 0.0f, Cg = 0.0f, Cb = 0.0f;
-            for (const LumRecordInternal* M : Members)
+            for (const PreparedPodLuminaire& Prep : Prepared)
             {
-                const uint32_t Cat = static_cast<uint32_t>(M->Gpu.CenterAndCategory[3] + 0.5f);
-                if (Cat == kSurfelLumCategoryIes)
+                if (Prep.Category == kSurfelLumCategoryIes)
                 {
-                    const float Bx = M->Gpu.AxisVAndParamV[0];
-                    const float By = M->Gpu.AxisVAndParamV[1];
-                    const float Bz = M->Gpu.AxisVAndParamV[2];
-                    const float CosPolar = std::clamp(Dir[0] * Bx + Dir[1] * By + Dir[2] * Bz, -1.0f, 1.0f);
+                    const float CosPolar = std::clamp(Dir[0] * Prep.Bx + Dir[1] * Prep.By + Dir[2] * Prep.Bz, -1.0f, 1.0f);
                     if (CosPolar > -0.05f)
                     {
-                        const float Ux = M->Gpu.AxisUAndParamU[0];
-                        const float Uy = M->Gpu.AxisUAndParamU[1];
-                        const float Uz = M->Gpu.AxisUAndParamU[2];
-                        // Bitan = cross(BeamAxis, ZeroAzimuthAxis)
-                        const float Tx = By * Uz - Bz * Uy;
-                        const float Ty = Bz * Ux - Bx * Uz;
-                        const float Tz = Bx * Uy - By * Ux;
                         const float Theta = std::acos(CosPolar);
-                        float Phi = std::atan2(Dir[0] * Tx + Dir[1] * Ty + Dir[2] * Tz,
-                                               Dir[0] * Ux + Dir[1] * Uy + Dir[2] * Uz);
-                        if (Phi < 0.0f) Phi += 2.0f * kPiLocal;
-                        const float Candela = SampleIesCandelaCpu(
-                            IesProfiles, IesCount,
-                            static_cast<uint32_t>(M->Gpu.RadianceAndExtra[3] + 0.5f),
-                            Theta, Phi);
-                        Cr += M->Gpu.RadianceAndExtra[0] * Candela;
-                        Cg += M->Gpu.RadianceAndExtra[1] * Candela;
-                        Cb += M->Gpu.RadianceAndExtra[2] * Candela;
+                        float Phi = std::atan2(Dir[0] * Prep.Tx + Dir[1] * Prep.Ty + Dir[2] * Prep.Tz,
+                                               Dir[0] * Prep.Ux + Dir[1] * Prep.Uy + Dir[2] * Prep.Uz);
+                        if (Phi < 0.0f) Phi += 2.0f * Constants::PiFloat;
+                        const float Candela = SampleIesCandelaCpu(IesProfiles, IesCount, Prep.ProfileIdx, Theta, Phi);
+                        Cr += Prep.PeakR * Candela;
+                        Cg += Prep.PeakG * Candela;
+                        Cb += Prep.PeakB * Candela;
                     }
                 }
-                else if (Cat == kSurfelLumCategoryPoint)
+                else
                 {
-                    Cr += M->Gpu.RadianceAndExtra[0];
-                    Cg += M->Gpu.RadianceAndExtra[1];
-                    Cb += M->Gpu.RadianceAndExtra[2];
+                    Cr += Prep.PeakR;
+                    Cg += Prep.PeakG;
+                    Cb += Prep.PeakB;
                 }
             }
-            const std::size_t Base = (static_cast<std::size_t>(Y) * Res + X) * 3u;
-            Tile.TexelsRgb[Base + 0u] = Cr;
-            Tile.TexelsRgb[Base + 1u] = Cg;
-            Tile.TexelsRgb[Base + 2u] = Cb;
+            const std::size_t TexelOffset = (static_cast<std::size_t>(Y) * Res + X) * 3u;
+            Tile.TexelsRgb[TexelOffset + 0u] = Cr;
+            Tile.TexelsRgb[TexelOffset + 1u] = Cg;
+            Tile.TexelsRgb[TexelOffset + 2u] = Cb;
         }
     }
 }
@@ -145,10 +157,10 @@ uint32_t BuildLightTreeRecursive(
     std::vector<uint32_t>&                Indices,
     uint32_t                              Start,
     uint32_t                              Count,
-    std::vector<GpuSurfelLightTreeNode32>& OutNodes)
+    std::vector<GpuSurfelLightTreeNode32>& OutEntries)
 {
-    const uint32_t NodeIdx = static_cast<uint32_t>(OutNodes.size());
-    OutNodes.emplace_back();
+    const uint32_t EntryIdx = static_cast<uint32_t>(OutEntries.size());
+    OutEntries.emplace_back();
 
     float MinX =  1.0e30f, MinY =  1.0e30f, MinZ =  1.0e30f;
     float MaxX = -1.0e30f, MaxY = -1.0e30f, MaxZ = -1.0e30f;
@@ -174,39 +186,45 @@ uint32_t BuildLightTreeRecursive(
 
     if (Count == 1u)
     {
-        auto& N = OutNodes[NodeIdx];
+        auto& N = OutEntries[EntryIdx];
         N.BoundsCenterAndRadius[0] = Cx;
         N.BoundsCenterAndRadius[1] = Cy;
         N.BoundsCenterAndRadius[2] = Cz;
         N.BoundsCenterAndRadius[3] = Rad;
         N.FluxLeftRightCone[0]     = TotalFlux;
-        N.FluxLeftRightCone[1]     = U32ToF32Bits(0x80000000u | Indices[Start]);
-        N.FluxLeftRightCone[2]     = U32ToF32Bits(0xFFFFFFFFu);
+        N.FluxLeftRightCone[1]     = std::bit_cast<float>(0x80000000u | Indices[Start]);
+        N.FluxLeftRightCone[2]     = std::bit_cast<float>(0xFFFFFFFFu);
         N.FluxLeftRightCone[3]     = -1.0f;
-        return NodeIdx;
+        return EntryIdx;
     }
 
-    const float Ex = MaxX - MinX, Ey = MaxY - MinY, Ez = MaxZ - MinZ;
+    const float    Ex   = MaxX - MinX, Ey = MaxY - MinY, Ez = MaxZ - MinZ;
     const uint32_t Axis = (Ex >= Ey && Ex >= Ez) ? 0u : ((Ey >= Ez) ? 1u : 2u);
-    std::sort(Indices.begin() + Start, Indices.begin() + Start + Count, [&](uint32_t A, uint32_t B)
-    {
-        return Lums[A].Gpu.CenterAndCategory[Axis] < Lums[B].Gpu.CenterAndCategory[Axis];
-    });
+    const uint32_t Mid  = Count >> 1u;
+    std::nth_element(
+        Indices.begin() + Start,
+        Indices.begin() + Start + Mid,
+        Indices.begin() + Start + Count,
+        [&](uint32_t A, uint32_t B) noexcept
+        {
+            const float Ca = Lums[A].Gpu.CenterAndCategory[Axis];
+            const float Cb = Lums[B].Gpu.CenterAndCategory[Axis];
+            return (Ca != Cb) ? (Ca < Cb) : (A < B);
+        });
 
-    const uint32_t Mid   = Count >> 1u;
-    const uint32_t Left  = BuildLightTreeRecursive(Lums, Indices, Start, Mid, OutNodes);
-    const uint32_t Right = BuildLightTreeRecursive(Lums, Indices, Start + Mid, Count - Mid, OutNodes);
+    const uint32_t Left  = BuildLightTreeRecursive(Lums, Indices, Start, Mid, OutEntries);
+    const uint32_t Right = BuildLightTreeRecursive(Lums, Indices, Start + Mid, Count - Mid, OutEntries);
 
-    auto& N = OutNodes[NodeIdx];
+    auto& N = OutEntries[EntryIdx];
     N.BoundsCenterAndRadius[0] = Cx;
     N.BoundsCenterAndRadius[1] = Cy;
     N.BoundsCenterAndRadius[2] = Cz;
     N.BoundsCenterAndRadius[3] = Rad;
     N.FluxLeftRightCone[0]     = TotalFlux;
-    N.FluxLeftRightCone[1]     = U32ToF32Bits(Left);
-    N.FluxLeftRightCone[2]     = U32ToF32Bits(Right);
+    N.FluxLeftRightCone[1]     = std::bit_cast<float>(Left);
+    N.FluxLeftRightCone[2]     = std::bit_cast<float>(Right);
     N.FluxLeftRightCone[3]     = -1.0f;
-    return NodeIdx;
+    return EntryIdx;
 }
 
 } // namespace
@@ -218,7 +236,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
     Records.reserve(Scene.AreaLights.size() + Scene.PhotometricRadiators.size() + Scene.PointLights.size() + 16u);
 
     // 1. Directional Sun (Category 3)
-    const float SunLuma = LumaRgb(Scene.Sun.SolarIrradiance.R, Scene.Sun.SolarIrradiance.G, Scene.Sun.SolarIrradiance.B);
+    const float SunLuma = Mathematics::EvaluateRec709Luminance(Scene.Sun.SolarIrradiance.R, Scene.Sun.SolarIrradiance.G, Scene.Sun.SolarIrradiance.B);
     if (SunLuma > 1.0e-4f)
     {
         const auto& D = Scene.Sun.DirectionToSun;
@@ -243,7 +261,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
     for (uint32_t Qi = 0u; Qi < static_cast<uint32_t>(Scene.AreaLights.size()); ++Qi)
     {
         const auto& Q = Scene.AreaLights[Qi];
-        const float Luma = LumaRgb(Q.EmittedRadiance.R, Q.EmittedRadiance.G, Q.EmittedRadiance.B);
+        const float Luma = Mathematics::EvaluateRec709Luminance(Q.EmittedRadiance.R, Q.EmittedRadiance.G, Q.EmittedRadiance.B);
         if (Luma <= 1.0e-5f || Q.HalfWidthMeters <= 1.0e-4f || Q.HalfHeightMeters <= 1.0e-4f) continue;
 
         LumRecordInternal R {};
@@ -263,7 +281,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         R.Gpu.RadianceAndExtra[1]  = Q.EmittedRadiance.G;
         R.Gpu.RadianceAndExtra[2]  = Q.EmittedRadiance.B;
         R.Gpu.RadianceAndExtra[3]  = Q.TwoSidedEmission ? 1.0f : 0.0f;
-        R.FluxPower      = Luma * (4.0f * Q.HalfWidthMeters * Q.HalfHeightMeters) * kPiLocal;
+        R.FluxPower      = Luma * (4.0f * Q.HalfWidthMeters * Q.HalfHeightMeters) * Constants::PiFloat;
         R.BoundRadius    = std::sqrt(Q.HalfWidthMeters * Q.HalfWidthMeters + Q.HalfHeightMeters * Q.HalfHeightMeters);
         R.StableKey      = (2ull << 56u) | static_cast<uint64_t>(Qi);
         R.RigGroupId     = Q.LightRigGroupId;
@@ -277,7 +295,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
     for (uint32_t Ii = 0u; Ii < static_cast<uint32_t>(Scene.PhotometricRadiators.size()); ++Ii)
     {
         const auto& Ies = Scene.PhotometricRadiators[Ii];
-        const float Luma = LumaRgb(Ies.PeakIntensityRgb.R, Ies.PeakIntensityRgb.G, Ies.PeakIntensityRgb.B);
+        const float Luma = Mathematics::EvaluateRec709Luminance(Ies.PeakIntensityRgb.R, Ies.PeakIntensityRgb.G, Ies.PeakIntensityRgb.B);
         if (Luma <= 1.0e-5f || Ies.RangeMeters <= 1.0e-3f) continue;
 
         LumRecordInternal R {};
@@ -314,7 +332,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         const float Ir = Pt.Color.R * Pt.Intensity;
         const float Ig = Pt.Color.G * Pt.Intensity;
         const float Ib = Pt.Color.B * Pt.Intensity;
-        const float Luma = LumaRgb(Ir, Ig, Ib);
+        const float Luma = Mathematics::EvaluateRec709Luminance(Ir, Ig, Ib);
         if (Luma <= 1.0e-5f || Pt.RangeMeters <= 1.0e-3f) continue;
 
         LumRecordInternal R {};
@@ -328,7 +346,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         R.Gpu.RadianceAndExtra[1]  = Ig;
         R.Gpu.RadianceAndExtra[2]  = Ib;
         R.Gpu.RadianceAndExtra[3]  = 0.0f;
-        R.FluxPower      = Luma * 4.0f * kPiLocal;
+        R.FluxPower      = Luma * 4.0f * Constants::PiFloat;
         R.BoundRadius    = std::max(0.05f, Pt.RadiusMeters);
         R.StableKey      = (4ull << 56u) | static_cast<uint64_t>(Pi);
         R.RigGroupId     = Pt.LightRigGroupId;
@@ -351,36 +369,61 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
     {
         const auto& M = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(MIdx));
         if (M.PorosityLight.DynamicDisplaySlot != 0u) continue;
-        const auto  Emit = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(M.PorosityLight);
-        const float Luma = LumaRgb(Emit.R, Emit.G, Emit.B);
+        const auto  BlackbodyRad = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(M.PorosityLight);
+        const float Luma         = Mathematics::EvaluateRec709Luminance(BlackbodyRad.R, BlackbodyRad.G, BlackbodyRad.B);
         if (Luma > 0.15f)
         {
-            EmissiveMatRad[MIdx]  = Emit;
+            EmissiveMatRad[MIdx]  = BlackbodyRad;
             EmissiveMatLuma[MIdx] = Luma;
             AnyEmissiveMat        = true;
         }
     }
 
-    auto IsColocatedWithActiveAreaLight = [&](float Wx, float Wy, float Wz) noexcept -> bool
+    struct PreparedAreaQuadPlane
     {
+        float Cx = 0.0f, Cy = 0.0f, Cz = 0.0f;
+        float Nx = 0.0f, Ny = 0.0f, Nz = 1.0f;
+        float Rx = 1.0f, Ry = 0.0f, Rz = 0.0f;
+        float Ux = 0.0f, Uy = 1.0f, Uz = 0.0f;
+        float HalfWPad = 0.0f;
+        float HalfHPad = 0.0f;
+    };
+    std::vector<PreparedAreaQuadPlane> PreparedAreaPlanes {};
+    if (AnyEmissiveMat && !Scene.AreaLights.empty())
+    {
+        PreparedAreaPlanes.reserve(Scene.AreaLights.size());
         for (const auto& Q : Scene.AreaLights)
         {
-            const float QLuma = LumaRgb(Q.EmittedRadiance.R, Q.EmittedRadiance.G, Q.EmittedRadiance.B);
+            const float QLuma = Mathematics::EvaluateRec709Luminance(Q.EmittedRadiance.R, Q.EmittedRadiance.G, Q.EmittedRadiance.B);
             if (QLuma <= 1.0e-5f || Q.HalfWidthMeters <= 1.0e-4f || Q.HalfHeightMeters <= 1.0e-4f) continue;
-
-            const float Dx = Wx - Q.CenterWorld.X;
-            const float Dy = Wy - Q.CenterWorld.Y;
-            const float Dz = Wz - Q.CenterWorld.Z;
             const float Nx = Q.RightTangent.Y * Q.UpBitangent.Z - Q.RightTangent.Z * Q.UpBitangent.Y;
             const float Ny = Q.RightTangent.Z * Q.UpBitangent.X - Q.RightTangent.X * Q.UpBitangent.Z;
             const float Nz = Q.RightTangent.X * Q.UpBitangent.Y - Q.RightTangent.Y * Q.UpBitangent.X;
-            const float Nl = std::max(1.0e-6f, std::sqrt(Nx * Nx + Ny * Ny + Nz * Nz));
-            const float DistN = std::abs((Dx * Nx + Dy * Ny + Dz * Nz) / Nl);
+            const float InvNl = 1.0f / std::max(1.0e-6f, std::sqrt(Nx * Nx + Ny * Ny + Nz * Nz));
+            PreparedAreaPlanes.push_back(PreparedAreaQuadPlane {
+                Q.CenterWorld.X, Q.CenterWorld.Y, Q.CenterWorld.Z,
+                Nx * InvNl, Ny * InvNl, Nz * InvNl,
+                Q.RightTangent.X, Q.RightTangent.Y, Q.RightTangent.Z,
+                Q.UpBitangent.X, Q.UpBitangent.Y, Q.UpBitangent.Z,
+                Q.HalfWidthMeters + 0.12f,
+                Q.HalfHeightMeters + 0.12f,
+            });
+        }
+    }
+
+    auto ColocatedWithActiveAreaLight = [&](float Wx, float Wy, float Wz) noexcept -> bool
+    {
+        for (const PreparedAreaQuadPlane& Plane : PreparedAreaPlanes)
+        {
+            const float Dx    = Wx - Plane.Cx;
+            const float Dy    = Wy - Plane.Cy;
+            const float Dz    = Wz - Plane.Cz;
+            const float DistN = std::abs(Dx * Plane.Nx + Dy * Plane.Ny + Dz * Plane.Nz);
             if (DistN > 0.28f) continue;
 
-            const float DistU = std::abs(Dx * Q.RightTangent.X + Dy * Q.RightTangent.Y + Dz * Q.RightTangent.Z);
-            const float DistV = std::abs(Dx * Q.UpBitangent.X  + Dy * Q.UpBitangent.Y  + Dz * Q.UpBitangent.Z);
-            if (DistU <= Q.HalfWidthMeters + 0.12f && DistV <= Q.HalfHeightMeters + 0.12f)
+            const float DistU = std::abs(Dx * Plane.Rx + Dy * Plane.Ry + Dz * Plane.Rz);
+            const float DistV = std::abs(Dx * Plane.Ux + Dy * Plane.Uy + Dz * Plane.Uz);
+            if (DistU <= Plane.HalfWPad && DistV <= Plane.HalfHPad)
             {
                 return true;
             }
@@ -485,22 +528,22 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                 const float Wx = Inst.WorldTranslation.X;
                 const float Wy = Inst.WorldTranslation.Y;
                 const float Wz = Inst.WorldTranslation.Z;
-                if (!IsColocatedWithActiveAreaLight(Wx, Wy, Wz))
+                if (!ColocatedWithActiveAreaLight(Wx, Wy, Wz))
                 {
-                    const auto  Emit     = EmissiveMatRad[Inst.MaterialSlot];
-                    const float EmitLuma = EmissiveMatLuma[Inst.MaterialSlot];
-                    const float Ex       = std::max(0.02f, std::abs(Inst.LocalHalfExtents.X * Sx));
-                    const float Ey       = std::max(0.02f, std::abs(Inst.LocalHalfExtents.Y * Sy));
-                    const float Ez       = std::max(0.02f, std::abs(Inst.LocalHalfExtents.Z * Sz));
-                    float HExt[3]        = { Ex, Ey, Ez };
-                    uint32_t HOrd[3]     = { 0u, 1u, 2u };
+                    const auto  BlackbodyRad = EmissiveMatRad[Inst.MaterialSlot];
+                    const float RadLuma      = EmissiveMatLuma[Inst.MaterialSlot];
+                    const float Ex           = std::max(0.02f, std::abs(Inst.LocalHalfExtents.X * Sx));
+                    const float Ey           = std::max(0.02f, std::abs(Inst.LocalHalfExtents.Y * Sy));
+                    const float Ez           = std::max(0.02f, std::abs(Inst.LocalHalfExtents.Z * Sz));
+                    float HExt[3]            = { Ex, Ey, Ez };
+                    uint32_t HOrd[3]         = { 0u, 1u, 2u };
                     if (HExt[0] > HExt[1]) { std::swap(HExt[0], HExt[1]); std::swap(HOrd[0], HOrd[1]); }
                     if (HExt[1] > HExt[2]) { std::swap(HExt[1], HExt[2]); std::swap(HOrd[1], HOrd[2]); }
                     if (HExt[0] > HExt[1]) { std::swap(HExt[0], HExt[1]); std::swap(HOrd[0], HOrd[1]); }
 
                     if (HExt[2] >= 0.15f && HExt[2] >= HExt[1] * 2.8f)
                     {
-                        const float RadYaw = Inst.RotationZDegrees * (kPiLocal / 180.0f);
+                        const float RadYaw = Inst.RotationZDegrees * Constants::DegToRadFloat;
                         const float CosZ   = std::cos(RadYaw), SinZ = std::sin(RadYaw);
                         float Ax = 0.0f, Ay = 0.0f, Az = 0.0f;
                         if (HOrd[2] == 0u)      { Ax =  CosZ; Ay = SinZ; Az = 0.0f; }
@@ -509,8 +552,8 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
 
                         const float HalfLen = std::clamp(HExt[2], 0.15f, 8.0f);
                         const float TubeRad = std::clamp(0.5f * (HExt[0] + HExt[1]), 0.015f, 0.60f);
-                        const float CylArea = 4.0f * kPiLocal * TubeRad * HalfLen;
-                        const float Flux    = EmitLuma * CylArea * 0.45f;
+                        const float CylArea = 4.0f * Constants::PiFloat * TubeRad * HalfLen;
+                        const float Flux    = RadLuma * CylArea * 0.45f;
                         if (Flux >= 0.04f)
                         {
                             LumRecordInternal R {};
@@ -524,9 +567,9 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                             R.Gpu.AxisUAndParamU[3]    = TubeRad;
                             R.Gpu.AxisVAndParamV[0]    = HalfLen;
                             R.Gpu.AxisVAndParamV[3]    = std::clamp(HalfLen * 10.0f + 5.0f, 6.0f, 24.0f);
-                            R.Gpu.RadianceAndExtra[0]  = Emit.R * TubeRad * HalfLen * 0.65f;
-                            R.Gpu.RadianceAndExtra[1]  = Emit.G * TubeRad * HalfLen * 0.65f;
-                            R.Gpu.RadianceAndExtra[2]  = Emit.B * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * TubeRad * HalfLen * 0.65f;
                             R.Gpu.RadianceAndExtra[3]  = 1.0f;
                             R.FluxPower   = Flux;
                             R.BoundRadius = std::sqrt(HalfLen * HalfLen + TubeRad * TubeRad);
@@ -537,7 +580,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                     else
                     {
                         const float Rad  = std::clamp(std::max(0.04f, Inst.LocalHalfExtents.X * MaxS), 0.04f, 1.2f);
-                        const float Flux = EmitLuma * (4.0f * kPiLocal * Rad * Rad) * 0.40f;
+                        const float Flux = RadLuma * (4.0f * Constants::PiFloat * Rad * Rad) * 0.40f;
                         if (Flux >= 0.04f)
                         {
                             LumRecordInternal R {};
@@ -547,9 +590,9 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                             R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryPoint);
                             R.Gpu.AxisUAndParamU[3]    = Rad;
                             R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 26.0f + 4.0f, 5.0f, 18.0f);
-                            R.Gpu.RadianceAndExtra[0]  = Emit.R * Rad * Rad * 0.55f;
-                            R.Gpu.RadianceAndExtra[1]  = Emit.G * Rad * Rad * 0.55f;
-                            R.Gpu.RadianceAndExtra[2]  = Emit.B * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * Rad * Rad * 0.55f;
                             R.Gpu.RadianceAndExtra[3]  = 1.0f;
                             R.FluxPower   = Flux;
                             R.BoundRadius = Rad;
@@ -704,7 +747,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             const auto& Groups = LookupIt->second;
             if (Groups.empty()) continue;
 
-            const float YawRad = Inst.RotationZDegrees * (kPiLocal / 180.0f);
+            const float YawRad = Inst.RotationZDegrees * Constants::DegToRadFloat;
             const float Cy = std::cos(YawRad), Syaw = std::sin(YawRad);
             auto LocalToWorldPos = [&](float Lx, float Ly, float Lz, float& Wx, float& Wy, float& Wz) noexcept
             {
@@ -721,9 +764,9 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
 
             for (const auto& Grp : Groups)
             {
-                const auto& Islands  = Grp.Islands;
-                const auto  Emit     = EmissiveMatRad[Grp.MatSlot];
-                const float EmitLuma = EmissiveMatLuma[Grp.MatSlot];
+                const auto& Islands      = Grp.Islands;
+                const auto  BlackbodyRad = EmissiveMatRad[Grp.MatSlot];
+                const float RadLuma      = EmissiveMatLuma[Grp.MatSlot];
 
                 for (uint32_t IslIdx = 0u; IslIdx < static_cast<uint32_t>(Islands.size()); ++IslIdx)
                 {
@@ -735,7 +778,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                     float WCx = 0.0f, WCy = 0.0f, WCz = 0.0f;
                     LocalToWorldPos(LCx, LCy, LCz, WCx, WCy, WCz);
 
-                    if (IsColocatedWithActiveAreaLight(WCx, WCy, WCz)) continue;
+                    if (ColocatedWithActiveAreaLight(WCx, WCy, WCz)) continue;
 
                     const float NLen      = std::sqrt(Isl.Nx * Isl.Nx + Isl.Ny * Isl.Ny + Isl.Nz * Isl.Nz);
                     const float Coherence = NLen * InvA; // ~1.0 for planar/directional lens, ~0.0 for 360-deg sphere
@@ -813,7 +856,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                         const float FinalCz = WCz + Uz * MidU + Vz * MidV + ENz * OutOffset;
 
                         const float RadGain = 0.55f;
-                        const float Flux = EmitLuma * RadGain * (4.0f * HalfW * HalfH) * kPiLocal;
+                        const float Flux = RadLuma * RadGain * (4.0f * HalfW * HalfH) * Constants::PiFloat;
                         if (Flux < 0.04f) continue;
 
                         LumRecordInternal R {};
@@ -829,9 +872,9 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                         R.Gpu.AxisVAndParamV[1]    = Vy * HalfH;
                         R.Gpu.AxisVAndParamV[2]    = Vz * HalfH;
                         R.Gpu.AxisVAndParamV[3]    = HalfH;
-                        R.Gpu.RadianceAndExtra[0]  = Emit.R * RadGain;
-                        R.Gpu.RadianceAndExtra[1]  = Emit.G * RadGain;
-                        R.Gpu.RadianceAndExtra[2]  = Emit.B * RadGain;
+                        R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * RadGain;
+                        R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * RadGain;
+                        R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * RadGain;
                         R.Gpu.RadianceAndExtra[3]  = 0.0f; // STRICT ONE-SIDED: zero back-hemisphere bleed!
                         R.FluxPower   = Flux;
                         R.BoundRadius = std::max(0.05f, std::sqrt(HalfW * HalfW + HalfH * HalfH));
@@ -870,7 +913,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                         {
                             const float HalfLen = std::clamp(0.5f * Spans[2], 0.15f, 3.5f);
                             const float TubeRad = std::clamp(0.5f * Spans[1], 0.02f, 0.35f);
-                            const float Flux    = EmitLuma * (2.0f * kPiLocal * TubeRad * (2.0f * HalfLen)) * 0.45f;
+                            const float Flux    = RadLuma * (2.0f * Constants::PiFloat * TubeRad * (2.0f * HalfLen)) * 0.45f;
                             if (Flux < 0.05f) continue;
 
                             const bool MajorX = (SpanX >= SpanY && SpanX >= SpanZ);
@@ -885,9 +928,9 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                             R.Gpu.AxisUAndParamU[2]    = (!MajorX && !MajorY) ? HalfLen : 0.0f;
                             R.Gpu.AxisUAndParamU[3]    = TubeRad;
                             R.Gpu.AxisVAndParamV[3]    = std::clamp(HalfLen * 10.0f + 5.0f, 6.0f, 22.0f);
-                            R.Gpu.RadianceAndExtra[0]  = Emit.R * TubeRad * HalfLen * 0.65f;
-                            R.Gpu.RadianceAndExtra[1]  = Emit.G * TubeRad * HalfLen * 0.65f;
-                            R.Gpu.RadianceAndExtra[2]  = Emit.B * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * TubeRad * HalfLen * 0.65f;
+                            R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * TubeRad * HalfLen * 0.65f;
                             R.Gpu.RadianceAndExtra[3]  = 1.0f;
                             R.FluxPower   = Flux;
                             R.BoundRadius = std::sqrt(HalfLen * HalfLen + TubeRad * TubeRad);
@@ -897,7 +940,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                         else
                         {
                             const float Rad  = std::clamp(std::sqrt(MaxR2) * 0.85f, 0.04f, 1.2f);
-                            const float Flux = EmitLuma * (4.0f * kPiLocal * Rad * Rad) * 0.35f;
+                            const float Flux = RadLuma * (4.0f * Constants::PiFloat * Rad * Rad) * 0.35f;
                             if (Flux < 0.05f) continue;
 
                             LumRecordInternal R {};
@@ -907,9 +950,9 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                             R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryPoint);
                             R.Gpu.AxisUAndParamU[3]    = Rad;
                             R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 26.0f + 4.0f, 5.0f, 18.0f);
-                            R.Gpu.RadianceAndExtra[0]  = Emit.R * Rad * Rad * 0.55f;
-                            R.Gpu.RadianceAndExtra[1]  = Emit.G * Rad * Rad * 0.55f;
-                            R.Gpu.RadianceAndExtra[2]  = Emit.B * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * Rad * Rad * 0.55f;
+                            R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * Rad * Rad * 0.55f;
                             R.Gpu.RadianceAndExtra[3]  = 1.0f;
                             R.FluxPower   = Flux;
                             R.BoundRadius = Rad;
@@ -967,8 +1010,8 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
     else
     {
         GpuSurfelLightTreeNode32 Empty {};
-        Empty.FluxLeftRightCone[1] = U32ToF32Bits(0xFFFFFFFFu);
-        Empty.FluxLeftRightCone[2] = U32ToF32Bits(0xFFFFFFFFu);
+        Empty.FluxLeftRightCone[1] = std::bit_cast<float>(0xFFFFFFFFu);
+        Empty.FluxLeftRightCone[2] = std::bit_cast<float>(0xFFFFFFFFu);
         Out.TreeNodes.push_back(Empty);
     }
 
@@ -994,7 +1037,8 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         std::vector<UnifiedLightSource>       UnifiedSources {};
         std::vector<const LumRecordInternal*> RecordPtrs {};
     };
-    std::map<uint64_t, PodBucket> PodBuckets {};
+    std::unordered_map<uint64_t, PodBucket> PodBuckets {};
+    PodBuckets.reserve(Records.size());
     for (uint32_t Li = 0u; Li < static_cast<uint32_t>(Records.size()); ++Li)
     {
         const auto& R = Records[Li];
@@ -1041,14 +1085,26 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         B.UnifiedSources.push_back(U);
     }
 
-    std::vector<CompiledCubeGridPod> CompiledPods {};
-    std::vector<std::vector<uint32_t>> PodMemberIndices {};
-    CompiledPods.reserve(PodBuckets.size());
-    PodMemberIndices.reserve(PodBuckets.size());
-
-    for (auto& [Key, Bucket] : PodBuckets)
+    std::vector<std::pair<uint64_t, PodBucket*>> OrderedPodEntries {};
+    OrderedPodEntries.reserve(PodBuckets.size());
+    for (auto& [BucketKey, Bucket] : PodBuckets)
     {
-        (void)Key;
+        OrderedPodEntries.emplace_back(BucketKey, &Bucket);
+    }
+    std::sort(
+        OrderedPodEntries.begin(),
+        OrderedPodEntries.end(),
+        [](const auto& A, const auto& B) noexcept { return A.first < B.first; });
+
+    std::vector<CompiledCubeGridPod>   CompiledPods {};
+    std::vector<std::vector<uint32_t>> PodSourceIndices {};
+    CompiledPods.reserve(OrderedPodEntries.size());
+    PodSourceIndices.reserve(OrderedPodEntries.size());
+
+    for (auto& [BucketKey, BucketPtr] : OrderedPodEntries)
+    {
+        (void)BucketKey;
+        PodBucket& Bucket = *BucketPtr;
         if (CompiledPods.size() >= 64u) break; // Up to 64 compiled octahedral pods (>100+ individual lights!)
         CompiledCubeGridPod Pod = CompileCubeGridPod(Bucket.RigId, Bucket.UnifiedSources);
 
@@ -1089,7 +1145,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         }
 
         CompiledPods.push_back(std::move(Pod));
-        PodMemberIndices.push_back(std::move(Bucket.RecordIndices));
+        PodSourceIndices.push_back(std::move(Bucket.RecordIndices));
     }
 
     if (!CompiledPods.empty())
@@ -1104,7 +1160,7 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             const float NearPromoteM = std::clamp(std::max(3.5f, 2.4f * Pod.BoundingDiameterM), 3.5f, 18.0f);
             float TotalFlux = 0.0f;
             float MaxAperture = 0.06f;
-            for (uint32_t RecIdx : PodMemberIndices[Pi])
+            for (uint32_t RecIdx : PodSourceIndices[Pi])
             {
                 TotalFlux += Records[RecIdx].FluxPower;
                 MaxAperture = std::max(MaxAperture, Records[RecIdx].Gpu.AxisUAndParamU[3]);
