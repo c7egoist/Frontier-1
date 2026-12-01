@@ -150,14 +150,14 @@ void BuildLobby4TrainingGroundLevel(IStudioLobbySceneBuilderContext& Ctx, const 
         (void)Ctx.AppendSurfaceEntity(
             "vehicle-hero",
             "Hero Coupe · Training Ground",
-            "Live drivable Jolt vehicle (1:1 scale, +X heading) with GT cockpit & HMI",
-            BuildAssembledControlVehicleSurface(
+            "Live drivable Jolt vehicle chassis (1:1 scale, +X heading) with GT cockpit & HMI",
+            BuildControlVehicleChassisSurface(
                 VehicleTemplate,
                 Palette,
                 HeroPaint,
                 HeroBrake,
                 { 1.0f, 0.0f, 0.0f, 0.0f },
-                "HeroCoupeTrainingGround",
+                "HeroCoupeTrainingGroundChassis",
                 true),
             { 0.0f, 0.0f, 0.0f },
             HeroPaint,
@@ -165,18 +165,61 @@ void BuildLobby4TrainingGroundLevel(IStudioLobbySceneBuilderContext& Ctx, const 
             true);
         Ctx.IncrementVehicleCount();
 
+        // 4 Articulated Hub-Centered Wheels (live Jolt Ackermann steering + forward/reverse rolling spin + suspension travel!)
+        static constexpr std::array<std::string_view, 4u> kWheelIds {{
+            "vehicle-hero-wheel-fl",
+            "vehicle-hero-wheel-fr",
+            "vehicle-hero-wheel-rl",
+            "vehicle-hero-wheel-rr",
+        }};
+        static constexpr std::array<std::string_view, 4u> kWheelTitles {{
+            "Hero Wheel · Front Left",
+            "Hero Wheel · Front Right",
+            "Hero Wheel · Rear Left",
+            "Hero Wheel · Rear Right",
+        }};
+        static constexpr std::array<std::string_view, 4u> kCloneWheelIds {{
+            "vehicle-hero-portal-clone-wheel-fl",
+            "vehicle-hero-portal-clone-wheel-fr",
+            "vehicle-hero-portal-clone-wheel-rl",
+            "vehicle-hero-portal-clone-wheel-rr",
+        }};
+        const uint16_t RimMat = Palette.Resolve(StudioMaterialCode::VehicleRimAlloy);
+        std::array<Axis3D, 4u> WheelLocalHubs {};
+        for (uint32_t C = 0u; C < 4u; ++C)
+        {
+            StudioBuiltMesh WheelMesh = BuildControlVehicleWheelCornerSurface(
+                VehicleTemplate,
+                Palette,
+                HeroPaint,
+                HeroBrake,
+                C,
+                WheelLocalHubs[C],
+                { 1.0f, 0.0f, 0.0f, 0.0f },
+                std::string("HeroCoupeWheel_") + std::to_string(C));
+            (void)Ctx.AppendSurfaceEntity(
+                kWheelIds[C],
+                kWheelTitles[C],
+                "Live articulated Jolt wheel/tyre assembly (steering + rolling spin + suspension)",
+                std::move(WheelMesh),
+                WheelLocalHubs[C],
+                RimMat,
+                VehiclesFolder,
+                true);
+        }
+
         // Synchronized Exit-Side Portal Clone (hidden unless straddling a portal plane; clipped strictly to exposed half!)
         (void)Ctx.AppendSurfaceEntity(
             "vehicle-hero-portal-clone",
             "Hero Coupe · Portal Exit Projection",
             "Synchronized half-clipped exit projection active only while straddling a multi-world portal",
-            BuildAssembledControlVehicleSurface(
+            BuildControlVehicleChassisSurface(
                 VehicleTemplate,
                 Palette,
                 HeroPaint,
                 HeroBrake,
                 { 1.0f, 0.0f, 0.0f, 0.0f },
-                "HeroCoupePortalExitClone",
+                "HeroCoupePortalExitCloneChassis",
                 false),
             { 0.0f, -680.0f, 0.0f },
             HeroPaint,
@@ -185,6 +228,32 @@ void BuildLobby4TrainingGroundLevel(IStudioLobbySceneBuilderContext& Ctx, const 
         if (!Scene.ClusterInstances.empty())
         {
             Scene.ClusterInstances.back().VisibilityEnabled = false;
+        }
+        for (uint32_t C = 0u; C < 4u; ++C)
+        {
+            Axis3D CloneHub {};
+            StudioBuiltMesh CloneWheelMesh = BuildControlVehicleWheelCornerSurface(
+                VehicleTemplate,
+                Palette,
+                HeroPaint,
+                HeroBrake,
+                C,
+                CloneHub,
+                { 1.0f, 0.0f, 0.0f, 0.0f },
+                std::string("HeroCoupePortalCloneWheel_") + std::to_string(C));
+            (void)Ctx.AppendSurfaceEntity(
+                kCloneWheelIds[C],
+                "Hero Wheel · Portal Exit Projection",
+                "Synchronized half-clipped exit wheel active only while straddling a multi-world portal",
+                std::move(CloneWheelMesh),
+                { CloneHub.X, -680.0f + CloneHub.Y, CloneHub.Z },
+                RimMat,
+                VehiclesFolder,
+                true);
+            if (!Scene.ClusterInstances.empty())
+            {
+                Scene.ClusterInstances.back().VisibilityEnabled = false;
+            }
         }
     }
 
@@ -315,6 +384,8 @@ void BuildLobby4TrainingGroundLevel(IStudioLobbySceneBuilderContext& Ctx, const 
             "Physical Rayleigh/Mie daylight sky + raking 36 deg morning sun",
             AtmoParams,
             SkyFolder);
+        // Fluid, smoke & local volumetric fog volumes stay disabled in Level 4 for clean high-FPS driving
+        Scene.Atmosphere.Fog.LocalFogs.clear();
     }
 
     // 4. Driving & Cockpit Camera Presets (all auto-track live vehicle pose when driving in AutoSpace Game Mode)

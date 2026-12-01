@@ -83,6 +83,8 @@ struct CwbvhInstancePlacementInput
 {
     uint32_t            BlasIndex             = 0u;
     Mathematics::Axis3D WorldTranslation      { 0.0f, 0.0f, 0.0f };
+    float               RotationXDegrees      = 0.0f;
+    float               RotationYDegrees      = 0.0f;
     float               RotationZDegrees      = 0.0f;
     float               UniformScale          = 1.0f;
     Mathematics::Axis3D NonUniformScale       { 1.0f, 1.0f, 1.0f };

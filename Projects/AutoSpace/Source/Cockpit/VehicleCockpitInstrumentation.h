@@ -193,6 +193,10 @@ private:
     uint32_t                    OverlayOffset_ = 0u;
     uint32_t                    TotalTexels_   = 0u;
     uint64_t                    AtlasGen_      = 1ull;
+    uint64_t                    LastInteractiveSig_ = 0ull;
+    uint64_t                    LastTelemetrySig_   = 0ull;
+    const uint8_t*              LastFeedPtr_        = nullptr;
+    double                      LastRasterClockSec_ = -100.0;
 };
 
 } // namespace AutoSpace

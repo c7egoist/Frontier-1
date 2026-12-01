@@ -380,6 +380,27 @@ struct VehicleCockpitAnchorLayout
     std::string_view                                 MeshTitle = "StudioVehicle",
     bool                                             IncludeCockpitInterior = false);
 
+// Sprung chassis + glass + lights + optional GT cockpit WITHOUT the 4 wheel/tyre subassemblies (for articulated driving!)
+[[nodiscard]] StudioBuiltMesh BuildControlVehicleChassisSurface(
+    const Frontier::Codecs::AssembledControlVehicle& Vehicle,
+    const StudioMaterialPalette&                     Palette,
+    uint16_t                                         BodyPaintMaterialSlot,
+    uint16_t                                         BrakeCaliperMaterialSlot,
+    const StudioMeshBakeTransform&                   Transform = {},
+    std::string_view                                 MeshTitle = "StudioVehicleChassis",
+    bool                                             IncludeCockpitInterior = false);
+
+// Single wheel/tyre corner (0=FL, 1=FR, 2=RL, 3=RR) centered around its exact axle hub (0,0,0) with OutLocalHubZUp returned
+[[nodiscard]] StudioBuiltMesh BuildControlVehicleWheelCornerSurface(
+    const Frontier::Codecs::AssembledControlVehicle& Vehicle,
+    const StudioMaterialPalette&                     Palette,
+    uint16_t                                         BodyPaintMaterialSlot,
+    uint16_t                                         BrakeCaliperMaterialSlot,
+    uint32_t                                         CornerIndex,
+    Frontier::Mathematics::Axis3D&                   OutLocalHubZUp,
+    const StudioMeshBakeTransform&                   Transform = {},
+    std::string_view                                 MeshTitle = "StudioVehicleWheel");
+
 // Smooth UV sphere centered at origin for the moving, color-cycling dynamic emissive GI orb
 [[nodiscard]] StudioBuiltMesh BuildDynamicEmissiveOrbSurface(
     const StudioMaterialPalette& Palette,

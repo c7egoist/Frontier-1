@@ -35,6 +35,7 @@
 #include "Engine/Editor/WorldInstanceEditorBridge.h"
 #endif
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -230,6 +231,16 @@ private:
     Frontier::World::InstanceToken                                       HeroPortalCloneEntityToken  {};
     uint32_t                                                             HeroVehicleClusterIdx       = UINT32_MAX;
     uint32_t                                                             HeroPortalCloneClusterIdx   = UINT32_MAX;
+    std::array<Frontier::World::InstanceToken, 4u>                       HeroWheelEntityTokens       {};
+    std::array<uint32_t, 4u>                                             HeroWheelClusterIndices     { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    std::array<Frontier::World::InstanceToken, 4u>                       HeroPortalCloneWheelTokens  {};
+    std::array<uint32_t, 4u>                                             HeroPortalCloneWheelClusterIndices { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    std::array<Frontier::Mathematics::Axis3D, 4u>                        HeroWheelLocalHubsZUp       {};
+    std::array<float, 4u>                                                HeroSettledWheelCompM       { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastRollDeg        { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastPitchDeg       { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastSteerOffsetDeg { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastSuspDeltaZ     { 0.0f, 0.0f, 0.0f, 0.0f };
     float                                                                HeroVehicleBakedYawDeg      = 0.0f;
     Frontier::Mathematics::Axis3D                                        HeroVehicleSpawnZUp         {};
     Frontier::Mathematics::Axis3D                                        HeroCurrentPositionZUp      {};
@@ -248,6 +259,7 @@ private:
 
     void UpdateDynamicEmissiveOrb(double ElapsedSeconds) noexcept;
     void InitializeHeroVehicleSimulation() noexcept;
+    void SyncHeroWheelTransforms(const Frontier::SimulationSpace::PhysicsSpace::VehicleReading* Reading) noexcept;
     void SyncHeroPortalStraddlingProjection() noexcept;
 
 #if FRONTIER_PROFILE_EDITOR

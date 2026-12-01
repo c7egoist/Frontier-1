@@ -296,8 +296,7 @@ bool EditorLifecycle::AttachVulkanGizmoOverlay(
                     const auto& Disp = Panes->Viewport.QueryDisplaySettings();
                     PreferCwbvhFastInit =
                         (Disp.RenderEngineIndex <= static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd)) &&
-                        !Disp.ClusterWireframeOverlay &&
-                        ShowcaseBundle->Scene.Portals.empty();
+                        !Disp.ClusterWireframeOverlay;
                 }
                 GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, !PreferCwbvhFastInit, PreferCwbvhFastInit);
             }
@@ -3850,11 +3849,10 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                     (void)GpuWorldRenderer->SynchronizeMaterialEntriesIfChanged(ShowcaseBundle->Scene);
                 }
                 // Fast zero-stall dynamic GPU sync across all CWBVH8/ClusterVis real-time engines (0..3: MatCap, OpenPBR Direct,
-                // 3D Surfel GI, and High-End CWBVH8): inline command-buffer TLAS/cluster updates + host-visible emissives.
+                // 3D Surfel GI, and High-End CWBVH8): inline command-buffer TLAS/cluster updates + host-visible emissives/portals.
                 const bool CwbvhFastSync =
                     (DisplayCfg.RenderEngineIndex <= 3u) &&
-                    !DisplayCfg.ClusterWireframeOverlay &&
-                    ShowcaseBundle->Scene.Portals.empty();
+                    !DisplayCfg.ClusterWireframeOverlay;
                 GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, false, CwbvhFastSync);
             }
             if (InteractionSceneSync && !NeedsPrep && !InteractionFastDrag && !WorldTransformGizmo.QueryDragging())

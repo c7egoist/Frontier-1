@@ -18,7 +18,8 @@ LobbyPolicy LobbyPolicyEngine::BuildDefault(StudioLobbyId Lobby) noexcept
 {
     LobbyPolicy Policy {};
     Policy.SelectedLobby              = Lobby;
-    Policy.EnableEngineParticles      = true;
+    // Fluid / volumetric smoke & particle clouds are disabled in Level 4 (Training Ground) for clean high-FPS driving
+    Policy.EnableEngineParticles      = (Lobby != StudioLobbyId::StudioLobby4TrainingGround);
     Policy.LeaveBotanicalAndRockBlank = true;
     Policy.EnableStudioLightingRigs   = true;
     Policy.EnableCameraRigs           = true;
@@ -38,6 +39,10 @@ void LobbyPolicyEngine::ClampToSafeBounds(LobbyPolicy& InOutPolicy) noexcept
         InOutPolicy.SelectedLobby = StudioLobbyId::StudioLobby1Cyclorama;
     }
     InOutPolicy.ActiveCameraPresetIndex = std::min(InOutPolicy.ActiveCameraPresetIndex, 5u);
+    if (InOutPolicy.SelectedLobby == StudioLobbyId::StudioLobby4TrainingGround)
+    {
+        InOutPolicy.EnableEngineParticles = false;
+    }
     // Standing constraint: rocks, plants, and leaves stay blank across single-level lobbies
     InOutPolicy.LeaveBotanicalAndRockBlank = true;
 }

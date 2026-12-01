@@ -2781,11 +2781,25 @@ void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldScen
         const float ScaleX = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.X));
         const float ScaleY = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Y));
         const float ScaleZ = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Z));
-        const float MaxS   = std::max({ ScaleX, ScaleY, ScaleZ });
-        const float MinS   = std::min({ ScaleX, ScaleY, ScaleZ });
-        const float YawRad = Inst.RotationZDegrees * (3.14159265358979323846f / 180.0f);
-        const float CosZ   = std::cos(YawRad);
-        const float SinZ   = std::sin(YawRad);
+        const float MaxS     = std::max({ ScaleX, ScaleY, ScaleZ });
+        const float MinS     = std::min({ ScaleX, ScaleY, ScaleZ });
+        constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+        const float RollRad  = Inst.RotationXDegrees * kDegToRad;
+        const float PitchRad = Inst.RotationYDegrees * kDegToRad;
+        const float YawRad   = Inst.RotationZDegrees * kDegToRad;
+        const float Cx = std::cos(RollRad),  SxR = std::sin(RollRad);
+        const float Cy = std::cos(PitchRad), SyR = std::sin(PitchRad);
+        const float Cz = std::cos(YawRad),   SzR = std::sin(YawRad);
+
+        const float R00 = Cz * Cy;
+        const float R01 = Cz * SyR * SxR - SzR * Cx;
+        const float R02 = Cz * SyR * Cx  + SzR * SxR;
+        const float R10 = SzR * Cy;
+        const float R11 = SzR * SyR * SxR + Cz * Cx;
+        const float R12 = SzR * SyR * Cx  - Cz * SxR;
+        const float R20 = -SyR;
+        const float R21 = Cy * SxR;
+        const float R22 = Cy * Cx;
 
         const uint32_t Flags =
             (Inst.VisibilityEnabled ? 1u : 0u) |
@@ -2794,31 +2808,31 @@ void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldScen
             (0xFFu << 8u);
 
         GpuClusterInstance128 Dst {};
-        Dst.LocalToWorldRow0[0]   =  CosZ * ScaleX;
-        Dst.LocalToWorldRow0[1]   = -SinZ * ScaleY;
-        Dst.LocalToWorldRow0[2]   =  0.0f;
-        Dst.LocalToWorldRow0[3]   =  Inst.WorldTranslation.X;
-        Dst.LocalToWorldRow1[0]   =  SinZ * ScaleX;
-        Dst.LocalToWorldRow1[1]   =  CosZ * ScaleY;
-        Dst.LocalToWorldRow1[2]   =  0.0f;
-        Dst.LocalToWorldRow1[3]   =  Inst.WorldTranslation.Y;
-        Dst.LocalToWorldRow2[0]   =  0.0f;
-        Dst.LocalToWorldRow2[1]   =  0.0f;
-        Dst.LocalToWorldRow2[2]   =  ScaleZ;
-        Dst.LocalToWorldRow2[3]   =  Inst.WorldTranslation.Z;
+        Dst.LocalToWorldRow0[0]   = R00 * ScaleX;
+        Dst.LocalToWorldRow0[1]   = R01 * ScaleY;
+        Dst.LocalToWorldRow0[2]   = R02 * ScaleZ;
+        Dst.LocalToWorldRow0[3]   = Inst.WorldTranslation.X;
+        Dst.LocalToWorldRow1[0]   = R10 * ScaleX;
+        Dst.LocalToWorldRow1[1]   = R11 * ScaleY;
+        Dst.LocalToWorldRow1[2]   = R12 * ScaleZ;
+        Dst.LocalToWorldRow1[3]   = Inst.WorldTranslation.Y;
+        Dst.LocalToWorldRow2[0]   = R20 * ScaleX;
+        Dst.LocalToWorldRow2[1]   = R21 * ScaleY;
+        Dst.LocalToWorldRow2[2]   = R22 * ScaleZ;
+        Dst.LocalToWorldRow2[3]   = Inst.WorldTranslation.Z;
 
-        Dst.NormalToWorldRow0[0]  =  CosZ / ScaleX;
-        Dst.NormalToWorldRow0[1]  = -SinZ / ScaleY;
-        Dst.NormalToWorldRow0[2]  =  0.0f;
-        Dst.NormalToWorldRow0[3]  =  MaxS;
-        Dst.NormalToWorldRow1[0]  =  SinZ / ScaleX;
-        Dst.NormalToWorldRow1[1]  =  CosZ / ScaleY;
-        Dst.NormalToWorldRow1[2]  =  0.0f;
-        Dst.NormalToWorldRow1[3]  =  MinS;
-        Dst.NormalToWorldRow2[0]  =  0.0f;
-        Dst.NormalToWorldRow2[1]  =  0.0f;
-        Dst.NormalToWorldRow2[2]  =  1.0f / ScaleZ;
-        Dst.NormalToWorldRow2[3]  =  BitCastU32ToF32(static_cast<uint32_t>(Inst.MaterialSlot));
+        Dst.NormalToWorldRow0[0]  = R00 / ScaleX;
+        Dst.NormalToWorldRow0[1]  = R01 / ScaleY;
+        Dst.NormalToWorldRow0[2]  = R02 / ScaleZ;
+        Dst.NormalToWorldRow0[3]  = MaxS;
+        Dst.NormalToWorldRow1[0]  = R10 / ScaleX;
+        Dst.NormalToWorldRow1[1]  = R11 / ScaleY;
+        Dst.NormalToWorldRow1[2]  = R12 / ScaleZ;
+        Dst.NormalToWorldRow1[3]  = MinS;
+        Dst.NormalToWorldRow2[0]  = R20 / ScaleX;
+        Dst.NormalToWorldRow2[1]  = R21 / ScaleY;
+        Dst.NormalToWorldRow2[2]  = R22 / ScaleZ;
+        Dst.NormalToWorldRow2[3]  = BitCastU32ToF32(static_cast<uint32_t>(Inst.MaterialSlot));
 
         Dst.ClusterSpanMeta[0]    = AssetSpan.ClusterBase;
         Dst.ClusterSpanMeta[1]    = AssetSpan.ClusterCount;
@@ -2843,6 +2857,8 @@ void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldScen
         MixF32(InstSig, Inst.WorldTranslation.X);
         MixF32(InstSig, Inst.WorldTranslation.Y);
         MixF32(InstSig, Inst.WorldTranslation.Z);
+        MixF32(InstSig, Inst.RotationXDegrees);
+        MixF32(InstSig, Inst.RotationYDegrees);
         MixF32(InstSig, Inst.RotationZDegrees);
         MixF32(InstSig, ScaleX);
         MixF32(InstSig, ScaleY);
@@ -7027,6 +7043,8 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                 CwbvhInstancePlacementInput P {};
                 P.BlasIndex            = It->second;
                 P.WorldTranslation     = Inst.WorldTranslation;
+                P.RotationXDegrees     = Inst.RotationXDegrees;
+                P.RotationYDegrees     = Inst.RotationYDegrees;
                 P.RotationZDegrees     = Inst.RotationZDegrees;
                 P.UniformScale         = Inst.UniformScale;
                 P.NonUniformScale      = Inst.NonUniformScale;
@@ -7047,6 +7065,8 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                 MixF32(TransformSig, P.WorldTranslation.X);
                 MixF32(TransformSig, P.WorldTranslation.Y);
                 MixF32(TransformSig, P.WorldTranslation.Z);
+                MixF32(TransformSig, P.RotationXDegrees);
+                MixF32(TransformSig, P.RotationYDegrees);
                 MixF32(TransformSig, P.RotationZDegrees);
                 MixF32(TransformSig, P.UniformScale);
                 MixF32(TransformSig, P.NonUniformScale.X);
@@ -7193,19 +7213,36 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
     }
     const auto SyncStart = std::chrono::steady_clock::now();
 
-    // Fast zero-stall dynamic sync for BOTH native 3D Surfel GI AND High-End CWBVH8:
-    // Avoids blocking UploadToDeviceBuffer / AwaitTimelineTick GPU drains (10-38 ms drag spikes on RX 9060 XT / GTX 1650 SUPER)
-    // AND skips unused legacy flat BVH4 + shadow-cascade rebuilds until an engine that actually requires them is activated!
+    bool AnyClipPlaneActive = false;
+    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+    {
+        if (Inst.VisibilityEnabled && Inst.ClipPlaneEnabled)
+        {
+            AnyClipPlaneActive = true;
+            break;
+        }
+    }
+
+    // Fast zero-stall dynamic sync across CWBVH8 + Phase 7A ClusterVis worlds (including multi-world portals when no half-space clip plane is active):
+    // Avoids blocking UploadToDeviceBuffer / AwaitTimelineTick GPU drains (eliminating the 0.5 FPS Level 4 driving stall!)
+    // AND skips unused legacy flat BVH4 + CPU surfel-pool rebuilds on rigid-body motion frames!
     if (DeferDynamicForSurfelGi && !RebuildShadows &&
-        !Scene.ClusterInstances.empty() && Scene.Portals.empty())
+        !Scene.ClusterInstances.empty() && !AnyClipPlaneActive)
     {
         const bool DeferUpload = SceneUploadedOnce;
         (void)SynchronizeMaterialEntriesIfChanged(Scene);
         SynchronizeCompressedBvh8Accelerator(Scene, DeferUpload);
         SynchronizeInstancedClusterPools(Scene, DeferUpload);
-        if (DeferUpload && (!LastRenderedUsedSurfelGi || UploadedEmissiveClusterCount > 0u))
+        if (!DeferUpload)
         {
-            // Host-visible memcpy of emissive triangles/clusters + SVGF temporal light-change invalidation (0 GPU waits!)
+            if (!Scene.Portals.empty())
+            {
+                SynchronizeStokesSurfelPortalBuffers(Scene, true);
+            }
+        }
+        else if (!LastRenderedUsedSurfelGi || UploadedEmissiveClusterCount > 0u || !Scene.Portals.empty())
+        {
+            // Host-visible memcpy of emissive triangles/clusters/portals (0 CPU surfel rebuild, 0 GPU waits!)
             SynchronizeStokesSurfelPortalBuffers(Scene, false);
         }
         SceneUploadedOnce        = true;
@@ -7218,11 +7255,13 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
 
     LegacyFlatSceneNeedsSync = false;
 
+    const bool DeferDynamicUploads = !RebuildShadows && SceneUploadedOnce;
+
     // 0. Synchronize shared two-level tinybvh BVH8_CWBVH + SBVH + split 48 B / 64 B triangle streams (1 BLAS per unique asset!)
-    SynchronizeCompressedBvh8Accelerator(Scene);
+    SynchronizeCompressedBvh8Accelerator(Scene, DeferDynamicUploads);
 
     // 0b. Phase 7A: Synchronize deduplicated compact cluster vertex/index/attrib/header pools + 128 B instance table
-    SynchronizeInstancedClusterPools(Scene);
+    SynchronizeInstancedClusterPools(Scene, DeferDynamicUploads);
 
     const bool BypassLegacyFlatClusterBvh =
         InstancedClusterVisReady &&
@@ -7538,7 +7577,9 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
     }
 
     // 3c. Upload Emissive Triangles/Clusters, Surfel Field, Multi-World Portals & Clip Planes
-    SynchronizeStokesSurfelPortalBuffers(Scene);
+    // Only rebuild the static CPU surfel pool on full scene/lighting init, never on per-frame rigid-body motion!
+    const bool RebuildSurfelPool = RebuildShadows || !SceneUploadedOnce || (UploadedSurfelCount == 0u);
+    SynchronizeStokesSurfelPortalBuffers(Scene, RebuildSurfelPool);
 
     // 4. Build Two-Cascade Solar Shadow Depth on GPU when static geometry or lighting changes
     if (RebuildShadows || !SceneUploadedOnce || SolarShadowDepthBuffer.BufferHandle == VK_NULL_HANDLE)
@@ -7551,8 +7592,11 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
         ProgressiveSampleCount     = 0u;
     }
 
-    SceneUploadedOnce    = true;
-    TemporalHistoryValid = false;
+    if (RebuildShadows || !SceneUploadedOnce)
+    {
+        TemporalHistoryValid = false;
+    }
+    SceneUploadedOnce = true;
     const auto SyncEnd = std::chrono::steady_clock::now();
     LastSceneSyncMilliseconds = static_cast<float>(std::chrono::duration<double, std::milli>(SyncEnd - SyncStart).count());
 }
@@ -8118,23 +8162,26 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 ? SolarShadowAlgorithm::WideTreeRayQuery
                 : Config.ShadowAlgorithm;
         const bool TargetUsesCwbvhFastOnly =
-            (Config.Engine == WorldRenderEngine::MatCapStudio ||
+            (Config.Engine == WorldRenderEngine::MatCap ||
              Config.Engine == WorldRenderEngine::OpenPbrDirect ||
+             Config.Engine == WorldRenderEngine::SurfelGi ||
              Config.Engine == WorldRenderEngine::RealTimeGiHighEnd) &&
             InstancedClusterVisReady &&
             !ForceLegacyFlatVisBuffer &&
             (UploadedCwbvhTlasNodeCount > 0u) &&
-            Scene.Portals.empty() &&
             !AnyClipPlaneActive &&
             !Config.NaniteWireframeOverlay &&
             (Config.DebugChannel == 0u || Config.DebugChannel >= 30u);
         if (TargetUsesCwbvhFastOnly)
         {
-            // Real-time CWBVH8 + Phase 7A ClusterVis engines (MatCap, OpenPBR Direct, High-End CWBVH8)
-            // never read legacy flat BVH4. Materialize only lightweight emissives/surfels/shadows here (~0.5 ms vs 178 ms!).
+            // Real-time CWBVH8 + Phase 7A ClusterVis engines (MatCap, OpenPBR Direct, Portal Surfel GI, High-End CWBVH8)
+            // never read legacy flat BVH4 when no portal half-space clip plane is active (~0.2 ms vs 178+ ms!).
             const auto FastSwitchStart = std::chrono::steady_clock::now();
             (void)SynchronizeMaterialEntriesIfChanged(Scene);
-            SynchronizeStokesSurfelPortalBuffers(Scene, Config.Engine == WorldRenderEngine::RealTimeGiHighEnd);
+            const bool NeedSurfelPool =
+                (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd || Config.Engine == WorldRenderEngine::SurfelGi) &&
+                (UploadedSurfelCount == 0u);
+            SynchronizeStokesSurfelPortalBuffers(Scene, NeedSurfelPool);
             if (!Scene.PhotometricProfiles.empty() && UploadedPhotometricProfiles != static_cast<uint32_t>(Scene.PhotometricProfiles.size()))
             {
                 std::vector<float> FlatTables;

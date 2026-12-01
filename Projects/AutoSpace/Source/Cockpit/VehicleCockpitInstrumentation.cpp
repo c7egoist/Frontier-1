@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -145,15 +146,22 @@ struct Canvas2D
         float Span = EndDeg - StartDeg;
         if (Span <= 0.1f) return;
 
+        const float MinRad   = std::max(0.0f, InnerR - 1.2f);
+        const float MaxRad   = OuterR + 1.2f;
+        const float MinRadSq = MinRad * MinRad;
+        const float MaxRadSq = MaxRad * MaxRad;
+
         for (int32_t Y = MinY; Y <= MaxY; ++Y)
         {
-            const float Dy = static_cast<float>(Y) + 0.5f - Cy;
+            const float Dy   = static_cast<float>(Y) + 0.5f - Cy;
+            const float DySq = Dy * Dy;
             for (int32_t X = MinX; X <= MaxX; ++X)
             {
-                const float Dx = static_cast<float>(X) + 0.5f - Cx;
-                const float Dist = std::sqrt(Dx * Dx + Dy * Dy);
-                if (Dist < InnerR - 1.2f || Dist > OuterR + 1.2f) continue;
+                const float Dx     = static_cast<float>(X) + 0.5f - Cx;
+                const float DistSq = Dx * Dx + DySq;
+                if (DistSq < MinRadSq || DistSq > MaxRadSq) continue;
 
+                const float Dist = std::sqrt(DistSq);
                 float Deg = std::atan2(Dy, Dx) * Frontier::Constants::RadToDegFloat;
                 while (Deg < StartDeg) Deg += 360.0f;
                 while (Deg >= StartDeg + 360.0f) Deg -= 360.0f;
@@ -369,12 +377,19 @@ WorldRenderEngine VehicleCockpitInstrumentation::ResolveHmiRenderEngine(
 {
     switch (SyncMode)
     {
-        case HmiEngineSyncMode::SyncToMain:      return MainEngine;
+        case HmiEngineSyncMode::SyncToMain:
+            // Default SyncToMain uses fast direct physical shading when the main viewport runs temporal GI / path tracing,
+            // both multiplying cockpit FPS and preserving the main viewport's SVGF temporal history intact!
+            if (MainEngine == WorldRenderEngine::MatCap)
+            {
+                return WorldRenderEngine::MatCap;
+            }
+            return WorldRenderEngine::OpenPbrDirect;
         case HmiEngineSyncMode::ForceOpenPbr:    return WorldRenderEngine::OpenPbrDirect;
         case HmiEngineSyncMode::ForceSurfelGi:   return WorldRenderEngine::SurfelGi;
         case HmiEngineSyncMode::ForceMatCap:     return WorldRenderEngine::MatCap;
         case HmiEngineSyncMode::ForcePathTracer: return WorldRenderEngine::PathTracerGameRealtime;
-        default:                                 return MainEngine;
+        default:                                 return WorldRenderEngine::OpenPbrDirect;
     }
 }
 
@@ -424,8 +439,9 @@ PerspectiveCameraBasis VehicleCockpitInstrumentation::BuildHmiFeedCamera(
     Cam.TargetPoint        = TransformLocalPointToWorld(LocalTarget, VehiclePosWorld, C, S);
     Cam.WorldUpAxis        = { 0.0f, 0.0f, 1.0f };
     Cam.VerticalFovRadians = FovDeg * Frontier::Constants::DegToRadFloat;
-    Cam.ViewportWidthPx    = HmiFeedWidthPx;
-    Cam.ViewportHeightPx   = HmiFeedHeightPx;
+    // Balanced 3:4 internal camera feed resolution (228x162 -> upsampled cleanly into 304x216 HMI viewport: 44% fewer GPU pixels!)
+    Cam.ViewportWidthPx    = 228u;
+    Cam.ViewportHeightPx   = 162u;
     Cam.NearClipMeters     = 0.08f;
     return Cam;
 }
@@ -1015,10 +1031,67 @@ void VehicleCockpitInstrumentation::PublishCockpitDisplaysToScene(
     float                                               VehicleYawDeg,
     bool                                                IncludeInCarDisplays)
 {
-    if (Scene.CockpitDisplayAtlasRgba8.size() != TotalTexels_)
+    const bool FirstInit = (Scene.CockpitDisplayAtlasRgba8.size() != TotalTexels_);
+    if (FirstInit)
     {
         Scene.CockpitDisplayAtlasRgba8.assign(TotalTexels_, 0u);
     }
+
+    // Always keep 3D world-space display quad anchors locked to the moving chassis every frame (< 1 us CPU!)
+    Scene.CockpitDisplays = BuildWorldDisplaySpecs(VehiclePosWorld, VehicleYawDeg, HmiPanel, IncludeInCarDisplays);
+
+    // Balanced 30 Hz + dirty-gated rasterization:
+    // - Immediate redraw on button hover/click, view-mode switch, or fresh HMI camera feed;
+    // - Throttled to 30 Hz (33.3 ms) when quantized telemetry changes, 0 ms CPU + 0 GPU upload when steady!
+    auto MixHash = [](uint64_t H, uint64_t V) noexcept -> uint64_t
+    {
+        return (H ^ V) * 1099511628211ull;
+    };
+    uint64_t InteractiveSig = 14695981039346656037ull;
+    InteractiveSig = MixHash(InteractiveSig, IncludeInCarDisplays ? 1ull : 0ull);
+    InteractiveSig = MixHash(InteractiveSig, HmiPanel.WindshieldHudEnabled ? 1ull : 0ull);
+    InteractiveSig = MixHash(InteractiveSig, HmiPanel.OnScreenHudEnabled ? 1ull : 0ull);
+    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(HmiPanel.FeedMode));
+    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(HmiPanel.EngineMode));
+    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(HmiPanel.HoveredButton));
+    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(HmiPanel.LastClickedButton));
+    InteractiveSig = MixHash(InteractiveSig, (HmiPanel.ClickFlashSeconds > 0.0f) ? 1ull : 0ull);
+    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(Telemetry.MainRenderEngine));
+    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(Telemetry.ActiveHmiRenderEngine));
+
+    uint64_t TelemetrySig = 14695981039346656037ull;
+    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.SpeedKph)));
+    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.EngineRpm * 0.04f))); // 25 RPM steps
+    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(static_cast<int64_t>(Telemetry.Gear) + 16));
+    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.Throttle01 * 50.0f)));
+    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.Brake01 * 50.0f)));
+    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.SteerInput * 40.0f)));
+    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.RearSlipRatio * 50.0f)));
+    TelemetrySig = MixHash(TelemetrySig, Telemetry.AbsActive ? 1ull : 0ull);
+    TelemetrySig = MixHash(TelemetrySig, Telemetry.StabilityAssistOn ? 1ull : 0ull);
+    TelemetrySig = MixHash(TelemetrySig, Telemetry.AutomaticTransmission ? 1ull : 0ull);
+
+    const double NowSec = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    const uint8_t* FeedPtr = HmiFeedRgba8.empty() ? nullptr : HmiFeedRgba8.data();
+    const bool ImmediateDirty =
+        FirstInit ||
+        (InteractiveSig != LastInteractiveSig_) ||
+        (IncludeInCarDisplays && FeedPtr != LastFeedPtr_);
+    const bool ThrottledTelemetryDirty =
+        (TelemetrySig != LastTelemetrySig_) &&
+        ((NowSec - LastRasterClockSec_) >= (1.0 / 30.0));
+
+    if (!ImmediateDirty && !ThrottledTelemetryDirty)
+    {
+        Scene.CockpitDisplayAtlasGeneration = AtlasGen_;
+        return;
+    }
+
+    LastInteractiveSig_ = InteractiveSig;
+    LastTelemetrySig_   = TelemetrySig;
+    LastFeedPtr_        = FeedPtr;
+    LastRasterClockSec_ = NowSec;
 
     uint32_t* Base = Scene.CockpitDisplayAtlasRgba8.data();
     if (IncludeInCarDisplays)
@@ -1035,7 +1108,6 @@ void VehicleCockpitInstrumentation::PublishCockpitDisplaysToScene(
         RenderOnScreenOverlayCanvas(Base + OverlayOffset_, Telemetry);
     }
 
-    Scene.CockpitDisplays              = BuildWorldDisplaySpecs(VehiclePosWorld, VehicleYawDeg, HmiPanel, IncludeInCarDisplays);
     Scene.CockpitDisplayAtlasGeneration = ++AtlasGen_;
 }
 

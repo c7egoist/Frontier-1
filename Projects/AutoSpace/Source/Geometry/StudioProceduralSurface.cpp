@@ -2771,6 +2771,215 @@ StudioBuiltMesh BuildAssembledControlVehicleSurface(
     return Out;
 }
 
+StudioBuiltMesh BuildControlVehicleChassisSurface(
+    const Frontier::Codecs::AssembledControlVehicle& Vehicle,
+    const StudioMaterialPalette&                     Palette,
+    uint16_t                                         BodyPaintMaterialSlot,
+    uint16_t                                         BrakeCaliperMaterialSlot,
+    const StudioMeshBakeTransform&                   Transform,
+    std::string_view                                 MeshTitle,
+    bool                                             IncludeCockpitInterior)
+{
+    using namespace Frontier::Codecs;
+
+    // Measure ground plane MinZ across the full assembled vehicle (including tyres) so chassis ride height stays exact!
+    float FullVehicleMinZ = 1.0e9f;
+    const float PitchRad  = Transform.PitchDegrees * Frontier::Constants::DegToRadFloat;
+    const float YawRad    = Transform.YawDegrees * Frontier::Constants::DegToRadFloat;
+    const float RollRad   = Transform.RollDegrees * Frontier::Constants::DegToRadFloat;
+    const auto XformPosOnly = [&](Axis3D ZupPt) noexcept -> Axis3D
+    {
+        const Axis3D Html = Frontier::Mathematics::ConvertVectorBetweenBases(
+            ZupPt * Transform.UniformScale,
+            Frontier::Mathematics::WorldCoordinateBasis::RightHandedZUp,
+            Frontier::Mathematics::WorldCoordinateBasis::RightHandedYUp);
+        const Axis3D Rot = RotateHtmlYUpVector(Html, PitchRad, YawRad, RollRad);
+        return Frontier::Mathematics::ConvertVectorBetweenBases(
+            Rot,
+            Frontier::Mathematics::WorldCoordinateBasis::RightHandedYUp,
+            Frontier::Mathematics::WorldCoordinateBasis::RightHandedZUp);
+    };
+    for (const auto& Tri : Vehicle.Triangles)
+    {
+        FullVehicleMinZ = std::min({
+            FullVehicleMinZ,
+            XformPosOnly(Tri.CornerA).Z,
+            XformPosOnly(Tri.CornerB).Z,
+            XformPosOnly(Tri.CornerC).Z
+        });
+    }
+
+    AssembledControlVehicle ChassisOnly {};
+    ChassisOnly.Triangles.reserve(Vehicle.Triangles.size());
+    float ChassisMinZ = 1.0e9f;
+    for (const auto& Tri : Vehicle.Triangles)
+    {
+        if (Tri.Part != VehicleSubassemblyPart::BodyChassis)
+        {
+            continue;
+        }
+        ChassisOnly.Triangles.push_back(Tri);
+        ChassisMinZ = std::min({
+            ChassisMinZ,
+            XformPosOnly(Tri.CornerA).Z,
+            XformPosOnly(Tri.CornerB).Z,
+            XformPosOnly(Tri.CornerC).Z
+        });
+    }
+
+    StudioBuiltMesh Out = BuildAssembledControlVehicleSurface(
+        ChassisOnly,
+        Palette,
+        BodyPaintMaterialSlot,
+        BrakeCaliperMaterialSlot,
+        Transform,
+        MeshTitle,
+        IncludeCockpitInterior);
+
+    // Restore exact sprung ride height above the tyre ground plane (BuildAssembledControlVehicleSurface subtracted ChassisMinZ)
+    if (std::isfinite(FullVehicleMinZ) && std::isfinite(ChassisMinZ))
+    {
+        const float RideHeightLiftZ = ChassisMinZ - FullVehicleMinZ;
+        if (std::fabs(RideHeightLiftZ) > 1.0e-5f)
+        {
+            for (auto& V : Out.Network.Vertices)
+            {
+                V.Axes.Z += RideHeightLiftZ;
+            }
+        }
+    }
+    return Out;
+}
+
+StudioBuiltMesh BuildControlVehicleWheelCornerSurface(
+    const Frontier::Codecs::AssembledControlVehicle& Vehicle,
+    const StudioMaterialPalette&                     Palette,
+    uint16_t                                         BodyPaintMaterialSlot,
+    uint16_t                                         BrakeCaliperMaterialSlot,
+    uint32_t                                         CornerIndex,
+    Frontier::Mathematics::Axis3D&                   OutLocalHubZUp,
+    const StudioMeshBakeTransform&                   Transform,
+    std::string_view                                 MeshTitle)
+{
+    using namespace Frontier::Codecs;
+
+    OutLocalHubZUp = { 0.0f, 0.0f, 0.50855f };
+    StudioBuiltMesh Out {};
+    Out.Network.NetworkTitle = std::string(MeshTitle);
+    if (Vehicle.Triangles.empty())
+    {
+        return Out;
+    }
+
+    VehicleSubassemblyPart TargetRim  = VehicleSubassemblyPart::RimFrontLeft;
+    VehicleSubassemblyPart TargetTyre = VehicleSubassemblyPart::TyreFrontLeft;
+    switch (CornerIndex & 3u)
+    {
+        case 0u:
+            TargetRim  = VehicleSubassemblyPart::RimFrontLeft;
+            TargetTyre = VehicleSubassemblyPart::TyreFrontLeft;
+            break;
+        case 1u:
+            TargetRim  = VehicleSubassemblyPart::RimFrontRight;
+            TargetTyre = VehicleSubassemblyPart::TyreFrontRight;
+            break;
+        case 2u:
+            TargetRim  = VehicleSubassemblyPart::RimRearLeft;
+            TargetTyre = VehicleSubassemblyPart::TyreRearLeft;
+            break;
+        default:
+            TargetRim  = VehicleSubassemblyPart::RimRearRight;
+            TargetTyre = VehicleSubassemblyPart::TyreRearRight;
+            break;
+    }
+
+    const float PitchRad = Transform.PitchDegrees * Frontier::Constants::DegToRadFloat;
+    const float YawRad   = Transform.YawDegrees * Frontier::Constants::DegToRadFloat;
+    const float RollRad  = Transform.RollDegrees * Frontier::Constants::DegToRadFloat;
+    const auto XformPosOnly = [&](Axis3D ZupPt) noexcept -> Axis3D
+    {
+        const Axis3D Html = Frontier::Mathematics::ConvertVectorBetweenBases(
+            ZupPt * Transform.UniformScale,
+            Frontier::Mathematics::WorldCoordinateBasis::RightHandedZUp,
+            Frontier::Mathematics::WorldCoordinateBasis::RightHandedYUp);
+        const Axis3D Rot = RotateHtmlYUpVector(Html, PitchRad, YawRad, RollRad);
+        return Frontier::Mathematics::ConvertVectorBetweenBases(
+            Rot,
+            Frontier::Mathematics::WorldCoordinateBasis::RightHandedYUp,
+            Frontier::Mathematics::WorldCoordinateBasis::RightHandedZUp);
+    };
+
+    float FullVehicleMinZ = 1.0e9f;
+    for (const auto& Tri : Vehicle.Triangles)
+    {
+        FullVehicleMinZ = std::min({
+            FullVehicleMinZ,
+            XformPosOnly(Tri.CornerA).Z,
+            XformPosOnly(Tri.CornerB).Z,
+            XformPosOnly(Tri.CornerC).Z
+        });
+    }
+
+    AssembledControlVehicle WheelOnly {};
+    WheelOnly.Triangles.reserve(4096u);
+    float WheelMinZ = 1.0e9f;
+    for (const auto& Tri : Vehicle.Triangles)
+    {
+        if (Tri.Part != TargetRim && Tri.Part != TargetTyre)
+        {
+            continue;
+        }
+        WheelOnly.Triangles.push_back(Tri);
+        WheelMinZ = std::min({
+            WheelMinZ,
+            XformPosOnly(Tri.CornerA).Z,
+            XformPosOnly(Tri.CornerB).Z,
+            XformPosOnly(Tri.CornerC).Z
+        });
+    }
+
+    Out = BuildAssembledControlVehicleSurface(
+        WheelOnly,
+        Palette,
+        BodyPaintMaterialSlot,
+        BrakeCaliperMaterialSlot,
+        Transform,
+        MeshTitle,
+        false);
+    if (Out.Network.Vertices.empty())
+    {
+        return Out;
+    }
+
+    // Restore exact Z relative to the full vehicle ground plane, then pivot around the concentric wheel hub (0, 0, 0)!
+    const float LiftZ = (std::isfinite(FullVehicleMinZ) && std::isfinite(WheelMinZ)) ? (WheelMinZ - FullVehicleMinZ) : 0.0f;
+    Axis3D BoundsMin {  1.0e9f,  1.0e9f,  1.0e9f };
+    Axis3D BoundsMax { -1.0e9f, -1.0e9f, -1.0e9f };
+    for (auto& V : Out.Network.Vertices)
+    {
+        V.Axes.Z += LiftZ;
+        BoundsMin.X = std::min(BoundsMin.X, V.Axes.X);
+        BoundsMin.Y = std::min(BoundsMin.Y, V.Axes.Y);
+        BoundsMin.Z = std::min(BoundsMin.Z, V.Axes.Z);
+        BoundsMax.X = std::max(BoundsMax.X, V.Axes.X);
+        BoundsMax.Y = std::max(BoundsMax.Y, V.Axes.Y);
+        BoundsMax.Z = std::max(BoundsMax.Z, V.Axes.Z);
+    }
+
+    OutLocalHubZUp = {
+        0.5f * (BoundsMin.X + BoundsMax.X),
+        0.5f * (BoundsMin.Y + BoundsMax.Y),
+        0.5f * (BoundsMin.Z + BoundsMax.Z)
+    };
+    for (auto& V : Out.Network.Vertices)
+    {
+        V.Axes.X -= OutLocalHubZUp.X;
+        V.Axes.Y -= OutLocalHubZUp.Y;
+        V.Axes.Z -= OutLocalHubZUp.Z;
+    }
+    return Out;
+}
+
 StudioBuiltMesh BuildDynamicEmissiveOrbSurface(
     const StudioMaterialPalette& Palette,
     float                        RadiusMeters)

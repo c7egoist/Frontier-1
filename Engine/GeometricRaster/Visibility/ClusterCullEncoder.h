@@ -49,7 +49,9 @@ struct RigidClusterInstance
     float                                                UniformScale        = 1.0f;                     // [-]   - Uniform rigid world scale
     uint16_t                                             MaterialSlot        = 0u;                       // [idx] - CompactMaterialRegister slot
     bool                                                 TransparentGlass    = false;                    // [-]   - Routed to 2-layer glass depth-peel rasterization
-    float                                                RotationZDegrees    = 0.0f;                     // [deg] - Rigid Z-up yaw rotation
+    float                                                RotationXDegrees    = 0.0f;                     // [deg] - Rigid X-axis roll rotation (local first)
+    float                                                RotationYDegrees    = 0.0f;                     // [deg] - Rigid Y-axis pitch / axle spin rotation
+    float                                                RotationZDegrees    = 0.0f;                     // [deg] - Rigid Z-up yaw / steering rotation (world last)
     Mathematics::Axis3D                                  NonUniformScale     { 1.0f, 1.0f, 1.0f };       // [-]   - Full 3-axis rigid scale
     Mathematics::Axis3D                                  LocalHalfExtents    { 0.5f, 0.5f, 0.5f };       // [m]   - Unscaled local half-extents / shape radii
     uint32_t                                             AnalyticalShapeCode = DistanceShapeBakedVolume; // [-]   - Analytical primitive shape tag

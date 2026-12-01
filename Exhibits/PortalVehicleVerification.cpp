@@ -190,6 +190,21 @@ bool VerifyLobbySwitchDrivingTransit()
         std::cerr << "[FAIL] Lobby 4 hero vehicle physics stayed disabled after hot-switch from Lobby 1!\n";
         return false;
     }
+    // Verify fluid / smoke & particles are disabled in Level 4 (Training Ground)
+    {
+        const auto& Lobby4 = Session.InspectLobbyLifecycle();
+        if (Lobby4.InspectPolicy().EnableEngineParticles ||
+            !Lobby4.InspectParticleClouds().empty() ||
+            !Lobby4.InspectWorldScene().Atmosphere.Fog.LocalFogs.empty())
+        {
+            std::cerr << "[FAIL] Level 4 fluid/particles should be disabled (policy="
+                      << Lobby4.InspectPolicy().EnableEngineParticles
+                      << ", clouds=" << Lobby4.InspectParticleClouds().size()
+                      << ", localFogs=" << Lobby4.InspectWorldScene().Atmosphere.Fog.LocalFogs.size() << ")\n";
+            return false;
+        }
+        std::cout << "[OK] Level 4 fluid, smoke & particle clouds disabled cleanly\n";
+    }
 
     // 3. Drive straight into the World A 2D portal (X=11.5m) and confirm seamless World A -> World B Jolt transit!
     {
@@ -237,6 +252,48 @@ bool VerifyLobbySwitchDrivingTransit()
         std::cout << "[OK] Lobby 1 -> Lobby 4 hot-switch driving + split-wheel dual-world physics + World A -> World B transit: transits="
                   << Lobby.QueryHeroPortalTransitCount()
                   << " final=(" << FinalPos.X << ", " << FinalPos.Y << ", " << FinalPos.Z << ") m\n";
+
+        // 4. Verify articulated 4-wheel rolling spin (RotationYDegrees) & Ackermann front steering (RotationZDegrees)!
+        const auto& Instances = Lobby.InspectWorldScene().ClusterInstances;
+        if (Instances.size() < 5u)
+        {
+            std::cerr << "[FAIL] Expected articulated chassis + 4 wheel instances in Lobby 4, got " << Instances.size() << "\n";
+            return false;
+        }
+        // ClusterInstances[0] = chassis, ClusterInstances[1..4] = FL, FR, RL, RR wheels
+        const float SpinFL = Instances[1u].RotationYDegrees;
+        const float SpinFR = Instances[2u].RotationYDegrees;
+        const float SpinRL = Instances[3u].RotationYDegrees;
+        const float SpinRR = Instances[4u].RotationYDegrees;
+        if (!(SpinFL > 180.0f && SpinFR > 180.0f && SpinRL > 180.0f && SpinRR > 180.0f))
+        {
+            std::cerr << "[FAIL] Wheels did not spin forward while driving: FL=" << SpinFL
+                      << " FR=" << SpinFR << " RL=" << SpinRL << " RR=" << SpinRR << " deg\n";
+            return false;
+        }
+
+        // Apply right steering input and verify front wheels (FL/FR) steer relative to chassis & rear wheels!
+        VehicleControlDirective SteerCmd {};
+        SteerCmd.Category           = VehicleDirectiveCategory::DriverInput;
+        SteerCmd.ThrottleNormalized = 0.35f;
+        SteerCmd.SteeringNormalized = 0.90f;
+        (void)Lobby.SubmitHeroVehicleDirective(SteerCmd);
+        for (int Step = 0; Step < 24; ++Step)
+        {
+            Lobby.TickSimulation(1.0 / 60.0);
+        }
+        const float ChassisYaw = Instances[0u].RotationZDegrees;
+        const float SteerRelFL = Instances[1u].RotationZDegrees - ChassisYaw;
+        const float SteerRelFR = Instances[2u].RotationZDegrees - ChassisYaw;
+        const float SteerRelRL = Instances[3u].RotationZDegrees - ChassisYaw;
+        if (!(SteerRelFL < -10.0f && SteerRelFR < -10.0f && std::fabs(SteerRelRL) < 0.5f))
+        {
+            std::cerr << "[FAIL] Front Ackermann steering mismatch: relFL=" << SteerRelFL
+                      << " relFR=" << SteerRelFR << " relRL=" << SteerRelRL << " deg\n";
+            return false;
+        }
+        std::cout << "[OK] Articulated 3D wheels verified: rolling spin=(" << SpinFL << ", " << SpinRL
+                  << ") deg, front Ackermann steer=(" << SteerRelFL << ", " << SteerRelFR << ") deg\n";
     }
 
     Session.Finalize();

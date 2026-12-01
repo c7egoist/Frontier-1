@@ -797,28 +797,43 @@ void BuildCompressedBvh8Tlas(
         {
             continue;
         }
-        const float Rad = P.RotationZDegrees * Constants::DegToRadFloat;
-        const float CosZ = std::cos(Rad);
-        const float SinZ = std::sin(Rad);
+        const float RollRad  = P.RotationXDegrees * Constants::DegToRadFloat;
+        const float PitchRad = P.RotationYDegrees * Constants::DegToRadFloat;
+        const float YawRad   = P.RotationZDegrees * Constants::DegToRadFloat;
+        const float Cx = std::cos(RollRad),  SxR = std::sin(RollRad);
+        const float Cy = std::cos(PitchRad), SyR = std::sin(PitchRad);
+        const float Cz = std::cos(YawRad),   SzR = std::sin(YawRad);
 
-        // Forward transform: World = Rz * (Scale * Local) + Translation
+        // Orthonormal rotation R = Rz(Yaw) * Ry(Pitch) * Rx(Roll):
+        // spins local wheel axle Y by Pitch first, then steers/orients around world Z by Yaw!
+        const float R00 = Cz * Cy;
+        const float R01 = Cz * SyR * SxR - SzR * Cx;
+        const float R02 = Cz * SyR * Cx  + SzR * SxR;
+        const float R10 = SzR * Cy;
+        const float R11 = SzR * SyR * SxR + Cz * Cx;
+        const float R12 = SzR * SyR * Cx  - Cz * SxR;
+        const float R20 = -SyR;
+        const float R21 = Cy * SxR;
+        const float R22 = Cy * Cx;
+
+        // Forward transform: World = R * (Scale * Local) + Translation
         GpuCwbvhTlasInstance128 Inst {};
-        Inst.LocalToWorldRow0[0] =  CosZ * Sx;
-        Inst.LocalToWorldRow0[1] = -SinZ * Sy;
-        Inst.LocalToWorldRow0[2] =  0.0f;
-        Inst.LocalToWorldRow0[3] =  P.WorldTranslation.X;
+        Inst.LocalToWorldRow0[0] = R00 * Sx;
+        Inst.LocalToWorldRow0[1] = R01 * Sy;
+        Inst.LocalToWorldRow0[2] = R02 * Sz;
+        Inst.LocalToWorldRow0[3] = P.WorldTranslation.X;
 
-        Inst.LocalToWorldRow1[0] =  SinZ * Sx;
-        Inst.LocalToWorldRow1[1] =  CosZ * Sy;
-        Inst.LocalToWorldRow1[2] =  0.0f;
-        Inst.LocalToWorldRow1[3] =  P.WorldTranslation.Y;
+        Inst.LocalToWorldRow1[0] = R10 * Sx;
+        Inst.LocalToWorldRow1[1] = R11 * Sy;
+        Inst.LocalToWorldRow1[2] = R12 * Sz;
+        Inst.LocalToWorldRow1[3] = P.WorldTranslation.Y;
 
-        Inst.LocalToWorldRow2[0] =  0.0f;
-        Inst.LocalToWorldRow2[1] =  0.0f;
-        Inst.LocalToWorldRow2[2] =  Sz;
-        Inst.LocalToWorldRow2[3] =  P.WorldTranslation.Z;
+        Inst.LocalToWorldRow2[0] = R20 * Sx;
+        Inst.LocalToWorldRow2[1] = R21 * Sy;
+        Inst.LocalToWorldRow2[2] = R22 * Sz;
+        Inst.LocalToWorldRow2[3] = P.WorldTranslation.Z;
 
-        // Exact inverse: Local = InvScale * Rz^T * (World - Translation)
+        // Exact inverse: Local = InvScale * R^T * (World - Translation)
         const float InvSx = 1.0f / Sx;
         const float InvSy = 1.0f / Sy;
         const float InvSz = 1.0f / Sz;
@@ -826,20 +841,20 @@ void BuildCompressedBvh8Tlas(
         const float Ty = P.WorldTranslation.Y;
         const float Tz = P.WorldTranslation.Z;
 
-        Inst.WorldToLocalRow0[0] =  CosZ * InvSx;
-        Inst.WorldToLocalRow0[1] =  SinZ * InvSx;
-        Inst.WorldToLocalRow0[2] =  0.0f;
-        Inst.WorldToLocalRow0[3] = -(CosZ * Tx + SinZ * Ty) * InvSx;
+        Inst.WorldToLocalRow0[0] = R00 * InvSx;
+        Inst.WorldToLocalRow0[1] = R10 * InvSx;
+        Inst.WorldToLocalRow0[2] = R20 * InvSx;
+        Inst.WorldToLocalRow0[3] = -(R00 * Tx + R10 * Ty + R20 * Tz) * InvSx;
 
-        Inst.WorldToLocalRow1[0] = -SinZ * InvSy;
-        Inst.WorldToLocalRow1[1] =  CosZ * InvSy;
-        Inst.WorldToLocalRow1[2] =  0.0f;
-        Inst.WorldToLocalRow1[3] = -(-SinZ * Tx + CosZ * Ty) * InvSy;
+        Inst.WorldToLocalRow1[0] = R01 * InvSy;
+        Inst.WorldToLocalRow1[1] = R11 * InvSy;
+        Inst.WorldToLocalRow1[2] = R21 * InvSy;
+        Inst.WorldToLocalRow1[3] = -(R01 * Tx + R11 * Ty + R21 * Tz) * InvSy;
 
-        Inst.WorldToLocalRow2[0] =  0.0f;
-        Inst.WorldToLocalRow2[1] =  0.0f;
-        Inst.WorldToLocalRow2[2] =  InvSz;
-        Inst.WorldToLocalRow2[3] = -Tz * InvSz;
+        Inst.WorldToLocalRow2[0] = R02 * InvSz;
+        Inst.WorldToLocalRow2[1] = R12 * InvSz;
+        Inst.WorldToLocalRow2[2] = R22 * InvSz;
+        Inst.WorldToLocalRow2[3] = -(R02 * Tx + R12 * Ty + R22 * Tz) * InvSz;
 
         Inst.BlasOffsets[0] = BlasNodeBaseIndices[P.BlasIndex];
         Inst.BlasOffsets[1] = BlasTriBaseFloat4s[P.BlasIndex];
@@ -863,9 +878,9 @@ void BuildCompressedBvh8Tlas(
             const float Lx = (CornerMask & 1u) ? Blas->LocalBoundsMax.X : Blas->LocalBoundsMin.X;
             const float Ly = (CornerMask & 2u) ? Blas->LocalBoundsMax.Y : Blas->LocalBoundsMin.Y;
             const float Lz = (CornerMask & 4u) ? Blas->LocalBoundsMax.Z : Blas->LocalBoundsMin.Z;
-            const float Wx = Inst.LocalToWorldRow0[0] * Lx + Inst.LocalToWorldRow0[1] * Ly + Inst.LocalToWorldRow0[3];
-            const float Wy = Inst.LocalToWorldRow1[0] * Lx + Inst.LocalToWorldRow1[1] * Ly + Inst.LocalToWorldRow1[3];
-            const float Wz = Inst.LocalToWorldRow2[2] * Lz + Inst.LocalToWorldRow2[3];
+            const float Wx = Inst.LocalToWorldRow0[0] * Lx + Inst.LocalToWorldRow0[1] * Ly + Inst.LocalToWorldRow0[2] * Lz + Inst.LocalToWorldRow0[3];
+            const float Wy = Inst.LocalToWorldRow1[0] * Lx + Inst.LocalToWorldRow1[1] * Ly + Inst.LocalToWorldRow1[2] * Lz + Inst.LocalToWorldRow1[3];
+            const float Wz = Inst.LocalToWorldRow2[0] * Lx + Inst.LocalToWorldRow2[1] * Ly + Inst.LocalToWorldRow2[2] * Lz + Inst.LocalToWorldRow2[3];
             WMin.X = std::min(WMin.X, Wx); WMin.Y = std::min(WMin.Y, Wy); WMin.Z = std::min(WMin.Z, Wz);
             WMax.X = std::max(WMax.X, Wx); WMax.Y = std::max(WMax.Y, Wy); WMax.Z = std::max(WMax.Z, Wz);
         }

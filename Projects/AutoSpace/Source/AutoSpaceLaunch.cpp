@@ -1185,7 +1185,9 @@ int main(int ArgumentCount, char** ArgumentVector)
         bool SyncedGpuThisCycle = false;
         if (DrivingCamActive)
         {
-            // Keep a soft skylight fill quad mounted inside the cabin roof so the sculpted dash, wheel & console stay crisp
+            // Mount the soft cabin skylight fill quad ONLY when inside the cockpit / HMI view so exterior driving
+            // never invalidates EmissiveInputSig on every frame!
+            if (InteriorViewActive)
             {
                 const float YawRadL = HeroYawWorldDeg * Frontier::Constants::DegToRadFloat;
                 const float Cl = std::cos(YawRadL), Sl = std::sin(YawRadL);
@@ -1202,12 +1204,20 @@ int main(int ArgumentCount, char** ArgumentVector)
                     { 2.60f, 2.75f, 3.05f },
                     false);
             }
+            else if (!Scene.AreaLights.empty())
+            {
+                Scene.AreaLights.clear();
+            }
 
             const auto ActiveHmiEngine = AutoSpace::VehicleCockpitInstrumentation::ResolveHmiRenderEngine(
                 RenderConfiguration.Engine,
                 HmiPanel.EngineMode);
 
-            // Synchronize scene once before secondary HMI render pass so both passes share the same BVH4/SDF/Clipmap
+            const bool UseFastDynamicSync =
+                (RenderConfiguration.Engine <= Frontier::GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd) &&
+                !RenderConfiguration.NaniteWireframeOverlay;
+
+            // Synchronize scene once before secondary HMI render pass using fast zero-stall CWBVH8/ClusterVis sync
             if (GpuWorldReady)
             {
                 if (SceneGpuDirty)
@@ -1216,24 +1226,29 @@ int main(int ArgumentCount, char** ArgumentVector)
                     {
                         CpuRenderer.SynchronizeWorldAtmosphere(Scene);
                     }
-                    GpuRenderer.SynchronizeSceneResources(Scene, true);
+                    GpuRenderer.SynchronizeSceneResources(Scene, true, UseFastDynamicSync);
                     SceneGpuDirty = false;
                 }
                 else
                 {
                     (void)GpuRenderer.SynchronizeMaterialEntriesIfChanged(Scene);
-                    GpuRenderer.SynchronizeSceneResources(Scene, false);
+                    GpuRenderer.SynchronizeSceneResources(Scene, false, UseFastDynamicSync);
                 }
                 SyncedGpuThisCycle = true;
             }
 
-            // Render live secondary engine pass ONLY when inside the cockpit / HMI view (never in exterior Chase/Drift/Orbit views!)
+            // Render live secondary engine pass ONLY inside the cockpit / HMI view, throttled to ~15 Hz (66.7 ms)
+            // so synchronous readback never stalls 60+ FPS driving!
+            static double LastHmiFeedClockSec = -100.0;
+            const double  HmiClockNowSec = std::chrono::duration<double>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
             const bool ShouldRenderHmiFeed =
                 GpuWorldReady &&
                 InteriorViewActive &&
-                (HmiFeedRgba8.empty() || ((PresentedCycles & 1u) == 0u));
+                (HmiFeedRgba8.empty() || ((HmiClockNowSec - LastHmiFeedClockSec) >= (1.0 / 15.0)));
             if (ShouldRenderHmiFeed)
             {
+                LastHmiFeedClockSec = HmiClockNowSec;
                 for (auto& Disp : Scene.CockpitDisplays)
                 {
                     Disp.Enabled = false;
@@ -1298,7 +1313,7 @@ int main(int ArgumentCount, char** ArgumentVector)
                 HmiFeedH,
                 HeroPosWorld,
                 HeroYawWorldDeg,
-                /*IncludeInCarDisplays=*/true);
+                /*IncludeInCarDisplays=*/InteriorViewActive);
         }
         else
         {
@@ -1313,20 +1328,23 @@ int main(int ArgumentCount, char** ArgumentVector)
         {
             if (!SyncedGpuThisCycle)
             {
+                const bool UseFastDynamicSync =
+                    (RenderConfiguration.Engine <= Frontier::GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd) &&
+                    !RenderConfiguration.NaniteWireframeOverlay;
                 if (SceneGpuDirty)
                 {
                     if (Scene.Atmosphere.Medium.AtmosphereEnabled)
                     {
                         CpuRenderer.SynchronizeWorldAtmosphere(Scene);
                     }
-                    GpuRenderer.SynchronizeSceneResources(Scene, true);
+                    GpuRenderer.SynchronizeSceneResources(Scene, true, UseFastDynamicSync);
                     SceneGpuDirty = false;
                 }
                 else if (Session.InspectLobbyLifecycle().QueryHeroVehiclePhysicsActive() ||
                          Session.InspectLobbyLifecycle().QueryDynamicEmissiveOrbActive())
                 {
                     (void)GpuRenderer.SynchronizeMaterialEntriesIfChanged(Scene);
-                    GpuRenderer.SynchronizeSceneResources(Scene, false);
+                    GpuRenderer.SynchronizeSceneResources(Scene, false, UseFastDynamicSync);
                 }
             }
 
