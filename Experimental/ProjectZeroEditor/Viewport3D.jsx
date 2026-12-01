@@ -1,3 +1,4 @@
+import { WorldWorkspaceGeometry } from "./WorldWorkspaceGeometry.js";
 import { DriveCamera } from "./TrainingArena/DriveCamera.js";
 import { animateVehicleWheels } from "./TrainingArena/VehicleWheels.js";
 import { createTrainingPhysics } from "./TrainingArena/DrivePhysics.js";
@@ -197,8 +198,9 @@ function StarField() {
   return Stars;
 }
 
-export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = [], Select, Air, Sun, Stars = () => undefined, Flare = () => undefined, StarsOff = false, FlareOff = false, FrameToken = 0, Grid = true, ShowCentres = true, ShowCentroids = true, Anemometer = true, AnemometerAt = [3.2, 4.2], MoveAnemometer = () => undefined, ObjectWorkspace = null, WorkspaceDebug = "lit", SceneBridge = null, ScenePreview = null, OnSceneUv = null, ActiveLobby = "", RunMode = "EDIT" }) {
+export default function Viewport3D({ CameraState = null, CaptureScene = null, Rows, Values, Hidden, Selected, Picked = [], Select, Air, Sun, Stars = () => undefined, Flare = () => undefined, StarsOff = false, FlareOff = false, FrameToken = 0, Grid = true, ShowCentres = true, ShowCentroids = true, Anemometer = true, AnemometerAt = [3.2, 4.2], MoveAnemometer = () => undefined, ObjectWorkspace = null, WorkspaceDebug = "lit", SceneBridge = null, OnSceneUv = null, ActiveLobby = "", RunMode = "EDIT" }) {
   const Host = useRef(null), Scene = useRef(null), Latest = useRef({}), Readout = useRef(null);
+  const LastFrameToken = useRef(FrameToken);
   const [Failed, Fail] = useState("");
   const [LobbyLodRevision, SetLobbyLodRevision] = useState(0);
   const Drive = useRef(null), DriveInput = useRef({}), DriveStart = useRef(0), DriveCam = useRef(null);
@@ -217,6 +219,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   const Posed = CameraPlacements(Rows, Values, Hidden).filter(({Row}) => !Row.Lobby);
   const Parked = VehiclePlacements(Rows, Values, Hidden).filter(({Row}) => !Row.Lobby);
   const Lamps = LightPlacements(Rows, Values, (Row) => HiddenUp(Rows, Hidden, Row)).filter(({Row}) => !Row.Lobby);
+  const WorldExamples = Rows.filter((Row) => ["landscape", "spline"].includes(Row.Panel) && !HiddenUp(Rows, Hidden, Row));
   const Fields = Rows.filter((Row) => Row.Panel === "forcefield" && !HiddenUp(Rows, Hidden, Row));
 
   // One renderer for the viewport's life.
@@ -584,7 +587,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         View.lastTime = Now;
         // Driving levels can be hundreds of metres long; don't clamp their
         // authored overview camera to the small-object editor's 150 m limit.
-        const maxViewDistance = LobbyOf(Latest.current.ActiveLobby)?.Training ? 600 : 150;
+        const maxViewDistance = 600;
         View.rig.goal.distance = Math.min(maxViewDistance, Math.max(0.6, View.rig.goal.distance));
         // The camera stays above the ground (8 cm up at least): from below, the ground vanishes and the shapes turn to silhouettes.
         const Goal = View.rig.goal;
@@ -592,6 +595,9 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         Goal.pitch = Math.max(Goal.pitch, Math.asin(Math.max(-1, Math.min(1, (0.08 - Goal.target.y) / Goal.distance))));}
         View.rig.update(Step);
         Canvas.dataset.cameraDistance=View.rig.distance.toFixed(1);
+        Canvas.dataset.cameraAngle=[View.rig.yaw,View.rig.pitch].map(v=>v.toFixed(5)).join(',');
+        Canvas.dataset.cameraPose=JSON.stringify({target:View.rig.target.toArray(), yaw:View.rig.yaw, pitch:View.rig.pitch, distance:View.rig.distance, focal:View.rig.focal});
+        if (CameraState && !Drive.current) CameraState.current = { ...CameraState.current, yaw:View.rig.yaw, pitch:View.rig.pitch, scene:{ target:View.rig.target.toArray(), distance:View.rig.distance, focal:View.rig.focal, lobby:Latest.current.ActiveLobby } };
         const driving = Drive.current;
         if (driving && Latest.current.DriveMode === "PLAY") {
           try {
@@ -647,17 +653,6 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         View.renderer.render(View.scene, View.camera);
         DrawOutline();
         DrawFlare();
-        const Mini = Latest.current.ScenePreview?.current;
-        if (Mini) {
-          const C = Mini.getContext("2d");
-          if (C) {
-            const Aspect = Mini.width / Mini.height, SourceAspect = Canvas.width / Canvas.height;
-            const SW = SourceAspect > Aspect ? Canvas.height * Aspect : Canvas.width, SH = SourceAspect > Aspect ? Canvas.height : Canvas.width / Aspect;
-            C.clearRect(0, 0, Mini.width, Mini.height);
-            C.drawImage(Canvas, (Canvas.width-SW)/2, (Canvas.height-SH)/2, SW, SH, 0, 0, Mini.width, Mini.height);
-            Mini.dataset.frames = String(+(Mini.dataset.frames || 0) + 1);
-          }
-        }
         Canvas.dataset.frames = String(+(Canvas.dataset.frames || 0) + 1);
         // Where each object's centre lands on the canvas (fractions), for checks and tools that aim at objects.
         const Centres = {};
@@ -692,10 +687,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         if (Event.key.toLowerCase() === "f" && !Latest.current.SceneBridge?.current?.Painter?.Active) Scene.current?.FrameChosen?.();
       });
       Built = { View, Canvas, Layer, SkyImage, SkyTexture, Hemisphere, Ground, AimSun, Stars, Marks, Station, Touch: () => (Dirty = true), Framed: false, Moved: false, Carrying: () => !!Carry };
-      const RequestPreview = () => Built.Touch();
-      window.addEventListener("frontier-scene-preview-ready", RequestPreview);
       Built.Unhook = () => {
-        window.removeEventListener("frontier-scene-preview-ready", RequestPreview);
         Holder.removeEventListener("pointerdown", PaintDown, true);
         window.removeEventListener("pointermove", PaintMove);
         window.removeEventListener("pointerup", PaintUp, true);
@@ -706,6 +698,20 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         window.removeEventListener("pointerup", Drop);
       };
       Scene.current = Built;
+      if (CaptureScene) CaptureScene.current = (ExpectedLobby) => {
+        if (Latest.current.ActiveLobby !== ExpectedLobby || Canvas.dataset.lobby !== ExpectedLobby || !Canvas.offsetParent || !Canvas.dataset.frames) return null;
+        try {
+          // Render without the editor's selection outlines or overlays; copy before WebGL discards its buffer.
+          View.renderer.render(View.scene, View.camera);
+          const image = document.createElement("canvas"); image.width=480; image.height=270;
+          const context=image.getContext("2d");
+          const sourceAspect=Canvas.width / Canvas.height, targetAspect=image.width / image.height;
+          const w=sourceAspect > targetAspect ? Canvas.height*targetAspect : Canvas.width;
+          const h=sourceAspect > targetAspect ? Canvas.height : Canvas.width/targetAspect;
+          context.drawImage(Canvas,(Canvas.width-w)/2,(Canvas.height-h)/2,w,h,0,0,image.width,image.height);
+          Built.Touch(); return image.toDataURL("image/jpeg", .8);
+        } catch { return null; }
+      };
       // Until the camera is moved by hand, keep the shapes framed when the viewport changes shape (it opens before the panels settle).
       for (const Name of ["pointerdown", "wheel"]) Canvas.addEventListener(Name, () => (Built.Moved = true), { passive: true });
       const Refit = new ResizeObserver(() => {
@@ -723,12 +729,13 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     return () => {
       if (!Built) return;
       DriveCam.current?.dispose();DriveCam.current=null;
+      if (CaptureScene) CaptureScene.current = null;
       Built.View.resize = () => {}; // its ResizeObserver outlives the canvas
       Built.Refit.disconnect();
       Built.Unhook();
       Built.View.renderer.setAnimationLoop(null);
     Built.Group?.userData.uvTexture?.dispose();
-    Built.Group?.traverse((Part) => { if (Part.userData.uvGeneratedGeometry) Part.geometry?.dispose(); Part.userData.uvTexture?.dispose(); });
+    Built.Group?.traverse((Part) => { if (Part.userData.uvGeneratedGeometry || Part.userData.worldWorkspaceExample) Part.geometry?.dispose(); if (Part.userData.worldWorkspaceExample) Part.material?.dispose(); Part.userData.uvTexture?.dispose(); });
       Built.View.setContent(null);
       Built.View.renderer.dispose();
       Built.View.renderer.forceContextLoss();
@@ -741,7 +748,6 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   // The renderer's listeners read the latest props from here (the renderer itself is built once).
   Latest.current.ActiveLobby = ActiveLobby;
   Latest.current.DriveMode = LobbyOf(ActiveLobby)?.Training ? RunMode : "EDIT";
-  Latest.current.ScenePreview = ScenePreview;
   Latest.current.Select = Select;
   Latest.current.SceneBridge = ObjectWorkspace?.Tool === "paint" ? SceneBridge : null;
   Latest.current.WorkspaceId = ObjectWorkspace?.Id;
@@ -845,7 +851,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       const Own = Values[Row.Id] || {};
       const Slots = ResolveSlots(Own).map(({ Channels }) => [Channels.colour?.Fill, Channels.colour?.Source, Channels.colour?.Texture?.Data?.length, Channels.roughness?.Fill, Channels.metallic?.Fill]);
       return [Row.Id, Row.Components, Own.Array, Row.Mesh ? MeshRevision + ":" + !!RetrieveMesh(Row.Mesh, Row.MeshName) : 0, Along, Position, Rotation, Scale, Object.entries(Own).filter(([Key]) => Key.startsWith("Geometry ")), Slots, SectionSlots(Own, ShapeOf(Row))];
-    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Tool === "uv" ? MeshRevision : 0, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.DebugView, WorkspaceDebug, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", Object.entries(SceneBridge?.current?.Maps || {}).map(([Id, Map]) => Id + ":" + Map.At).join(","), !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]]), [ActiveLobby, LobbyLodRevision, ...Rows.filter(Row => Row.Lobby === ActiveLobby && ActiveLobby).map(Row => [Row.Id, HiddenUp(Rows, Hidden, Row), Values[Row.Id]])]),
+    }).concat([[ObjectWorkspace?.Tool, ObjectWorkspace?.Id, ObjectWorkspace?.Tool === "uv" ? MeshRevision : 0, ObjectWorkspace?.Checker, ObjectWorkspace?.Seams, ObjectWorkspace?.Cells, ObjectWorkspace?.DebugView, WorkspaceDebug, ObjectWorkspace?.Tool === "uv" || ObjectWorkspace?.Tool === "paint" || ObjectWorkspace?.Tool === "bake" ? Values[ObjectWorkspace?.Id]?.["UV Layout"] : null, Values[ObjectWorkspace?.Id]?.["Unwrapped UVs"], SceneBridge?.current?.Mode, SceneBridge?.current?.Showing ? SceneBridge.current.Focus : "lit", Object.entries(SceneBridge?.current?.Maps || {}).map(([Id, Map]) => Id + ":" + Map.At).join(","), !!SceneBridge?.current?.Live?.colour]], Ferns.map((Row) => [Row.Id, Row.Parent, Values[Row.Id], FernRows.indexOf(Row)]), Posed.map(({ Row, ...Pose }) => [Row.Id, Pose]), Parked.map(({ Row, ...Pose }) => [Row.Id, Pose]), Lamps.map(({ Row, Type, Props }) => [Row.Id, Type, Props]), Fields.map((Row) => [Row.Id, Values[Row.Id]]), WorldExamples.map((Row) => [Row.Id, Row.Panel, Values[Row.Id]]), [ActiveLobby, LobbyLodRevision, ...Rows.filter(Row => Row.Lobby === ActiveLobby && ActiveLobby).map(Row => [Row.Id, HiddenUp(Rows, Hidden, Row), Values[Row.Id]])]),
   );
   useEffect(() => {
     const Built = Scene.current;
@@ -940,7 +946,7 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     for (const Row of Ferns) {
       const Own = Values[Row.Id] || {};
       const Triple = (Key, Fallback) => Array.isArray(Own[Key]) && Own[Key].length === 3 && Own[Key].every((V) => Number.isFinite(+V)) ? Own[Key].map(Number) : Fallback;
-      const Position = Triple("Position", [0, 0, 0]), Rotation = Triple("Rotation", [0, 0, 0]), Scale = Triple("Scale", [1, 1, 1]);
+      const Position = Triple("Position", Row.Id === "workspace-example-fern" ? [5, 0, -1] : [0, 0, 0]), Rotation = Triple("Rotation", [0, 0, 0]), Scale = Triple("Scale", [1, 1, 1]);
       const Plant = FernGeometry(Own);
       const Along = (Row.Parent === "showcase" || Row.ShowcaseOrigin) ? (Rows.filter((Each) => Each.Panel === "geometry" && (Each.Parent === "showcase" || Each.ShowcaseOrigin)).length - 1) * ShowcaseSpacing / 2 + (FernRows.indexOf(Row) + 1) * ShowcaseSpacing : FernRows.indexOf(Row) * ShowcaseSpacing;
       Plant.position.set(Along + Position[0], Position[1], Position[2]);
@@ -950,6 +956,11 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
       Group.add(Plant);
       Plant.updateMatrixWorld(true);
       Bounds.expandByObject(Plant);
+    }
+    for (const Row of WorldExamples) {
+      const Mesh = WorldWorkspaceGeometry(Row, Values[Row.Id]);
+      if (!Mesh) continue;
+      Group.add(Mesh); Mesh.updateMatrixWorld(true); Bounds.expandByObject(Mesh);
     }
     // Radial force-field authoring gizmos. They are markers only, never a physics simulation.
     for (const Row of Fields) {
@@ -1078,14 +1089,29 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     }
     Built.Canvas.dataset.workspaceDebug = ObjectWorkspace?.DebugView || WorkspaceDebug;
     Built.Group?.userData.uvTexture?.dispose();
-    Built.Group?.traverse((Part) => { if (Part.parent?.userData.fern || Part.parent?.userData.forcefield || Part.userData.uvGeneratedGeometry) Part.geometry?.dispose(); Part.userData.uvTexture?.dispose(); });
+    Built.Group?.traverse((Part) => { if (Part.parent?.userData.fern || Part.parent?.userData.forcefield || Part.userData.worldWorkspaceExample || Part.userData.uvGeneratedGeometry) Part.geometry?.dispose(); if (Part.userData.worldWorkspaceExample) Part.material?.dispose(); Part.userData.uvTexture?.dispose(); });
     Built.View.setContent(Group);
-    const lobby = LobbyOf(ActiveLobby);
     if (Built.ActiveLobby !== ActiveLobby) {
+      const AlreadyMounted = Built.ActiveLobby !== undefined;
       Built.ActiveLobby = ActiveLobby;
-      const preset = lobby?.Data.presets[0];
-      if (preset) { Built.Bounds = null; const target=new THREE.Vector3(...preset.target), eye=new THREE.Vector3(...preset.eye), delta=eye.clone().sub(target), distance=delta.length(); Built.View.rig.setNow({target, yaw:Math.atan2(delta.x,delta.z), pitch:Math.asin(delta.y/distance), distance, focal:12/Math.tan(preset.fov/2)}); Built.Framed=true; }
-      else Built.Framed=false;
+      const savedCamera = CameraState?.current?.scene;
+      if (AlreadyMounted) {
+        // Switching scenes must not fly to that scene's authored preset.
+        const rig = Built.View.rig;
+        const FromPlay = Drive.current && savedCamera;
+        rig.setNow(FromPlay ? {target:new THREE.Vector3(...savedCamera.target), yaw:CameraState.current.yaw, pitch:CameraState.current.pitch, distance:savedCamera.distance, focal:savedCamera.focal} : { target:rig.target.clone(), yaw:rig.yaw, pitch:rig.pitch, distance:rig.distance, focal:rig.focal });
+        rig.velocity.yaw = rig.velocity.pitch = 0;
+        Built.Bounds = null; Built.Framed = true; Built.Moved = true;
+      } else if (savedCamera) {
+        const angle = CameraState.current;
+        Built.View.rig.setNow({target:new THREE.Vector3(...savedCamera.target), yaw:angle.yaw, pitch:angle.pitch, distance:savedCamera.distance, focal:savedCamera.focal});
+        Built.Bounds = null; Built.Framed = true; Built.Moved = true;
+      } else {
+        // The first scene uses the original editor direction, including for an empty scene.
+        const rig = Built.View.rig;
+        rig.setNow({target:rig.target.clone(), yaw:24 * Math.PI/180, pitch:9 * Math.PI/180, distance:rig.distance, focal:rig.focal});
+        Built.Framed = false;
+      }
     }
     if (!Built.Framed && !Bounds.isEmpty()) {
       Built.Bounds = Bounds.clone().expandByScalar(0.45); // room for the workspace rail on the left
@@ -1117,6 +1143,8 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
     Built.Canvas.dataset.arrayCopies = String(Group.children.filter((Each) => Each.isMesh && Each.userData.componentId && Placed.some(({ Row }) => Row.Id === Each.userData.componentId)).length);
     Built.Canvas.dataset.ferns = Ferns.map((Row) => Row.Id).join(" ");
     Built.Canvas.dataset.forcefields = Fields.map((Row) => Row.Id).join(" ");
+    Built.Canvas.dataset.windFields = Rows.filter(Row => Row.Panel === "wind" && !HiddenUp(Rows, Hidden, Row)).map(Row => Row.Id).join(" ");
+    Built.Canvas.dataset.worldExamples = WorldExamples.map((Row) => Row.Id).join(" ");
     Built.Canvas.dataset.vehicles = Parked.map(({ Row, Model }) => Row.Id + ":" + Model).join(" ");
     Built.Canvas.dataset.lights = Group.children.filter((Each) => Each.userData.light).map((Each) => Each.userData.componentId + ":" + Each.userData.light.Type + ":" + Each.userData.light.Candela).join(" ");
     Built.Canvas.dataset.cameras = Posed.map(({ Row, Body, Tripod }) => Row.Id + ":" + Body + (Tripod ? "" : ":free")).join(" ");
@@ -1214,8 +1242,11 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
         const car=built.Group?.children.find(o=>o.userData.componentId==="vehicle-hero" && o.userData.lobbySurface);
         const source=LobbyOf(ActiveLobby)?.Data.rows.find(r=>r.id==="vehicle-hero"), own=Values["vehicle-hero"]||{};
         if(car&&source){car.position.fromArray(own.Position||source.position);car.rotation.set(...(own.Rotation||[0,0,0]).map(n=>n*Math.PI/180));car.updateMatrixWorld(true);}
-        const preset=LobbyOf(ActiveLobby)?.Data.presets[0];
-        if(preset){const target=new THREE.Vector3(...preset.target),delta=new THREE.Vector3(...preset.eye).sub(target),distance=delta.length();built.View.rig.setNow({target,yaw:Math.atan2(delta.x,delta.z),pitch:Math.asin(delta.y/distance),distance,focal:12/Math.tan(preset.fov/2)});}
+        built.Touch();
+      }
+      if(built && wasDriving) {
+        const saved=CameraState?.current?.scene;
+        if(saved) built.View.rig.setNow({target:new THREE.Vector3(...saved.target),yaw:CameraState.current.yaw,pitch:CameraState.current.pitch,distance:saved.distance,focal:saved.focal});
         built.Touch();
       }
       return;
@@ -1249,7 +1280,8 @@ export default function Viewport3D({ Rows, Values, Hidden, Selected, Picked = []
   },[ActiveLobby,RunMode]);
 
   useEffect(() => {
-    if (FrameToken) Scene.current?.FrameChosen?.();
+    if (FrameToken && FrameToken !== LastFrameToken.current) Scene.current?.FrameChosen?.();
+    LastFrameToken.current = FrameToken;
   }, [FrameToken]);
 
   return (

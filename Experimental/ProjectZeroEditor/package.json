@@ -47,7 +47,12 @@
     "test:world-inspector-layout": "node CheckWorldInspectorLayout.mjs",
     "test:world-component-cleanup": "node CheckWorldComponentCleanup.mjs",
     "test:layer-filter": "node CheckLayerFilter.mjs",
-    "test:level-management": "node CheckLevelManagement.mjs"
+    "test:level-management": "node CheckLevelManagement.mjs",
+    "test:edit-studio-layouts": "node CheckEditStudioLayouts.mjs",
+    "test:world-workspace-collections": "node CheckWorldWorkspaceCollections.mjs",
+    "test:level-previews": "node CheckLevelPreviews.mjs",
+    "test:scene-camera-foliage": "node CheckSceneCameraFoliage.mjs",
+    "test:outliner-layer-controls": "node CheckOutlinerLayerControls.mjs"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

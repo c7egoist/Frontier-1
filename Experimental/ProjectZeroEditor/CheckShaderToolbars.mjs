@@ -4,7 +4,7 @@ const browser=await chromium.launch({executablePath:process.env.FRONTIER_BROWSER
 const page=await browser.newPage({viewport:{width:1600,height:1000},reducedMotion:'reduce'});page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
 try {
  await page.goto(process.env.FRONTIER_EDITOR_URL || 'http://127.0.0.1:8093/');await page.evaluate(()=>localStorage.clear());await page.goto((process.env.FRONTIER_EDITOR_URL || 'http://127.0.0.1:8093/')+'?inspect=cube');
- await page.getByRole('tab',{name:'Material',exact:true}).first().click();
+ await page.getByRole('tab',{name:'Material',exact:true}).last().click();
  await page.getByRole('button',{name:'Expand ShaderEditor',exact:true}).click();
  const win=page.getByRole('dialog',{name:'ShaderEditor window',exact:true});await win.waitFor();
  for(const id of ['pattern','stamp','paint']) {

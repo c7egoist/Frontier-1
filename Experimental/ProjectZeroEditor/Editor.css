@@ -3934,10 +3934,6 @@ img {
 .uv-sheet-empty { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:28px; text-align:center; color:#d5d7d8; font-size:13px; }
 .uv-sheet-empty p { max-width:260px; color:#8b9395; font-size:11px; line-height:1.6; }
 .uv-outliner-page .outliner-footer { display:none; }
-.outliner-scene-preview { flex:none; margin:0 14px 8px; border:1px solid #ffffff12; border-radius:10px; overflow:hidden; background:#171a1c; }
-.outliner-scene-preview > div { display:flex; justify-content:space-between; gap:8px; padding:7px 9px; color:#84949a; font-size:8px; letter-spacing:.06em; }
-.outliner-scene-preview b { color:#b5ccd1; font-weight:600; }.outliner-scene-preview span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.outliner-scene-preview canvas { width:100%; height:105px; display:block; background:#111; object-fit:cover; }
 /* In-scene paint tools are real actions, with compact coloured circular keys. */
 .dock-surface-header .sfw-view-actions [aria-label="Paint tools"] .sfw-tool,
 .dock-surface-header .sfw-view-actions [aria-label="Paint options"] .sfw-tool,
@@ -4168,7 +4164,6 @@ img {
 /* Truthful outliner diagnostics and explicitly labelled examples. */
 .row-status.info { color:#59b9f4; }
 .row-status.warning, .row-status.error { color:#f06b68; }
-.status-examples { display:flex; align-items:center; gap:12px; padding:8px 12px; }
 .fog-overview-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:0 0 12px; }
 .fog-overview-stats > div { min-width:0; min-height:66px; padding:10px; border:1px solid #ffffff0c; border-radius:16px; background:#1b1c1d; display:grid; grid-template-columns:1fr auto; align-items:end; gap:5px; }
 .fog-overview-stats > div > span { grid-column:1/-1; color:#83b7c6; font-size:13px; }
@@ -4176,4 +4171,39 @@ img {
 .fog-overview-stats small { color:#8d9291; font-size:10px; }
 .fog-overview-stats strong { font-weight:400; font-size:19px; color:#e6e8e7; white-space:nowrap; }
 .fog-overview-stats p { grid-column:1/-1; margin:0; color:#818582; font-size:9px; line-height:1.4; }
-.outliner-status-demo { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 12px; border-bottom:1px solid #ffffff0d; color:#7e898c; font-size:8px; font-weight:600; letter-spacing:.09em; }.outliner-status-demo > div { display:flex; align-items:center; gap:8px; }.outliner-status-demo .row-status { flex:none; }
+/* Edit workspaces use the Shader Editor's tab and dock language. */
+.edit-workspace-navigation { display:flex; flex:none; min-width:0; height:34px; background:#151515; }
+.edit-workspace-tabs { flex:1; min-width:0; overflow-x:auto; overflow-y:hidden; flex-wrap:nowrap; height:34px; scrollbar-width:none; }
+.edit-workspace-tabs::-webkit-scrollbar { display:none; }
+.workspace-scroll-button { flex:none; width:25px; border:0; border-inline:1px solid #ffffff10; background:#191919; color:#aaa; cursor:pointer; }
+.workspace-scroll-button:hover, .workspace-scroll-button:focus-visible { color:#fff; background:#303030; }
+.workspace-inspector-dock .sw-inspector-pane { min-height:0; }
+.workspace-inspector-dock .sw-inspector-scroll { overflow:visible; }
+.workspace-inspector-dock .sw-library { position:relative; inset:auto; width:auto; max-height:320px; margin:8px 0; }
+.material-workspace-tools { display:flex; align-items:center; gap:10px; color:#999; font-size:10px; }
+.scene-image > .shader-studios[data-studio="material"] { pointer-events:none; visibility:hidden; }
+.edit-workspace-tabs .shader-studio-tab { flex:none; height:34px; padding:0 12px; }
+.scene-image > .shader-studios.embedded-shader-studios { display:flex; position:absolute; inset:0; min-width:0; min-height:0; }
+.embedded-shader-studios > .shader-studio-body { flex:1; min-width:0; min-height:0; display:flex; }
+.embedded-scene-studio,.embedded-scene-centre,.layer-studio-view { position:relative; width:100%; height:100%; min-width:0; min-height:0; }
+.scene-image > .layer-studio-view { position:absolute; inset:0; }
+.embedded-scene-centre > .ws-view { height:100%; }
+.embedded-scene-inspector { height:100%; min-height:350px; }
+.embedded-scene-inspector > .sfw-inspector { height:100%; min-height:350px; }
+.workspace-inspector-dock > div { min-height:400px; height:100%; }
+.layer-studio-empty { height:100%; display:grid; place-content:center; text-align:center; background:#202126; color:#c9ccce; padding:25px; }
+.layer-studio-empty p { color:#8b9395; font-size:11px; }
+.layer-studio-notice { position:absolute; bottom:10px; left:10px; color:#e4c991; background:#171719e8; padding:7px; border-radius:5px; font-size:10px; max-width:80%; }
+.workspace-tool-strip:has(.alloy-embedded-header) { flex-wrap:nowrap; overflow-x:auto; padding:6px 10px; background:#121212; }
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-embed-toolbar { flex-wrap:nowrap; width:max-content; gap:6px; }
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .digital-viewport-tools,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-extra-tools { flex-wrap:nowrap; flex:none; }
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-family-tools,
+.workspace-tool-strip .alloy-embedded-header .tp-studio.tp-embedded .alloy-extra-tools { border-left:1px solid #343438; padding-left:7px; }
+.bake-studio-center:has(.bake-sheet-overlay) { position:absolute; inset:0; }
+.bake-sheet-overlay { width:100%; height:100%; overflow:auto; background:#1c1d20; }
+
+/* The Outliner filter lists the current workspace's actual layers. */
+.popup-menu .outliner-filter-empty, .popup-menu .outliner-filter-note { padding:8px 12px; color:#929b97; font-size:10px; line-height:1.4; }
+.outliner-search > button[aria-pressed="true"] { color:#a8d5bd; border-color:#56715f; }

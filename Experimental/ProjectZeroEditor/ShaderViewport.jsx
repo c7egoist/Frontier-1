@@ -257,7 +257,7 @@ function RoundedCube(Side = 0.9, Round = 0.12, Steps = 24) {
   return Geometry;
 }
 // A square of cloth dropped over a ball: the dome follows the ball to just past its equator, then the cloth hangs in folds that
-// deepen as it falls, and whatever length is left when it reaches the plinth spreads out across it.
+// deepen as it falls, and whatever length is left when it reaches the bottom spreads out across it.
 function DrapedCloth(Steps = 160) {
   const Geometry = new THREE.PlaneGeometry(2.3, 2.3, Steps, Steps);
   Geometry.rotateX(-Math.PI / 2);
@@ -286,7 +286,7 @@ function DrapedCloth(Steps = 160) {
   return Geometry;
 }
 // Follow-up 75: Bound ({ Name, Make }) is the bound scene object, offered in the shape menu as BoundShape; Make returns its geometry
-// already sized for the plinth (ObjectSurface.js ForPreview).
+// already sized for the studio preview (ObjectSurface.js ForPreview).
 export const BoundShape = "Bound object";
 export function PreviewGeometry(Name, Bound = null) {
   if (Name === BoundShape) return Bound ? Bound.Make() : ShaderBallGeometry();
@@ -348,9 +348,9 @@ const UvSpan = (Geometry, Face) => {
   return Flat > 1e-9 ? Math.sqrt(World / Flat) : 1;
 };
 // Follow-up 75: the UV, Fracture and Nanite tabs show their own model (Model: a three.js group with its own materials, refitted to the
-// plinth whenever ModelKey changes) in place of the material on a preview shape, and hear clicks that were not drags (Pick(Hit, Event),
+// studio whenever ModelKey changes) in place of the material on a preview shape, and hear clicks that were not drags (Pick(Hit, Event),
 // Hit = { Part: the three.js mesh, Face: its triangle index, Point: in the model's own space }).
-export default function ShaderViewport({ Material, Eyebrow, Title, Note, Shape: HeldShape, ChooseShape, Live, LiveRevision = 0, Showing = null, ShowingRevision = 0, Painter = null, Bound = null, Model = null, ModelKey = "", Pick = null }) {
+export default function ShaderViewport({ CameraState = null, Material, Eyebrow, Title, Note, Shape: HeldShape, ChooseShape, Live, LiveRevision = 0, Showing = null, ShowingRevision = 0, Painter = null, Bound = null, Model = null, ModelKey = "", Pick = null }) {
   const Host = useRef(null), Built = useRef(null);
   const PainterNow = useRef(Painter);
   PainterNow.current = Painter;
@@ -405,33 +405,24 @@ export default function ShaderViewport({ Material, Eyebrow, Title, Note, Shape: 
       View.ground.material.opacity = 0.45;
       const Reflections = StudioReflections(View.renderer);
       View.scene.environment = Reflections;
-      // The plinth (dark, gently glossy, with a bevelled lip) the subject stands on.
-      const Plinth = new THREE.Group();
-      const Dark = new THREE.MeshPhysicalMaterial({ color: "#2a2b2e", roughness: 0.38, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.25 });
-      const Disc = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.82, 0.07, 96), Dark);
-      Disc.position.y = -0.035;
-      const Lip = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.012, 12, 128), new THREE.MeshStandardMaterial({ color: "#55575c", roughness: 0.3, metalness: 0.8 }));
-      Lip.rotation.x = Math.PI / 2;
-      Lip.position.y = -0.002;
-      for (const Each of [Disc, Lip]) {
-        Each.receiveShadow = true;
-        Each.castShadow = true;
-        Plinth.add(Each);
-      }
       const Subject = new THREE.Mesh(PreviewGeometry("Shader ball"), new THREE.MeshPhysicalMaterial());
       Subject.castShadow = Subject.receiveShadow = true;
       const Content = new THREE.Group();
-      Content.add(Plinth, Subject);
+      Content.add(Subject);
       View.setContent(Content);
       View.sun.shadow.mapSize.set(1024, 1024);
       View.sun.shadow.bias = -0.0006;
       const Box = new THREE.Box3(new THREE.Vector3(-0.8, -0.05, -0.8), new THREE.Vector3(0.8, 1.3, 0.8));
-      const Fit = (Animate = false) => View.frame(Box, { yaw: 32, pitch: 12, animate: Animate });
+      const Fit = (Animate = false) => View.frame(Box, { yaw: 32, pitch: 12, keepAngle: !!CameraState, animate: Animate });
       View.resize();
+      if (CameraState?.current && Number.isFinite(CameraState.current.yaw)) {
+        const rig=View.rig; rig.setNow({target:rig.target, yaw:CameraState.current.yaw, pitch:CameraState.current.pitch, distance:rig.distance, focal:rig.focal});
+      }
       Fit();
       const Framed = () => View.rig.goal.distance;
       let Rest = 0;
       View.frameCallbacks.add(() => {
+        if (CameraState) { CameraState.current = {...CameraState.current, yaw:View.rig.yaw, pitch:View.rig.pitch}; Canvas.dataset.cameraAngle=[View.rig.yaw,View.rig.pitch].map(v=>v.toFixed(5)).join(','); }
         if (!Rest) Rest = Framed();
         const Percent = Math.round((Rest / View.rig.distance) * 100);
         if (Built.current && Built.current.Percent !== Percent) {
@@ -624,7 +615,7 @@ export default function ShaderViewport({ Material, Eyebrow, Title, Note, Shape: 
     Now.Subject.geometry = PreviewGeometry(Shown, BoundNow.current);
     Old.dispose();
   }, [Shown, Shown === BoundShape ? Bound?.Key : ""]);
-  // A workspace's own model, in a holder that sizes it to the plinth.
+  // A workspace's own model, in a holder that sizes it for the studio.
   useEffect(() => {
     const Now = Built.current;
     if (!Now) return;

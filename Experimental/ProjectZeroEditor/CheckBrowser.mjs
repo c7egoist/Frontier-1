@@ -207,7 +207,7 @@ try {
   assert.equal(await Page.locator('[data-panel="rainbow"]').count(), 1);
   // Notch and all five native control-centre pages.
   await Page.getByRole("button", {
-    name: "Project-Zero control center notch",
+    name: "Frontier Editor control center notch",
   }).click();
   await Page.locator(".control-dashboard").waitFor({ state: "visible" });
   await Page.waitForTimeout(3400);

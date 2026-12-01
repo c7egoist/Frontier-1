@@ -14,6 +14,7 @@
 //   • The Inspector carries the tool's own cards (UvPanel, FracturePanelBody, ClusterPanel) and an Object page.
 
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import * as THREE from "three";
 import { RotateCw, FlipHorizontal2, LayoutGrid, MousePointerClick, Move, Dices, Grid3x3, Check, Camera } from "lucide-react";
 import ArtworkOutliner from "./ArtworkOutliner.jsx";
@@ -62,7 +63,7 @@ function useDisposal(Model) {
 }
 
 // The three docks every object workspace shares.
-function StudioDocks({ Studio, OutlinerName, Outliner, Header, Centre, Foot, Pages, PageBodies, Owner }) {
+function StudioDocks({ Studio, OutlinerName, Outliner, Header, Centre, Foot, Pages, PageBodies, Owner, DockTargets }) {
   const [Shut, ShutDocks] = useState({});
   const [Page, TurnTo] = useState(0);
   const Motion = PageTurn(Page);
@@ -70,6 +71,12 @@ function StudioDocks({ Studio, OutlinerName, Outliner, Header, Centre, Foot, Pag
     Motion.Turn(At);
     TurnTo(At);
   };
+  if (DockTargets) return <div className="embedded-scene-studio" data-surface-workspace={Studio}>
+    {DockTargets.Left && createPortal(<div className="surface-workspace dock-surface"><section className="sfw-rail ao-rail sfw-pane left" aria-label="Outliner dock">{Outliner}</section></div>, DockTargets.Left)}
+    {DockTargets.Header && createPortal(<div className="surface-workspace dock-surface-header">{Header}</div>, DockTargets.Header)}
+    {DockTargets.Right && createPortal(<div className="surface-workspace dock-surface embedded-scene-inspector"><section className="sfw-inspector sfw-pane right" aria-label="Inspector dock"><PageStrip Owner={Owner} Pages={Pages} Index={Page} Pick={Turn}/><div className="sfw-pages os-pages">{PageBodies.map((Body, At) => <div key={Pages[At].Id} {...PageLook(At, Page, Motion)} data-page={Pages[At].Id}>{Body}</div>)}</div></section></div>, DockTargets.Right)}
+    <main className="embedded-scene-centre">{Centre}</main>
+  </div>;
   return (
     <div className={"surface-workspace scene-studio " + Studio + "-studio"} data-surface-workspace={Studio}>
       <div className={"sfw-body sfw-docks" + (Shut.left ? " no-left" : "") + (Shut.right ? " no-right" : "")}>
@@ -158,7 +165,7 @@ function BoundCard({ Subject, Values, Here, OpenStudio, Facts = [] }) {
 //                                                   UV
 //------------------------------------------------------------------------------------------------------------------------
 
-export function UvStudio({ Subject, Values, Change, Material, OpenStudio }) {
+export function UvStudio({ Subject, Values, Change, Material, OpenStudio, DockTargets, LayerView }) {
   const [Look, SetLook] = useLook({ Tool: "uv", Selection: [], Checker: true, Seams: true, Cells: 8 });
   const [Mode, ChooseMode] = useState("3d");
   const [Skin, ChooseSkin] = useState("checker");
@@ -268,7 +275,7 @@ export function UvStudio({ Subject, Values, Change, Material, OpenStudio }) {
       ModesLabel="UV view"
       Modes={[
         ["3d", "3D", Mode === "3d", () => ChooseMode("3d")],
-        ["split", "Split", Mode === "split", () => ChooseMode("split")],
+        ...(!DockTargets ? [["split", "Split", Mode === "split", () => ChooseMode("split")]] : []),
         ["uv", "UV", Mode === "uv", () => ChooseMode("uv")],
       ]}
       Actions={null}
@@ -307,7 +314,7 @@ export function UvStudio({ Subject, Values, Change, Material, OpenStudio }) {
     />
   );
   const Centre =
-    Mode === "3d" ? (
+    Mode === "3d" ? (LayerView ? React.cloneElement(LayerView, { UvSkin: Skin, UvLook: Look, UvUnwrap: Unwrap, UvChosen: Selection, OnUvPick: PickIsland }) :
       <ShaderViewport
         Material={Material}
         Eyebrow={"UV / " + (Skin === "checker" ? "CHECKER" : "MATERIAL")}
@@ -340,6 +347,7 @@ export function UvStudio({ Subject, Values, Change, Material, OpenStudio }) {
   return (
     <StudioDocks
       Studio="uv"
+      DockTargets={DockTargets}
       Owner="UV"
       OutlinerName="Outliner"
       Outliner={Outliner}
@@ -411,7 +419,7 @@ function PiecesModel(Result, Settings, Owner, Explode, Material, Points, ChosenP
   return Group;
 }
 
-export function FractureStudio({ Subject, Values, Change, Material, OpenStudio }) {
+export function FractureStudio({ Subject, Values, Change, Material, OpenStudio, DockTargets, LayerView }) {
   const [Look, SetLook] = useLook({ Tool: "fracture", Explode: 0.25, FracturePoint: 0, FractureClick: "add" });
   const [Mode, ChooseMode] = useState("3d");
   const [ChosenPiece, ChoosePiece] = useState(-1);
@@ -525,7 +533,7 @@ export function FractureStudio({ Subject, Values, Change, Material, OpenStudio }
     />
   );
   const Centre =
-    Mode === "3d" ? (
+    Mode === "3d" ? (LayerView ? React.cloneElement(LayerView, { SelectedModel: Model, OnModelPick: Place }) :
       <ShaderViewport
         Material={Material}
         Eyebrow={"FRACTURE / " + (Settings.Enabled ? MATERIAL[Settings.Material].name.toUpperCase() : "OFF")}
@@ -550,6 +558,7 @@ export function FractureStudio({ Subject, Values, Change, Material, OpenStudio }
   return (
     <StudioDocks
       Studio="fracture"
+      DockTargets={DockTargets}
       Owner="Fracture"
       OutlinerName="Outliner"
       Outliner={Outliner}
@@ -600,7 +609,7 @@ function CutModel(Build, Current, Colouring, Wire) {
   return Group;
 }
 
-export function NaniteStudio({ Subject, Values, Change, Material, OpenStudio }) {
+export function NaniteStudio({ Subject, Values, Change, Material, OpenStudio, DockTargets, LayerView }) {
   const [Look, SetLook] = useLook({ Tool: "lod" });
   const [Mode, ChooseMode] = useState("3d");
   const Build = useClusters(Subject, Values);
@@ -698,7 +707,7 @@ export function NaniteStudio({ Subject, Values, Change, Material, OpenStudio }) 
   );
   const Centre =
     Mode === "3d" ? (
-      Model ? (
+      Model ? (LayerView ? React.cloneElement(LayerView, { SelectedModel: Model }) :
         <ShaderViewport
           Material={Material}
           Eyebrow={"NANITE / " + (Level < 0 ? "ERROR CUT" : "LEVEL " + Level)}
@@ -725,6 +734,7 @@ export function NaniteStudio({ Subject, Values, Change, Material, OpenStudio }) 
   return (
     <StudioDocks
       Studio="nanite"
+      DockTargets={DockTargets}
       Owner="Nanite"
       OutlinerName="Outliner"
       Outliner={Outliner}
@@ -750,7 +760,7 @@ const CaptureAngles = [
   ["side", "Side", "From the right, slightly above", Math.PI / 2, 0.12],
   ["top", "Top", "Looking down", 0, 1.45],
 ];
-export function CaptureStudio({ Subject, Values, Change, Material, OpenStudio }) {
+export function CaptureStudio({ Subject, Values, Change, Material, OpenStudio, DockTargets, LayerView }) {
   const [Look, SetLook] = useLook({ Tool: "capture" });
   const [Mode, ChooseMode] = useState("box");
   const Capture = CaptureOf(Look);
@@ -842,7 +852,7 @@ export function CaptureStudio({ Subject, Values, Change, Material, OpenStudio })
     Mode === "box" ? (
       <CaptureView Subject={Subject} Values={Values} Workspace={Look} SetWorkspace={SetLook} />
     ) : (
-      <ShaderViewport Material={Material} Eyebrow="ICON CAPTURE / MATERIAL" Title={Subject.Name} Note="The icon is drawn in the capture box's look (Clay or Normals); this view shows the object's material" Shape={BoundShape} ChooseShape={() => {}} Bound={Bound} />
+      LayerView || <ShaderViewport Material={Material} Eyebrow="ICON CAPTURE / MATERIAL" Title={Subject.Name} Note="The icon is drawn in the capture box's look (Clay or Normals); this view shows the object's material" Shape={BoundShape} ChooseShape={() => {}} Bound={Bound} />
     );
   const Pages = [
     { Id: "capture", Label: "Capture" },
@@ -855,6 +865,7 @@ export function CaptureStudio({ Subject, Values, Change, Material, OpenStudio })
   return (
     <StudioDocks
       Studio="capture"
+      DockTargets={DockTargets}
       Owner="Icon capture"
       OutlinerName="Outliner"
       Outliner={Outliner}

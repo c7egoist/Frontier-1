@@ -12,7 +12,7 @@ try {
  assert.equal(await trigger.evaluate(n=>{const s=getComputedStyle(n);return s.backgroundColor==='rgba(0, 0, 0, 0)' && parseFloat(s.borderTopWidth)===0;}),true,'level heading is unboxed');
  assert.equal(await page.locator('.viewport-action-row').getByLabel('Edit workspace').count(),0);
  assert.equal(await page.locator('.viewport-action-row').getByLabel('Workspace debug view').count(),0);
- assert(await page.getByLabel('Edit workspace').isVisible());assert(await page.getByLabel('Workspace debug view').isVisible());
+ assert(await page.getByRole('tablist',{name:'Edit workspaces'}).isVisible());assert(await page.getByLabel('Workspace debug view').isVisible());
  for(const label of ['Construct','Frame selected','Viewport projection','Split viewport','Viewport diagnostics','Grid and debug']) assert(await page.getByLabel(label).count(),label);
  await trigger.focus();await page.keyboard.press('Enter');await menu.waitFor();
  assert.equal(await trigger.getAttribute('aria-expanded'),'true');

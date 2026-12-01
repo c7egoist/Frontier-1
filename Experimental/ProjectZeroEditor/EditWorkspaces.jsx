@@ -1,11 +1,11 @@
 import WorkspaceToolGroup from "./WorkspaceToolGroup.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Leaf, Scissors, Mountain, Spline, Orbit, MousePointer2, Brush, Eraser, Grid2X2, Move, Wind, ChevronLeft, ChevronRight, Layers, LockKeyhole, Box, Paintbrush, Flame, ScanLine, Combine, RotateCw, Maximize, Pin, Link, Lasso, FlipHorizontal2, AlignHorizontalDistributeCenter, Waves, SquareDashedMousePointer, CircleDashed, Scissors as CutIcon } from "lucide-react";
+import { Leaf, Scissors, Mountain, Spline, Orbit, MousePointer2, Brush, Eraser, Grid2X2, Move, Wind, ChevronLeft, ChevronRight, Layers, LockKeyhole, Box, Paintbrush, Palette, Flame, ScanLine, Combine, RotateCw, Maximize, Pin, Link, Lasso, FlipHorizontal2, AlignHorizontalDistributeCenter, Waves, SquareDashedMousePointer, CircleDashed, Scissors as CutIcon } from "lucide-react";
 import { WorkspaceModes, WorkspaceMode, ObjectWorkspaceModes, DirectLayers, WorkspaceReason } from "./EditWorkspaces.js";
 import "./EditWorkspaces.css";
 
-const Icons = { scene: MousePointer2, foliage: Leaf, hair: Scissors, landscape: Mountain, spline: Spline, forcefield: Orbit, "object-uv": Grid2X2, "object-paint": Paintbrush, "object-bake": Flame, "object-lod": Box };
+const Icons = { scene: MousePointer2, foliage: Leaf, hair: Scissors, landscape: Mountain, spline: Spline, forcefield: Orbit, "object-uv": Grid2X2, "object-paint": Paintbrush, "object-material": Palette, "object-bake": Flame, "object-lod": Box, "object-fracture": Scissors, "object-capture": ScanLine };
 const ToolIcons = { Paint: Brush, Erase: Eraser, Scatter: Grid2X2, Select: MousePointer2, Comb: Wind, Length: Move, Density: Grid2X2, Smooth: Brush, Sculpt: Mountain, Flatten: Move, Draw: Spline, Points: Grid2X2, Tangent: Move, Split: Scissors, Create: Orbit, Shape: Orbit, Strength: Wind, Falloff: Grid2X2, Move, Rotate: RotateCw, Scale: Maximize, Orbit: Orbit, Frame: Maximize, Inspect: ScanLine, Preview: Box, Analyze: Grid2X2, Level: Layers };
 
 export function WorkspaceToolbar({ Mode, SetMode, CreateForcefield, SwitchTarget }) {
@@ -31,21 +31,28 @@ export function WorkspaceToolbar({ Mode, SetMode, CreateForcefield, SwitchTarget
     const Tools = Workspace.Id === "scene" ? ["Select", "Move", "Rotate", "Scale", "Orbit", "Frame"] : Workspace.Tool === "lod" ? ["Select", "Level", "Preview", "Analyze"] : Workspace.Tools;
     return <>{Tools.map((Tool, Index) => { if (Workspace.Id === "scene" && Tool === "Move") return <WorkspaceToolGroup key="Transform" label="Transform" items={["Move", "Rotate", "Scale"].map(name => ({name, icon:ToolIcons[name], planned:true}))} />; if (Workspace.Id === "scene" && ["Rotate", "Scale"].includes(Tool)) return null; const ToolIcon = ToolIcons[Tool]; const Real = Workspace.Id === "forcefield" && Tool === "Create"; const Tip = Real ? "Add a radial force-field preview actor" : `${Tool} · planned tool`; return <span className="ew-tool-wrap" key={Tool} title={Tip}><button type="button" aria-label={Tool} style={{ "--tool-color": ["#75cafa", "#bfa0ff", "#ef9f9e", "#f1bf78", "#9de1ae"][Index % 5] }} disabled={!Real} onClick={Real ? CreateForcefield : undefined} title={Tip}><ToolIcon size={16} /></button></span>; })}<span className="ew-planned">{Workspace.Id === "forcefield" ? "PREVIEW ONLY" : "TOOLS PLANNED"}</span></>;
   };
-  const Switch = <div className="ew-workspace-switcher" style={{ "--workspace-tone": Selected.Tone }}>
-    <div className="ew-switch"><button type="button" aria-label="Previous workspace" onClick={() => Pick(Index - 1)}><ChevronLeft size={14} /></button>
-      <div className="ew-animated" key={Selected.Id} data-direction={Direction}><span className="ew-mode-icon"><ModeIcon size={16} /></span><span className="ew-mode-copy"><small>EDIT WORKSPACE</small><b>{Selected.Label}</b></span></div>
-      <button type="button" aria-label="Next workspace" onClick={() => Pick(Index + 1)}><ChevronRight size={14} /></button>
-    </div>
-    <label className="ew-select"><span>Workspace</span><select aria-label="Edit workspace" value={Selected.Id} onChange={(Event) => { const Next = AllModes.findIndex((Item) => Item.Id === Event.target.value); Pick(Next); }}><optgroup label="Scene workspaces">{WorkspaceModes.map((Item) => <option value={Item.Id} key={Item.Id}>{Item.Label}</option>)}</optgroup><optgroup label="Object workspaces">{ObjectWorkspaceModes.map((Item) => <option value={Item.Id} key={Item.Id}>{Item.Label}</option>)}</optgroup></select></label>
-  </div>;
-  return <>{SwitchTarget && createPortal(Switch, SwitchTarget)}
-    {!["uv", "paint", "bake"].includes(Selected.Tool) && <div className="edit-workspace-toolbar" data-workspace-toolbar={Selected.Id} style={{ "--workspace-tone": Selected.Tone }}>
+  return <>
+    {!["uv", "paint", "bake", "material", "lod", "fracture", "capture"].includes(Selected.Tool) && <div className="edit-workspace-toolbar" data-workspace-toolbar={Selected.Id} style={{ "--workspace-tone": Selected.Tone }}>
       <div className="ew-tool-window">
         {Leaving && !["uv", "paint", "bake"].includes(Leaving.Tool) && <div className="ew-tool-rail ew-leaving" aria-hidden="true" inert="" data-direction={Direction}>{Rail(Leaving)}</div>}
         <div className="ew-tool-rail" role="toolbar" aria-label={`${Selected.Label} tools`} key={`tools-${Selected.Id}`} data-direction={Direction}>{Rail(Selected)}</div>
       </div>
     </div>}
   </>;
+}
+
+// The same compact workspace-tab treatment used by the Shader Editor.
+export function WorkspaceTabs({ Mode, SetMode }) {
+  const modes = [...WorkspaceModes, ...ObjectWorkspaceModes];
+  const Strip = useRef(null);
+  const Scroll = (Direction) => Strip.current?.scrollBy({ left: Direction * 220, behavior: "smooth" });
+  return <div className="edit-workspace-navigation">
+    <button type="button" className="workspace-scroll-button" aria-label="Scroll workspaces left" onClick={() => Scroll(-1)}><ChevronLeft size={14}/></button>
+    <nav ref={Strip} className="shader-studio-tabs edit-workspace-tabs" role="tablist" aria-label="Edit workspaces" onWheel={(Event) => { if (Math.abs(Event.deltaY) > Math.abs(Event.deltaX)) { Event.currentTarget.scrollLeft += Event.deltaY; } }}>
+      {modes.map(item => { const Glyph = Icons[item.Id]; return <button key={item.Id} type="button" role="tab" className="shader-studio-tab" aria-selected={Mode === item.Id} onFocus={(Event) => Event.currentTarget.scrollIntoView({block:"nearest", inline:"nearest"})} onClick={() => SetMode(item.Id)}><Glyph size={13}/>{item.Label}</button>; })}
+    </nav>
+    <button type="button" className="workspace-scroll-button" aria-label="Scroll workspaces right" onClick={() => Scroll(1)}><ChevronRight size={14}/></button>
+  </div>;
 }
 
 export function WorkspaceLayerBar({ Mode, Rows, PatchRow, Isolate, SetIsolate, ShowAll = false, SetShowAll = null }) {
@@ -95,25 +102,20 @@ export function UvViewHeaders({ Split, Mode, SetMode, Editable, Debug }) {
   return <div className={'uv-view-headers' + (Split ? ' split' : '')}>{Header('3D VIEWPORT', SceneTools, '3D viewport tools', true)}{Split && Header('UV / UDIM EDITOR', UvTools, 'UV tools', false)}</div>;
 }
 
-export function UvLayerBar({ LayerList, Active, SetActive, Rows, Members, PatchRow, Isolate, SetIsolate, Mode = "object-uv" }) {
-  const [Open, SetOpen] = useState(false);
+// The membership editor is opened from the Outliner filter menu; it does not
+// introduce another layer toolbar or duplicate the search/filter controls.
+export function NamedLayerEditor({ Active, Rows, Members, PatchRow, Mode, Close }) {
   const Label = WorkspaceMode(Mode).Label;
   const Field = Mode === "object-uv" ? "UvMembers" : "WorkspaceMembers";
   const ExplicitMembers = Array.isArray(Active?.[Field]) ? Active[Field] : [];
   const List = Rows.filter((Row) => Row.Panel !== 'group' && Row.Panel !== 'object-component' && Row.Panel !== 'vehicle-component' && Row.Id !== 'camera');
-  return <>
-    <div className="uv-layer-bar"><div className="uv-layer-label"><Layers size={14}/><span>{Label.toUpperCase()} LAYER</span></div>
-      <select aria-label={`Active ${Label} layer`} value={Active?.Id || ''} onChange={(Event) => SetActive(Event.target.value)}>{!LayerList.length && <option value="">No {Label} layers</option>}{LayerList.map((Layer) => <option key={Layer.Id} value={Layer.Id}>{Layer.Name}</option>)}</select>
-      <button type="button" disabled={!Active} onClick={() => SetOpen(true)} aria-label={`Edit active ${Label} layer`}>Edit objects</button>
-      <button type="button" className={Isolate ? 'active' : ''} aria-label="Isolate workspace in viewport" aria-pressed={Isolate} onClick={() => SetIsolate(!Isolate)}>Isolate</button>
-    </div>
-    {Open && Active && createPortal(<div className="layer-modal-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) SetOpen(false); }} onKeyDown={(Event) => { if (Event.key === 'Escape') SetOpen(false); }}>
-      <section className="layer-modal" role="dialog" aria-modal="true" aria-label={`Edit ${Active.Name} objects`}><header><div><small>{Label.toUpperCase()} LAYER</small><h2>{Active.Name}</h2></div><button type="button" autoFocus aria-label="Close layer editor" onClick={() => SetOpen(false)}>×</button></header>
-        <p>Choose scene objects for this {Label} layer. Membership does not move them in the scene. Objects inside this layer's folder are included automatically.</p>
-        <div className="layer-list">{List.map((Row) => { const Explicit = ExplicitMembers.includes(Row.Id); const Inherited = Members.has(Row.Id) && !Explicit; return <label key={Row.Id} className="layer-list-row"><input type="checkbox" aria-label={`Include ${Row.Name} in ${Active.Name}`} checked={Members.has(Row.Id)} disabled={Inherited} onChange={(Event) => PatchRow(Active.Id, { [Field]: Event.target.checked ? [...ExplicitMembers, Row.Id] : ExplicitMembers.filter((Id) => Id !== Row.Id) })} /><span><b>{Row.Name}</b><small>{Inherited ? 'Included through a folder' : Row.Description || Row.Panel}</small></span></label>; })}</div>
-        <footer><LockKeyhole size={13}/> Saved with the scene <button type="button" onClick={() => SetOpen(false)}>Done</button></footer>
-      </section></div>, document.body)}
-  </>;
+  if (!Active) return null;
+  return createPortal(<div className="layer-modal-backdrop" onMouseDown={(Event) => { if (Event.target === Event.currentTarget) Close(); }} onKeyDown={(Event) => { if (Event.key === 'Escape') { Event.stopPropagation(); Close(); } }}>
+    <section className="layer-modal" role="dialog" aria-modal="true" aria-label={`Edit ${Active.Name} objects`}><header><div><small>{Label.toUpperCase()} LAYER</small><h2>{Active.Name}</h2></div><button type="button" autoFocus aria-label="Close layer editor" onClick={Close}>×</button></header>
+      <p>Choose scene objects for this {Label} layer. Membership does not move them in the scene. Objects inside this layer's folder are included automatically.</p>
+      <div className="layer-list">{List.map((Row) => { const Explicit = ExplicitMembers.includes(Row.Id); const Inherited = Members.has(Row.Id) && !Explicit; return <label key={Row.Id} className="layer-list-row"><input type="checkbox" aria-label={`Include ${Row.Name} in ${Active.Name}`} checked={Members.has(Row.Id)} disabled={Inherited} onChange={(Event) => PatchRow(Active.Id, { [Field]: Event.target.checked ? [...ExplicitMembers, Row.Id] : ExplicitMembers.filter((Id) => Id !== Row.Id) })} /><span><b>{Row.Name}</b><small>{Inherited ? 'Included through a folder' : Row.Description || Row.Panel}</small></span></label>; })}</div>
+      <footer><LockKeyhole size={13}/> Saved with the scene <button type="button" onClick={Close}>Done</button></footer>
+    </section></div>, document.body);
 }
 
 // Keep the workspace toolbar legible when a selected scene item is not yet

@@ -61,7 +61,7 @@ try {
   await Page.waitForFunction(() => document.querySelector('[data-outliner-row="atmosphere"] .row-status')?.getAttribute('aria-label').includes('Transmittance LUT'));
   // Changing a real channel source updates its owner's badge without a reload.
   await Page.locator('[data-outliner-row="cube"] .row-name').click();
-  await Page.getByRole("tab", { name: "Material", exact: true }).first().click();
+  await Page.getByRole("tab", { name: "Material", exact: true }).last().click();
   await Page.getByRole("button", { name: "Expand ShaderEditor", exact: true }).click();
   const Shader = Page.getByRole("dialog", { name: "ShaderEditor window", exact: true });
   await Shader.getByRole("button", { name: "Base colour source · Texture" }).click();

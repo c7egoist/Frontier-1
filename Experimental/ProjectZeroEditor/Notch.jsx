@@ -136,7 +136,7 @@ export default function Notch({
       Toggle={Toggle}
       Activate={Activate}
       Label={Name}
-      Name="Frontier Editor 1.0 control center notch"
+      Name="Frontier Editor control center notch"
       ClassName="control-drawer"
       Escape={() =>
         Page !== "Dashboard" ? SelectPage("Dashboard") : Toggle(false)
@@ -245,7 +245,7 @@ export default function Notch({
                 <Glyph Name="back" />
               </button>
               <div>
-                Settings<small>Frontier Editor 1.0</small>
+                Settings<small>Frontier Editor</small>
               </div>
               <button aria-label="Close settings" onClick={() => Toggle(false)}>
                 <Glyph Name="close" />

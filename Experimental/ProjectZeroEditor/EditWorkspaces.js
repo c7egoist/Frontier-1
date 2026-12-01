@@ -11,8 +11,11 @@ export const WorkspaceModes = [
 export const ObjectWorkspaceModes = [
   { Id: "object-uv", Tool: "uv", Label: "UV", Tone: "#80c4f3" },
   { Id: "object-paint", Tool: "paint", Label: "Texture paint", Tone: "#e9a9cf" },
+  { Id: "object-material", Tool: "material", Label: "Material", Tone: "#c8b3e5" },
   { Id: "object-bake", Tool: "bake", Label: "Baking", Tone: "#f0bf7b" },
-  { Id: "object-lod", Tool: "lod", Label: "LOD", Tone: "#d2adf0" },
+  { Id: "object-fracture", Tool: "fracture", Label: "Fracture", Tone: "#edb38b" },
+  { Id: "object-lod", Tool: "lod", Label: "Nanite", Tone: "#d2adf0" },
+  { Id: "object-capture", Tool: "capture", Label: "Icon capture", Tone: "#a6c1dd" },
 ];
 
 const Valid = new Set([...WorkspaceModes, ...ObjectWorkspaceModes].map((Mode) => Mode.Id));
@@ -97,13 +100,16 @@ export function NamedLayerObjects(Rows, Layer) {
   return UvLayerObjects(Rows, { ...Layer, UvMembers: Layer.WorkspaceLayerOwner === 'object-uv' ? Layer.UvMembers : Layer.WorkspaceMembers });
 }
 export function SeedSurfaceLayers(Rows, Revision) {
-  if (Revision >= 1) return Rows;
+  if (Revision >= 2) return Rows;
   const Has = new Set(Rows.map((Row) => Row.Id));
   const Members = ['cube','sphere','cylinder','torus','cone'].filter((Id) => Has.has(Id));
   if (!Members.length) return Rows;
   const Defaults = [
-    { Id:'group-paint-demo-objects', Name:'Texture Paint Objects', WorkspaceLayerOwner:'object-paint' },
-    { Id:'group-bake-demo-objects', Name:'Baking Objects', WorkspaceLayerOwner:'object-bake' },
+    ...(Revision >= 1 ? [] : [
+      { Id:'group-paint-demo-objects', Name:'Texture Paint Objects', WorkspaceLayerOwner:'object-paint' },
+      { Id:'group-bake-demo-objects', Name:'Baking Objects', WorkspaceLayerOwner:'object-bake' },
+    ]),
+    { Id:'group-material-demo-objects', Name:'Material Objects', WorkspaceLayerOwner:'object-material' },
   ];
   return [...Rows, ...Defaults.filter((Layer) => !Has.has(Layer.Id)).map((Layer) => ({ ...Layer, Panel:'group', Icon:'folder-generic', Parent:null, Description:'Workspace layer', WorkspaceLayers:[Layer.WorkspaceLayerOwner], WorkspaceMembers:Members.slice() }))];
 }

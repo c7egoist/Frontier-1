@@ -72,6 +72,8 @@ import { ImportSlotInspector, ImportSlotPanel, ImportSlotSheet, ImportSymbol } f
 export const Panels = SpecifyPanels({
   ...Native.Panels,
   fern: [],
+  landscape: [],
+  spline: [],
   ...EffectSheets,
   [EnvironmentPanel]: EnvironmentSheet,
   [VehiclePanel]: VehicleSheet,
@@ -1161,7 +1163,7 @@ export function Inspector({
     );
   }
   if (Subject.Panel === "forcefield") return <ForcefieldPanel Subject={Subject} Values={Values} Change={Change} />;
-  if (Subject.Panel === "fern") return <FernPanel Subject={Subject} Values={Values} Change={Change} Hidden={Hidden} ToggleHidden={ToggleHidden} />;
+  if (Subject.Panel === "fern") return <FernPanel Subject={Subject} Values={Subject.Id === "workspace-example-fern" ? {Position:[5,0,-1], ...Values} : Values} Change={Change} Hidden={Hidden} ToggleHidden={ToggleHidden} />;
   if (Subject.Panel === ImportSlotPanel)
     return (
       <div className="generic-inspector import-slot-inspector" data-panel={Subject.Panel}>

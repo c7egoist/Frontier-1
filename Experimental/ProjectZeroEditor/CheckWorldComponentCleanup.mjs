@@ -18,7 +18,7 @@ try {
  await page.reload();await page.getByRole('tab',{name:'Components',exact:true}).click();assert.equal(await page.locator('.oc-entry[data-component="Fracture"]').count(),0);await page.getByRole('button',{name:'+ Fracture'}).click();assert.equal(await page.locator('.oc-entry[data-component="Fracture"]').count(),1);
  // Status is always present without claiming unverified checks passed.
  for(const id of ['world','sun','atmosphere','camera','cube']) {const badge=page.locator(`[data-outliner-row="${id}"] .row-status`).first();await badge.waitFor();assert(await badge.getAttribute('title'));}
- await page.getByRole('button',{name:'Filter outliner'}).click();const examples=page.getByLabel('Outliner status examples');assert.equal(await examples.locator('.row-status').count(),4);for(const n of ['ok','info','caution','warning']) assert.match(await examples.locator('.'+n).getAttribute('title'),/Example/);
+ await page.getByRole('button',{name:'Filter outliner'}).click();assert.equal(await page.getByLabel('Outliner status examples').count(),0);
  await page.getByRole('button',{name:'Layers',exact:true}).click();await page.locator('.menu-dismiss').click({position:{x:5,y:5}});
  assert((await page.locator('[data-outliner-row^="group-uv-demo"]').count())>0,'layers visible only on filter');
  await page.getByRole('button',{name:'Filter outliner'}).click();await page.getByRole('button',{name:'Clear filters'}).click();assert.equal(await page.locator('[data-outliner-row^="group-uv-demo"]').count(),0,'layer rows hidden by default');

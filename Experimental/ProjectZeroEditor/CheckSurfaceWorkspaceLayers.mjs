@@ -69,7 +69,7 @@ try {
   const Downloading=Page.waitForEvent('download');
   await Page.getByRole('button',{name:'Export HTML UI state…',exact:true}).click();
   const Exported=JSON.parse(fs.readFileSync(await (await Downloading).path(),'utf8'));
-  assert.equal(Exported.SurfaceLayerRevision,1);
+  assert.equal(Exported.SurfaceLayerRevision,2);
   const DetailId=Exported.Rows.find(R=>R.Name==='Detail bakes').Id;
   assert.equal(Exported.SurfaceLayerIds['object-bake'],DetailId);
   await Layer('Baking').selectOption('group-bake-demo-objects');

@@ -1,14 +1,17 @@
+import { LevelPreviewKey } from "./LevelPreviewImages.js";
+import { SeedWorldWorkspaceExamples } from "./WorldWorkspaceExamples.js";
+import TransformPanel from "./TransformPanel.jsx";
 import { ReadLevelCatalogue, WriteLevelCatalogue, IsKnownLevel } from "./LevelCatalogue.js";
 import LevelSwitcher from "./LevelSwitcher.jsx";
+import LayerStudioViewport from "./LayerStudioViewport.jsx";
 import { LobbyChoices, LobbyInitial, LobbyOf } from "./LobbyData.js";
 import LobbyAssetInspector from "./LobbyAssetInspector.jsx";
 import LobbyThumbnail from "./LobbyThumbnail.jsx";
-import { ClusterOutliner } from "./ClusterWorkspace.jsx";
 import WorkspaceToolContext from "./WorkspaceToolContext.jsx";
 import EmbeddedTextureStudio from "./EmbeddedTextureStudio.jsx";
 import { OutlinerStatus } from "./OutlinerStatus.js";
 import { HeldBake, WatchBakes } from "./BakedMaps.js";
-import { WorkspaceToolbar, WorkspaceLayerBar, UvViewHeaders, UvLayerBar, SurfaceUnavailableTools } from "./EditWorkspaces.jsx";
+import { WorkspaceToolbar, WorkspaceTabs, WorkspaceLayerBar, NamedLayerEditor, SurfaceUnavailableTools } from "./EditWorkspaces.jsx";
 import { ForcefieldTemplate } from "./ForcefieldPanel.jsx";
 import { WorkspaceMode, WorkspaceMembership, ObjectWorkspaceModes, SeedUvLayers, SeedSurfaceLayers, NamedLayerObjects } from "./EditWorkspaces.js";
 import {
@@ -41,8 +44,7 @@ import ProjectBrowser, { RestoreProjects, StoreProjects, BlankSceneRows, BlankSc
 import ViewportRenderHeader from "./ViewportRenderHeader.jsx";
 import { StartThoughtLog, useThoughtScope, OpenThought } from "./ThoughtLog.js";
 import { ResolveRenderSettings, RenderSettingsKey } from "./RenderSettings.js";
-import { WorkspaceView, UvView } from "./Workspaces.jsx";
-import { SceneUvView } from "./SceneUvView.jsx";
+import { WorkspaceView } from "./Workspaces.jsx";
 import { VehiclePanel, VehicleSummary, ComponentIcon, EnsureVehicleFolder, InitialVehicleRows, VehicleRevision, InVehicleTree, VehicleDescendants } from "./VehicleComponents.jsx";
 import { VehicleAssetPanel, VehicleAssetSummary } from "./VehicleAssetInspector.jsx";
 import { ImportEntries, PeekMesh, useMeshRevision } from "./ImportInstance.jsx";
@@ -65,7 +67,7 @@ import {
   GetActiveColourSlot,
 } from "./ColourCodex.js";
 import ShaderPanel from "./ShaderPanel.jsx";
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 import { Inspector, Icon, Glyph, Panels } from "./Inspectors.jsx";
 import Viewport3D from "./Viewport3D.jsx";
@@ -502,16 +504,15 @@ function App() {
   // Paint strokes and geometry-map bakes stay in memory when changing viewport workspaces.
   const SurfaceSessions = useRef(new Map());
   const [ChannelPage, ShowChannelPage] = useState(false);
-  const [SceneUv, SetSceneUv] = useState(null);
   const [WorkspaceDebugs, SetWorkspaceDebugs] = useState({});
-  const ScenePreview = useRef(null);
-  const RegisterScenePreview = useCallback((Node) => { ScenePreview.current = Node; if (Node) window.dispatchEvent(new Event("frontier-scene-preview-ready")); }, []);
+  const CameraState = useRef({});
+  const CaptureScene = useRef(null);
   const [NamedSceneOutliner, ShowNamedSceneOutliner] = useState(false);
+  const [EditingNamedLayer, SetEditingNamedLayer] = useState(false);
   const [UvLayerId, SetUvLayerId] = useState(Saved.UvLayerId || "group-uv-demo-objects");
   const [SurfaceLayerIds, SetSurfaceLayerIds] = useState(Saved.SurfaceLayerIds || { "object-paint": "group-paint-demo-objects", "object-bake": "group-bake-demo-objects" });
   const [CreatedTextureDrafts, SetCreatedTextureDrafts] = useState(() => new Set());
-  const [WorkspaceSwitchTarget, SetWorkspaceSwitchTarget] = useState(null);
-  const [SurfaceLeft, SetSurfaceLeft] = useState(null), [SurfaceRight, SetSurfaceRight] = useState(null), [SurfaceHeader, SetSurfaceHeader] = useState(null), [BakeWarningTarget, SetBakeWarningTarget] = useState(null);
+  const [SurfaceLeft, SetSurfaceLeft] = useState(null), [SurfaceRight, SetSurfaceRight] = useState(null), [SurfaceHeader, SetSurfaceHeader] = useState(null), [SurfaceCenter, SetSurfaceCenter] = useState(null), [BakeWarningTarget, SetBakeWarningTarget] = useState(null);
   const [, RedrawSurface] = useState(0);
   const SceneBridge = useRef({ current: null, Notify: () => RedrawSurface((N) => N + 1) }).current;
   const SetWorkspace = (Next) =>
@@ -529,7 +530,7 @@ function App() {
     [Alias, ToggleAlias] = useState(true),
     [PatchError, SetPatchError] = useState(1);
   const [Rows, StoreRows] = useState(() =>
-      SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
+      SeedWorldWorkspaceExamples(SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
         ArrangeCameraEffects(
           EnsureEditorCamera(
             PrepareLightRows(
@@ -542,7 +543,7 @@ function App() {
           Saved.Rows ? Saved.CameraEffectsRevision : 2,
         ),
         Saved.Rows ? Saved.EnvironmentLightRevision : 0,
-      ), Saved.Rows ? Saved.VehicleRevision : 0), Saved.Rows ? Saved.ComponentRevision : 0)), Saved.UvLayerRevision), Saved.SurfaceLayerRevision),
+      ), Saved.Rows ? Saved.VehicleRevision : 0), Saved.Rows ? Saved.ComponentRevision : 0)), Saved.UvLayerRevision), Saved.SurfaceLayerRevision), Saved.WorldWorkspaceRevision),
     ),
     // An older component address (`cube-mass`) selects the object and opens that entry of its component stack.
     [Selected, Select] = useState(() => {
@@ -592,7 +593,6 @@ function App() {
     [Construct, OpenConstruct] = useState(false),
     [Projection, SetProjection] = useState("PERSP"),
     [SplitView, SetSplitView] = useState(false),
-    [ObjectSplitViews, SetObjectSplitViews] = useState({ uv: true }),
     // Outliner multi-select: rows chosen alongside Selected (Ctrl or Shift click). Selected stays the one the Inspector shows.
     [Picked, AssignPicked] = useState([]),
     // The last outliner delete, so it can be undone once (Ctrl+Z or the row menu).
@@ -1085,11 +1085,11 @@ function App() {
   const SwitchLobby = (Id) => {
     if (Id === ActiveLobby) return true;
     try {
-      localStorage.setItem(LobbyStorageKey(ActiveLobby), JSON.stringify({Rows, Values, Hidden, Collapsed, Selected}));
+      localStorage.setItem(LobbyStorageKey(ActiveLobby), JSON.stringify({Rows, Values, Hidden, Collapsed, Selected, WorldWorkspaceRevision:1}));
       const SavedLevel = JSON.parse(localStorage.getItem(LobbyStorageKey(Id)) || 'null');
       const Next = SavedLevel || LobbyInitial(Id) || (!Id ? { Rows: EnsureEditorCamera(BlankSceneRows.map(Row => ({...Row}))), Values: {...BlankSceneValues}, Hidden: {camera:false}, Collapsed:{}, Selected:'sun' } : null);
       if (!Next) { Toast('Level data is unavailable'); return false; }
-      AssignRows(Next.Rows); AssignValues(Next.Values || {}); AssignHidden({...Next.Hidden, camera:false}); Collapse(Next.Collapsed || {});
+      AssignRows(Id ? Next.Rows : SeedWorldWorkspaceExamples(Next.Rows, Next.WorldWorkspaceRevision)); AssignValues(Next.Values || {}); AssignHidden({...Next.Hidden, camera:false}); Collapse(Next.Collapsed || {});
       Select(Next.Selected || 'camera'); AssignPicked([]); SetWorkspace(null); SetRunMode('EDIT'); Search(''); Filter([]); SetActiveLobby(Id); SurfaceSessions.current.clear();
       Toast(`${LevelName(Id)} opened`); return true;
     } catch { Toast('Could not save this scene before switching levels'); return false; }
@@ -1117,7 +1117,7 @@ function App() {
     const names = {...LevelCatalogue.names}; delete names[Id];
     try {
       SaveLevelCatalogue({...LevelCatalogue, custom:LevelCatalogue.custom.filter(Level => Level.Id !== Id), names, deleted:Builtin ? [...new Set([...LevelCatalogue.deleted, Id])] : LevelCatalogue.deleted});
-      localStorage.removeItem(LobbyStorageKey(Id)); Toast('Level deleted'); return true;
+      localStorage.removeItem(LobbyStorageKey(Id)); localStorage.removeItem(LevelPreviewKey(ProjectCatalogue.Active, Id)); Toast('Level deleted'); return true;
     } catch { Toast('Could not delete level'); return false; }
   };
   // Project Browser (§14): switching projects keeps the scene being left as that project's newest version (three kept).
@@ -1128,7 +1128,7 @@ function App() {
       return;
     }
     const Stamp = new Date();
-    const Kept = { Label: "Saved " + Stamp.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), Time: Stamp.getTime(), Rows, Values, Hidden, ActiveLobby, UvLayerRevision: 1, SurfaceLayerRevision: 1, UvLayerId, SurfaceLayerIds };
+    const Kept = { Label: "Saved " + Stamp.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), Time: Stamp.getTime(), Rows, Values, Hidden, ActiveLobby, UvLayerRevision: 1, SurfaceLayerRevision: 2, WorldWorkspaceRevision: 1, UvLayerId, SurfaceLayerIds };
     const Next = {
       ...Catalogue,
       Active: Project.Token,
@@ -1139,10 +1139,10 @@ function App() {
     const Blank = !Version && Project.Token !== "default";
     AssignRows(
       Version
-        ? SeedSurfaceLayers(SeedUvLayers(ArrangeCameraEffects(Version.Rows, 1), Version.UvLayerRevision), Version.SurfaceLayerRevision)
+        ? SeedWorldWorkspaceExamples(SeedSurfaceLayers(SeedUvLayers(ArrangeCameraEffects(Version.Rows, 1), Version.UvLayerRevision), Version.SurfaceLayerRevision), Version.WorldWorkspaceRevision)
         : Blank
           ? BlankSceneRows.map((Row) => ({ ...Row }))
-          : SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(ArrangeCameraEffects(PrepareLightRows(EnsureReferenceLights(InitialRows)), 2), 0), 0), 0)))),
+          : SeedWorldWorkspaceExamples(SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(ArrangeCameraEffects(PrepareLightRows(EnsureReferenceLights(InitialRows)), 2), 0), 0), 0))))),
     );
     SetUvLayerId(Version?.UvLayerId || "group-uv-demo-objects");
     SetSurfaceLayerIds(Version?.SurfaceLayerIds || { "object-paint": "group-paint-demo-objects", "object-bake": "group-bake-demo-objects" });
@@ -1176,7 +1176,7 @@ function App() {
           VehicleRevision,
           ComponentRevision,
           UvLayerRevision: 1,
-          SurfaceLayerRevision: 1,
+          SurfaceLayerRevision: 2, WorldWorkspaceRevision: 1,
           UvLayerId,
           SurfaceLayerIds,
           Assets: AssetRecords,
@@ -1210,16 +1210,7 @@ function App() {
       if (Construct || Shade || AssetsOpen || WindSubject) return;
       if (Event.key === "F3") {
         Event.preventDefault();
-        if (RunMode === "EDIT" && WorkspaceState?.Tool === "uv") {
-          SetWorkspace((Before) => {
-            if (!Before) return Before;
-            const Modes = ["checker", "islands", "seams"];
-            const Current = Before.Checker === false ? "islands" : Before.Seams === false ? "checker" : "seams";
-            const Next = Modes[(Modes.indexOf(Current) + (Event.shiftKey ? 2 : 1)) % 3];
-            return { ...Before, Checker: Next !== "islands", Seams: Next === "seams" };
-          });
-          return;
-        }
+        if (RunMode === "EDIT" && WorkspaceState) return;
         SetDebug((Previous) => (Previous + (Event.shiftKey ? DebugViews.length - 1 : 1)) % DebugViews.length);
         // F3 also opens the diagnostics overlay, as before; its Close button hides the overlay without resetting the view.
         ShowDiagnostics(true);
@@ -1329,14 +1320,12 @@ function App() {
   const TextureDraftKey = "Frontier.ProjectZero.TextureStudioDraft.v1:" + encodeURIComponent(ProjectCatalogue.Active) + ":" + encodeURIComponent(Subject.Id);
   let HasTextureDraft = CreatedTextureDrafts.has(TextureDraftKey);
   try { HasTextureDraft ||= !!localStorage.getItem(TextureDraftKey); } catch { /* a created draft can still live in memory */ }
-  const CreateTextureDraft = () => { SetCreatedTextureDrafts(Previous => new Set([...Previous, TextureDraftKey])); };
+  const CreateTextureDraft = () => { SetCreatedTextureDrafts(Previous => new Set([...Previous, TextureDraftKey])); ShowChannelPage(true); };
   const SurfaceCache = (() => {
     if (!WorkspaceSupported || !Workspace || !["paint", "bake"].includes(Workspace.Tool)) return null;
     if (!SurfaceSessions.current.has(Selected)) SurfaceSessions.current.set(Selected, { Sessions: { current: new Map() }, Bakes: {} });
     return SurfaceSessions.current.get(Selected);
   })();
-  const ObjectSplitView = !!ObjectSplitViews[Workspace?.Tool];
-  const HasObjectSplit = !!Workspace && ["uv", "lod"].includes(Workspace.Tool);
   const UvMode = Workspace?.Checker === false ? "islands" : Workspace?.Seams === false ? "checker" : "seams";
   const SetUvMode = (Mode) => SetWorkspace((Before) => Before ? { ...Before, Checker: Mode !== "islands", Seams: Mode === "seams" } : null);
   // Follow-up 62: the Controlled Vehicle's components are inspected in its Component Viewer panel, not here. Follow-up 65: the panel
@@ -1403,8 +1392,10 @@ function App() {
     />
   );
   const OpenWorkspace = (Tool) => {
-    if (Tool === "uv" && Workspace?.Tool !== "uv") SetObjectSplitViews((Previous) => ({ ...Previous, uv: true }));
-    if (["uv", "paint", "bake"].includes(Tool) && Workspace?.Tool !== Tool) ShowNamedSceneOutliner(false);
+    if (["uv", "paint", "bake", "material"].includes(Tool) && Workspace?.Tool !== Tool) ShowNamedSceneOutliner(false);
+    ShowViewportSettings(false);
+    if (["uv", "bake", "lod", "fracture", "capture"].includes(Tool)) ShowChannelPage(true);
+    else if (Tool === "paint") ShowChannelPage(HasTextureDraft);
     SetRunMode("EDIT");
     SetWorkspace((Previous) => ({ ...(Previous?.Id === Selected ? Previous : {}), Id: Selected, Tool, Selection: [] }));
   };
@@ -1414,13 +1405,17 @@ function App() {
   );
   // Follow-up 65: the Controlled Vehicle's components live in its Component Viewer only; the scene outliner lists the vehicle alone.
   const ActiveToolWorkspace = RunMode === "EDIT" ? (ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace) : "scene";
-  const IsolateLayer = !!IsolateLayers[ActiveToolWorkspace];
+  // Foliage always shows just the selected collection, regardless of an old saved isolation setting.
+  const IsolateLayer = ActiveToolWorkspace === "foliage" || !!IsolateLayers[ActiveToolWorkspace];
   const SetIsolateLayer = (Next) => SetIsolateLayers((Previous) => ({ ...Previous, [ActiveToolWorkspace]: Next }));
   const LayerMembers = useMemo(() => WorkspaceMembership(Rows, ActiveToolWorkspace), [Rows, ActiveToolWorkspace]);
+  const ExplicitObjectMembers = Rows.filter(Row => Row.Panel === "geometry" && LayerMembers.has(Row.Id));
+  const ObjectMembers = new Set((ExplicitObjectMembers.length ? ExplicitObjectMembers : Rows.filter(Row => Row.Panel === "geometry")).map(Row => Row.Id));
   // UV, Texture Paint and Baking each have their own named, saved collection.
   // Their membership may reference the same scene object without reparenting it.
   const UvActive = ActiveToolWorkspace === "object-uv";
-  const NamedActive = ["object-uv", "object-paint", "object-bake"].includes(ActiveToolWorkspace);
+  const WorldNamedActive = ["foliage", "landscape", "spline", "forcefield"].includes(ActiveToolWorkspace);
+  const NamedActive = WorldNamedActive || ["object-uv", "object-paint", "object-bake", "object-material"].includes(ActiveToolWorkspace);
   const WorkspaceDebugValue = WorkspaceDebugs[ActiveToolWorkspace] || "lit";
   const WorkspaceDebugOptions = Workspace?.Tool === "uv" ? [["checker", "Checker"], ["seams", "Checker + seams"], ["islands", WorkspaceSupported ? "Island colours" : "Original material"]]
     : Workspace?.Tool === "paint" ? [["lit", "Scene material · lit"], ...MaterialChannels.map(Field => [Field.Id, Field.Label + " · scene material"]) ]
@@ -1432,7 +1427,6 @@ function App() {
     SetWorkspaceDebugs(Previous => ({ ...Previous, [ActiveToolWorkspace]: Value }));
     if (Workspace?.Tool === "lod" && Value !== "lit") {
       SetWorkspace(Previous => ({ ...Previous, LodColour: ["cluster", "level", "group", "part"].indexOf(Value) }));
-      SetObjectSplitViews(Previous => ({ ...Previous, lod:true }));
     }
   };
   const WorkspaceDebugControl = <label className="workspace-debug-select" title={Workspace?.Tool === "paint" ? "Scene material fill or image preview; Studio draft is not applied to the scene" : "Workspace-specific scene preview"}><span>Debug</span><select aria-label="Workspace debug view" value={Workspace?.Tool === "uv" ? UvMode : WorkspaceDebugOptions.some(([Id]) => Id === WorkspaceDebugValue) ? WorkspaceDebugValue : WorkspaceDebugOptions[0][0]} onChange={Event => SetWorkspaceDebug(Event.target.value)}>{WorkspaceDebugOptions.map(([Id, Label]) => <option value={Id} key={Id}>{Label}</option>)}</select></label>;
@@ -1441,7 +1435,7 @@ function App() {
   const NamedId = UvActive ? UvLayerId : SurfaceLayerIds[ActiveToolWorkspace];
   const ActiveNamedLayer = NamedLayers.find((Row) => Row.Id === NamedId) || NamedLayers[0];
   const NamedMembers = useMemo(() => NamedLayerObjects(Rows, ActiveNamedLayer), [Rows, ActiveNamedLayer]);
-  const NamedFocused = NamedActive && Filters.includes("Layers") && !NamedSceneOutliner;
+  const NamedFocused = NamedActive && !NamedSceneOutliner;
   const UvFocused = UvActive && NamedFocused;
   const SetNamedId = (Id) => UvActive ? SetUvLayerId(Id) : SetSurfaceLayerIds((Previous) => ({ ...Previous, [ActiveToolWorkspace]: Id }));
   const ChooseNamedLayer = (Id) => {
@@ -1466,6 +1460,7 @@ function App() {
     if (ObjectMode) { OpenWorkspace(ObjectMode.Tool); return; }
     SetWorkspace(null);
     SetToolWorkspace(Mode);
+    if (["foliage", "landscape", "spline", "forcefield"].includes(Mode)) ShowNamedSceneOutliner(false);
     if (Mode !== "scene") ExpandLayer(Mode);
   };
   const PatchLayerRow = (Id, Patch) => {
@@ -1480,7 +1475,7 @@ function App() {
   // collapsing, filtering or isolating a workspace never makes it inaccessible.
   const ShownUnder = (Id) => {
     const ChildrenOf = (Parent, Seen = new Set()) => (SceneInventory.Children.get(Parent) || []).filter((Row) => !IsEditorCamera(Row) && OutlinerShows(Row) && !Seen.has(Row.Id)).flatMap((Row) => {
-      if (Row.WorkspaceLayerOwner && !Filters.includes("Layers")) {
+      if (Row.WorkspaceLayerOwner && !Filters.includes("Layers") && !(NamedActive && Row.WorkspaceLayerOwner === ActiveToolWorkspace)) {
         const Next = new Set(Seen); Next.add(Row.Id);
         return ChildrenOf(Row.Id, Next);
       }
@@ -1503,7 +1498,7 @@ function App() {
       Seen.add(Row.Id);
       const Match =
         (!Query || Row.Name.toLowerCase().includes(Query.toLowerCase())) &&
-        (!Filters.length ||
+        (!Filters.length || NamedFocused && NamedMembers.has(Row.Id) ||
           Filters.some((Filter) =>
             Filter === "Layers"
               ? (NamedFocused && NamedMembers.has(Row.Id) || (() => { let At = Row; const Seen = new Set(); while (At && !Seen.has(At.Id)) { if (At.WorkspaceLayerOwner) return true; Seen.add(At.Id); At = SceneInventory.ById.get(At.Parent); } return false; })())
@@ -1515,7 +1510,7 @@ function App() {
               : Filter === "Lights"
                 ? ["sun", "light", EnvironmentPanel].includes(Row.Panel)
                 : Filter === "Geometry"
-                  ? ["geometry", "fern"].includes(Row.Panel)
+                  ? ["geometry", "fern", "landscape", "spline"].includes(Row.Panel)
                   : Filter === "Bodies"
                     ? Row.Panel === "moon"
                     : [
@@ -1549,7 +1544,7 @@ function App() {
             Rows,
             ReferenceDesignRevision: 1,
             UvLayerRevision: 1,
-            SurfaceLayerRevision: 1,
+            SurfaceLayerRevision: 2, WorldWorkspaceRevision: 1,
             UvLayerId,
             SurfaceLayerIds,
             LightDesignRevision: 1,
@@ -1599,7 +1594,7 @@ function App() {
       SetWorkspace(null);
       SurfaceSessions.current.clear();
       AssignRows(
-        SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
+        SeedWorldWorkspaceExamples(SeedSurfaceLayers(SeedUvLayers(EnsureGodRays(EnsureObjectComponents(EnsureVehicleFolder(EnsureEnvironmentLight(
           ArrangeCameraEffects(
             PrepareLightRows(
               Loaded.ReferenceDesignRevision === 1
@@ -1610,7 +1605,7 @@ function App() {
             Loaded.CameraEffectsRevision,
           ),
           Loaded.EnvironmentLightRevision,
-        ), Loaded.VehicleRevision), Loaded.ComponentRevision)), Loaded.UvLayerRevision), Loaded.SurfaceLayerRevision),
+        ), Loaded.VehicleRevision), Loaded.ComponentRevision)), Loaded.UvLayerRevision), Loaded.SurfaceLayerRevision), Loaded.WorldWorkspaceRevision),
       );
       SetUvLayerId(Loaded.UvLayerId || "group-uv-demo-objects");
       SetSurfaceLayerIds(Loaded.SurfaceLayerIds || { "object-paint": "group-paint-demo-objects", "object-bake": "group-bake-demo-objects" });
@@ -1717,8 +1712,9 @@ function App() {
         : null,
     };
     // A new object gets its own components.
+    const AddToLayer = WorldNamedActive && ActiveNamedLayer && ((ActiveToolWorkspace === "forcefield" && ["wind", "forcefield"].includes(Placed.Panel)) || (ActiveToolWorkspace === "foliage" && Placed.Panel === "fern") || ActiveToolWorkspace === Placed.Panel);
     AssignRows((Previous) => [
-      ...Previous,
+      ...Previous.map(Row => AddToLayer && Row.Id === ActiveNamedLayer.Id ? { ...Row, WorkspaceMembers:[...(Row.WorkspaceMembers || []), Id] } : Row),
       Placed,
       ...(OwnerKind(Placed) ? ComponentRowsFor(Placed) : []),
     ]);
@@ -2066,13 +2062,15 @@ function App() {
           <input
             ref={SearchInput}
             aria-label="Search outliner"
-            placeholder="Search   Ctrl+F"
+            placeholder={NamedFocused ? `Search ${ActiveNamedLayer?.Name || NamedLabel + " layers"}` : "Search   Ctrl+F"}
             value={Query}
             onChange={(Event) => Search(Event.target.value)}
           />
         </label>
         <button
           aria-label="Filter outliner"
+          aria-pressed={NamedFocused || Filters.includes("Layers")}
+          title={NamedFocused ? `Filter by layer · ${ActiveNamedLayer?.Name || "no layer"}` : "Filter outliner"}
           onClick={(Event) => {
             const Rect = Event.currentTarget.getBoundingClientRect();
             ShowMenu({ Type: "Filter", X: Rect.left, Y: Rect.bottom + 4 });
@@ -2083,7 +2081,7 @@ function App() {
           <Glyph Name="chevron" Size={12} />
         </button>
       </div>
-      {!!Filters.length && (
+      {!NamedFocused && !!Filters.length && (
         <div className="filter-chips">
           {Filters.map((Label) => (
             <button
@@ -2097,10 +2095,7 @@ function App() {
           ))}
         </div>
       )}
-      {Filters.includes("Layers") && (NamedActive ? (NamedFocused ? <UvLayerBar Mode={ActiveToolWorkspace} LayerList={NamedLayers} Active={ActiveNamedLayer} SetActive={ChooseNamedLayer} Rows={Rows} Members={NamedMembers} PatchRow={PatchRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} /> : <div className="layer-bar"><span>Scene outliner · add {NamedLabel} layers with +</span></div>) : <WorkspaceLayerBar Mode={ActiveToolWorkspace} Rows={Rows} PatchRow={PatchLayerRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} ShowAll={ObjectModeActive && !ObjectLayerOnly} SetShowAll={ObjectModeActive ? (All) => SetLayerFilters((Previous) => ({ ...Previous, [ActiveToolWorkspace]: !All })) : null} />)}
-      {Workspace?.Tool === "lod" && (WorkspaceSupported ? <ClusterOutliner Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Workspace={Workspace} SetWorkspace={SetWorkspace} ShowCut={() => SetObjectSplitViews(Previous => ({ ...Previous, lod:true }))} /> : <section className="lod-outliner lod-outliner-empty" aria-label="LOD cluster hierarchy"><strong>No cluster hierarchy</strong><p>Select a supported Showcase primitive from the scene below to view its LOD clusters.</p></section>)}
-      {ActiveToolWorkspace !== "scene" && Workspace?.Tool !== "lod" && <div className="outliner-scene-preview"><div><b>SCENE VIEW</b><span>LIVE · {Subject.Name}</span></div><canvas ref={RegisterScenePreview} width="280" height="122" role="img" aria-label="Live scene view" /></div>}
-      <div className="outliner-status-demo" aria-label="Outliner status legend"><span>STATUS EXAMPLES · DEMO</span><div>{[["ok", "Example: checks passed"], ["info", "Example: informational, not validated"], ["caution", "Example: caution needs attention"], ["warning", "Example: warning needs attention"]].map(([Severity, Message]) => <OutlinerBadge key={Severity} Status={{ Severity, Message }} />)}</div></div>
+      {Filters.includes("Layers") && !NamedActive && <WorkspaceLayerBar Mode={ActiveToolWorkspace} Rows={Rows} PatchRow={PatchLayerRow} Isolate={IsolateLayer} SetIsolate={SetIsolateLayer} ShowAll={ObjectModeActive && !ObjectLayerOnly} SetShowAll={ObjectModeActive ? (All) => SetLayerFilters((Previous) => ({ ...Previous, [ActiveToolWorkspace]: !All })) : null} />}
       <div className="outliner-rows" role="tree" aria-label="Scene outliner">
         {DisplayRows().map((Row) => (
           <div
@@ -2274,7 +2269,7 @@ function App() {
         aria-label="Viewport tools"
       >
         <div className="viewport-heading-row">
-          <LevelSwitcher Active={ActiveLobby} Rows={Rows} Switch={SwitchLobby} OpenProjects={() => OpenProjects(true)} Catalogue={LevelCatalogue} NameOf={LevelName} Create={CreateLevel} Rename={RenameLevel} Delete={DeleteLevel} Restore={() => { try { SaveLevelCatalogue({...LevelCatalogue, deleted:[]}); Toast('Built-in templates restored'); } catch { Toast('Could not restore levels'); } }} />
+          <LevelSwitcher Project={ProjectCatalogue.Active} CaptureScene={CaptureScene} Active={ActiveLobby} Rows={Rows} Switch={SwitchLobby} OpenProjects={() => OpenProjects(true)} Catalogue={LevelCatalogue} NameOf={LevelName} Create={CreateLevel} Rename={RenameLevel} Delete={DeleteLevel} Restore={() => { try { SaveLevelCatalogue({...LevelCatalogue, deleted:[]}); Toast('Built-in templates restored'); } catch { Toast('Could not restore levels'); } }} />
           <div className="viewport-modes" role="group" aria-label="Editor mode">
             {/* Follow-up 66: Play and Pause share one button: it plays, and while playing it pauses (and resumes from a pause). */}
             {[
@@ -2375,10 +2370,10 @@ function App() {
             <button
               className="viewport-icon-button"
               aria-label="Split viewport"
-              aria-pressed={HasObjectSplit ? ObjectSplitView : SplitView}
-              disabled={!!Workspace && !HasObjectSplit}
-              title={Workspace && !HasObjectSplit ? "Split view is not available in this workspace" : (HasObjectSplit ? ObjectSplitView : SplitView) ? "Return to single view" : "Split viewport"}
-              onClick={() => HasObjectSplit ? SetObjectSplitViews((Previous) => ({ ...Previous, [Workspace.Tool]: !Previous[Workspace.Tool] })) : SetSplitView((Previous) => !Previous)}
+              aria-pressed={!Workspace && SplitView}
+              disabled={!!Workspace}
+              title={Workspace ? "Workspaces use a single viewport" : SplitView ? "Return to single view" : "Split viewport"}
+              onClick={() => SetSplitView((Previous) => !Previous)}
             >
               <ActionIcon Name="split" Size={17} />
             </button>
@@ -2397,7 +2392,8 @@ function App() {
               className="viewport-icon-button"
               aria-label="Grid and debug"
               aria-expanded={ViewportSettings}
-              title={Workspace?.Tool === "uv" ? "UV debug views · checker, islands and seams" : "Viewport grid and debug views (centre of mass, centroid, sockets, buffers)"}
+              disabled={!!Workspace}
+              title={Workspace ? "Use the workspace view controls" : "Viewport grid and debug views (centre of mass, centroid, sockets, buffers)"}
               onClick={() => ShowViewportSettings(!ViewportSettings)}
             >
               <ActionIcon Name="debug" Size={17} />
@@ -2408,17 +2404,16 @@ function App() {
       {RunMode === "EDIT" && <>
         <div className="workspace-document-heading" data-workspace-heading={ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace}>
           <div><small>{Workspace?.Tool === "uv" ? "UV / UDIM" : Workspace?.Tool === "paint" ? "TEXTURE DOCUMENT" : Workspace?.Tool === "bake" ? "BAKE TARGET" : Workspace?.Tool ? `${Workspace.Tool.toUpperCase()} WORKSPACE` : `${WorkspaceMode(ToolWorkspace).Label.toUpperCase()} WORKSPACE`}</small><strong title={Subject.Name}>{Subject.Name}</strong></div>
-          <div className="workspace-heading-controls">
-          <span className="workspace-switch-slot" ref={SetWorkspaceSwitchTarget} />
-          </div>
+
         </div>
+        <WorkspaceTabs Mode={ActiveToolWorkspace} SetMode={ChangeToolWorkspace} />
         <div className="workspace-tool-strip" role="toolbar" aria-label="Workspace toolbar">
-          <WorkspaceToolbar Mode={ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace} SetMode={ChangeToolWorkspace} CreateForcefield={() => AddRow(ForcefieldTemplate, {})} SwitchTarget={WorkspaceSwitchTarget} />
-          {Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <div className="workspace-surface-header"><div ref={SetSurfaceHeader} /></div>}
+          <WorkspaceToolbar Mode={ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace} SetMode={ChangeToolWorkspace} CreateForcefield={() => AddRow(ForcefieldTemplate, {})} />
+          {Workspace && WorkspaceSupported && ["uv", "paint", "bake", "material", "lod", "fracture", "capture"].includes(Workspace.Tool) && <div className="workspace-surface-header"><div ref={SetSurfaceHeader} /></div>}
           {Workspace && !WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) && <SurfaceUnavailableTools Tool={Workspace.Tool} />}
           {StudioPaint && !HasTextureDraft && <SurfaceUnavailableTools Tool="paint" Reason="create a texture document" />}
-          {Workspace?.Tool === "uv" && <UvViewHeaders Split={ObjectSplitView} Mode={UvMode} SetMode={SetUvMode} Editable={WorkspaceSupported} Debug={WorkspaceDebugControl} />}
-          {Workspace?.Tool !== "uv" && WorkspaceDebugControl}
+
+          {!NamedActive && Workspace?.Tool !== "uv" && !["lod", "fracture", "capture"].includes(Workspace?.Tool) && WorkspaceDebugControl}
         </div>
         <WorkspaceToolContext Mode={ObjectWorkspaceModes.find((Mode) => Mode.Tool === Workspace?.Tool)?.Id || ToolWorkspace} StudioPaint={StudioPaint} ScenePainter={Workspace?.Tool === "paint" && !StudioPaint} />
       </>}
@@ -2553,28 +2548,27 @@ function App() {
         </section>
       )}
       <div
-        className={"scene-image " + ((!Workspace && SplitView) || (HasObjectSplit && ObjectSplitView && (WorkspaceSupported || Workspace?.Tool === "uv")) ? "split-view " : "") + (HasObjectSplit && ObjectSplitView && WorkspaceSupported ? "object-split-view" : "")}
+        className={"scene-image " + (!Workspace && SplitView ? "split-view" : "")}
         data-viewport={Settings.Viewport === "markers" && !(LobbyOf(ActiveLobby)?.Training && ["PLAY", "PAUSE"].includes(RunMode)) ? "markers" : "3d"}
         title={Settings.Viewport === "markers" ? "Checkerboard authoring preview. Symbols represent constructed entities, not engine rendering." : undefined}
       >
         {/* Keep the same scene renderer and camera mounted while object workspaces change their controls. */}
         {Workspace && !FollowObjectWorkspace ? <WorkspaceView Subject={Subject} Values={Values[Selected] || {}} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} /> : <>
-          {Settings.Viewport === "markers" && !Workspace && !(LobbyOf(ActiveLobby)?.Training && ["PLAY", "PAUSE"].includes(RunMode)) ? <MeasuredViewport Rows={Rows} Hidden={ViewHidden} Selected={Selected} Select={SelectRow} /> :
+          {Workspace?.Tool === "bake" && WorkspaceSupported && SceneBridge.current?.Mode === "sheet" ? null : Workspace && NamedActive && (!WorkspaceSupported || ["paint", "bake", "material"].includes(Workspace?.Tool)) ? <LayerStudioViewport CameraState={CameraState} Rows={Rows} Values={Values} Hidden={Hidden} Members={NamedMembers} Layer={ActiveNamedLayer} Selected={Selected} Select={SelectRow} Mode={Workspace.Tool} SceneBridge={SceneBridge} ActiveLobby={ActiveLobby} /> : WorkspaceSupported && ["uv", "lod", "fracture", "capture"].includes(Workspace?.Tool) ? null : Settings.Viewport === "markers" && !Workspace && !(LobbyOf(ActiveLobby)?.Training && ["PLAY", "PAUSE"].includes(RunMode)) ? <MeasuredViewport Rows={Rows} Hidden={ViewHidden} Selected={Selected} Select={SelectRow} /> :
           <Viewport3D
-            Rows={Rows} Values={Values} Hidden={ViewHidden} Selected={Selected} Picked={Picked} FrameToken={FrameToken} ActiveLobby={ActiveLobby} RunMode={RunMode}
+            CameraState={CameraState} CaptureScene={CaptureScene} Rows={Rows} Values={Values} Hidden={ViewHidden} Selected={Selected} Picked={Picked} FrameToken={FrameToken} ActiveLobby={ActiveLobby} RunMode={RunMode}
             Select={(Id, { Add } = {}) => (Add ? PickRow(Id, "toggle") : SelectRow(Id))}
             Air={AirOf(Values)} Sun={ReaderOf(Values, "sun")} Stars={ReaderOf(Values, "stars")} Flare={ReaderOf(Values, "flare")}
-            StarsOff={!!Hidden.stars || !Rows.some((Row) => Row.Id === "stars")}
-            FlareOff={!Rows.some((Row) => Row.Id === "flare") || !PreviewVisible(Rows.find((Row) => Row.Id === "flare"), Rows, Hidden)}
+            StarsOff={!!ViewHidden.stars || !Rows.some((Row) => Row.Id === "stars")}
+            FlareOff={!Rows.some((Row) => Row.Id === "flare") || !PreviewVisible(Rows.find((Row) => Row.Id === "flare"), Rows, ViewHidden)}
             Grid={Settings.Grid !== false} ShowCentres={!ActiveLobby && Settings["Centre of mass debug"] !== false} ShowCentroids={!ActiveLobby && Settings["Centroid debug"] !== false}
-            Anemometer={Settings.Anemometer !== false} AnemometerAt={Settings["Anemometer position"]} MoveAnemometer={(At) => Assign("Anemometer position", At)}
-            ObjectWorkspace={WorkspaceSupported || ["uv"].includes(Workspace?.Tool) ? { ...Workspace, DebugView: WorkspaceDebugValue } : null} WorkspaceDebug={WorkspaceDebugValue} SceneBridge={StudioPaint ? null : SceneBridge} ScenePreview={ScenePreview} OnSceneUv={SetSceneUv}
+            Anemometer={Settings.Anemometer !== false && !(ActiveToolWorkspace === "foliage" && IsolateLayer)} AnemometerAt={Settings["Anemometer position"]} MoveAnemometer={(At) => Assign("Anemometer position", At)}
+            ObjectWorkspace={WorkspaceSupported || ["uv"].includes(Workspace?.Tool) ? { ...Workspace, DebugView: WorkspaceDebugValue } : null} WorkspaceDebug={WorkspaceDebugValue} SceneBridge={StudioPaint ? null : SceneBridge}
           />}
-          {Workspace?.Tool === "uv" && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="UV layout workspace">{WorkspaceSupported ? <UvView Subject={Subject} Values={Values[Selected] || {}} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} Panes="uv" Udim /> : SceneUv?.Id === Selected && SceneUv.Data ? <SceneUvView Data={SceneUv.Data} /> : <div className="uv-sheet-empty"><b>No mesh UVs to display for {Subject.Name}</b><p>This object has no UV surface in the scene preview, or its mesh is still loading.</p></div>}</div>}
-          {WorkspaceSupported && ["lod"].includes(Workspace?.Tool) && ObjectSplitView && <div className="scene-uv-sheet" role="region" aria-label="Workspace visualization"><WorkspaceView Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Workspace={Workspace} SetWorkspace={SetWorkspace} /></div>}
-          {Workspace && !WorkspaceSupported && Workspace.Tool !== "uv" && <div className="workspace-scene-notice" role="status">Select a supported Showcase primitive to use {Workspace.Tool}. The scene remains visible.</div>}
+          {Workspace && !WorkspaceSupported && Workspace.Tool !== "uv" && <div className="workspace-scene-notice" role="status">Select a supported Showcase primitive to edit {Workspace.Tool}. Layer preview may include other objects.</div>}
+          {Workspace?.Tool === "bake" && WorkspaceSupported && <div ref={SetSurfaceCenter} className="bake-studio-center" />}
           {StudioPaint && HasTextureDraft && <EmbeddedTextureStudio key={ProjectCatalogue.Active + ":" + Subject.Id} Subject={Subject} Project={ProjectCatalogue.Active} Targets={{ Left: SurfaceLeft, Right: SurfaceRight, Header: SurfaceHeader }} OpenWorkspace={OpenWorkspace} />}
-          {WorkspaceSupported && !StudioPaint && ["paint", "bake"].includes(Workspace?.Tool) && <MaterialPanel key={Subject.Id} Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Studio={Workspace.Tool} ChooseStudio={(Tool) => { if (["uv", "paint", "bake", "lod"].includes(Tool)) OpenWorkspace(Tool); }} StudioCache={SurfaceCache} DockTargets={{ Left: SurfaceLeft, Right: SurfaceRight, Header: SurfaceHeader, Warning: BakeWarningTarget }} SceneBridge={SceneBridge} />}
+          {WorkspaceSupported && !StudioPaint && ["uv", "bake", "material", "lod", "fracture", "capture"].includes(Workspace?.Tool) && <MaterialPanel key={Subject.Id} Subject={Subject} Values={Values[Selected] || EmptyObjectValues} Change={Change} Studio={Workspace.Tool === "lod" ? "nanite" : Workspace.Tool} ChooseStudio={(Tool) => { if (Tool === "nanite") OpenWorkspace("lod"); else if (["uv", "paint", "bake", "material", "lod", "fracture", "capture"].includes(Tool)) OpenWorkspace(Tool); }} StudioCache={SurfaceCache} DockTargets={{ Left: SurfaceLeft, Right: SurfaceRight, Header: SurfaceHeader, Center: SurfaceCenter, Warning: BakeWarningTarget }} SceneBridge={SceneBridge} LayerView={<LayerStudioViewport CameraState={CameraState} Rows={Rows} Values={Values} Hidden={Hidden} Members={["lod", "fracture", "capture"].includes(Workspace.Tool) ? ObjectMembers : NamedMembers} Layer={["lod", "fracture", "capture"].includes(Workspace.Tool) ? {Id:ActiveToolWorkspace, Name:WorkspaceMode(ActiveToolWorkspace).Label + " objects"} : ActiveNamedLayer} Selected={Selected} Select={SelectRow} Mode={Workspace.Tool} SceneBridge={SceneBridge} ActiveLobby={ActiveLobby} />} />}
         </>}
         {SplitView && !Workspace && (
           <MeasuredViewport
@@ -2644,15 +2638,9 @@ function App() {
         className="viewport-footer"
         title="Browser-local analytical symbols, not native geometry or renderer telemetry"
       >
-        HTML PREVIEW · CONSTRUCTED{" "}
-        <b>{Rows.filter((Subject) => Subject.Preview).length}</b> ·{" "}
-        {
-          Rows.filter(
-            (Subject) =>
-              Subject.Preview && PreviewVisible(Subject, Rows, Hidden),
-          ).length
-        }{" "}
-        visible · NO ENGINE CONNECTION
+        {Workspace && ["uv", "paint", "bake", "material", "lod", "fracture", "capture"].includes(Workspace.Tool) ? <>
+          LAYER PREVIEW · {ActiveNamedLayer?.Name || WorkspaceMode(ActiveToolWorkspace).Label} · {Workspace.Tool === "bake" ? "BAKES TARGET THE SELECTED OBJECT" : Workspace.Tool === "paint" ? "TEXTURE DRAFT IS NOT APPLIED TO SCENE" : "EDITS TARGET THE SELECTED OBJECT"}
+        </> : <>HTML PREVIEW · CONSTRUCTED <b>{Rows.filter((Subject) => Subject.Preview).length}</b> · {Rows.filter((Subject) => Subject.Preview && PreviewVisible(Subject, Rows, Hidden)).length} visible · NO ENGINE CONNECTION</>}
       </footer>
     </>
   );
@@ -2676,23 +2664,23 @@ function App() {
   );
   const PanelBody = (Tab) =>
     Tab === "Outliner" ? (
-      Workspace?.Tool === "uv" && FollowObjectWorkspace ? <>
+      WorldNamedActive ? <> <div className="workspace-dock-carousel"><div className="uv-outliner-page">{Outliner()}</div></div><footer className="workspace-dock-footer"><span>{NamedFocused ? `${NamedLabel.toUpperCase()} LAYER` : "SCENE OUTLINER"}</span><button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{NamedFocused ? "Scene Outliner →" : `← ${NamedLabel} layers`}</button></footer></> : Workspace?.Tool === "uv" && FollowObjectWorkspace && !WorkspaceSupported ? <>
         <div className="workspace-dock-carousel"><div className="uv-outliner-page">{Outliner()}</div></div>
-        {Filters.includes("Layers") && <footer className="workspace-dock-footer" aria-label="UV outliner navigation"><span>{UvFocused ? "UV LAYER" : "SCENE OUTLINER"}</span><button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{UvFocused ? "Scene Outliner →" : "← UV layers"}</button></footer>}
-      </> : Workspace?.Tool === "lod" && FollowObjectWorkspace ? <div className="workspace-dock-carousel"><div className="lod-outliner-page">{Outliner()}</div></div> : Workspace && FollowObjectWorkspace ? <>
+        <footer className="workspace-dock-footer" aria-label="UV outliner navigation"><span>{UvFocused ? "UV LAYER" : "SCENE OUTLINER"}</span><button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{UvFocused ? "Scene Outliner →" : "← UV layers"}</button></footer>
+      </> : Workspace?.Tool === "lod" && FollowObjectWorkspace && !WorkspaceSupported ? <div className="workspace-dock-carousel"><div className="lod-outliner-page">{Outliner()}</div></div> : Workspace?.Tool === "material" ? <><div className="workspace-dock-carousel"><div className="workspace-dock-page">{Outliner()}</div></div><footer className="workspace-dock-footer"><span>{NamedFocused ? "MATERIAL LAYER" : "SCENE OUTLINER"}</span><button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{NamedFocused ? "Scene Outliner →" : "← Material layers"}</button></footer></> : Workspace && FollowObjectWorkspace ? <>
         <div className="workspace-dock-carousel">
           <div className="workspace-dock-track" style={{ transform: ChannelPage ? "translateX(-50%)" : "translateX(0)" }}>
             <div className="workspace-dock-page" aria-hidden={ChannelPage} inert={ChannelPage ? "" : undefined}>{Outliner()}</div>
             <div className="workspace-dock-page workspace-channel-page" aria-hidden={!ChannelPage} inert={!ChannelPage ? "" : undefined} ref={SetSurfaceLeft}>
-              {!WorkspaceSupported ? <p>Select a supported primitive to see its channels.</p> : !["paint", "bake"].includes(Workspace.Tool) && <div className="workspace-channel-summary"><h2>Material channels</h2><p>{Subject.Name} · open Texture paint to edit and paint channels.</p>{ResolveMaterial(Values[Selected] || EmptyObjectValues).Used.map((Id) => <div key={Id}>{MaterialChannels.find((Field) => Field.Id === Id)?.Label || Id}</div>)}</div>}
+              {!WorkspaceSupported ? <p>Select a supported primitive to see its channels.</p> : !["uv", "paint", "bake", "material", "lod", "fracture", "capture"].includes(Workspace.Tool) && <div className="workspace-channel-summary"><h2>Material channels</h2><p>{Subject.Name} · open Texture paint to edit and paint channels.</p>{ResolveMaterial(Values[Selected] || EmptyObjectValues).Used.map((Id) => <div key={Id}>{MaterialChannels.find((Field) => Field.Id === Id)?.Label || Id}</div>)}</div>}
             </div>
           </div>
         </div>
         <footer className="workspace-dock-footer" aria-label="Outliner workspace navigation">
-          <span>{ChannelPage ? (Workspace.Tool === "bake" ? "MAPS" : StudioPaint ? "LAYER STACK" : "CHANNELS") : NamedFocused ? `${NamedLabel.toUpperCase()} LAYER` : "OUTLINER"}</span>
-          {!ChannelPage && NamedActive && Filters.includes("Layers") && <button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{NamedFocused ? "Scene Outliner →" : `← ${NamedLabel} layers`}</button>}
-          <button type="button" aria-label={ChannelPage ? "Show Outliner" : (Workspace.Tool === "bake" ? "Show Maps" : StudioPaint ? "Show LayerStack" : "Show Channels")} onClick={() => ShowChannelPage(!ChannelPage)}>
-            {ChannelPage ? "← Outliner" : (Workspace.Tool === "bake" ? "Maps →" : StudioPaint ? "LayerStack →" : "Channels →")}
+          <span>{ChannelPage ? (Workspace.Tool === "bake" ? "MAPS" : Workspace.Tool === "uv" ? "UV ISLANDS" : Workspace.Tool === "lod" ? "CLUSTERS" : Workspace.Tool === "fracture" ? "FRACTURE" : Workspace.Tool === "capture" ? "ANGLES" : StudioPaint ? "LAYER STACK" : "CHANNELS") : NamedFocused ? `${NamedLabel.toUpperCase()} LAYER` : "OUTLINER"}</span>
+          {!ChannelPage && NamedActive && <button type="button" onClick={() => ShowNamedSceneOutliner(!NamedSceneOutliner)}>{NamedFocused ? "Scene Outliner →" : `← ${NamedLabel} layers`}</button>}
+          <button type="button" aria-label={ChannelPage ? "Show Outliner" : (Workspace.Tool === "bake" ? "Show Maps" : Workspace.Tool === "uv" ? "Show UV islands" : Workspace.Tool === "lod" ? "Show Clusters" : Workspace.Tool === "fracture" ? "Show Fracture" : Workspace.Tool === "capture" ? "Show Angles" : StudioPaint ? "Show LayerStack" : "Show Channels")} onClick={() => ShowChannelPage(!ChannelPage)}>
+            {ChannelPage ? "← Outliner" : (Workspace.Tool === "bake" ? "Maps →" : Workspace.Tool === "uv" ? "UV islands →" : Workspace.Tool === "lod" ? "Clusters →" : Workspace.Tool === "fracture" ? "Fracture →" : Workspace.Tool === "capture" ? "Angles →" : StudioPaint ? "LayerStack →" : "Channels →")}
           </button>
         </footer>
       </> : Outliner()
@@ -2704,11 +2692,11 @@ function App() {
       <>
         <div className="inspector-scroll" key={Subject.Id}>
           {Workspace?.Tool === "uv" && FollowObjectWorkspace && !WorkspaceSupported ? (
-            <div className="generic-inspector ws-panel object-workspace-help" data-panel="object-workspace"><header className="inspector-heading"><div className="breadcrumbs">Inspector / UV workspace / {Subject.Name}</div><h1>UV inspector</h1></header><section className="generic-card"><h3>{SceneUv?.Id === Selected && SceneUv.Data ? "Scene mesh UV preview" : "No mesh UVs available"}</h3><p>{SceneUv?.Id === Selected && SceneUv.Data ? `${SceneUv.Data.Parts} mesh parts · ${SceneUv.Data.Total.toLocaleString()} triangles${SceneUv.Data.Projected ? ` · ${SceneUv.Data.Projected.toLocaleString()} projected where source UVs are missing` : ' · source UVs'}. Preview is read-only; parts can overlap.` : "This object has no mesh in the scene preview, or its mesh is still loading. The editor camera and environment settings are not UV surfaces."}</p><button type="button" onClick={() => SetWorkspace(null)}>Done</button></section></div>
+            <div className="generic-inspector ws-panel object-workspace-help" data-panel="object-workspace"><header className="inspector-heading"><div className="breadcrumbs">Inspector / UV workspace / {Subject.Name}</div><h1>UV inspector</h1></header><section className="generic-card"><h3>{"UV editing unavailable"}</h3><p>{"The layer preview can show this object, but the Shader Editor UV tools currently support primitives only. Select a supported primitive to edit its UVs."}</p><button type="button" onClick={() => SetWorkspace(null)}>Done</button></section></div>
           ) : Workspace && FollowObjectWorkspace && !WorkspaceSupported ? (
             <div className="generic-inspector ws-panel object-workspace-help" data-panel="object-workspace"><header className="inspector-heading"><div className="breadcrumbs">Inspector / Workspace</div><h1>{Workspace.Tool.toUpperCase()}</h1></header><section className="generic-card"><h3>Choose a supported primitive</h3><p>The selected item is not supported in this workspace. Select a Showcase primitive in the Outliner, or leave the workspace.</p><button type="button" onClick={() => SetWorkspace(null)}>Done</button></section></div>
-          ) : Workspace && WorkspaceSupported && ["paint", "bake"].includes(Workspace.Tool) ? (
-            <div className="workspace-inspector-dock">{StudioPaint && !HasTextureDraft && <section className="workspace-no-texture"><h2>No texture document</h2><p>{Subject.Name} has no Texture Studio draft yet. Create one to configure its layers and tools.</p><button type="button" onClick={CreateTextureDraft}>Create texture document</button></section>}{!StudioPaint && <><header className="inspector-heading"><div className="breadcrumbs">Inspector / Object workspace / {Subject.Name}</div><h1>{Workspace.Tool === "paint" ? "Texture paint" : "Baking inspector"}</h1></header><section className="ws-switcher"><header><span>{Workspace.Tool === "paint" ? "Texture paint" : "Baking"} · {Subject.Name}</span><button type="button" onClick={() => SetWorkspace(null)}>Done</button></header></section></>}<div ref={SetSurfaceRight} /></div>
+          ) : Workspace && WorkspaceSupported && ["uv", "paint", "bake", "material", "lod", "fracture", "capture"].includes(Workspace.Tool) ? (
+            <div className="workspace-inspector-dock">{StudioPaint && !HasTextureDraft && <section className="workspace-no-texture"><h2>No texture document</h2><p>{Subject.Name} has no Texture Studio draft yet. Create one to configure its layers and tools.</p><button type="button" onClick={CreateTextureDraft}>Create texture document</button></section>}<div ref={SetSurfaceRight} /></div>
           ) : Subject.Panel === "group" ? (
             <FolderInspector
               Subject={Subject}
@@ -2737,6 +2725,8 @@ function App() {
               }}
               ToggleHidden={ToggleHidden}
             />
+          ) : ["landscape", "spline"].includes(Subject.Panel) ? (
+            <div className="generic-inspector ws-panel" data-panel={Subject.Panel}><header className="inspector-heading"><div className="breadcrumbs">Inspector / Workspace example</div><h1>{Subject.Name}</h1><p>{Subject.Description}</p></header><section className="generic-card"><h3>Browser preview</h3><p>{Subject.Panel === "landscape" ? "Procedural heightfield example. Sculpting and terrain physics are not connected." : "Fixed spline path example. Point and tangent editing are not connected."}</p></section><TransformPanel Values={{ Position: Subject.Panel === "landscape" ? [0,0,-5] : [0,.15,-2.5], ...(Values[Selected] || {}) }} Change={Change} Note="Transform this browser preview; native systems are not connected." /></div>
           ) : Subject.Panel === "lobby-asset" ? (
             <LobbyAssetInspector Subject={Subject} Values={Values[Selected] || {}} Change={Change} Hidden={Hidden[Selected]} ToggleHidden={() => ToggleHidden(Selected)} />
           ) : (
@@ -3027,7 +3017,7 @@ function App() {
           Activate={() => OpenAssets(false)}
           Settings={Settings}
           Assign={Assign}
-          Name="Frontier Editor 1.0"
+          Name="Frontier Editor"
         />
         <AssetPanel
           Open={AssetsOpen}
@@ -3063,6 +3053,7 @@ function App() {
           </button>
         )}
       </div>
+      {EditingNamedLayer && <NamedLayerEditor Active={ActiveNamedLayer} Rows={Rows} Members={NamedMembers} PatchRow={PatchRow} Mode={ActiveToolWorkspace} Close={() => SetEditingNamedLayer(false)} />}
       {Menu && (
         <>
           <div className="menu-dismiss" onPointerDown={() => ShowMenu(null)} />
@@ -3129,6 +3120,17 @@ function App() {
                   {Wide ? "Three-column editor" : "Inspector workspace"}
                 </button>
               </>
+            ) : Menu.Type === "Filter" && NamedFocused ? (
+              <>
+                <label>{NamedLabel.toUpperCase()} LAYERS</label>
+                {NamedLayers.map((Layer) => <button type="button" key={Layer.Id} aria-label={`Filter by ${Layer.Name}`} aria-pressed={ActiveNamedLayer?.Id === Layer.Id} onClick={() => { ChooseNamedLayer(Layer.Id); ShowMenu(null); }}><i className={ActiveNamedLayer?.Id === Layer.Id ? "green" : ""} />{Layer.Name}{ActiveNamedLayer?.Id === Layer.Id && <Glyph Name="check" Size={14} />}</button>)}
+                {!NamedLayers.length && <div className="outliner-filter-empty">No layers in this workspace</div>}
+                <hr />
+                <button type="button" onClick={() => NewCollection(true)}>New {NamedLabel} layer</button>
+                {ActiveNamedLayer && <button type="button" aria-label={`Edit active ${NamedLabel} layer`} onClick={() => { ShowMenu(null); SetEditingNamedLayer(true); }}>Edit objects…</button>}
+                {ActiveNamedLayer && ActiveToolWorkspace !== "foliage" && <button type="button" aria-label="Isolate workspace in viewport" aria-pressed={IsolateLayer} onClick={() => SetIsolateLayer(!IsolateLayer)}><i className={IsolateLayer ? "green" : ""} />Isolate in viewport {IsolateLayer && <Glyph Name="check" Size={14} />}</button>}
+                {ActiveToolWorkspace === "foliage" && <div className="outliner-filter-note">Only the active foliage layer is shown</div>}
+              </>
             ) : Menu.Type === "Filter" ? (
               <>
                 <label>FILTER BY</label>
@@ -3150,8 +3152,6 @@ function App() {
                   ),
                 )}
                 <hr />
-                <label>STATUS EXAMPLES · NOT SCENE DIAGNOSTICS</label>
-                <div className="status-examples" aria-label="Outliner status examples">{[["ok", "Example: checked"], ["info", "Example: information only"], ["caution", "Example: a caution needs attention"], ["warning", "Example: a warning needs attention"]].map(([Severity, Message]) => <OutlinerBadge key={Severity} Status={{ Severity, Message }} />)}</div>
                 <button
                   onClick={() => {
                     Filter([]);

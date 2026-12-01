@@ -5,6 +5,7 @@ import React, {
   useMemo,
   useLayoutEffect,
 } from "react";
+import { createPortal } from "react-dom";
 import ShaderballPanel from "./ShaderballPanel.jsx";
 import {
   MaterialChannels,
@@ -760,6 +761,7 @@ export default function MaterialPanel({
   StudioCache = null,
   DockTargets = null,
   SceneBridge = null,
+  LayerView = null,
 }) {
   // Follow-up 68: material slots. Slot 0 is Values.Material; slots 1+ are Values.MaterialSlots. Each section of the shape (box face,
   // cylinder cap, …) is drawn by one slot (Values.MaterialSections).
@@ -982,9 +984,9 @@ export default function MaterialPanel({
             );
   if (!Compact)
     return (
-      <ShaderStudios {...{ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape, StudioCache, DockTargets, SceneBridge }}>
+      <ShaderStudios {...{ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape, StudioCache, DockTargets, SceneBridge, LayerView }}>
         <ShaderWorkspace
-          {...{ Subject, Material, Slot, Slots, ShowSlots, SlotCard, ChannelAdder, Apply, Assign, Select, Current, Library, SavePreset, ReplaceSlot, Bound, PreviewShape, ChoosePreviewShape }}
+          {...{ Subject, Material, Slot, Slots, ShowSlots, SlotCard, ChannelAdder, Apply, Assign, Select, Current, Library, SavePreset, ReplaceSlot, Bound, PreviewShape, ChoosePreviewShape, DockTargets }}
           Expand={Expand}
         />
       </ShaderStudios>
@@ -1433,7 +1435,7 @@ const StudioTabs = [
   // Follow-up 84: Icon capture, opened from the object's ninth inspector page.
   { Id: "capture", Label: "Icon capture", Glyph: "M4 8.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3M12 8.2 15.3 10v3.9L12 15.8 8.7 13.9V10z", Scene: true },
 ];
-function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape, StudioCache, DockTargets, SceneBridge, children }) {
+function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply, Slot, ShowSlots, Scene, Bound, PreviewShape, ChoosePreviewShape, StudioCache, DockTargets, SceneBridge, LayerView, children }) {
   const [OwnStudio, ChooseOwnStudio] = useState("material");
   const Asked = (ChooseStudio ? Studio : OwnStudio) || "material",
     Shown = StudioTabs.some((Tab) => Tab.Id === Asked) ? Asked : "material",
@@ -1452,8 +1454,8 @@ function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply,
     return Value;
   });
   return (
-    <div className="shader-studios" data-studio={Shown}>
-      <nav className="shader-studio-tabs" role="tablist" aria-label="ShaderEditor workspaces">
+    <div className={DockTargets && ["material", "uv", "nanite", "fracture", "capture"].includes(Shown) ? "shader-studios embedded-shader-studios" : "shader-studios"} data-studio={Shown}>
+      {!DockTargets && <nav className="shader-studio-tabs" role="tablist" aria-label="ShaderEditor workspaces">
         {StudioTabs.map((Tab) => (
           <button key={Tab.Id} role="tab" aria-selected={Shown === Tab.Id} className={"shader-studio-tab" + (Tab.Scene ? " scene-tab" : "")} title={Tab.Scene ? `${Tab.Label} · edits ${Scene ? Subject.Name : "the bound scene object"}` : undefined} onClick={() => Choose(Tab.Id)}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1472,7 +1474,7 @@ function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply,
               Writes into <b>{Material.Name}</b> · {Where}
             </span>
           ))}
-      </nav>
+      </nav>}
       <div className="shader-studio-body" role="tabpanel" aria-label={StudioTabs.find((Tab) => Tab.Id === Shown).Label + " workspace"}>
         {Shown === "pattern" ? (
           <PatternWorkspace
@@ -1498,7 +1500,7 @@ function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply,
           />
         ) : Shown === "uv" || Shown === "fracture" || Shown === "nanite" || Shown === "capture" ? (
           Scene ? (
-            React.createElement({ uv: UvStudio, fracture: FractureStudio, nanite: NaniteStudio, capture: CaptureStudio }[Shown], { ...Scene, Material, OpenStudio })
+            React.createElement({ uv: UvStudio, fracture: FractureStudio, nanite: NaniteStudio, capture: CaptureStudio }[Shown], { ...Scene, Material, OpenStudio, DockTargets, LayerView })
           ) : (
             <UnboundStudio Studio={Shown} Subject={Subject} Reason={Unbound} />
           )
@@ -1535,7 +1537,7 @@ function ShaderStudios({ Studio, ChooseStudio, Subject, Material, Latest, Apply,
     </div>
   );
 }
-function ShaderWorkspace({ Subject, Material, Slot, Slots, ShowSlots, SlotCard, ChannelAdder, Apply, Assign, Select, Current, Library, SavePreset, ReplaceSlot, Bound, PreviewShape, ChoosePreviewShape }) {
+function ShaderWorkspace({ Subject, Material, Slot, Slots, ShowSlots, SlotCard, ChannelAdder, Apply, Assign, Select, Current, Library, SavePreset, ReplaceSlot, Bound, PreviewShape, ChoosePreviewShape, DockTargets }) {
   const Latest = useRef(Material);
   Latest.current = Material;
   const [LibraryOpen, OpenLibrary] = useState(false),
@@ -1549,44 +1551,14 @@ function ShaderWorkspace({ Subject, Material, Slot, Slots, ShowSlots, SlotCard, 
     } catch {}
     return [...Engine, ...(Library || []).filter((Asset) => Asset.Kind === "Materials")];
   }, [Library]);
-  return (
-    <div className="shader-workspace material-panel material-expanded" data-material-owner={Subject.Id}>
-      <section className="sw-pane sw-view-pane">
-        <header className="sw-tabs">
-          <span className="sw-tab">Viewport</span>
-          <button className={"sw-pill " + (LibraryOpen ? "on" : "")} aria-pressed={LibraryOpen} onClick={() => OpenLibrary(!LibraryOpen)}>
-            {LibraryOpen ? "Close library" : "Open library"}
-          </button>
-        </header>
-        <div className="sw-view-body">
-          <ShaderViewport
-            Material={Material}
-            Eyebrow={(ShowSlots ? "SLOT " + String(Slot).padStart(2, "0") + " / " : "") + Material.Type.toUpperCase() + " MATERIAL"}
-            Title={Material.Name}
-            Note={
-              Material.Used.map((Id) => MaterialChannels.find((Field) => Field.Id === Id).Label).join(" · ") ||
-              "No channels yet · every input uses its default"
-            }
-            Shape={PreviewShape}
-            ChooseShape={ChoosePreviewShape}
-            Bound={Bound}
-          />
-          {LibraryOpen && (
-            <MaterialLibrary
-              Library={LibraryMaterials}
-              Current={null}
-              Close={() => OpenLibrary(false)}
-              Apply={(Asset) => ReplaceSlot(Slot, Asset)}
-            />
-          )}
-        </div>
-      </section>
-      <section className="sw-pane sw-inspector-pane">
+  const Inspector = (
+      <section className={"sw-pane sw-inspector-pane" + (DockTargets ? " material-panel" : "")} data-material-owner={DockTargets ? Subject.Id : undefined}>
         <header className="sw-tabs">
           <span className="sw-tab">Inspector</span>
         </header>
         <div className="sw-inspector-scroll">
           <h2 className="sw-heading">Material inspector</h2>
+          {DockTargets && LibraryOpen && <MaterialLibrary Library={LibraryMaterials} Current={null} Close={() => OpenLibrary(false)} Apply={(Asset) => { ReplaceSlot(Slot, Asset); OpenLibrary(false); }} />}
           <div className="sw-card-head">
             <span className="sw-card-ball" style={BallLook(Material)} />
             <span className="sw-card-name">
@@ -1662,6 +1634,42 @@ function ShaderWorkspace({ Subject, Material, Slot, Slots, ShowSlots, SlotCard, 
           </footer>
         )}
       </section>
-    </div>
   );
+  if (DockTargets) return <>
+    {DockTargets.Header && createPortal(<div className="material-workspace-tools"><button type="button" className="sw-pill" aria-pressed={LibraryOpen} onClick={() => OpenLibrary(!LibraryOpen)}>{LibraryOpen ? "Close library" : "Open library"}</button><span>Editing {Subject.Name}</span></div>, DockTargets.Header)}
+    {DockTargets.Right && createPortal(Inspector, DockTargets.Right)}
+  </>;
+  return <div className="shader-workspace material-panel material-expanded" data-material-owner={Subject.Id}>
+      <section className="sw-pane sw-view-pane">
+        <header className="sw-tabs">
+          <span className="sw-tab">Viewport</span>
+          <button className={"sw-pill " + (LibraryOpen ? "on" : "")} aria-pressed={LibraryOpen} onClick={() => OpenLibrary(!LibraryOpen)}>
+            {LibraryOpen ? "Close library" : "Open library"}
+          </button>
+        </header>
+        <div className="sw-view-body">
+          <ShaderViewport
+            Material={Material}
+            Eyebrow={(ShowSlots ? "SLOT " + String(Slot).padStart(2, "0") + " / " : "") + Material.Type.toUpperCase() + " MATERIAL"}
+            Title={Material.Name}
+            Note={
+              Material.Used.map((Id) => MaterialChannels.find((Field) => Field.Id === Id).Label).join(" · ") ||
+              "No channels yet · every input uses its default"
+            }
+            Shape={PreviewShape}
+            ChooseShape={ChoosePreviewShape}
+            Bound={Bound}
+          />
+          {LibraryOpen && (
+            <MaterialLibrary
+              Library={LibraryMaterials}
+              Current={null}
+              Close={() => OpenLibrary(false)}
+              Apply={(Asset) => ReplaceSlot(Slot, Asset)}
+            />
+          )}
+        </div>
+      </section>
+      {Inspector}
+    </div>;
 }

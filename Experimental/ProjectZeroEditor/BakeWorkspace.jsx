@@ -340,136 +340,8 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
   const Showing = Mode === "map" && Focused ? Focused.Canvas : null;
   if (SceneBridge) SceneBridge.current = { Showing, Mode, Focus, Maps: Bakes };
   useEffect(() => { if (SceneBridge) SceneBridge.Notify(); }, [SceneBridge, Showing, Mode, Focus, Bakes]);
-  if (DockTargets) return <div className="workspace-studio-controller" data-surface-workspace="bake">
-
-    {DockTargets.Left && createPortal(<div className="surface-workspace dock-surface">          <section className="sfw-rail ao-rail sfw-pane left" aria-label="LayerStack dock">
-
-            <ArtworkOutliner
-              Title="Geometry maps"
-              Detail={`${Chosen.size} to bake · ${Baked.length} baked`}
-              Visible={Chosen.size}
-              Hidden={BakeMaps.length - Chosen.size}
-              ShowAll={() => Choose(new Set(BakeMaps))}
-              HideAll={() => Choose(new Set())}
-              Query={Query}
-              Search={Search}
-              Filter={Filter}
-              Sift={Sift}
-              Label="Geometry maps"
-              Rows={Rows}
-              Empty="No map matches"
-              Footer={
-                <>
-                  <span>
-                    <small>Bake</small>
-                    <b>
-                      {Chosen.size} / {BakeMaps.length}
-                    </b>
-                  </span>
-                  <span>
-                    <small>Eye</small>Takes a map into the bake
-                  </span>
-                </>
-              }
-            />
-          </section></div>, DockTargets.Left)}
-    {DockTargets.Right && createPortal(<div className="alloy-scope embedded-bake-inspector"><div className="bk-inspector-scroll">
-      <MeshBakeInspector embedded targets={[Scene?.Subject]} settings={{ ...Settings, channels:[...Chosen], normalY:"+Y", projection:"nearest", front:0.02, back:0.02, matchByName:false, secondaryAoDistance:Settings.aoDistance, wireWidth:1, bevelRadius:0.05, bevelStrength:1, bevelSamples:8 }} selectedMap={MESH_MAPS[Focus]} inspectMap={Focus} locked={!!Progress} patch={(Key, Value) => Tuner(Key)(Value)} supported={(Key) => ["resolution", "resolution:128", "resolution:256", "resolution:512", "padding", "samples", "aoDistance", "thicknessRange", "curvatureRadius", "maskStrength", "dustAxis", "dustFalloff"].includes(Key)} />
-      {Focused && <div className="surface-workspace embedded-bake-result">{PageBodies[1]}</div>}
-    </div></div>, DockTargets.Right)}
-    {DockTargets.Warning && Refusal && createPortal(<button type="button" className="outliner-bake-warning-icon" aria-label={`Cannot bake ${Scene?.Subject?.Name || ShapeName(Shape)}: ${Refusal}. Open UV workspace`} title={`Cannot bake: ${Refusal}. Click to open the UV workspace.`} onClick={(Event) => { Event.stopPropagation(); OpenStudio?.("uv"); }}><TriangleAlert size={14} aria-hidden="true" /></button>, DockTargets.Warning)}
-    {DockTargets.Header && createPortal(<div className="surface-workspace dock-surface-header">          <ViewportHeader
-            Picture={
-              <span className="sfw-view-picture">
-                <Flame size={15} />
-              </span>
-            }
-            Name={<span className="sfw-view-name pw-name">{Material.Name}</span>}
-            Detail={<span role="status">{Progress ? `${Progress.Phase} · ${Math.round((100 * Progress.Done) / Progress.Total)} %` : Status || `Baking · ${ShapeName(Shape).toLowerCase()} · ${Baked.length} maps baked`}</span>}
-            ModesLabel="Bake view"
-            Modes={[
-              ["lit", "Lit", Mode === "lit", () => ChooseMode("lit")],
-              ["map", "Map", Mode === "map", () => ChooseMode("map")],
-            ]}
-            Actions={null}
-            Primary={
-              Progress ? (
-                <button type="button" className="sfw-apply" onClick={() => Stop.current?.abort()}>
-                  <CircleStop size={14} /> Cancel
-                </button>
-              ) : (
-                <button type="button" className="sfw-apply" disabled={!Chosen.size || !!Refusal} onClick={Bake} title={Refusal ? `The ${ShapeName(Shape).toLowerCase()} cannot be baked: ${Refusal}` : `Bake the chosen maps from the ${ShapeName(Shape).toLowerCase()}`}>
-                  <Flame size={14} /> Bake {Chosen.size} map{Chosen.size === 1 ? "" : "s"}
-                </button>
-              )
-            }
-            Tools={
-              <>
-              <span className="sfw-view-family bake-scene-tools" role="toolbar" aria-label="Baking tools">
-                {[["Select", MousePointer2], ["Orbit", Orbit], ["Frame", Maximize]].map(([Name, Icon]) => <button key={Name} type="button" className="sfw-tool" aria-disabled="true" aria-label={Name} title={`${Name} · planned tool`}><Icon size={15}/></button>)}
-              </span>
-              <span className="sfw-view-divider" />
-              <span className="sfw-view-family" role="group" aria-label="Resolution">
-                {Resolutions.map((Each) => (
-                  <button key={Each} type="button" className={"sfw-tool labelled" + (Settings.resolution === Each ? " on" : "")} aria-pressed={Settings.resolution === Each} onClick={() => Tuner("resolution")(Each)} disabled={!!Progress}>
-                    {Each}²
-                  </button>
-                ))}
-              </span>
-              </>
-            }
-            Trailing={
-              <>
-                {Progress && (
-                  <span className="bw-progress" aria-hidden="true">
-                    <i style={{ width: (100 * Progress.Done) / Progress.Total + "%" }} />
-                  </span>
-                )}
-                <span className="sfw-view-note">{Settings.samples} samples</span>
-              </>
-            }
-          /></div>, DockTargets.Header)}
-  </div>;
-
-  return (
-    <div className="surface-workspace bake-workspace" data-surface-workspace="bake">
-      <div className={"sfw-body sfw-docks" + (Shut.left ? " no-left" : "") + (Shut.right ? " no-right" : "")}>
-        {!Shut.left && (
-          <section className="sfw-rail ao-rail sfw-pane left" aria-label="LayerStack dock">
-            <DockTabs Label="LayerStack dock" Tabs={[{ Id: "maps", Label: "LayerStack" }]} Active="maps" Close={() => ShutDocks((Before) => ({ ...Before, left: true }))} />
-            <ArtworkOutliner
-              Title="Geometry maps"
-              Detail={`${Chosen.size} to bake · ${Baked.length} baked`}
-              Visible={Chosen.size}
-              Hidden={BakeMaps.length - Chosen.size}
-              ShowAll={() => Choose(new Set(BakeMaps))}
-              HideAll={() => Choose(new Set())}
-              Query={Query}
-              Search={Search}
-              Filter={Filter}
-              Sift={Sift}
-              Label="Geometry maps"
-              Rows={Rows}
-              Empty="No map matches"
-              Footer={
-                <>
-                  <span>
-                    <small>Bake</small>
-                    <b>
-                      {Chosen.size} / {BakeMaps.length}
-                    </b>
-                  </span>
-                  <span>
-                    <small>Eye</small>Takes a map into the bake
-                  </span>
-                </>
-              }
-            />
-          </section>
-        )}
-        <section className="sfw-pane centre" aria-label="Viewport dock">
-          <DockTabs Label="Viewport dock" Tabs={[{ Id: "viewport", Label: "Viewport" }]} Active="viewport" Restore={Shut.left || Shut.right ? () => ShutDocks({}) : undefined} />
-          <ViewportHeader
+  const Header = (
+<ViewportHeader
             Picture={
               <span className="sfw-view-picture">
                 <Flame size={15} />
@@ -515,6 +387,86 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
               </>
             }
           />
+  );
+  const Sheet = <div className="bw-sheet">{Baked.length ? Baked.map(Id => <button key={Id} type="button" className={"bw-tile" + (Focus === Id ? " on" : "")} onClick={() => FocusOn(Id)}><Picture Canvas={Bakes[Id].Canvas} Size={150}/><span>{Short[Id]}</span><small>{Bakes[Id].Resolution}² · {Bakes[Id].Named}</small></button>) : <p className="bw-empty">Nothing baked yet. Choose maps with their eyes in the LayerStack and press Bake.</p>}</div>;
+  if (DockTargets) return <div className="workspace-studio-controller" data-surface-workspace="bake">
+
+    {DockTargets.Left && createPortal(<div className="surface-workspace dock-surface">          <section className="sfw-rail ao-rail sfw-pane left" aria-label="LayerStack dock">
+
+            <ArtworkOutliner
+              Title="Geometry maps"
+              Detail={`${Chosen.size} to bake · ${Baked.length} baked`}
+              Visible={Chosen.size}
+              Hidden={BakeMaps.length - Chosen.size}
+              ShowAll={() => Choose(new Set(BakeMaps))}
+              HideAll={() => Choose(new Set())}
+              Query={Query}
+              Search={Search}
+              Filter={Filter}
+              Sift={Sift}
+              Label="Geometry maps"
+              Rows={Rows}
+              Empty="No map matches"
+              Footer={
+                <>
+                  <span>
+                    <small>Bake</small>
+                    <b>
+                      {Chosen.size} / {BakeMaps.length}
+                    </b>
+                  </span>
+                  <span>
+                    <small>Eye</small>Takes a map into the bake
+                  </span>
+                </>
+              }
+            />
+          </section></div>, DockTargets.Left)}
+    {DockTargets.Right && createPortal(<div className="surface-workspace dock-surface embedded-scene-inspector"><section className="sfw-inspector sfw-pane right" aria-label="Inspector dock"><PageStrip Owner="Baking" Pages={Pages} Index={Page} Pick={Turn}/><div className="sfw-pages os-pages">{PageBodies.map((Body, At) => <div key={Pages[At].Id} {...PageLook(At, Page, Motion)} data-page={Pages[At].Id}>{Body}</div>)}</div></section></div>, DockTargets.Right)}
+    {DockTargets.Warning && Refusal && createPortal(<button type="button" className="outliner-bake-warning-icon" aria-label={`Cannot bake ${Scene?.Subject?.Name || ShapeName(Shape)}: ${Refusal}. Open UV workspace`} title={`Cannot bake: ${Refusal}. Click to open the UV workspace.`} onClick={(Event) => { Event.stopPropagation(); OpenStudio?.("uv"); }}><TriangleAlert size={14} aria-hidden="true" /></button>, DockTargets.Warning)}
+    {DockTargets.Header && createPortal(<div className="surface-workspace dock-surface-header">{Header}</div>, DockTargets.Header)}
+    {DockTargets.Center && Mode === "sheet" && createPortal(<div className="surface-workspace bake-sheet-overlay">{Sheet}</div>, DockTargets.Center)}
+  </div>;
+
+  return (
+    <div className="surface-workspace bake-workspace" data-surface-workspace="bake">
+      <div className={"sfw-body sfw-docks" + (Shut.left ? " no-left" : "") + (Shut.right ? " no-right" : "")}>
+        {!Shut.left && (
+          <section className="sfw-rail ao-rail sfw-pane left" aria-label="LayerStack dock">
+            <DockTabs Label="LayerStack dock" Tabs={[{ Id: "maps", Label: "LayerStack" }]} Active="maps" Close={() => ShutDocks((Before) => ({ ...Before, left: true }))} />
+            <ArtworkOutliner
+              Title="Geometry maps"
+              Detail={`${Chosen.size} to bake · ${Baked.length} baked`}
+              Visible={Chosen.size}
+              Hidden={BakeMaps.length - Chosen.size}
+              ShowAll={() => Choose(new Set(BakeMaps))}
+              HideAll={() => Choose(new Set())}
+              Query={Query}
+              Search={Search}
+              Filter={Filter}
+              Sift={Sift}
+              Label="Geometry maps"
+              Rows={Rows}
+              Empty="No map matches"
+              Footer={
+                <>
+                  <span>
+                    <small>Bake</small>
+                    <b>
+                      {Chosen.size} / {BakeMaps.length}
+                    </b>
+                  </span>
+                  <span>
+                    <small>Eye</small>Takes a map into the bake
+                  </span>
+                </>
+              }
+            />
+          </section>
+        )}
+        <section className="sfw-pane centre" aria-label="Viewport dock">
+          <DockTabs Label="Viewport dock" Tabs={[{ Id: "viewport", Label: "Viewport" }]} Active="viewport" Restore={Shut.left || Shut.right ? () => ShutDocks({}) : undefined} />
+          {Header}
           <main className="sfw-centre pw-centre">
             {Refusal && !Progress && (
               <div className="bw-refusal" role="note">
@@ -548,21 +500,7 @@ export default function BakeWorkspace({ Material, Latest, Owner, Apply, Bakes, K
                 </small>
               </div>
             ) : Mode === "sheet" ? (
-              <div className="bw-sheet">
-                {Baked.length ? (
-                  Baked.map((Id) => (
-                    <button key={Id} type="button" className={"bw-tile" + (Focus === Id ? " on" : "")} onClick={() => FocusOn(Id)}>
-                      <Picture Canvas={Bakes[Id].Canvas} Size={150} />
-                      <span>{Short[Id]}</span>
-                      <small>
-                        {Bakes[Id].Resolution}² · {Bakes[Id].Named}
-                      </small>
-                    </button>
-                  ))
-                ) : (
-                  <p className="bw-empty">Nothing baked yet. Choose maps with their eyes in the LayerStack and press Bake.</p>
-                )}
-              </div>
+              Sheet
             ) : (
               <ShaderViewport
                 Material={Material}
