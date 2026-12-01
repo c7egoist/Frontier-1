@@ -156,6 +156,7 @@ public:
         uint32_t                        TimestampBaseSlot);
 
     void NotifySubmittedTick(uint64_t SubmittedTimelineTick) noexcept;
+    void ReleaseTransientViewportTargets() noexcept;
 
     void PopulateTimingFromTimestamps(
         const uint64_t*          Timestamps,
@@ -230,6 +231,18 @@ private:
         const SurfelGiExternalBindings& Ext);
 
     void RebuildSceneFieldIfNeeded(const WorldSceneSpecification& Scene, float BaseSpacingM, bool& OutRebuilt);
+    void PopulateSharedSceneUniforms(
+        GpuSurfelGiFrameUniforms&       UniformOut,
+        const WorldRenderConfiguration& Configuration,
+        const WorldSceneSpecification&  Scene,
+        uint32_t                        TlasEntryCount,
+        uint32_t                        HighWaterCount,
+        uint32_t                        VisBufferMode,
+        uint32_t                        InstanceCount,
+        float                           RaysPerSurfelCount,
+        float                           TimeSeconds,
+        float                           WarmupModeSelector,
+        uint32_t                        PackedModeMask) const noexcept;
     void UploadMaterialsAndLuminairesIfNeeded(
         VkCommandBuffer                 Cmd,
         uint32_t                        RingSlot,
@@ -376,7 +389,14 @@ private:
         float                                  LocalMin[3] { -0.5f, -0.5f, -0.5f };
         float                                  LocalMax[3] {  0.5f,  0.5f,  0.5f };
     };
-    std::unordered_map<const SpatialAcceleration::ClusterPyramid*, CachedPyramidForest> PyramidForestCache {};
+    struct PyramidMaterialSummary
+    {
+        uint32_t              ObservedTriangleCount = 0u;
+        uint64_t              LowSlotBitmask        = 0ull;
+        std::vector<uint16_t> HighSlotOrdinals      {};
+    };
+    std::unordered_map<const SpatialAcceleration::ClusterPyramid*, CachedPyramidForest>    PyramidForestCache {};
+    std::unordered_map<const SpatialAcceleration::ClusterPyramid*, PyramidMaterialSummary> PyramidMaterialSummaries {};
     AdaptiveSurfelField Field {};
 
     // Frame / ping-pong / signature tracking

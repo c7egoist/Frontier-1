@@ -72,12 +72,13 @@ public:
     [[nodiscard]] bool EncodeComputeDispatch(
         VkCommandBuffer                             CmdBuffer,
         uint32_t                                    ProgramHandle,
-        std::span<const ComputeSlotDescriptor>   Slots,
+        std::span<const ComputeSlotDescriptor>      Slots,
         uint32_t                                    GroupCountX,
-        uint32_t                                    GroupCountY = 1u,
-        uint32_t                                    GroupCountZ = 1u,
-        const void*                                 PushData    = nullptr,
-        uint32_t                                    PushBytes   = 0u);
+        uint32_t                                    GroupCountY       = 1u,
+        uint32_t                                    GroupCountZ       = 1u,
+        const void*                                 PushData          = nullptr,
+        uint32_t                                    PushBytes         = 0u,
+        bool                                        AppendPostBarrier = true);
 
     [[nodiscard]] bool EncodeComputeDispatchIndirect(
         VkCommandBuffer                             CmdBuffer,
@@ -86,7 +87,8 @@ public:
         VkBuffer                                    IndirectBufferHandle,
         uint64_t                                    IndirectOffsetBytes = 0ull,
         const void*                                 PushData            = nullptr,
-        uint32_t                                    PushBytes           = 0u);
+        uint32_t                                    PushBytes           = 0u,
+        bool                                        AppendPostBarrier   = true);
 
     [[nodiscard]] DeviceBufferResource AllocateHostWritableBuffer(
         uint64_t           ByteSize,

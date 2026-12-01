@@ -718,6 +718,19 @@ void SurfelGiRenderPass::NotifySubmittedTick(uint64_t SubmittedTimelineTick) noe
     PendingCurrentCmdStaging.clear();
 }
 
+void SurfelGiRenderPass::ReleaseTransientViewportTargets() noexcept
+{
+    if (BoundDevice == nullptr)
+    {
+        return;
+    }
+    const uint64_t CurTick = BoundDevice->QueryCurrentTimelineTick();
+    RetireViewportImagesDeferred(CurTick);
+    ReapRetiredResources(true);
+    HasPrevFrameHistory  = false;
+    LastCallerFrameIndex = UINT32_MAX;
+}
+
 void SurfelGiRenderPass::Teardown() noexcept
 {
     if (BoundDevice != nullptr)
@@ -759,6 +772,7 @@ void SurfelGiRenderPass::Teardown() noexcept
     }
     ComputeEncoder.TeardownEncoder();
     PyramidForestCache.clear();
+    PyramidMaterialSummaries.clear();
     PrevInstancePoses.clear();
     CachedStaticClipmapSourcesYUp.clear();
     StaticClipmap                     = {};
@@ -1150,7 +1164,7 @@ bool SurfelGiRenderPass::RecordRadiositySweepIndirect(
             { 5u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelQueueBuffer.BufferHandle,    VK_WHOLE_SIZE },
         }};
         if (!ComputeEncoder.EncodeComputeDispatch(
-                Cmd, ProgActiveCompact, CompactSlots, (HighWater + 63u) / 64u, 1u, 1u, &CompactPush, sizeof(CompactPush)))
+                Cmd, ProgActiveCompact, CompactSlots, (HighWater + 63u) / 64u, 1u, 1u, &CompactPush, sizeof(CompactPush), false))
         {
             return false;
         }
@@ -1163,7 +1177,7 @@ bool SurfelGiRenderPass::RecordRadiositySweepIndirect(
             { 0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelCountersBuffer.BufferHandle,     VK_WHOLE_SIZE },
             { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveSurfelIndirectArgsBuffer.BufferHandle, VK_WHOLE_SIZE },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgActiveFinalize, FinalizeSlots, 1u, 1u, 1u))
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgActiveFinalize, FinalizeSlots, 1u, 1u, 1u, nullptr, 0u, false))
         {
             return false;
         }
@@ -1199,12 +1213,12 @@ bool SurfelGiRenderPass::RecordRadiositySweepIndirect(
         const struct { uint32_t QueueSlot; uint32_t Stride; } HiPush  { 1u, QueueStride };
 
         if (!ComputeEncoder.EncodeComputeDispatchIndirect(
-                Cmd, ProgRadiosityIntegrate, RadSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 0ull, &StdPush, sizeof(StdPush)))
+                Cmd, ProgRadiosityIntegrate, RadSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 0ull, &StdPush, sizeof(StdPush), false))
         {
             return false;
         }
         if (!ComputeEncoder.EncodeComputeDispatchIndirect(
-                Cmd, ProgRadiosityIntegrate, RadSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 12ull, &HiPush, sizeof(HiPush)))
+                Cmd, ProgRadiosityIntegrate, RadSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 12ull, &HiPush, sizeof(HiPush), false))
         {
             return false;
         }
@@ -1221,7 +1235,7 @@ bool SurfelGiRenderPass::RecordRadiositySweepIndirect(
             { 3u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelIrrBufferA.BufferHandle,           VK_WHOLE_SIZE },
         }};
         if (!ComputeEncoder.EncodeComputeDispatchIndirect(
-                Cmd, ProgRadiosityCommit, CommitSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 24ull, &CommitPush, sizeof(CommitPush)))
+                Cmd, ProgRadiosityCommit, CommitSlots, ActiveSurfelIndirectArgsBuffer.BufferHandle, 24ull, &CommitPush, sizeof(CommitPush), false))
         {
             return false;
         }
@@ -1229,6 +1243,116 @@ bool SurfelGiRenderPass::RecordRadiositySweepIndirect(
     }
 
     return true;
+}
+
+void SurfelGiRenderPass::PopulateSharedSceneUniforms(
+    GpuSurfelGiFrameUniforms&       U,
+    const WorldRenderConfiguration& Configuration,
+    const WorldSceneSpecification&  Scene,
+    uint32_t                        TlasEntryCount,
+    uint32_t                        HighWaterCount,
+    uint32_t                        VisBufferMode,
+    uint32_t                        InstanceCount,
+    float                           RaysPerSurfelCount,
+    float                           TimeSeconds,
+    float                           WarmupModeSelector,
+    uint32_t                        PackedModeMask) const noexcept
+{
+    U.SceneMeta[0] = TlasEntryCount;
+    U.SceneMeta[1] = UploadedLumCount;
+    U.SceneMeta[2] = HighWaterCount;
+    U.SceneMeta[3] = UploadedIesCount;
+
+    U.GridAndVisMeta[0] = kSurfelHeaderWordCount;
+    U.GridAndVisMeta[1] = VisBufferMode;
+    U.GridAndVisMeta[2] = UploadedMatCount;
+    U.GridAndVisMeta[3] = InstanceCount;
+
+    U.SkyTopAndExposure[0] = Scene.SkyRadiance.R;
+    U.SkyTopAndExposure[1] = Scene.SkyRadiance.G;
+    U.SkyTopAndExposure[2] = Scene.SkyRadiance.B;
+    U.SkyTopAndExposure[3] = std::clamp(Configuration.ExposureGain, 0.0625f, 16.0f) * 1.38f;
+
+    U.SkyGroundAndFlags[0] = Scene.SkyRadiance.R * 0.35f;
+    U.SkyGroundAndFlags[1] = Scene.SkyRadiance.G * 0.35f;
+    U.SkyGroundAndFlags[2] = Scene.SkyRadiance.B * 0.35f;
+    U.SkyGroundAndFlags[3] = static_cast<float>(PackedModeMask);
+
+    U.QualityKnobs[0] = std::clamp(Configuration.SurfelGiIntensity,        0.0f, 2.5f);
+    U.QualityKnobs[1] = std::clamp(Configuration.SurfelShadowSoftness,     0.2f, 2.5f);
+    U.QualityKnobs[2] = std::clamp(Configuration.SurfelReflectionStrength, 0.0f, 2.0f);
+    U.QualityKnobs[3] = std::clamp(Configuration.SurfelSplitRatio,         0.05f, 0.95f);
+
+    U.GiTraceKnobs[0] = RaysPerSurfelCount;
+    U.GiTraceKnobs[1] = std::clamp(Configuration.SurfelMaxTraceDistanceM,  4.0f, 120.0f);
+    U.GiTraceKnobs[2] = 0.42f;
+    U.GiTraceKnobs[3] = std::clamp(Configuration.SurfelContactRayRangeM,   0.0f, 1.5f);
+
+    U.ClipmapMeta[0] = kSurfelClipmapBaseCellSizeM;
+    U.ClipmapMeta[1] = 1.0f / kSurfelClipmapBaseCellSizeM;
+    U.ClipmapMeta[2] = TimeSeconds;
+    U.ClipmapMeta[3] = WarmupModeSelector;
+
+    U.PostProcessParams[0] = std::clamp(Configuration.PostProcessSaturation, 0.0f, 2.0f);
+    U.PostProcessParams[1] = std::clamp(Configuration.PostProcessContrast,   0.5f, 2.0f);
+    U.PostProcessParams[2] = std::clamp(Configuration.PostProcessVignette,   0.0f, 1.0f);
+    U.PostProcessParams[3] = std::clamp(Configuration.SkyFillGain,           0.0f, 3.0f);
+
+    for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
+    {
+        U.ClipmapOrigin[L][0] = ActiveClipmapOrigins[L * 4u + 0u];
+        U.ClipmapOrigin[L][1] = ActiveClipmapOrigins[L * 4u + 1u];
+        U.ClipmapOrigin[L][2] = ActiveClipmapOrigins[L * 4u + 2u];
+        U.ClipmapOrigin[L][3] = 0;
+    }
+
+    const float SunLen = std::sqrt(
+        Scene.Sun.DirectionToSun.X * Scene.Sun.DirectionToSun.X +
+        Scene.Sun.DirectionToSun.Y * Scene.Sun.DirectionToSun.Y +
+        Scene.Sun.DirectionToSun.Z * Scene.Sun.DirectionToSun.Z);
+    const float InvSunLen = (SunLen > 1.0e-5f) ? (1.0f / SunLen) : 0.0f;
+    U.SunDirAndRadius[0]      = Scene.Sun.DirectionToSun.X * InvSunLen;
+    U.SunDirAndRadius[1]      = Scene.Sun.DirectionToSun.Y * InvSunLen;
+    U.SunDirAndRadius[2]      = Scene.Sun.DirectionToSun.Z * InvSunLen;
+    U.SunDirAndRadius[3]      = std::clamp(Scene.Sun.SunAngularRadiusRadians, 0.002f, 0.12f);
+    U.SunIrradianceAndMode[0] = std::max(0.0f, Scene.Sun.SolarIrradiance.R);
+    U.SunIrradianceAndMode[1] = std::max(0.0f, Scene.Sun.SolarIrradiance.G);
+    U.SunIrradianceAndMode[2] = std::max(0.0f, Scene.Sun.SolarIrradiance.B);
+
+    const uint32_t DirectModeBits = static_cast<uint32_t>(Configuration.SurfelDirectLighting) & 3u;
+    const bool     FourTierActive = (Configuration.SurfelDirectLighting == SurfelDirectLightingMode::HybridFourTier);
+    const uint32_t PodBits        = (FourTierActive ? std::min<uint32_t>(UploadedPodCount, 64u) : 0u) << 4u;
+    const bool     ClipmapReady   = StaticClipmapActive && FourTierActive && StaticClipmap.QueryInitialized();
+    const uint32_t ClipBit        = ClipmapReady ? (1u << 12u) : 0u;
+    const uint32_t SunBit         = ((Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f) ? (1u << 13u) : 0u;
+    const uint32_t RayBudgetBits  = ((Configuration.SurfelGiTier == SurfelGiQualityTier::LowStaticBaked) ? 2u : 4u) << 16u;
+    U.SunIrradianceAndMode[3]     = U32BitsToFloat(DirectModeBits | PodBits | ClipBit | SunBit | RayBudgetBits);
+
+    if (ClipmapReady)
+    {
+        const auto& Fine   = StaticClipmap.InspectFineCascade();
+        const auto& Coarse = StaticClipmap.InspectCoarseCascade();
+        const uint32_t PackedClipRes = (Fine.Resolution & 0xFFFFu) | ((Coarse.Resolution & 0xFFFFu) << 16u);
+        U.ClipmapFineParams[0]    = Fine.CenterWorldX;
+        U.ClipmapFineParams[1]    = Fine.CenterWorldZ;
+        U.ClipmapFineParams[2]    = Fine.HalfSpanMeters;
+        U.ClipmapFineParams[3]    = U32BitsToFloat(PackedClipRes);
+        U.ClipmapCoarseAndGate[0] = Coarse.CenterWorldX;
+        U.ClipmapCoarseAndGate[1] = Coarse.CenterWorldZ;
+        U.ClipmapCoarseAndGate[2] = Coarse.HalfSpanMeters;
+        U.ClipmapCoarseAndGate[3] = 7.5f;
+    }
+    else
+    {
+        U.ClipmapFineParams[0]    = 0.0f;
+        U.ClipmapFineParams[1]    = 0.0f;
+        U.ClipmapFineParams[2]    = 0.0f;
+        U.ClipmapFineParams[3]    = U32BitsToFloat(1u | (1u << 16u));
+        U.ClipmapCoarseAndGate[0] = 0.0f;
+        U.ClipmapCoarseAndGate[1] = 0.0f;
+        U.ClipmapCoarseAndGate[2] = 0.0f;
+        U.ClipmapCoarseAndGate[3] = 0.0f;
+    }
 }
 
 void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
@@ -1534,37 +1658,74 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
 
     if (AnyEmissiveMat)
     {
+        uint64_t EmissiveLowBitmask = 0ull;
+        for (uint32_t M = 0u; M < std::min<uint32_t>(MatSlotCount, 64u); ++M)
+        {
+            if (EmissiveMatMask[M] != 0u)
+            {
+                EmissiveLowBitmask |= (1ull << M);
+            }
+        }
         for (uint32_t Idx = 0u; Idx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++Idx)
         {
             const auto& Inst = Scene.ClusterInstances[Idx];
             if (Inst.PyramidAsset == nullptr) continue;
-            bool IsEmissiveInst = (Inst.MaterialSlot < MatSlotCount && EmissiveMatMask[Inst.MaterialSlot] != 0u);
-            if (!IsEmissiveInst)
+            bool EmissiveInstMatched = (Inst.MaterialSlot < MatSlotCount && EmissiveMatMask[Inst.MaterialSlot] != 0u);
+            if (!EmissiveInstMatched)
             {
                 const auto& Pyr = *Inst.PyramidAsset;
-                const uint32_t FinestCount = (Pyr.FinestClusterCount > 0u)
-                    ? std::min<uint32_t>(Pyr.FinestClusterCount, static_cast<uint32_t>(Pyr.Clusters.size()))
-                    : static_cast<uint32_t>(Pyr.Clusters.size());
-                for (uint32_t C = 0u; C < FinestCount && !IsEmissiveInst; ++C)
+                const uint32_t TriTotal = static_cast<uint32_t>(Pyr.Triangles.size());
+                auto& Summary = PyramidMaterialSummaries[Inst.PyramidAsset];
+                if (Summary.ObservedTriangleCount != TriTotal)
                 {
-                    const auto& Cl = Pyr.Clusters[C];
-                    if (Cl.HierarchyLevel != 0u || Cl.TriangleCount == 0u) continue;
-                    for (uint32_t K = 0u; K < Cl.TriangleCount; ++K)
+                    Summary = {};
+                    Summary.ObservedTriangleCount = TriTotal;
+                    const uint32_t FinestCount = (Pyr.FinestClusterCount > 0u)
+                        ? std::min<uint32_t>(Pyr.FinestClusterCount, static_cast<uint32_t>(Pyr.Clusters.size()))
+                        : static_cast<uint32_t>(Pyr.Clusters.size());
+                    for (uint32_t C = 0u; C < FinestCount; ++C)
                     {
-                        const uint32_t TriIdx = Cl.TriangleStartOffset + K;
-                        if (TriIdx >= Pyr.Triangles.size()) break;
-                        const uint16_t MatSlot = (Pyr.Triangles[TriIdx].MaterialOrdinal != 0u)
-                            ? Pyr.Triangles[TriIdx].MaterialOrdinal
-                            : Inst.MaterialSlot;
-                        if (MatSlot < MatSlotCount && EmissiveMatMask[MatSlot] != 0u)
+                        const auto& Cl = Pyr.Clusters[C];
+                        if (Cl.HierarchyLevel != 0u || Cl.TriangleCount == 0u) continue;
+                        for (uint32_t K = 0u; K < Cl.TriangleCount; ++K)
                         {
-                            IsEmissiveInst = true;
+                            const uint32_t TriIdx = Cl.TriangleStartOffset + K;
+                            if (TriIdx >= TriTotal) break;
+                            const uint16_t TriMat = Pyr.Triangles[TriIdx].MaterialOrdinal;
+                            if (TriMat == 0u) continue;
+                            if (TriMat < 64u)
+                            {
+                                Summary.LowSlotBitmask |= (1ull << TriMat);
+                            }
+                            else
+                            {
+                                bool AlreadyListed = false;
+                                for (uint16_t Existing : Summary.HighSlotOrdinals)
+                                {
+                                    if (Existing == TriMat) { AlreadyListed = true; break; }
+                                }
+                                if (!AlreadyListed) Summary.HighSlotOrdinals.push_back(TriMat);
+                            }
+                        }
+                    }
+                }
+                if ((Summary.LowSlotBitmask & EmissiveLowBitmask) != 0ull)
+                {
+                    EmissiveInstMatched = true;
+                }
+                else
+                {
+                    for (uint16_t HighSlot : Summary.HighSlotOrdinals)
+                    {
+                        if (HighSlot < MatSlotCount && EmissiveMatMask[HighSlot] != 0u)
+                        {
+                            EmissiveInstMatched = true;
                             break;
                         }
                     }
                 }
             }
-            if (IsEmissiveInst)
+            if (EmissiveInstMatched)
             {
                 const bool EmVisible = Inst.VisibilityEnabled && (Inst.UniformScale > 1.0e-4f);
                 LumSig = MixHash64(LumSig, Idx);
@@ -1842,93 +2003,34 @@ bool SurfelGiRenderPass::PrepareSceneAndRunSplitWarmupIfNeeded(
     const float TanX   = TanY * Aspect;
 
     const VkBuffer UboBuf = UboRingBuffers[RingSlot].BufferHandle;
+    GpuSurfelGiFrameUniforms U {};
+    U.CamOriginTanX[0]  = Camera.CameraOrigin.X; U.CamOriginTanX[1]  = Camera.CameraOrigin.Y; U.CamOriginTanX[2]  = Camera.CameraOrigin.Z; U.CamOriginTanX[3]  = TanX;
+    U.CamRightTanY[0]   = Basis.RightAxis.X;     U.CamRightTanY[1]   = Basis.RightAxis.Y;     U.CamRightTanY[2]   = Basis.RightAxis.Z;     U.CamRightTanY[3]   = TanY;
+    U.CamUpNearZ[0]     = Basis.UpAxis.X;        U.CamUpNearZ[1]     = Basis.UpAxis.Y;        U.CamUpNearZ[2]     = Basis.UpAxis.Z;        U.CamUpNearZ[3]     = Camera.NearClipMeters;
+    U.CamForwardFarZ[0] = Basis.ForwardAxis.X;   U.CamForwardFarZ[1] = Basis.ForwardAxis.Y;   U.CamForwardFarZ[2] = Basis.ForwardAxis.Z;   U.CamForwardFarZ[3] = Camera.FarClipMeters;
+    U.ViewportAndFrame[0] = W;
+    U.ViewportAndFrame[1] = H;
+    U.ViewportAndFrame[3] = std::min<uint32_t>(Config.SurfelGiRenderMode, 8u);
+    PopulateSharedSceneUniforms(
+        U,
+        Config,
+        Scene,
+        Ext.CwbvhTlasNodeCount,
+        HighWater,
+        Ext.VisBufferMode,
+        std::max<uint32_t>(1u, static_cast<uint32_t>(Scene.ClusterInstances.size())),
+        RaysPerSurfel,
+        0.0f,
+        1.0f,
+        32u);
+
     for (uint32_t B = 0u; B < WarmupPasses; ++B)
     {
         if (BoundDevice->QueryDeviceLost())
         {
             return false;
         }
-
-        GpuSurfelGiFrameUniforms U {};
-        U.CamOriginTanX[0]  = Camera.CameraOrigin.X; U.CamOriginTanX[1]  = Camera.CameraOrigin.Y; U.CamOriginTanX[2]  = Camera.CameraOrigin.Z; U.CamOriginTanX[3]  = TanX;
-        U.CamRightTanY[0]   = Basis.RightAxis.X;     U.CamRightTanY[1]   = Basis.RightAxis.Y;     U.CamRightTanY[2]   = Basis.RightAxis.Z;     U.CamRightTanY[3]   = TanY;
-        U.CamUpNearZ[0]     = Basis.UpAxis.X;        U.CamUpNearZ[1]     = Basis.UpAxis.Y;        U.CamUpNearZ[2]     = Basis.UpAxis.Z;        U.CamUpNearZ[3]     = Camera.NearClipMeters;
-        U.CamForwardFarZ[0] = Basis.ForwardAxis.X;   U.CamForwardFarZ[1] = Basis.ForwardAxis.Y;   U.CamForwardFarZ[2] = Basis.ForwardAxis.Z;   U.CamForwardFarZ[3] = Camera.FarClipMeters;
-
-        U.ViewportAndFrame[0] = W;
-        U.ViewportAndFrame[1] = H;
         U.ViewportAndFrame[2] = B;
-        U.ViewportAndFrame[3] = std::min<uint32_t>(Config.SurfelGiRenderMode, 8u);
-
-        U.SceneMeta[0] = Ext.CwbvhTlasNodeCount;
-        U.SceneMeta[1] = UploadedLumCount;
-        U.SceneMeta[2] = HighWater;
-        U.SceneMeta[3] = UploadedIesCount;
-
-        U.GridAndVisMeta[0] = kSurfelHeaderWordCount;
-        U.GridAndVisMeta[1] = Ext.VisBufferMode;
-        U.GridAndVisMeta[2] = UploadedMatCount;
-        U.GridAndVisMeta[3] = std::max<uint32_t>(1u, static_cast<uint32_t>(Scene.ClusterInstances.size()));
-
-        U.SkyTopAndExposure[0] = Scene.SkyRadiance.R;
-        U.SkyTopAndExposure[1] = Scene.SkyRadiance.G;
-        U.SkyTopAndExposure[2] = Scene.SkyRadiance.B;
-        U.SkyTopAndExposure[3] = std::clamp(Config.ExposureGain, 0.0625f, 16.0f) * 1.38f;
-        U.SkyGroundAndFlags[0] = Scene.SkyRadiance.R * 0.35f;
-        U.SkyGroundAndFlags[1] = Scene.SkyRadiance.G * 0.35f;
-        U.SkyGroundAndFlags[2] = Scene.SkyRadiance.B * 0.35f;
-        U.SkyGroundAndFlags[3] = 32.0f; // Warmup flag bit 5
-
-        U.QualityKnobs[0] = std::clamp(Config.SurfelGiIntensity,        0.0f, 2.5f);
-        U.QualityKnobs[1] = std::clamp(Config.SurfelShadowSoftness,     0.2f, 2.5f);
-        U.QualityKnobs[2] = std::clamp(Config.SurfelReflectionStrength, 0.0f, 2.0f);
-        U.QualityKnobs[3] = std::clamp(Config.SurfelSplitRatio,         0.05f, 0.95f);
-
-        U.GiTraceKnobs[0] = RaysPerSurfel;
-        U.GiTraceKnobs[1] = std::clamp(Config.SurfelMaxTraceDistanceM,  4.0f, 120.0f);
-        U.GiTraceKnobs[2] = 0.42f;
-        U.GiTraceKnobs[3] = std::clamp(Config.SurfelContactRayRangeM,   0.0f, 1.5f);
-
-        U.ClipmapMeta[0] = kSurfelClipmapBaseCellSizeM;
-        U.ClipmapMeta[1] = 1.0f / kSurfelClipmapBaseCellSizeM;
-        U.ClipmapMeta[2] = 0.0f;
-        U.ClipmapMeta[3] = 1.0f; // WarmupFlagVal
-
-        U.PostProcessParams[0] = std::clamp(Config.PostProcessSaturation, 0.0f, 2.0f);
-        U.PostProcessParams[1] = std::clamp(Config.PostProcessContrast,   0.5f, 2.0f);
-        U.PostProcessParams[2] = std::clamp(Config.PostProcessVignette,   0.0f, 1.0f);
-        U.PostProcessParams[3] = std::clamp(Config.SkyFillGain,           0.0f, 3.0f);
-
-        for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
-        {
-            U.ClipmapOrigin[L][0] = ActiveClipmapOrigins[L * 4u + 0u];
-            U.ClipmapOrigin[L][1] = ActiveClipmapOrigins[L * 4u + 1u];
-            U.ClipmapOrigin[L][2] = ActiveClipmapOrigins[L * 4u + 2u];
-            U.ClipmapOrigin[L][3] = 0;
-        }
-
-        const float SunLen = std::sqrt(
-            Scene.Sun.DirectionToSun.X * Scene.Sun.DirectionToSun.X +
-            Scene.Sun.DirectionToSun.Y * Scene.Sun.DirectionToSun.Y +
-            Scene.Sun.DirectionToSun.Z * Scene.Sun.DirectionToSun.Z);
-        const float InvSunLen = (SunLen > 1.0e-5f) ? (1.0f / SunLen) : 0.0f;
-        U.SunDirAndRadius[0]      = Scene.Sun.DirectionToSun.X * InvSunLen;
-        U.SunDirAndRadius[1]      = Scene.Sun.DirectionToSun.Y * InvSunLen;
-        U.SunDirAndRadius[2]      = Scene.Sun.DirectionToSun.Z * InvSunLen;
-        U.SunDirAndRadius[3]      = std::clamp(Scene.Sun.SunAngularRadiusRadians, 0.002f, 0.12f);
-        U.SunIrradianceAndMode[0] = std::max(0.0f, Scene.Sun.SolarIrradiance.R);
-        U.SunIrradianceAndMode[1] = std::max(0.0f, Scene.Sun.SolarIrradiance.G);
-        U.SunIrradianceAndMode[2] = std::max(0.0f, Scene.Sun.SolarIrradiance.B);
-        {
-            const uint32_t DirectModeBits = static_cast<uint32_t>(Config.SurfelDirectLighting) & 3u;
-            const bool     HybridMode     = (Config.SurfelDirectLighting == SurfelDirectLightingMode::HybridFourTier);
-            const uint32_t PodBits        = (HybridMode ? std::min<uint32_t>(UploadedPodCount, 64u) : 0u) << 4u;
-            const uint32_t ClipBit        = (StaticClipmapActive && HybridMode && StaticClipmap.QueryInitialized()) ? (1u << 12u) : 0u;
-            const uint32_t SunBit         = ((Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f) ? (1u << 13u) : 0u;
-            const uint32_t RayBudgetBits  = ((Config.SurfelGiTier == SurfelGiQualityTier::LowStaticBaked) ? 2u : 4u) << 16u;
-            U.SunIrradianceAndMode[3]     = U32BitsToFloat(DirectModeBits | PodBits | ClipBit | SunBit | RayBudgetBits);
-        }
-
         std::memcpy(UboRingBuffers[RingSlot].HostAddress, &U, sizeof(U));
 
         ComputeEncoder.SelectDescriptorRingSlot(FrameSlot % 4u);
@@ -2316,21 +2418,6 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
         U.ViewportAndFrame[2] = FrameIdxVal;
         U.ViewportAndFrame[3] = std::min<uint32_t>(Config.SurfelGiRenderMode, 8u);
 
-        U.SceneMeta[0] = Ext.CwbvhTlasNodeCount;
-        U.SceneMeta[1] = UploadedLumCount;
-        U.SceneMeta[2] = Field.QueryHighWater();
-        U.SceneMeta[3] = UploadedIesCount;
-
-        U.GridAndVisMeta[0] = kSurfelHeaderWordCount;
-        U.GridAndVisMeta[1] = Ext.VisBufferMode;
-        U.GridAndVisMeta[2] = UploadedMatCount;
-        U.GridAndVisMeta[3] = UploadedInstCount;
-
-        U.SkyTopAndExposure[0] = Scene.SkyRadiance.R;
-        U.SkyTopAndExposure[1] = Scene.SkyRadiance.G;
-        U.SkyTopAndExposure[2] = Scene.SkyRadiance.B;
-        U.SkyTopAndExposure[3] = std::clamp(Config.ExposureGain, 0.0625f, 16.0f) * 1.38f;
-
         uint32_t FlagsMask = 0u;
         if (Config.ReflectionsEnabled)       FlagsMask |= 2u;
         if (Config.SurfelContactRayEnabled)  FlagsMask |= 4u;
@@ -2348,38 +2435,18 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
         if (UploadedPodCount > 0u && HybridDirectMode) FlagsMask |= 8192u;
         if (StaticClipmapActive && HybridDirectMode)   FlagsMask |= 16384u;
 
-        U.SkyGroundAndFlags[0] = Scene.SkyRadiance.R * 0.35f;
-        U.SkyGroundAndFlags[1] = Scene.SkyRadiance.G * 0.35f;
-        U.SkyGroundAndFlags[2] = Scene.SkyRadiance.B * 0.35f;
-        U.SkyGroundAndFlags[3] = static_cast<float>(FlagsMask);
-
-        U.QualityKnobs[0] = std::clamp(Config.SurfelGiIntensity,        0.0f, 2.5f);
-        U.QualityKnobs[1] = std::clamp(Config.SurfelShadowSoftness,     0.2f, 2.5f);
-        U.QualityKnobs[2] = std::clamp(Config.SurfelReflectionStrength, 0.0f, 2.0f);
-        U.QualityKnobs[3] = std::clamp(Config.SurfelSplitRatio,         0.05f, 0.95f);
-
-        U.GiTraceKnobs[0] = RaysPerSurfel;
-        U.GiTraceKnobs[1] = std::clamp(Config.SurfelMaxTraceDistanceM,  4.0f, 120.0f);
-        U.GiTraceKnobs[2] = 0.42f;
-        U.GiTraceKnobs[3] = std::clamp(Config.SurfelContactRayRangeM,   0.0f, 1.5f);
-
-        U.ClipmapMeta[0] = kSurfelClipmapBaseCellSizeM;
-        U.ClipmapMeta[1] = 1.0f / kSurfelClipmapBaseCellSizeM;
-        U.ClipmapMeta[2] = static_cast<float>(InternalFrameCounter) * (1.0f / 60.0f);
-        U.ClipmapMeta[3] = WarmupFlagVal;
-
-        U.PostProcessParams[0] = std::clamp(Config.PostProcessSaturation, 0.0f, 2.0f);
-        U.PostProcessParams[1] = std::clamp(Config.PostProcessContrast,   0.5f, 2.0f);
-        U.PostProcessParams[2] = std::clamp(Config.PostProcessVignette,   0.0f, 1.0f);
-        U.PostProcessParams[3] = std::clamp(Config.SkyFillGain,           0.0f, 3.0f);
-
-        for (uint32_t L = 0u; L < kSurfelClipmapLevels; ++L)
-        {
-            U.ClipmapOrigin[L][0] = ActiveClipmapOrigins[L * 4u + 0u];
-            U.ClipmapOrigin[L][1] = ActiveClipmapOrigins[L * 4u + 1u];
-            U.ClipmapOrigin[L][2] = ActiveClipmapOrigins[L * 4u + 2u];
-            U.ClipmapOrigin[L][3] = 0;
-        }
+        PopulateSharedSceneUniforms(
+            U,
+            Config,
+            Scene,
+            Ext.CwbvhTlasNodeCount,
+            Field.QueryHighWater(),
+            Ext.VisBufferMode,
+            UploadedInstCount,
+            RaysPerSurfel,
+            static_cast<float>(InternalFrameCounter) * (1.0f / 60.0f),
+            WarmupFlagVal,
+            FlagsMask);
 
         U.HiZGtaoParams[0] = std::clamp(Config.HiZGtaoStrength, 0.0f, 2.5f);
         U.HiZGtaoParams[1] = std::clamp(Config.HiZGtaoSearchRadiusM, 0.25f, 3.0f);
@@ -2399,54 +2466,6 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
         U.SelectionOutlineColor[1] = std::max(0.0f, Config.SelectionOutlineColor.Y);
         U.SelectionOutlineColor[2] = std::max(0.0f, Config.SelectionOutlineColor.Z);
         U.SelectionOutlineColor[3] = static_cast<float>(UploadedPodCount);
-
-        const float SunLen = std::sqrt(
-            Scene.Sun.DirectionToSun.X * Scene.Sun.DirectionToSun.X +
-            Scene.Sun.DirectionToSun.Y * Scene.Sun.DirectionToSun.Y +
-            Scene.Sun.DirectionToSun.Z * Scene.Sun.DirectionToSun.Z);
-        const float InvSunLen = (SunLen > 1.0e-5f) ? (1.0f / SunLen) : 0.0f;
-        U.SunDirAndRadius[0]      = Scene.Sun.DirectionToSun.X * InvSunLen;
-        U.SunDirAndRadius[1]      = Scene.Sun.DirectionToSun.Y * InvSunLen;
-        U.SunDirAndRadius[2]      = Scene.Sun.DirectionToSun.Z * InvSunLen;
-        U.SunDirAndRadius[3]      = std::clamp(Scene.Sun.SunAngularRadiusRadians, 0.002f, 0.12f);
-
-        U.SunIrradianceAndMode[0] = std::max(0.0f, Scene.Sun.SolarIrradiance.R);
-        U.SunIrradianceAndMode[1] = std::max(0.0f, Scene.Sun.SolarIrradiance.G);
-        U.SunIrradianceAndMode[2] = std::max(0.0f, Scene.Sun.SolarIrradiance.B);
-        {
-            const uint32_t DirectModeBits = static_cast<uint32_t>(Config.SurfelDirectLighting) & 3u;
-            const uint32_t PodBits        = (HybridDirectMode ? std::min<uint32_t>(UploadedPodCount, 64u) : 0u) << 4u;
-            const uint32_t ClipBit        = (StaticClipmapActive && HybridDirectMode && StaticClipmap.QueryInitialized()) ? (1u << 12u) : 0u;
-            const uint32_t SunBit         = ((Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f) ? (1u << 13u) : 0u;
-            const uint32_t RayBudgetBits  = ((Config.SurfelGiTier == SurfelGiQualityTier::LowStaticBaked) ? 2u : 4u) << 16u;
-            U.SunIrradianceAndMode[3]     = U32BitsToFloat(DirectModeBits | PodBits | ClipBit | SunBit | RayBudgetBits);
-        }
-
-        if (StaticClipmapActive && HybridDirectMode && StaticClipmap.QueryInitialized())
-        {
-            const auto& Fine   = StaticClipmap.InspectFineCascade();
-            const auto& Coarse = StaticClipmap.InspectCoarseCascade();
-            // Note: StaticClipmap stores Y-up (X, Z) -> engine Z-up horizontal plane is (X, Y) = (CenterWorldX, CenterWorldZ)
-            U.ClipmapFineParams[0]    = Fine.CenterWorldX;
-            U.ClipmapFineParams[1]    = Fine.CenterWorldZ;
-            U.ClipmapFineParams[2]    = (Fine.HalfSpanMeters > 1.0e-4f) ? (1.0f / Fine.HalfSpanMeters) : 0.0f;
-            U.ClipmapFineParams[3]    = static_cast<float>(Fine.Resolution);
-            U.ClipmapCoarseAndGate[0] = Coarse.CenterWorldX;
-            U.ClipmapCoarseAndGate[1] = Coarse.CenterWorldZ;
-            U.ClipmapCoarseAndGate[2] = (Coarse.HalfSpanMeters > 1.0e-4f) ? (1.0f / Coarse.HalfSpanMeters) : 0.0f;
-            U.ClipmapCoarseAndGate[3] = 7.5f; // Static clipmap near-field promotion radius (matches UnifiedLuminairePacker)
-        }
-        else
-        {
-            U.ClipmapFineParams[0]    = 0.0f;
-            U.ClipmapFineParams[1]    = 0.0f;
-            U.ClipmapFineParams[2]    = 0.0f;
-            U.ClipmapFineParams[3]    = 1.0f;
-            U.ClipmapCoarseAndGate[0] = 0.0f;
-            U.ClipmapCoarseAndGate[1] = 0.0f;
-            U.ClipmapCoarseAndGate[2] = 0.0f;
-            U.ClipmapCoarseAndGate[3] = 0.0f;
-        }
 
         std::memcpy(static_cast<uint8_t*>(UboRingBuffers[RingSlot].HostAddress) + OffsetB, &U, sizeof(U));
         return OffsetB;
@@ -2514,7 +2533,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 18u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgVisibilityGBuffer, Slots, Gx8, Gy8, 1u)) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgVisibilityGBuffer, Slots, Gx8, Gy8, 1u, nullptr, 0u, false)) return false;
         RecordComputeToComputeBarrier(Cmd);
     }
     if (TimestampPool != VK_NULL_HANDLE)
@@ -2536,7 +2555,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 4u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelDepthAtlasBuffer.BufferHandle, VK_WHOLE_SIZE },
             { 5u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelGuideAtlasBuffer.BufferHandle, VK_WHOLE_SIZE },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgLodTransfer, Slots, (Delta.TransferCount + 63u) / 64u, 1u, 1u, &Push, sizeof(Push))) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgLodTransfer, Slots, (Delta.TransferCount + 63u) / 64u, 1u, 1u, &Push, sizeof(Push), false)) return false;
         RecordComputeToComputeBarrier(Cmd);
     }
     if (TimestampPool != VK_NULL_HANDLE)
@@ -2613,7 +2632,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 21u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, RawSpec.ViewHandle,            VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 22u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, SunVisRaw.ViewHandle,          VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDirectLighting, Slots, Gx8, Gy8, 1u)) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDirectLighting, Slots, Gx8, Gy8, 1u, nullptr, 0u, false)) return false;
         RecordComputeToComputeBarrier(Cmd);
     }
     if (TimestampPool != VK_NULL_HANDLE)
@@ -2644,7 +2663,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                 { 0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,     VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
                 { 1u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_NULL_HANDLE, 0ull, 0ull, HiZDepthMipViews[0], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             }};
-            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDepthPyramid, Slots, Gx8, Gy8, 1u, &Push, sizeof(Push))) return false;
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDepthPyramid, Slots, Gx8, Gy8, 1u, &Push, sizeof(Push), false)) return false;
             RecordComputeToComputeBarrier(Cmd);
         }
 
@@ -2659,7 +2678,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                 { 0u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_NULL_HANDLE, 0ull, 0ull, HiZDepthMipViews[M - 1u], VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
                 { 1u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_NULL_HANDLE, 0ull, 0ull, HiZDepthMipViews[M],      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             }};
-            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDepthPyramid, Slots, (DstW + 7u) / 8u, (DstH + 7u) / 8u, 1u, &Push, sizeof(Push))) return false;
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgDepthPyramid, Slots, (DstW + 7u) / 8u, (DstH + 7u) / 8u, 1u, &Push, sizeof(Push), false)) return false;
             RecordComputeToComputeBarrier(Cmd);
             SrcW = DstW;
             SrcH = DstH;
@@ -2674,7 +2693,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                 { 4u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HiZDepthPyramid.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
                 { 5u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GtaoBentVis.ViewHandle,     VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             }};
-            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgHiZGtao, Slots, Gx8, Gy8, 1u)) return false;
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgHiZGtao, Slots, Gx8, Gy8, 1u, nullptr, 0u, false)) return false;
             RecordComputeToComputeBarrier(Cmd);
         }
     }
@@ -2710,7 +2729,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 18u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, SvgfDiffA.ViewHandle,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 19u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, SvgfSunA.ViewHandle,       VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgShadowTemporal, Slots, Gx8, Gy8, 1u)) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgShadowTemporal, Slots, Gx8, Gy8, 1u, nullptr, 0u, false)) return false;
         RecordComputeToComputeBarrier(Cmd);
     }
 
@@ -2763,7 +2782,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                 { 10u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, St.OutSun,               VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
                 { 11u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, St.OutGtao,              VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             }};
-            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgSvgfAtrous, Slots, Gx8, Gy8, 1u, &Push, sizeof(Push))) return false;
+            if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgSvgfAtrous, Slots, Gx8, Gy8, 1u, &Push, sizeof(Push), false)) return false;
             RecordComputeToComputeBarrier(Cmd);
         }
     }
@@ -2824,7 +2843,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 10u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, HalfMetaView,          VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 11u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrHistReflView,      VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgTileClassify, Slots, Gx8, Gy8, 1u, &ClassifyPush, sizeof(ClassifyPush))) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgTileClassify, Slots, Gx8, Gy8, 1u, &ClassifyPush, sizeof(ClassifyPush), false)) return false;
         RecordComputeToComputeBarrier(Cmd);
     }
 
@@ -2833,7 +2852,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 0u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileCountersBuffer.BufferHandle,     VK_WHOLE_SIZE },
             { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileIndirectArgsBuffer.BufferHandle, VK_WHOLE_SIZE },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgTileFinalize, FinalizeSlots, 1u, 1u, 1u)) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgTileFinalize, FinalizeSlots, 1u, 1u, 1u, nullptr, 0u, false)) return false;
         RecordComputeToIndirectAndComputeBarrier(Cmd);
     }
 
@@ -2872,7 +2891,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                 { 18u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileListsBuffer.BufferHandle,            VK_WHOLE_SIZE },
             }};
             if (!ComputeEncoder.EncodeComputeDispatchIndirect(
-                    Cmd, ProgGlossyReflections, Slots, TileIndirectArgsBuffer.BufferHandle, ArgsOff, &TilePush, sizeof(TilePush)))
+                    Cmd, ProgGlossyReflections, Slots, TileIndirectArgsBuffer.BufferHandle, ArgsOff, &TilePush, sizeof(TilePush), false))
             {
                 return false;
             }
@@ -2899,7 +2918,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                 { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TileListsBuffer.BufferHandle,            VK_WHOLE_SIZE },
             }};
             if (!ComputeEncoder.EncodeComputeDispatchIndirect(
-                    Cmd, ProgSpecularDenoise, Slots, TileIndirectArgsBuffer.BufferHandle, 24ull, &TilePush, sizeof(TilePush)))
+                    Cmd, ProgSpecularDenoise, Slots, TileIndirectArgsBuffer.BufferHandle, 24ull, &TilePush, sizeof(TilePush), false))
             {
                 return false;
             }
@@ -2934,7 +2953,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 18u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, SunVisRaw.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
         if (!ComputeEncoder.EncodeComputeDispatchIndirect(
-                Cmd, ProgMatteResolve, MatteSlots, TileIndirectArgsBuffer.BufferHandle, 0ull))
+                Cmd, ProgMatteResolve, MatteSlots, TileIndirectArgsBuffer.BufferHandle, 0ull, nullptr, 0u, false))
         {
             return false;
         }
@@ -2975,7 +2994,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 26u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, SunVisRaw.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
         if (!ComputeEncoder.EncodeComputeDispatchIndirect(
-                Cmd, ProgSpecularResolve, Slots, TileIndirectArgsBuffer.BufferHandle, 12ull, &ComplexPush, sizeof(ComplexPush)))
+                Cmd, ProgSpecularResolve, Slots, TileIndirectArgsBuffer.BufferHandle, 12ull, &ComplexPush, sizeof(ComplexPush), false))
         {
             return false;
         }

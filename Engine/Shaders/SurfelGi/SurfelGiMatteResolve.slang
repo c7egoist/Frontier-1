@@ -317,7 +317,7 @@ SurfelGatherResult EvaluateMatteScalarizedSurfelGi(
         float3 NormL1x = AccL1x * InvW;
         float3 NormL1y = AccL1y * InvW;
         float3 NormL1z = AccL1z * InvW;
-        float  Conf    = saturate(AccWeight / 0.35);
+        float  Conf    = saturate(AccWeight / 0.03);
         float3 DirIrr  = ReconstructSurfelDirectionalIrradiance(NormL0, NormL1x, NormL1y, NormL1z, ShadingN);
         Res.Irradiance     = lerp(SkyFallback, DirIrr, Conf);
         Res.TotalRadiosity = lerp(SkyRad, AccTotRad * InvW, Conf);

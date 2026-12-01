@@ -43,11 +43,11 @@ struct GpuSurfelGiFrameUniforms
     int4   ClipmapOrigin[6];     // [272..367] 6 x int4 toroidal clipmap window cell origins
     float4 HiZGtaoParams;        // [368] x = Strength, y = SearchRadiusM, z = SliceCount, w = StepsPerSide
     uint4  DebugAndGtaoMeta;     // [384] x = DebugChannel (0=Lit,1..22=Modular,28=HiZGtaoVis,29=HiZGtaoBentN,30..37=Surfel1..8), y = GtaoEnabled, z = HiZMipCount, w = QualityTier
-    uint4  SelectionOutlineMeta; // [400] x = SelectedInstanceIndex (0xFFFFFFFF => none), y = asuint(WidthPx), z = LocalShadowRayBudget, w = CoarseClipmapRes
-    float4 SelectionOutlineColor;// [416] xyz = Selection outline sRGB/Linear color, w = Reserved
+    uint4  SelectionOutlineMeta; // [400] x = SelectedInstanceIndex (0xFFFFFFFF => none), y = asuint(WidthPx), z = OutlineMinXY, w = OutlineMaxXY
+    float4 SelectionOutlineColor;// [416] xyz = Selection outline sRGB/Linear color, w = UploadedPodCount
     float4 SunDirAndRadius;      // [432] xyz = Unit World DirectionToSun, w = SunAngularRadiusRadians
     float4 SunIrradianceAndMode; // [448] xyz = Linear SolarIrradiance, w = asfloat(PackedDirectMeta: bits0..1=Mode, bits4..11=PodCount, bit12=StaticClipmap, bit13=SunEnabled)
-    float4 ClipmapFineParams;    // [464] xy = Snapped FineCenterWorldXY (Z-up horiz), z = FineHalfSpanM, w = FineRes
+    float4 ClipmapFineParams;    // [464] xy = Snapped FineCenterWorldXY (Z-up horiz), z = FineHalfSpanM, w = asfloat(FineRes | (CoarseRes << 16))
     float4 ClipmapCoarseAndGate; // [480] xy = CoarseCenterWorldXY (Z-up horiz), z = CoarseHalfSpanM, w = StaticClipmapErrorGate
 };
 
@@ -1768,10 +1768,11 @@ void SampleSurfelStaticClipmapZUp(
     OutSpecRad   = float3(0.0);
     OutCellError = 0.0;
 
-    float FineHalf   = max(0.5, U.ClipmapFineParams.z);
-    float CoarseHalf = max(1.0, U.ClipmapCoarseAndGate.z);
-    int   FineRes    = max(1, int(U.ClipmapFineParams.w + 0.5));
-    int   CoarseRes  = max(1, int(U.SelectionOutlineMeta.w));
+    float FineHalf       = max(0.5, U.ClipmapFineParams.z);
+    float CoarseHalf     = max(1.0, U.ClipmapCoarseAndGate.z);
+    uint  PackedClipRes  = asuint(U.ClipmapFineParams.w);
+    int   FineRes        = max(1, int(PackedClipRes & 0xFFFFu));
+    int   CoarseRes      = max(1, int(PackedClipRes >> 16u));
 
     float2 FineUv   = (WorldPos.xy - (U.ClipmapFineParams.xy - float2(FineHalf, FineHalf))) / (2.0 * FineHalf);
     float  EdgeDist = min(min(FineUv.x, 1.0 - FineUv.x), min(FineUv.y, 1.0 - FineUv.y));

@@ -222,14 +222,15 @@ void ComputeDispatchEncoder::ResetTransientDescriptors() noexcept
 }
 
 bool ComputeDispatchEncoder::EncodeComputeDispatch(
-    VkCommandBuffer                           CmdBuffer,
-    uint32_t                                  ProgramHandle,
+    VkCommandBuffer                        CmdBuffer,
+    uint32_t                               ProgramHandle,
     std::span<const ComputeSlotDescriptor> Slots,
-    uint32_t                                  GroupCountX,
-    uint32_t                                  GroupCountY,
-    uint32_t                                  GroupCountZ,
-    const void*                               PushData,
-    uint32_t                                  PushBytes)
+    uint32_t                               GroupCountX,
+    uint32_t                               GroupCountY,
+    uint32_t                               GroupCountZ,
+    const void*                            PushData,
+    uint32_t                               PushBytes,
+    bool                                   AppendPostBarrier)
 {
     if (DeviceInterchange == nullptr || ProgramHandle >= Programs.size() || GroupCountX == 0u)
     {
@@ -292,9 +293,27 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
         ActiveAllocators.push_back(NewAllocator);
     }
 
-    std::vector<VkDescriptorBufferInfo> BufInfos(Slots.size());
-    std::vector<VkDescriptorImageInfo>  ImgInfos(Slots.size());
-    std::vector<VkWriteDescriptorSet>   Writes(Slots.size());
+    constexpr std::size_t kInlineSlotCapacity = 64u;
+    std::array<VkDescriptorBufferInfo, kInlineSlotCapacity> InlineBufSpecs {};
+    std::array<VkDescriptorImageInfo,  kInlineSlotCapacity> InlineImgSpecs {};
+    std::array<VkWriteDescriptorSet,   kInlineSlotCapacity> InlineWrites   {};
+    std::vector<VkDescriptorBufferInfo> OverflowBufSpecs {};
+    std::vector<VkDescriptorImageInfo>  OverflowImgSpecs {};
+    std::vector<VkWriteDescriptorSet>   OverflowWrites   {};
+
+    VkDescriptorBufferInfo* BufSpecs = InlineBufSpecs.data();
+    VkDescriptorImageInfo*  ImgSpecs = InlineImgSpecs.data();
+    VkWriteDescriptorSet*   Writes   = InlineWrites.data();
+    if (Slots.size() > kInlineSlotCapacity)
+    {
+        OverflowBufSpecs.resize(Slots.size());
+        OverflowImgSpecs.resize(Slots.size());
+        OverflowWrites.resize(Slots.size());
+        BufSpecs = OverflowBufSpecs.data();
+        ImgSpecs = OverflowImgSpecs.data();
+        Writes   = OverflowWrites.data();
+    }
+
     for (std::size_t Idx = 0u; Idx < Slots.size(); ++Idx)
     {
         Writes[Idx].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -308,21 +327,21 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
             Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
             Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
         {
-            ImgInfos[Idx].sampler     = Slots[Idx].SamplerHandle;
-            ImgInfos[Idx].imageView   = Slots[Idx].ImageViewHandle;
-            ImgInfos[Idx].imageLayout = Slots[Idx].ImageLayout;
-            Writes[Idx].pImageInfo    = &ImgInfos[Idx];
+            ImgSpecs[Idx].sampler     = Slots[Idx].SamplerHandle;
+            ImgSpecs[Idx].imageView   = Slots[Idx].ImageViewHandle;
+            ImgSpecs[Idx].imageLayout = Slots[Idx].ImageLayout;
+            Writes[Idx].pImageInfo    = &ImgSpecs[Idx];
         }
         else
         {
-            BufInfos[Idx].buffer   = Slots[Idx].BufferHandle;
-            BufInfos[Idx].offset   = Slots[Idx].OffsetBytes;
-            BufInfos[Idx].range    = Slots[Idx].ByteRange;
-            Writes[Idx].pBufferInfo = &BufInfos[Idx];
+            BufSpecs[Idx].buffer    = Slots[Idx].BufferHandle;
+            BufSpecs[Idx].offset    = Slots[Idx].OffsetBytes;
+            BufSpecs[Idx].range     = Slots[Idx].ByteRange;
+            Writes[Idx].pBufferInfo = &BufSpecs[Idx];
         }
     }
 
-    vkUpdateDescriptorSets(DeviceHandle, static_cast<uint32_t>(Writes.size()), Writes.data(), 0u, nullptr);
+    vkUpdateDescriptorSets(DeviceHandle, static_cast<uint32_t>(Slots.size()), Writes, 0u, nullptr);
 
     vkCmdBindPipeline(CmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, Prog.ComputeProgram);
     vkCmdBindDescriptorSets(CmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, Prog.ProgramLayout, 0u, 1u, &DescSet, 0u, nullptr);
@@ -332,42 +351,46 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
     }
     vkCmdDispatch(CmdBuffer, GroupCountX, GroupCountY, GroupCountZ);
 
-    VkMemoryBarrier ComputeToShaderBarrier {};
-    ComputeToShaderBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    ComputeToShaderBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    ComputeToShaderBarrier.dstAccessMask =
-        VK_ACCESS_SHADER_READ_BIT |
-        VK_ACCESS_SHADER_WRITE_BIT |
-        VK_ACCESS_TRANSFER_READ_BIT |
-        VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    if (AppendPostBarrier)
+    {
+        VkMemoryBarrier ComputeToShaderBarrier {};
+        ComputeToShaderBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        ComputeToShaderBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        ComputeToShaderBarrier.dstAccessMask =
+            VK_ACCESS_SHADER_READ_BIT |
+            VK_ACCESS_SHADER_WRITE_BIT |
+            VK_ACCESS_TRANSFER_READ_BIT |
+            VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
 
-    vkCmdPipelineBarrier(
-        CmdBuffer,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-            VK_PIPELINE_STAGE_TRANSFER_BIT |
-            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
-        0u,
-        1u,
-        &ComputeToShaderBarrier,
-        0u,
-        nullptr,
-        0u,
-        nullptr);
+        vkCmdPipelineBarrier(
+            CmdBuffer,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                VK_PIPELINE_STAGE_TRANSFER_BIT |
+                VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+            0u,
+            1u,
+            &ComputeToShaderBarrier,
+            0u,
+            nullptr,
+            0u,
+            nullptr);
+    }
 
     return true;
 }
 
 bool ComputeDispatchEncoder::EncodeComputeDispatchIndirect(
-    VkCommandBuffer                           CmdBuffer,
-    uint32_t                                  ProgramHandle,
-    std::span<const ComputeSlotDescriptor>    Slots,
-    VkBuffer                                  IndirectBufferHandle,
-    uint64_t                                  IndirectOffsetBytes,
-    const void*                               PushData,
-    uint32_t                                  PushBytes)
+    VkCommandBuffer                        CmdBuffer,
+    uint32_t                               ProgramHandle,
+    std::span<const ComputeSlotDescriptor> Slots,
+    VkBuffer                               IndirectBufferHandle,
+    uint64_t                               IndirectOffsetBytes,
+    const void*                            PushData,
+    uint32_t                               PushBytes,
+    bool                                   AppendPostBarrier)
 {
     if (DeviceInterchange == nullptr ||
         ProgramHandle >= Programs.size() ||
@@ -432,9 +455,27 @@ bool ComputeDispatchEncoder::EncodeComputeDispatchIndirect(
         ActiveAllocators.push_back(NewAllocator);
     }
 
-    std::vector<VkDescriptorBufferInfo> BufInfos(Slots.size());
-    std::vector<VkDescriptorImageInfo>  ImgInfos(Slots.size());
-    std::vector<VkWriteDescriptorSet>   Writes(Slots.size());
+    constexpr std::size_t kInlineSlotCapacity = 64u;
+    std::array<VkDescriptorBufferInfo, kInlineSlotCapacity> InlineBufSpecs {};
+    std::array<VkDescriptorImageInfo,  kInlineSlotCapacity> InlineImgSpecs {};
+    std::array<VkWriteDescriptorSet,   kInlineSlotCapacity> InlineWrites   {};
+    std::vector<VkDescriptorBufferInfo> OverflowBufSpecs {};
+    std::vector<VkDescriptorImageInfo>  OverflowImgSpecs {};
+    std::vector<VkWriteDescriptorSet>   OverflowWrites   {};
+
+    VkDescriptorBufferInfo* BufSpecs = InlineBufSpecs.data();
+    VkDescriptorImageInfo*  ImgSpecs = InlineImgSpecs.data();
+    VkWriteDescriptorSet*   Writes   = InlineWrites.data();
+    if (Slots.size() > kInlineSlotCapacity)
+    {
+        OverflowBufSpecs.resize(Slots.size());
+        OverflowImgSpecs.resize(Slots.size());
+        OverflowWrites.resize(Slots.size());
+        BufSpecs = OverflowBufSpecs.data();
+        ImgSpecs = OverflowImgSpecs.data();
+        Writes   = OverflowWrites.data();
+    }
+
     for (std::size_t Idx = 0u; Idx < Slots.size(); ++Idx)
     {
         Writes[Idx].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -448,21 +489,21 @@ bool ComputeDispatchEncoder::EncodeComputeDispatchIndirect(
             Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
             Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
         {
-            ImgInfos[Idx].sampler     = Slots[Idx].SamplerHandle;
-            ImgInfos[Idx].imageView   = Slots[Idx].ImageViewHandle;
-            ImgInfos[Idx].imageLayout = Slots[Idx].ImageLayout;
-            Writes[Idx].pImageInfo    = &ImgInfos[Idx];
+            ImgSpecs[Idx].sampler     = Slots[Idx].SamplerHandle;
+            ImgSpecs[Idx].imageView   = Slots[Idx].ImageViewHandle;
+            ImgSpecs[Idx].imageLayout = Slots[Idx].ImageLayout;
+            Writes[Idx].pImageInfo    = &ImgSpecs[Idx];
         }
         else
         {
-            BufInfos[Idx].buffer   = Slots[Idx].BufferHandle;
-            BufInfos[Idx].offset   = Slots[Idx].OffsetBytes;
-            BufInfos[Idx].range    = Slots[Idx].ByteRange;
-            Writes[Idx].pBufferInfo = &BufInfos[Idx];
+            BufSpecs[Idx].buffer    = Slots[Idx].BufferHandle;
+            BufSpecs[Idx].offset    = Slots[Idx].OffsetBytes;
+            BufSpecs[Idx].range     = Slots[Idx].ByteRange;
+            Writes[Idx].pBufferInfo = &BufSpecs[Idx];
         }
     }
 
-    vkUpdateDescriptorSets(DeviceHandle, static_cast<uint32_t>(Writes.size()), Writes.data(), 0u, nullptr);
+    vkUpdateDescriptorSets(DeviceHandle, static_cast<uint32_t>(Slots.size()), Writes, 0u, nullptr);
 
     vkCmdBindPipeline(CmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, Prog.ComputeProgram);
     vkCmdBindDescriptorSets(CmdBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, Prog.ProgramLayout, 0u, 1u, &DescSet, 0u, nullptr);
@@ -472,28 +513,31 @@ bool ComputeDispatchEncoder::EncodeComputeDispatchIndirect(
     }
     vkCmdDispatchIndirect(CmdBuffer, IndirectBufferHandle, IndirectOffsetBytes);
 
-    VkMemoryBarrier ComputeToShaderBarrier {};
-    ComputeToShaderBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    ComputeToShaderBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    ComputeToShaderBarrier.dstAccessMask =
-        VK_ACCESS_SHADER_READ_BIT |
-        VK_ACCESS_SHADER_WRITE_BIT |
-        VK_ACCESS_TRANSFER_READ_BIT;
+    if (AppendPostBarrier)
+    {
+        VkMemoryBarrier ComputeToShaderBarrier {};
+        ComputeToShaderBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        ComputeToShaderBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        ComputeToShaderBarrier.dstAccessMask =
+            VK_ACCESS_SHADER_READ_BIT |
+            VK_ACCESS_SHADER_WRITE_BIT |
+            VK_ACCESS_TRANSFER_READ_BIT;
 
-    vkCmdPipelineBarrier(
-        CmdBuffer,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
-            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-            VK_PIPELINE_STAGE_TRANSFER_BIT,
-        0u,
-        1u,
-        &ComputeToShaderBarrier,
-        0u,
-        nullptr,
-        0u,
-        nullptr);
+        vkCmdPipelineBarrier(
+            CmdBuffer,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0u,
+            1u,
+            &ComputeToShaderBarrier,
+            0u,
+            nullptr,
+            0u,
+            nullptr);
+    }
 
     return true;
 }

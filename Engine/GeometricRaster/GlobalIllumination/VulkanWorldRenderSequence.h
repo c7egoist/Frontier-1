@@ -311,6 +311,7 @@ private:
     void               RetirePendingPrecompute(bool BlockIfBusy) noexcept;
     void               RetirePendingTransform(bool BlockIfBusy) noexcept;
     void               FlushAllAsyncDispatches() noexcept;
+    void               ReleaseScreenIntermediateBuffers() noexcept;
     void               ReapRetiredDisplayImages(bool ForceDrainAll) noexcept;
     [[nodiscard]] uint64_t QueryLatestSubmittedTimelineSignal() const noexcept;
 
@@ -464,8 +465,11 @@ private:
     std::vector<uint32_t>  ActiveCwbvhNodeBases            {};
     std::vector<uint32_t>  ActiveCwbvhTriBasesFloat4       {};
     std::vector<uint32_t>  ActiveCwbvhShadingBases         {};
+    std::vector<std::array<float, 4u>>                   CombinedCwbvhBvhScratch     {};
+    std::vector<std::array<float, 4u>>                   CombinedCwbvhTrisScratch    {};
+    std::vector<SpatialAcceleration::GpuCwbvhTriShading64> CombinedCwbvhShadingScratch {};
     void SynchronizeCompressedBvh8Accelerator(const WorldSceneSpecification& Scene, bool DeferTlasUpload = false);
-    void RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd, uint32_t SlotIdx);
+    void RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd, uint32_t SlotIdx, bool AppendBarrier = true);
     uint64_t               CachedCockpitDisplayAtlasGen    = 0ull;
     uint32_t               UploadedEmissiveTriCount        = 0u;
     uint32_t               UploadedEmissiveClusterCount    = 0u;
@@ -485,9 +489,15 @@ private:
     void ReapRetiredPrimaryVisTargets(bool ForceDrainAll = false) noexcept;
     void RecordPrimaryVisLayoutInitIfNeeded(VkCommandBuffer Cmd) noexcept;
 
+    struct RetiredStagingBufferEntry
+    {
+        DeviceBufferResource Buffer         {};
+        uint64_t             TimelineSignal = 0ull;
+    };
     DeviceImageResource    DisplayOutputImage2D            {};
     uint64_t               DisplayOutputGeneration         = 0ull;
-    std::vector<RetiredDisplayImageEntry> RetiredDisplayImages {};
+    std::vector<RetiredDisplayImageEntry>  RetiredDisplayImages  {};
+    std::vector<RetiredStagingBufferEntry> RetiredStagingBuffers {};
 
     // Hardware Vulkan graphics VisBuffer rasterization targets & pipeline (Phase 2B + Phase 7A)
     DeviceImageResource    PrimaryVisImage2D               {};

@@ -1192,23 +1192,25 @@ int main()
         Tally.Verify(OkExact && OkSunOnly && LumaExact >= 75.0 && LumaExact <= 185.0 && LumaSunOnly >= 40.0 && HybridVsExactRmse < 0.12,
                      "All 3 Direct Lighting modes (HybridFourTier / ExactDirectAll / SunAndAnalytical) render cleanly with tight parity");
 
-        // 19c: Zero-stall dynamic Surfel GI sync followed by clean switch to High-End WDDM horizontal strip split (H=240 > 192)
+        // 19c: Zero-stall dynamic Surfel GI sync followed by clean switch to High-End WDDM horizontal strip split (H=400 > 384) and back
         Renderer.SynchronizeSceneResources(Scene, false, true);
-        std::vector<uint8_t> ImgPostSync {}, ImgHighEndStrips {};
+        std::vector<uint8_t> ImgPostSync {}, ImgHighEndStrips {}, ImgBackToSurfel {};
         const bool OkPostSync = Renderer.RenderWorldViewportWithEngine(CfgRis, 883u, ReflCam, Scene, ImgPostSync);
 
         PerspectiveCameraBasis StripCam = Cam;
-        StripCam.ViewportWidthPx  = 320u;
-        StripCam.ViewportHeightPx = 240u; // > 192 rows -> triggers WDDM multi-submit horizontal strip splitting!
+        StripCam.ViewportWidthPx  = 392u;
+        StripCam.ViewportHeightPx = 392u; // > 384 rows -> triggers WDDM multi-submit horizontal strip splitting!
         WorldRenderConfiguration HeStripCfg = MakeSurfelCfg(0u);
         HeStripCfg.Engine       = WorldRenderEngine::RealTimeGiHighEnd;
         HeStripCfg.DebugChannel = 0u;
         const bool OkHeStrips = Renderer.RenderWorldViewportWithEngine(HeStripCfg, 884u, StripCam, Scene, ImgHighEndStrips);
-        const double HeStripLuma = OkHeStrips ? ComputeMeanLuma(ImgHighEndStrips, 320u, 240u) : 0.0;
-        std::printf("[SurfelGiValidation] FastSurfelSync + Surfel->HighEnd WDDM Strip Split (320x240): PostSync=%s HighEndLuma=%.1f\n",
-                    OkPostSync ? "OK" : "FAIL", HeStripLuma);
-        Tally.Verify(OkPostSync && OkHeStrips && HeStripLuma >= 85.0 && HeStripLuma <= 185.0,
-                     "DeferDynamicForSurfelGi fast sync + Surfel->HighEnd WDDM strip split transitions cleanly with valid exposure");
+        const double HeStripLuma = OkHeStrips ? ComputeMeanLuma(ImgHighEndStrips, 392u, 392u) : 0.0;
+        const bool OkBackToSurfel = Renderer.RenderWorldViewportWithEngine(CfgRis, 887u, ReflCam, Scene, ImgBackToSurfel);
+        const double BackSurfelLuma = OkBackToSurfel ? ComputeMeanLuma(ImgBackToSurfel, Rw, Rh) : 0.0;
+        std::printf("[SurfelGiValidation] FastSurfelSync + Surfel->HighEnd(392x392)->Surfel: PostSync=%s HighEndLuma=%.1f BackSurfelLuma=%.1f\n",
+                    OkPostSync ? "OK" : "FAIL", HeStripLuma, BackSurfelLuma);
+        Tally.Verify(OkPostSync && OkHeStrips && OkBackToSurfel && HeStripLuma >= 85.0 && HeStripLuma <= 185.0 && BackSurfelLuma >= 75.0 && BackSurfelLuma <= 185.0,
+                     "DeferDynamicForSurfelGi fast sync + Surfel->HighEnd(392x392)->Surfel WDDM strip split transitions cleanly with valid exposure");
     }
 
     // 20. 100-Light Spread-Out IES + Area + Point + Emissive 4-Tier Hybrid Stress & Energy-Conservation Audit

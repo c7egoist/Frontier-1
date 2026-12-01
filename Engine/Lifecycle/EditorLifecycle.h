@@ -336,8 +336,10 @@ private:
     int32_t                                                          LastRenderScalePct   = 100;
     Editor::TransformGizmo                                           WorldTransformGizmo  {}; // [-] - 13-handle 3D Slate GizmoPRO manipulator
     Mathematics::SpatialTransform                                    GizmoActiveTransform {}; // [-] - Working SpatialTransform during active drag
-    OutlinerSlotToken                                                LastGizmoSlot        {}; // [id]- Slot currently anchored by WorldTransformGizmo
-    OutlinerSlotToken                                                LastOutlinedSlot     {}; // [id]- Slot currently highlighted by GPU silhouette outline
+    OutlinerSlotToken                                                LastGizmoSlot            {}; // [id]- Slot currently anchored by WorldTransformGizmo
+    OutlinerSlotToken                                                LastOutlinedSlot         {}; // [id]- Slot currently highlighted by GPU silhouette outline
+    uint32_t                                                         LastOutlinedClusterIndex = UINT32_MAX; // [idx] - Resolved cluster instance index for LastOutlinedSlot
+    std::size_t                                                      LastOutlinedEntryCount   = 0u;         // [cnt] - Showcase entry count when LastOutlinedClusterIndex was resolved
     Point2D                                                          LastPointerPosition  {}; // [px]- Previous frame viewport pointer coordinate
     float                                                            CameraFlySpeedScalar = 1.0f; // [x] - Unreal RMB+Wheel dynamic fly-speed multiplier
     Components::CameraLagComponent                                   EditorCameraLag    {};     // [-] - Reusable lag trailing the desired editor camera pose

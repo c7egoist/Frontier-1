@@ -2908,21 +2908,29 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
         const float ScaleNorm = std::clamp(DisplayCfg.RenderScalePercent / 100.0f, 0.50f, 1.50f);
         if (HwGpu)
         {
-            const float DesiredW = (UseGpuViewport ? 960.0f : (CameraInteractiveDrag ? 680.0f : 960.0f)) * ScaleNorm;
-            TargetW              = static_cast<uint32_t>(std::clamp(std::round(DesiredW), 320.0f, 1600.0f));
+            // Aspect-preserving pixel budget (~500k px at 100% scale) so narrower viewports with
+            // Inspector/Outliner open never suffer a +35% pixel-count penalty!
+            const float TargetPixelBudget = (UseGpuViewport || !CameraInteractiveDrag) ? 500000.0f : 250000.0f;
+            const float DesiredW          = std::sqrt(TargetPixelBudget * Aspect) * ScaleNorm;
+            TargetW                       = static_cast<uint32_t>(std::clamp(std::round(DesiredW), 320.0f, 1600.0f));
+            TargetH                       = static_cast<uint32_t>(std::clamp(std::round(static_cast<float>(TargetW) / Aspect), 180.0f, 1080.0f));
+            TargetW                       = static_cast<uint32_t>(std::clamp(std::round(static_cast<float>(TargetH) * Aspect), 320.0f, 1600.0f));
         }
         else
         {
-            const float DesiredW = (UseGpuViewport ? 384.0f : (CameraInteractiveDrag ? 280.0f : 384.0f)) * ScaleNorm;
-            TargetW              = static_cast<uint32_t>(std::clamp(std::round(DesiredW), 192.0f, 640.0f));
+            const float TargetPixelBudget = (UseGpuViewport || !CameraInteractiveDrag) ? 92160.0f : 50000.0f;
+            const float DesiredW          = std::sqrt(TargetPixelBudget * Aspect) * ScaleNorm;
+            TargetW                       = static_cast<uint32_t>(std::clamp(std::round(DesiredW), 192.0f, 640.0f));
+            TargetH                       = static_cast<uint32_t>(std::clamp(std::round(static_cast<float>(TargetW) / Aspect), 120.0f, 480.0f));
+            TargetW                       = static_cast<uint32_t>(std::clamp(std::round(static_cast<float>(TargetH) * Aspect), 192.0f, 640.0f));
         }
-        TargetH = std::max(140u, static_cast<uint32_t>(std::round(static_cast<float>(TargetW) / Aspect)));
-        TargetW = std::max(192u, static_cast<uint32_t>(std::round(static_cast<float>(TargetH) * Aspect)));
+        TargetW = (TargetW + 1u) & ~1u;
+        TargetH = (TargetH + 1u) & ~1u;
     }
     else if (HwGpu)
     {
         TargetW = 960u;
-        TargetH = 640u;
+        TargetH = 520u;
     }
 
     const uint32_t TraceW = std::max(96u, (TargetW + TraceDiv - 1u) / TraceDiv);
@@ -3015,36 +3023,51 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     {
         const OutlinerSlotToken PrevOutlinedSlot = LastOutlinedSlot;
         const OutlinerSlotToken PrimarySel       = Panes->Outliner.QueryPrimarySelection();
-        LastOutlinedSlot                         = PrimarySel;
-        if (PrimarySel.Valid())
+        const std::size_t       EntryCountNow    = ShowcaseBundle->Objects.size();
+        if (PrimarySel != PrevOutlinedSlot || EntryCountNow != LastOutlinedEntryCount)
         {
-            for (const auto& Obj : ShowcaseBundle->Objects)
+            LastOutlinedSlot         = PrimarySel;
+            LastOutlinedEntryCount   = EntryCountNow;
+            LastOutlinedClusterIndex = UINT32_MAX;
+            if (PrimarySel.Valid())
             {
-                if (Obj.SlotToken == PrimarySel && Obj.StableIdentifier != "ground-plane")
+                bool BlockedGroundPlane = false;
+                for (const auto& Obj : ShowcaseBundle->Objects)
                 {
-                    if (Obj.ClusterInstanceIndex < ShowcaseBundle->Scene.ClusterInstances.size())
+                    if (Obj.SlotToken == PrimarySel)
                     {
-                        RenderConfig.SelectedClusterInstanceIndex = Obj.ClusterInstanceIndex;
+                        if (Obj.StableIdentifier == "ground-plane")
+                        {
+                            BlockedGroundPlane = true;
+                        }
+                        else if (Obj.ClusterInstanceIndex < ShowcaseBundle->Scene.ClusterInstances.size())
+                        {
+                            LastOutlinedClusterIndex = Obj.ClusterInstanceIndex;
+                        }
+                        break;
                     }
-                    break;
+                }
+                if (!BlockedGroundPlane && LastOutlinedClusterIndex == UINT32_MAX)
+                {
+                    const World::InstanceToken BoundWorldTok = InstanceEditorBridge.QueryInstanceToken(PrimarySel);
+                    if (BoundWorldTok.QueryValid())
+                    {
+                        const uint32_t SyncClusterIdx = SceneSyncBridge.QueryBoundClusterIndex(BoundWorldTok);
+                        if (SyncClusterIdx < ShowcaseBundle->Scene.ClusterInstances.size())
+                        {
+                            LastOutlinedClusterIndex = SyncClusterIdx;
+                        }
+                    }
                 }
             }
-            if (RenderConfig.SelectedClusterInstanceIndex == UINT32_MAX)
+            if (PrimarySel != PrevOutlinedSlot)
             {
-                const World::InstanceToken BoundWorldTok = InstanceEditorBridge.QueryInstanceToken(PrimarySel);
-                if (BoundWorldTok.QueryValid())
-                {
-                    const uint32_t SyncClusterIdx = SceneSyncBridge.QueryBoundClusterIndex(BoundWorldTok);
-                    if (SyncClusterIdx < ShowcaseBundle->Scene.ClusterInstances.size())
-                    {
-                        RenderConfig.SelectedClusterInstanceIndex = SyncClusterIdx;
-                    }
-                }
+                LogSelectionChangeEvent(Panes->Outliner, PrimarySel, LastOutlinedClusterIndex, "OutlinerSync");
             }
         }
-        if (PrimarySel != PrevOutlinedSlot)
+        if (LastOutlinedClusterIndex < ShowcaseBundle->Scene.ClusterInstances.size())
         {
-            LogSelectionChangeEvent(Panes->Outliner, PrimarySel, RenderConfig.SelectedClusterInstanceIndex, "OutlinerSync");
+            RenderConfig.SelectedClusterInstanceIndex = LastOutlinedClusterIndex;
         }
     }
 

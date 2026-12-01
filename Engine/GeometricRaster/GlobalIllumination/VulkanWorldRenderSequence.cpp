@@ -1367,9 +1367,66 @@ void VulkanWorldRenderSequence::FlushAllAsyncDispatches() noexcept
     RetirePendingTransform(true);
 }
 
+void VulkanWorldRenderSequence::ReleaseScreenIntermediateBuffers() noexcept
+{
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return;
+    }
+    BoundDevice->ReleaseBuffer(OutputPixelBuffer);
+    BoundDevice->ReleaseBuffer(AccumulationHdrBuffer);
+    BoundDevice->ReleaseBuffer(GBufPosMaskBuffer);
+    BoundDevice->ReleaseBuffer(GBufNormAoBuffer);
+    BoundDevice->ReleaseBuffer(GBufDirectBaseBuffer);
+    BoundDevice->ReleaseBuffer(GBufSunContribBuffer);
+    BoundDevice->ReleaseBuffer(GBufAlbedoBuffer);
+    BoundDevice->ReleaseBuffer(PingShadowAoBuffer);
+    BoundDevice->ReleaseBuffer(PongShadowAoBuffer);
+    BoundDevice->ReleaseBuffer(PingIndirectIrradianceBuffer);
+    BoundDevice->ReleaseBuffer(PongIndirectIrradianceBuffer);
+    BoundDevice->ReleaseBuffer(PingDirectDiffuseBuffer);
+    BoundDevice->ReleaseBuffer(PongDirectDiffuseBuffer);
+    BoundDevice->ReleaseBuffer(TemporalIndirectBufferA);
+    BoundDevice->ReleaseBuffer(TemporalIndirectBufferB);
+    BoundDevice->ReleaseBuffer(TemporalMomentsBufferA);
+    BoundDevice->ReleaseBuffer(TemporalMomentsBufferB);
+    BoundDevice->ReleaseBuffer(CloudRadiometricBuffer);
+    TemporalHistoryValid    = false;
+    HasValidRadiometricPickGBuf = false;
+}
+
 void VulkanWorldRenderSequence::ReapRetiredDisplayImages(bool ForceDrainAll) noexcept
 {
-    if (BoundDevice == nullptr || !BoundDevice->Ready() || RetiredDisplayImages.empty())
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return;
+    }
+    if (!RetiredStagingBuffers.empty())
+    {
+        std::size_t WriteBufIdx = 0u;
+        for (std::size_t ReadBufIdx = 0u; ReadBufIdx < RetiredStagingBuffers.size(); ++ReadBufIdx)
+        {
+            RetiredStagingBufferEntry& Entry = RetiredStagingBuffers[ReadBufIdx];
+            const bool TimelineDone =
+                ForceDrainAll ||
+                (Entry.TimelineSignal == 0ull) ||
+                BoundDevice->QueryTimelineReached(Entry.TimelineSignal);
+            if (TimelineDone)
+            {
+                BoundDevice->ReleaseBuffer(Entry.Buffer);
+            }
+            else
+            {
+                if (WriteBufIdx != ReadBufIdx)
+                {
+                    RetiredStagingBuffers[WriteBufIdx] = Entry;
+                }
+                ++WriteBufIdx;
+            }
+        }
+        RetiredStagingBuffers.resize(WriteBufIdx);
+    }
+    if (RetiredDisplayImages.empty())
     {
         return;
     }
@@ -2771,6 +2828,47 @@ void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldScen
     }
 
     // 3. Build & upload lightweight 128 B per-instance table + O(log N) prefix sum
+    if (CachedClusterInstanceSig != 0ull &&
+        ClusterInstanceTableBuffer.BufferHandle != VK_NULL_HANDLE &&
+        InstanceClusterPrefixBuffer.BufferHandle != VK_NULL_HANDLE)
+    {
+        uint64_t FastInstSig = Frontier::Constants::Fnv1a64OffsetBasis;
+        for (uint32_t InstOrd = 0u; InstOrd < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstOrd)
+        {
+            const RigidClusterInstance& Inst = Scene.ClusterInstances[InstOrd];
+            auto ItA = AssetToIndex.find(Inst.PyramidAsset);
+            if (ItA == AssetToIndex.end())
+            {
+                continue;
+            }
+            const float ScaleX = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.X));
+            const float ScaleY = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Y));
+            const float ScaleZ = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Z));
+            const uint32_t PackedMask =
+                (Inst.VisibilityEnabled ? 1u : 0u) |
+                (Inst.CastShadows ? 2u : 0u) |
+                (Inst.TransparentGlass ? 4u : 0u) |
+                (0xFFu << 8u);
+            MixU64(FastInstSig, ItA->second);
+            MixF32(FastInstSig, Inst.WorldTranslation.X);
+            MixF32(FastInstSig, Inst.WorldTranslation.Y);
+            MixF32(FastInstSig, Inst.WorldTranslation.Z);
+            MixF32(FastInstSig, Inst.RotationXDegrees);
+            MixF32(FastInstSig, Inst.RotationYDegrees);
+            MixF32(FastInstSig, Inst.RotationZDegrees);
+            MixF32(FastInstSig, ScaleX);
+            MixF32(FastInstSig, ScaleY);
+            MixF32(FastInstSig, ScaleZ);
+            MixU64(FastInstSig, PackedMask);
+            MixU64(FastInstSig, Inst.MaterialSlot);
+        }
+        if (FastInstSig == CachedClusterInstanceSig)
+        {
+            InstancedClusterVisReady = true;
+            return;
+        }
+    }
+
     std::vector<GpuClusterInstance128> GpuInstances;
     std::vector<uint32_t>              PrefixSums;
     GpuInstances.reserve(Scene.ClusterInstances.size());
@@ -6999,37 +7097,37 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                 TotalShading     += static_cast<uint32_t>(EntryPtr->Blas.ShadingAttribs.size());
             }
 
-            std::vector<std::array<float, 4u>> CombinedNodes;
-            std::vector<std::array<float, 4u>> CombinedTris;
-            std::vector<GpuCwbvhTriShading64>  CombinedShading;
-            CombinedNodes.reserve(std::max(5u, TotalNodesFloat4));
-            CombinedTris.reserve(std::max(3u, TotalTrisFloat4));
-            CombinedShading.reserve(std::max(1u, TotalShading));
+            CombinedCwbvhBvhScratch.clear();
+            CombinedCwbvhTrisScratch.clear();
+            CombinedCwbvhShadingScratch.clear();
+            CombinedCwbvhBvhScratch.reserve(std::max(5u, TotalNodesFloat4));
+            CombinedCwbvhTrisScratch.reserve(std::max(3u, TotalTrisFloat4));
+            CombinedCwbvhShadingScratch.reserve(std::max(1u, TotalShading));
 
             for (const CompressedBvh8Blas* Blas : ActiveCwbvhBlasTable)
             {
-                CombinedNodes.insert(CombinedNodes.end(), Blas->NodesFloat4.begin(), Blas->NodesFloat4.end());
-                CombinedTris.insert(CombinedTris.end(), Blas->TrisFloat4.begin(), Blas->TrisFloat4.end());
-                CombinedShading.insert(CombinedShading.end(), Blas->ShadingAttribs.begin(), Blas->ShadingAttribs.end());
+                CombinedCwbvhBvhScratch.insert(CombinedCwbvhBvhScratch.end(), Blas->NodesFloat4.begin(), Blas->NodesFloat4.end());
+                CombinedCwbvhTrisScratch.insert(CombinedCwbvhTrisScratch.end(), Blas->TrisFloat4.begin(), Blas->TrisFloat4.end());
+                CombinedCwbvhShadingScratch.insert(CombinedCwbvhShadingScratch.end(), Blas->ShadingAttribs.begin(), Blas->ShadingAttribs.end());
             }
-            if (CombinedNodes.empty())   CombinedNodes.push_back({ 0.0f, 0.0f, 0.0f, 0.0f });
-            if (CombinedTris.empty())    CombinedTris.push_back({ 0.0f, 0.0f, 0.0f, 0.0f });
-            if (CombinedShading.empty()) CombinedShading.emplace_back();
+            if (CombinedCwbvhBvhScratch.empty())     CombinedCwbvhBvhScratch.push_back({ 0.0f, 0.0f, 0.0f, 0.0f });
+            if (CombinedCwbvhTrisScratch.empty())    CombinedCwbvhTrisScratch.push_back({ 0.0f, 0.0f, 0.0f, 0.0f });
+            if (CombinedCwbvhShadingScratch.empty()) CombinedCwbvhShadingScratch.emplace_back();
 
             UploadToDeviceBuffer(
                 CwbvhNodeBuffer,
-                CombinedNodes.data(),
-                CombinedNodes.size() * sizeof(std::array<float, 4u>),
+                CombinedCwbvhBvhScratch.data(),
+                CombinedCwbvhBvhScratch.size() * sizeof(std::array<float, 4u>),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             UploadToDeviceBuffer(
                 CwbvhTriBuffer,
-                CombinedTris.data(),
-                CombinedTris.size() * sizeof(std::array<float, 4u>),
+                CombinedCwbvhTrisScratch.data(),
+                CombinedCwbvhTrisScratch.size() * sizeof(std::array<float, 4u>),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
             UploadToDeviceBuffer(
                 CwbvhTriShadingBuffer,
-                CombinedShading.data(),
-                CombinedShading.size() * sizeof(GpuCwbvhTriShading64),
+                CombinedCwbvhShadingScratch.data(),
+                CombinedCwbvhShadingScratch.size() * sizeof(GpuCwbvhTriShading64),
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
             UploadedCwbvhNodeCount       = TotalNodesFloat4 / 5u;
@@ -7632,9 +7730,27 @@ void VulkanWorldRenderSequence::RefreshNaniteLodGeometry(
 
     // Keep Phase 7A deduplicated cluster instance table live on dynamic transforms (O(N) 128 B/instance!)
     SynchronizeInstancedClusterPools(Scene);
+    bool AnyClipPlaneActive = false;
+    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+    {
+        if (Inst.VisibilityEnabled && Inst.ClipPlaneEnabled)
+        {
+            AnyClipPlaneActive = true;
+            break;
+        }
+    }
+    const bool EngineUsesCwbvhOnly =
+        (Config.Engine == WorldRenderEngine::MatCap ||
+         Config.Engine == WorldRenderEngine::SurfelGi ||
+         Config.Engine == WorldRenderEngine::RealTimeGiHighEnd ||
+         (Config.Engine == WorldRenderEngine::OpenPbrDirect &&
+          Config.ShadowAlgorithm == SolarShadowAlgorithm::WideTreeRayQuery)) &&
+        !AnyClipPlaneActive &&
+        !Config.NaniteWireframeOverlay &&
+        (Config.DebugChannel == 0u || Config.DebugChannel >= 30u);
     if (InstancedClusterVisReady &&
         !ForceLegacyFlatVisBuffer &&
-        ClusterVisStats.TotalInstancedLevel0Triangles > 300000ull)
+        (ClusterVisStats.TotalInstancedLevel0Triangles > 300000ull || EngineUsesCwbvhOnly))
     {
         SynchronizeCompressedBvh8Accelerator(Scene);
         NaniteLodStats.FullTriangleCount   = static_cast<uint32_t>(std::min<uint64_t>(ClusterVisStats.TotalInstancedLevel0Triangles, UINT32_MAX));
@@ -8225,6 +8341,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             const auto FastSwitchEnd = std::chrono::steady_clock::now();
             LastViewportTiming.SceneSyncGpuMs += static_cast<float>(
                 std::chrono::duration<double, std::milli>(FastSwitchEnd - FastSwitchStart).count());
+            LegacyFlatSceneNeedsSync = false;
         }
         else
         {
@@ -9202,7 +9319,12 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         EnsurePrimaryVisTargets(WidthPx, HeightPx);
     if (PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE || PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE)
     {
-        (void)EnsurePrimaryVisTargets(1u, 1u);
+        if (!EnsurePrimaryVisTargets(1u, 1u) ||
+            PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE ||
+            PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE)
+        {
+            return false;
+        }
     }
     ClusterVisStats.Active = UseHardwarePrimaryVis && UseInstancedClusterVis;
 
@@ -9397,7 +9519,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     RecordPrimaryVisLayoutInitIfNeeded(Cmd);
 
     // Flush any deferred CWBVH8 TLAS / cluster instance uploads (e.g., carried over when switching from 3D Surfel GI)
-    RecordPendingCwbvhTlasUpload(Cmd, SlotIdx);
+    RecordPendingCwbvhTlasUpload(Cmd, SlotIdx, !PendingClusterInstGpuCopy);
     RecordPendingClusterInstanceUpload(Cmd, SlotIdx);
 
     const VkQueryPool ActiveQueryPool = ActiveSlot.TimestampQueryPool;
@@ -9531,7 +9653,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     WriteStamp(2u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     if (AtmoActive && Scene.Atmosphere.Clouds.CloudsEnabled && Config.DebugChannel == 0u && EnsureCloudLayerProgram())
     {
-        if (!DispatchEncoder.EncodeComputeDispatch(Cmd, CloudLayerProgramHandle, InitialSlots, CloudGroupsX, CloudGroupsY, 1u))
+        if (!DispatchEncoder.EncodeComputeDispatch(Cmd, CloudLayerProgramHandle, InitialSlots, CloudGroupsX, CloudGroupsY, 1u, nullptr, 0u, false))
         {
             BoundDevice->FreeCommandBuffer(Cmd);
             return false;
@@ -9563,12 +9685,13 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 std::memcpy(UniformBytes + SampleUniOffs, &SampleUni, sizeof(SampleUni));
                 SampleSlots = ConstructStepSlots(SampleUniOffs, false);
             }
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ViewportPathTraceProgramHandle, SampleSlots, GroupsX, GroupsY, 1u))
+            const bool MoreSamplesRemain = (BatchIdx + 1u < ProgressiveBatchSpp);
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ViewportPathTraceProgramHandle, SampleSlots, GroupsX, GroupsY, 1u, nullptr, 0u, !MoreSamplesRemain))
             {
                 BoundDevice->FreeCommandBuffer(Cmd);
                 return false;
             }
-            if (BatchIdx + 1u < ProgressiveBatchSpp)
+            if (MoreSamplesRemain)
             {
                 InsertComputeSyncBarrier();
             }
@@ -9638,6 +9761,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             {
                 const uint32_t ChunkRows    = std::min(RowsPerChunk, HeightPx - StripY);
                 const uint32_t ChunkGroupsY = (ChunkRows + 7u) / 8u;
+                const bool     MoreStrips   = (StripY + ChunkRows < HeightPx);
                 auto           StripSlots   = InitialSlots;
                 if (StripIdx > 0u)
                 {
@@ -9647,26 +9771,33 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                     std::memcpy(UniformBytes + StripUniOffs, &StripUni, sizeof(StripUni));
                     StripSlots = ConstructStepSlots(StripUniOffs, false);
                 }
-                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, StripSlots, GroupsX, ChunkGroupsY, 1u))
+                // Keep AppendPostBarrier = true when closing a strip command buffer so L2 writes flush before the next submit!
+                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, StripSlots, GroupsX, ChunkGroupsY, 1u, nullptr, 0u, MoreStrips))
                 {
                     BoundDevice->FreeCommandBuffer(Cmd);
                     return false;
                 }
-                if (StripY + ChunkRows < HeightPx)
+                if (MoreStrips)
                 {
-                    (void)BoundDevice->DispatchCommandBufferAsync(Cmd);
+                    const uint64_t StripSignal = BoundDevice->DispatchCommandBufferAsync(Cmd);
+                    if (StripSignal == 0ull)
+                    {
+                        BoundDevice->FreeCommandBuffer(Cmd);
+                        return false;
+                    }
                     ActiveSlot.ExtraChunkCmds.push_back(Cmd);
                     Cmd = BoundDevice->BeginSingleTimeCommands();
                     if (Cmd == VK_NULL_HANDLE)
                     {
                         return false;
                     }
+                    InsertComputeSyncBarrier();
                 }
             }
         }
         else
         {
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, InitialSlots, GroupsX, GroupsY, 1u))
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, InitialSlots, GroupsX, GroupsY, 1u, nullptr, 0u, false))
             {
                 BoundDevice->FreeCommandBuffer(Cmd);
                 return false;
@@ -9676,7 +9807,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
 
         if (UseBackgroundSkyComposite)
         {
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, BackgroundSkyProgramHandle, InitialSlots, GroupsX, GroupsY, 1u))
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, BackgroundSkyProgramHandle, InitialSlots, GroupsX, GroupsY, 1u, nullptr, 0u, false))
             {
                 BoundDevice->FreeCommandBuffer(Cmd);
                 return false;
@@ -9696,7 +9827,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         auto DispatchHalfResIndirect = [&](bool SwapPingPongForFinalStep) -> bool
         {
             const auto HalfSlots = ConstructStepSlots(0ull, SwapPingPongForFinalStep);
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ActiveHalfResProgram, HalfSlots, HalfGroupsX, HalfGroupsY, 1u))
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ActiveHalfResProgram, HalfSlots, HalfGroupsX, HalfGroupsY, 1u, nullptr, 0u, false))
             {
                 return false;
             }
@@ -9762,7 +9893,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 std::memcpy(UniformBytes + UniformOffset, &StepUniforms, sizeof(StepUniforms));
 
                 const auto StepSlots = ConstructStepSlots(UniformOffset, SwapPingPong);
-                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, DenoiseProgramHandle, StepSlots, GroupsX, GroupsY, 1u))
+                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, DenoiseProgramHandle, StepSlots, GroupsX, GroupsY, 1u, nullptr, 0u, IsFinalStep))
                 {
                     BoundDevice->FreeCommandBuffer(Cmd);
                     return false;
@@ -10025,7 +10156,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     return true;
 }
 
-void VulkanWorldRenderSequence::RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd, uint32_t SlotIdx)
+void VulkanWorldRenderSequence::RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd, uint32_t SlotIdx, bool AppendBarrier)
 {
     if (!PendingTlasGpuCopy || BoundDevice == nullptr || Cmd == VK_NULL_HANDLE)
     {
@@ -10053,7 +10184,8 @@ void VulkanWorldRenderSequence::RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd
     {
         if (Stage.BufferHandle != VK_NULL_HANDLE)
         {
-            BoundDevice->ReleaseBuffer(Stage);
+            RetiredStagingBuffers.push_back(RetiredStagingBufferEntry { Stage, QueryLatestSubmittedTimelineSignal() });
+            Stage = {};
         }
         const uint64_t AllocB = std::max<uint64_t>(65536ull, (TotalB * 3ull) / 2ull);
         Stage = DispatchEncoder.AllocateUploadStagingBuffer(AllocB);
@@ -10076,15 +10208,18 @@ void VulkanWorldRenderSequence::RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd
     vkCmdCopyBuffer(Cmd, Stage.BufferHandle, CwbvhTlasInstanceBuffer.BufferHandle,  1u, &CopyInsts);
     vkCmdCopyBuffer(Cmd, Stage.BufferHandle, CwbvhTlasPrimIndexBuffer.BufferHandle, 1u, &CopyPrims);
 
-    VkMemoryBarrier TlasBarrier {};
-    TlasBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    TlasBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    TlasBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(
-        Cmd,
-        VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        0u, 1u, &TlasBarrier, 0u, nullptr, 0u, nullptr);
+    if (AppendBarrier)
+    {
+        VkMemoryBarrier TlasBarrier {};
+        TlasBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        TlasBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        TlasBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &TlasBarrier, 0u, nullptr, 0u, nullptr);
+    }
 
     PendingTlasGpuCopy = false;
 }
@@ -10111,7 +10246,8 @@ void VulkanWorldRenderSequence::RecordPendingClusterInstanceUpload(VkCommandBuff
     {
         if (Stage.BufferHandle != VK_NULL_HANDLE)
         {
-            BoundDevice->ReleaseBuffer(Stage);
+            RetiredStagingBuffers.push_back(RetiredStagingBufferEntry { Stage, QueryLatestSubmittedTimelineSignal() });
+            Stage = {};
         }
         const uint64_t AllocB = std::max<uint64_t>(32768ull, (TotalB * 3ull) / 2ull);
         Stage = DispatchEncoder.AllocateUploadStagingBuffer(AllocB);
@@ -10163,6 +10299,14 @@ bool VulkanWorldRenderSequence::ExecuteSurfelGiDispatch(
     const uint32_t WidthPx  = std::max(1u, Camera.ViewportWidthPx);
     const uint32_t HeightPx = std::max(1u, Camera.ViewportHeightPx);
     const uint64_t OutBytes = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
+
+    // Release High-End / OpenPBR / PathTracer full-resolution intermediate buffers when transitioning into 3D Surfel GI
+    // so 4 GB GPUs reclaim ~165-205 MB of DEVICE_LOCAL VRAM before allocating Surfel GI's screen-space pool!
+    if (!LastRenderedUsedSurfelGi && AccumulationHdrBuffer.ByteCapacity > 65536ull)
+    {
+        FlushAllAsyncDispatches();
+        ReleaseScreenIntermediateBuffers();
+    }
 
     // 1. Keep CWBVH8 TLAS/BLAS + Phase 7A Cluster Instance Pools live on rigid-body transforms (zero-stall deferred GPU copies!)
     const auto SyncStart = std::chrono::steady_clock::now();
@@ -10314,7 +10458,7 @@ bool VulkanWorldRenderSequence::ExecuteSurfelGiDispatch(
     RecordPrimaryVisLayoutInitIfNeeded(Cmd);
 
     // Flush any deferred CWBVH8 TLAS & Phase 7A Cluster Instance transform updates inline (zero queue stall!)
-    RecordPendingCwbvhTlasUpload(Cmd, SlotIdx);
+    RecordPendingCwbvhTlasUpload(Cmd, SlotIdx, !PendingClusterInstGpuCopy);
     RecordPendingClusterInstanceUpload(Cmd, SlotIdx);
 
     // 3. Optional Hardware Primary VisBuffer raster pass (Phase 7A ClusterVis or Legacy Flat)

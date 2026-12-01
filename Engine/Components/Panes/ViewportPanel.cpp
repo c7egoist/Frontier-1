@@ -774,24 +774,8 @@ void ViewportPanel::RenderDiagnosticsPanel(
     uint32_t                VisibleCount,
     const PaneInputReading& Input)
 {
-    const std::size_t ActiveSampleCount = (HistoryPendingFrames > 0u)
-        ? std::min<std::size_t>(HistoryPendingFrames, IntervalHistoryMs.size())
-        : IntervalHistoryMs.size();
-    std::vector<float> Sorted {};
-    Sorted.reserve(ActiveSampleCount);
-    const std::size_t RingSize = IntervalHistoryMs.size();
-    for (std::size_t Step = 0u; Step < ActiveSampleCount; ++Step)
-    {
-        Sorted.push_back(IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u - Step) % RingSize]);
-    }
-    std::sort(Sorted.begin(), Sorted.end());
-    const float MinMs = Sorted.front();
-    const float MaxMs = Sorted.back();
-    const float AvgMs = std::accumulate(Sorted.begin(), Sorted.end(), 0.0f) / static_cast<float>(Sorted.size());
-    const float P95Ms = Sorted[static_cast<std::size_t>(Sorted.size() * 95u / 100u)];
-    const float CurMs = (LastViewportTiming.TotalFrameMs > 0.01f && !DiagnosticsPaused)
-        ? LastViewportTiming.TotalFrameMs
-        : IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u) % RingSize];
+    const uint32_t ActiveTabIdx    = std::min<uint32_t>(static_cast<uint32_t>(DiagnosticsCategory), 5u);
+    const bool     PopulateAllTabs = Input.PrimaryPointer.Pressed;
 
     auto FormatMs = [](float V) -> std::string
     {
@@ -799,22 +783,6 @@ void ViewportPanel::RenderDiagnosticsPanel(
         std::snprintf(Buf, sizeof(Buf), "%.2f ms", V);
         return std::string(Buf);
     };
-
-    char WholeMs[16]{};
-    char FracMs[16]{};
-    const int WholeInt = static_cast<int>(CurMs);
-    const int Tenths   = std::clamp(static_cast<int>(std::round((CurMs - static_cast<float>(WholeInt)) * 10.0f)), 0, 9);
-    std::snprintf(WholeMs, sizeof(WholeMs), "%d", WholeInt);
-    std::snprintf(FracMs, sizeof(FracMs), ".%d", Tenths);
-
-    const uint32_t WindowSamples = std::clamp(DiagnosticsSession.HistorySeconds, 15u, 60u) * 10u;
-    std::vector<float> OrderedSamples(WindowSamples);
-    for (std::size_t Step = 0u; Step < OrderedSamples.size(); ++Step)
-    {
-        const std::size_t Back = OrderedSamples.size() - 1u - Step;
-        OrderedSamples[Step] = IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u - (Back % RingSize)) % RingSize];
-    }
-
     auto FormatCount = [](uint32_t V) -> std::string
     {
         char Buf[24]{};
@@ -822,277 +790,302 @@ void ViewportPanel::RenderDiagnosticsPanel(
         return std::string(Buf);
     };
 
-    char BigCnt[24]{};
-    std::snprintf(BigCnt, sizeof(BigCnt), "%u", ConstructedCount);
-    char VisSummary[64]{};
-    std::snprintf(VisSummary, sizeof(VisSummary), "Visible: %u   Hidden: %u", VisibleCount, ConstructedCount - VisibleCount);
-
-    char ResolutionText[32]{};
-    std::snprintf(ResolutionText, sizeof(ResolutionText), "%u x %u", LastViewportTiming.RenderWidthPx, LastViewportTiming.RenderHeightPx);
-
-    char ScaleText[48]{};
-    std::snprintf(ScaleText, sizeof(ScaleText), "%.0f", DisplaySettings.RenderScalePercent);
-
-    char FpsText[24]{};
-    std::snprintf(FpsText, sizeof(FpsText), "%.1f fps", 1000.0f / std::max(0.05f, AvgMs));
-    const float RealFps = 1000.0f / std::max(0.05f, CurMs);
-    char FpsUnitBuf[32]{};
-    std::snprintf(FpsUnitBuf, sizeof(FpsUnitBuf), "ms  (%.1f fps)", RealFps);
-
-    const float ProfMs = (LastViewportTiming.TotalFrameMs > 0.0f)
+    const std::size_t RingSize = IntervalHistoryMs.size();
+    const float CurMs = (LastViewportTiming.TotalFrameMs > 0.01f && !DiagnosticsPaused)
         ? LastViewportTiming.TotalFrameMs
-        : CurMs;
-    char ProfWhole[16]{};
-    char ProfFrac[16]{};
-    const int ProfWholeInt = static_cast<int>(ProfMs);
-    const int ProfTenths   = std::clamp(static_cast<int>(std::round((ProfMs - static_cast<float>(ProfWholeInt)) * 10.0f)), 0, 9);
-    std::snprintf(ProfWhole, sizeof(ProfWhole), "%d", ProfWholeInt);
-    std::snprintf(ProfFrac, sizeof(ProfFrac), ".%d", ProfTenths);
+        : IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u) % RingSize];
 
-    char ProfSub[64]{};
-    std::snprintf(
-        ProfSub,
-        sizeof(ProfSub),
-        "%ux%u  |  %s / %s",
-        LastViewportTiming.RenderWidthPx,
-        LastViewportTiming.RenderHeightPx,
-        QueryEngineShortLabel(LastViewportTiming.EngineMode),
-        QueryEngineShadowShortLabel(LastViewportTiming.EngineMode, LastViewportTiming.ShadowAlgorithm));
-
-    char ProfDebug[80]{};
-    std::snprintf(
-        ProfDebug,
-        sizeof(ProfDebug),
-        "Log: FrontierTiming.log  |  Scene sync: %.2f ms",
-        LastViewportTiming.SceneSyncGpuMs);
-
-    // Physics & Vehicle F3 telemetry formatting
-    const auto& Phys = LastPhysicsTelemetry;
-    char PhysWhole[16]{};
-    char PhysFrac[16]{};
-    const int PhysWholeInt = static_cast<int>(Phys.StepComputeMs);
-    const int PhysHundred  = std::clamp(static_cast<int>(std::round((Phys.StepComputeMs - static_cast<float>(PhysWholeInt)) * 100.0f)), 0, 99);
-    std::snprintf(PhysWhole, sizeof(PhysWhole), "%d", PhysWholeInt);
-    std::snprintf(PhysFrac, sizeof(PhysFrac), ".%02d", PhysHundred);
-
-    char PhysUnit[32]{};
-    std::snprintf(PhysUnit, sizeof(PhysUnit), "ms  (@ %.0f Hz)", Phys.FixedStepHz);
-    char PhysSub[80]{};
-    std::snprintf(
-        PhysSub,
-        sizeof(PhysSub),
-        "Jolt: %u bodies  |  %u constraints  |  %u triggers",
-        Phys.ActiveBodies,
-        Phys.ActiveConstraints,
-        Phys.ActiveTriggerOverlaps);
-
-    std::vector<float> OrderedPhysSamples(PhysicsStepHistoryMs.size());
-    for (std::size_t Step = 0u; Step < OrderedPhysSamples.size(); ++Step)
-    {
-        const std::size_t Back = OrderedPhysSamples.size() - 1u - Step;
-        OrderedPhysSamples[Step] = PhysicsStepHistoryMs[(PhysicsHistoryCursor + PhysicsStepHistoryMs.size() - 1u - (Back % PhysicsStepHistoryMs.size())) % PhysicsStepHistoryMs.size()];
-    }
-
-    char PhysBodiesBuf[40]{};
-    std::snprintf(PhysBodiesBuf, sizeof(PhysBodiesBuf), "%u / %u", Phys.ActiveBodies, Phys.ActiveConstraints);
-    char PhysStepsBuf[40]{};
-    std::snprintf(PhysStepsBuf, sizeof(PhysStepsBuf), "%llu  (%llu logs)", static_cast<unsigned long long>(Phys.CompletedSteps), static_cast<unsigned long long>(Phys.DebugLogSequence));
-
-    std::vector<DiagnosticsStatRow> PhysRows {
-        { "Bodies / Constraints", PhysBodiesBuf },
-        { "Trigger Overlaps",     FormatCount(Phys.ActiveTriggerOverlaps) },
-        { "Materials",            FormatCount(Phys.RegisteredMaterials) },
-        { "Sim Steps / Logs",     PhysStepsBuf },
-    };
-    const std::size_t MaxLogRows = std::min<std::size_t>(Phys.RecentLogLines.size(), 3u);
-    for (std::size_t L = 0u; L < MaxLogRows; ++L)
-    {
-        char TagBuf[16]{};
-        std::snprintf(TagBuf, sizeof(TagBuf), "Log #%zu", L + 1u);
-        PhysRows.push_back({ TagBuf, Phys.RecentLogLines[Phys.RecentLogLines.size() - 1u - L] });
-    }
-
-    char VehWhole[16]{};
-    char VehFrac[16]{};
-    const int VehWholeInt = static_cast<int>(Phys.SpeedKmh);
-    const int VehTenths   = std::clamp(static_cast<int>(std::round((Phys.SpeedKmh - static_cast<float>(VehWholeInt)) * 10.0f)), 0, 9);
-    std::snprintf(VehWhole, sizeof(VehWhole), "%d", VehWholeInt);
-    std::snprintf(VehFrac, sizeof(VehFrac), ".%d", VehTenths);
-
-    char VehSub[80]{};
-    std::snprintf(
-        VehSub,
-        sizeof(VehSub),
-        "G%d  |  %.0f RPM  |  %+.2f bar  |  %u/4 wheels",
-        Phys.ActiveGear,
-        Phys.EngineRpm,
-        Phys.BoostBar,
-        Phys.WheelsInContact);
-    char VehDebug[96]{};
-    std::snprintf(
-        VehDebug,
-        sizeof(VehDebug),
-        "Contact: %s  |  Surface: %s (%.2fx)",
-        Phys.WheelContactModeLabel.c_str(),
-        Phys.ActiveSurfaceLabel.c_str(),
-        Phys.AvgSurfaceGrip);
-    char VehEngBuf[48]{};
-    std::snprintf(VehEngBuf, sizeof(VehEngBuf), "%.0f RPM  (%+.2f bar)", Phys.EngineRpm, Phys.BoostBar);
-    char VehSurfBuf[48]{};
-    std::snprintf(VehSurfBuf, sizeof(VehSurfBuf), "%s  (%.2fx)", Phys.ActiveSurfaceLabel.c_str(), Phys.AvgSurfaceGrip);
-    char VehDfBuf[32]{};
-    std::snprintf(VehDfBuf, sizeof(VehDfBuf), "%.0f N", Phys.DownforceNewtons);
-    char VehFuelBuf[36]{};
-    std::snprintf(VehFuelBuf, sizeof(VehFuelBuf), "%.1f / %.0f L", Phys.FuelLiters, Phys.FuelCapacityLiters);
-    char VehTempBuf[28]{};
-    std::snprintf(VehTempBuf, sizeof(VehTempBuf), "%.1f C", Phys.AvgTreadTempC);
-    char VehAssistBuf[32]{};
-    std::snprintf(
-        VehAssistBuf,
-        sizeof(VehAssistBuf),
-        "%s / %s / %s",
-        Phys.AbsActive ? "ABS" : "--",
-        Phys.TcsActive ? "TCS" : "--",
-        Phys.EscActive ? "ESC" : "--");
-
-    const std::array<DiagnosticsMetricChannel, 6> Channels = {{
-        DiagnosticsMetricChannel{
-            "Frame time",
-            "Timing",
-            WholeMs,
-            FracMs,
-            FpsUnitBuf,
-            "",
-            "",
-            OrderedSamples,
-            0.0f,
-            33.3f,
-            16.67f,
-            true,
-            true,
-            ColorRgba{ 142, 198, 152, 240 },
-            {
-                { "Current",  FormatMs(CurMs) },
-                { "Average",  FormatMs(AvgMs) },
-                { "FPS (avg)", FpsText },
-                { "Minimum",  FormatMs(MinMs) },
-                { "95th pct", FormatMs(P95Ms) },
-                { "Maximum",  FormatMs(MaxMs) },
-            }
-        },
-        DiagnosticsMetricChannel{
-            "Scene inventory",
-            "Scene",
-            BigCnt,
-            "",
-            "slots",
-            VisSummary,
-            "",
-            {},
-            0.0f,
-            1.0f,
-            0.0f,
-            false,
-            false,
-            ColorRgba{ 142, 198, 152, 240 },
-            {
-                { "Constructed", FormatCount(ConstructedCount) },
-                { "Visible",     FormatCount(VisibleCount) },
-                { "Hidden",      FormatCount(ConstructedCount - VisibleCount) },
-            }
-        },
-        DiagnosticsMetricChannel{
-            "Render configuration",
-            "Render",
-            ScaleText,
-            "",
-            "%",
-            QueryQualityTierName(DisplaySettings.QualityTier),
-            "",
-            {},
-            0.0f,
-            1.0f,
-            0.0f,
-            false,
-            false,
-            ColorRgba{ 142, 198, 152, 240 },
-            {
-                { "Engine",      QueryRenderEngineName(DisplaySettings.RenderEngineIndex) },
-                { "Debug View",  QueryDebugChannelName(DisplaySettings.DebugChannelIndex) },
-                { "Quality",     QueryQualityTierName(DisplaySettings.QualityTier) },
-                { "Resolution",  ResolutionText },
-            }
-        },
-        DiagnosticsMetricChannel{
-            "Stage profiler",
-            "Profiler",
-            ProfWhole,
-            ProfFrac,
-            "ms  (frame)",
-            ProfSub,
-            ProfDebug,
-            {},
-            0.0f,
-            1.0f,
-            0.0f,
-            false,
-            false,
-            ColorRgba{ 142, 198, 152, 240 },
-            {
-                { "GPU World",      FormatMs(LastViewportTiming.GpuPrimaryTraceMs) },
-                { "GPU Denoise",    FormatMs(LastViewportTiming.GpuDenoiseMs) },
-                { "GPU Clouds+Sky", FormatMs(LastViewportTiming.GpuCloudsMs + LastViewportTiming.GpuSkyLutMs) },
-                { "GPU Readback",   FormatMs(LastViewportTiming.GpuReadbackCopyMs) },
-                { "GPU Frame Total",FormatMs(LastViewportTiming.GpuTotalPassMs) },
-                { "OS Event Poll",  FormatMs(LastViewportTiming.DesktopEventPollMs) },
-                { "UI + Gizmo",     FormatMs(LastViewportTiming.DesktopPollAndUiMs + LastViewportTiming.GizmoOverlayMs) },
-                { "Present / Swap", FormatMs(LastViewportTiming.SwapchainPresentMs) },
-                { "P99 / 1% Low",   FormatMs(LastViewportTiming.P99FrameMs) },
-            }
-        },
-        DiagnosticsMetricChannel{
-            "Jolt physics",
-            "Physics",
-            PhysWhole,
-            PhysFrac,
-            PhysUnit,
-            PhysSub,
-            Phys.LatestLogSummary.empty() ? "PhysicsDebugLog: idle" : Phys.LatestLogSummary,
-            OrderedPhysSamples,
-            0.0f,
-            8.33f,
-            2.0f,
-            true,
-            true,
-            ColorRgba{ 118, 196, 232, 240 },
-            std::move(PhysRows)
-        },
-        DiagnosticsMetricChannel{
-            "Vehicle dynamics",
-            "Vehicle",
-            VehWhole,
-            VehFrac,
-            "km/h",
-            VehSub,
-            VehDebug,
-            {},
-            0.0f,
-            1.0f,
-            0.0f,
-            false,
-            false,
-            ColorRgba{ 238, 178, 96, 240 },
-            {
-                { "Engine / Boost", VehEngBuf },
-                { "Contact Mode",   Phys.WheelContactModeLabel },
-                { "Surface / Grip", VehSurfBuf },
-                { "Aero Downforce", VehDfBuf },
-                { "Fuel Remaining", VehFuelBuf },
-                { "Tire Tread",     VehTempBuf },
-                { "Assists",        VehAssistBuf },
-            }
-        },
+    std::array<DiagnosticsMetricChannel, 6> Channels = {{
+        DiagnosticsMetricChannel{ "Frame time",           "Timing"   },
+        DiagnosticsMetricChannel{ "Scene inventory",      "Scene"    },
+        DiagnosticsMetricChannel{ "Render configuration", "Render"   },
+        DiagnosticsMetricChannel{ "Stage profiler",       "Profiler" },
+        DiagnosticsMetricChannel{ "Jolt physics",         "Physics"  },
+        DiagnosticsMetricChannel{ "Vehicle dynamics",     "Vehicle"  },
     }};
+
+    if (PopulateAllTabs || ActiveTabIdx == 0u)
+    {
+        const std::size_t ActiveSampleCount = (HistoryPendingFrames > 0u)
+            ? std::min<std::size_t>(HistoryPendingFrames, RingSize)
+            : RingSize;
+        std::array<float, 600u> ScratchRing {};
+        const std::size_t SafeCount = std::min<std::size_t>(ActiveSampleCount, ScratchRing.size());
+        float MinMs = 1.0e9f;
+        float MaxMs = 0.0f;
+        float SumMs = 0.0f;
+        for (std::size_t Step = 0u; Step < SafeCount; ++Step)
+        {
+            const float SampleVal = IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u - Step) % RingSize];
+            ScratchRing[Step] = SampleVal;
+            MinMs = std::min(MinMs, SampleVal);
+            MaxMs = std::max(MaxMs, SampleVal);
+            SumMs += SampleVal;
+        }
+        const float AvgMs = (SafeCount > 0u) ? (SumMs / static_cast<float>(SafeCount)) : CurMs;
+        const std::size_t P95Idx = (SafeCount > 1u) ? std::min<std::size_t>(SafeCount - 1u, (SafeCount * 95u) / 100u) : 0u;
+        if (SafeCount > 0u)
+        {
+            std::nth_element(ScratchRing.begin(), ScratchRing.begin() + P95Idx, ScratchRing.begin() + SafeCount);
+        }
+        const float P95Ms = (SafeCount > 0u) ? ScratchRing[P95Idx] : CurMs;
+
+        char WholeMs[16]{};
+        char FracMs[16]{};
+        const int WholeInt = static_cast<int>(CurMs);
+        const int Tenths   = std::clamp(static_cast<int>(std::round((CurMs - static_cast<float>(WholeInt)) * 10.0f)), 0, 9);
+        std::snprintf(WholeMs, sizeof(WholeMs), "%d", WholeInt);
+        std::snprintf(FracMs, sizeof(FracMs), ".%d", Tenths);
+
+        const uint32_t WindowSamples = std::clamp(DiagnosticsSession.HistorySeconds, 15u, 60u) * 10u;
+        std::vector<float> OrderedSamples(WindowSamples);
+        for (std::size_t Step = 0u; Step < OrderedSamples.size(); ++Step)
+        {
+            const std::size_t Back = OrderedSamples.size() - 1u - Step;
+            OrderedSamples[Step] = IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u - (Back % RingSize)) % RingSize];
+        }
+
+        char FpsText[24]{};
+        std::snprintf(FpsText, sizeof(FpsText), "%.1f fps", 1000.0f / std::max(0.05f, AvgMs));
+        const float RealFps = 1000.0f / std::max(0.05f, CurMs);
+        char FpsUnitBuf[32]{};
+        std::snprintf(FpsUnitBuf, sizeof(FpsUnitBuf), "ms  (%.1f fps)", RealFps);
+
+        auto& Ch = Channels[0];
+        Ch.PrimaryWhole    = WholeMs;
+        Ch.PrimaryFraction = FracMs;
+        Ch.PrimaryUnit     = FpsUnitBuf;
+        Ch.Samples         = std::move(OrderedSamples);
+        Ch.PlotMinBound    = 0.0f;
+        Ch.PlotMaxBound    = 33.3f;
+        Ch.BudgetThreshold = 16.67f;
+        Ch.HasBudgetLine   = true;
+        Ch.FixedPlotScale  = true;
+        Ch.AccentColor     = ColorRgba{ 142, 198, 152, 240 };
+        Ch.Rows            = {
+            { "Current",   FormatMs(CurMs) },
+            { "Average",   FormatMs(AvgMs) },
+            { "FPS (avg)", FpsText         },
+            { "Minimum",   FormatMs(MinMs) },
+            { "95th pct",  FormatMs(P95Ms) },
+            { "Maximum",   FormatMs(MaxMs) },
+        };
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 1u)
+    {
+        char BigCnt[24]{};
+        std::snprintf(BigCnt, sizeof(BigCnt), "%u", ConstructedCount);
+        char VisSummary[64]{};
+        std::snprintf(VisSummary, sizeof(VisSummary), "Visible: %u   Hidden: %u", VisibleCount, ConstructedCount - VisibleCount);
+
+        auto& Ch = Channels[1];
+        Ch.PrimaryWhole  = BigCnt;
+        Ch.PrimaryUnit   = "slots";
+        Ch.SourceCaption = VisSummary;
+        Ch.AccentColor   = ColorRgba{ 142, 198, 152, 240 };
+        Ch.Rows         = {
+            { "Constructed", FormatCount(ConstructedCount) },
+            { "Visible",     FormatCount(VisibleCount)     },
+            { "Hidden",      FormatCount(ConstructedCount - VisibleCount) },
+        };
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 2u)
+    {
+        char ResolutionText[32]{};
+        std::snprintf(ResolutionText, sizeof(ResolutionText), "%u x %u", LastViewportTiming.RenderWidthPx, LastViewportTiming.RenderHeightPx);
+        char ScaleText[48]{};
+        std::snprintf(ScaleText, sizeof(ScaleText), "%.0f", DisplaySettings.RenderScalePercent);
+
+        auto& Ch = Channels[2];
+        Ch.PrimaryWhole  = ScaleText;
+        Ch.PrimaryUnit   = "%";
+        Ch.SourceCaption = QueryQualityTierName(DisplaySettings.QualityTier);
+        Ch.AccentColor   = ColorRgba{ 142, 198, 152, 240 };
+        Ch.Rows         = {
+            { "Engine",     QueryRenderEngineName(DisplaySettings.RenderEngineIndex) },
+            { "Debug View", QueryDebugChannelName(DisplaySettings.DebugChannelIndex) },
+            { "Quality",    QueryQualityTierName(DisplaySettings.QualityTier)        },
+            { "Resolution", ResolutionText                                           },
+        };
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 3u)
+    {
+        const float ProfMs = (LastViewportTiming.TotalFrameMs > 0.0f)
+            ? LastViewportTiming.TotalFrameMs
+            : CurMs;
+        char ProfWhole[16]{};
+        char ProfFrac[16]{};
+        const int ProfWholeInt = static_cast<int>(ProfMs);
+        const int ProfTenths   = std::clamp(static_cast<int>(std::round((ProfMs - static_cast<float>(ProfWholeInt)) * 10.0f)), 0, 9);
+        std::snprintf(ProfWhole, sizeof(ProfWhole), "%d", ProfWholeInt);
+        std::snprintf(ProfFrac, sizeof(ProfFrac), ".%d", ProfTenths);
+
+        char ProfSub[64]{};
+        std::snprintf(
+            ProfSub,
+            sizeof(ProfSub),
+            "%ux%u  |  %s / %s",
+            LastViewportTiming.RenderWidthPx,
+            LastViewportTiming.RenderHeightPx,
+            QueryEngineShortLabel(LastViewportTiming.EngineMode),
+            QueryEngineShadowShortLabel(LastViewportTiming.EngineMode, LastViewportTiming.ShadowAlgorithm));
+
+        char ProfDebug[80]{};
+        std::snprintf(
+            ProfDebug,
+            sizeof(ProfDebug),
+            "Log: FrontierTiming.log  |  Scene sync: %.2f ms",
+            LastViewportTiming.SceneSyncGpuMs);
+
+        auto& Ch = Channels[3];
+        Ch.PrimaryWhole    = ProfWhole;
+        Ch.PrimaryFraction = ProfFrac;
+        Ch.PrimaryUnit     = "ms  (frame)";
+        Ch.SourceCaption   = ProfSub;
+        Ch.DebugSummary    = ProfDebug;
+        Ch.AccentColor     = ColorRgba{ 142, 198, 152, 240 };
+        Ch.Rows            = {
+            { "GPU World",       FormatMs(LastViewportTiming.GpuPrimaryTraceMs) },
+            { "GPU Denoise",     FormatMs(LastViewportTiming.GpuDenoiseMs)      },
+            { "GPU Clouds+Sky",  FormatMs(LastViewportTiming.GpuCloudsMs + LastViewportTiming.GpuSkyLutMs) },
+            { "GPU Readback",    FormatMs(LastViewportTiming.GpuReadbackCopyMs) },
+            { "GPU Frame Total", FormatMs(LastViewportTiming.GpuTotalPassMs)    },
+            { "OS Event Poll",   FormatMs(LastViewportTiming.DesktopEventPollMs) },
+            { "UI + Gizmo",      FormatMs(LastViewportTiming.DesktopPollAndUiMs + LastViewportTiming.GizmoOverlayMs) },
+            { "Present / Swap",  FormatMs(LastViewportTiming.SwapchainPresentMs) },
+            { "P99 / 1% Low",    FormatMs(LastViewportTiming.P99FrameMs)        },
+        };
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 4u)
+    {
+        const auto& Phys = LastPhysicsTelemetry;
+        char PhysWhole[16]{};
+        char PhysFrac[16]{};
+        const int PhysWholeInt = static_cast<int>(Phys.StepComputeMs);
+        const int PhysHundred  = std::clamp(static_cast<int>(std::round((Phys.StepComputeMs - static_cast<float>(PhysWholeInt)) * 100.0f)), 0, 99);
+        std::snprintf(PhysWhole, sizeof(PhysWhole), "%d", PhysWholeInt);
+        std::snprintf(PhysFrac, sizeof(PhysFrac), ".%02d", PhysHundred);
+
+        char PhysUnit[32]{};
+        std::snprintf(PhysUnit, sizeof(PhysUnit), "ms  (@ %.0f Hz)", Phys.FixedStepHz);
+        char PhysSub[80]{};
+        std::snprintf(
+            PhysSub,
+            sizeof(PhysSub),
+            "Jolt: %u bodies  |  %u constraints  |  %u triggers",
+            Phys.ActiveBodies,
+            Phys.ActiveConstraints,
+            Phys.ActiveTriggerOverlaps);
+
+        std::vector<float> OrderedPhysSamples(PhysicsStepHistoryMs.size());
+        for (std::size_t Step = 0u; Step < OrderedPhysSamples.size(); ++Step)
+        {
+            const std::size_t Back = OrderedPhysSamples.size() - 1u - Step;
+            OrderedPhysSamples[Step] = PhysicsStepHistoryMs[(PhysicsHistoryCursor + PhysicsStepHistoryMs.size() - 1u - (Back % PhysicsStepHistoryMs.size())) % PhysicsStepHistoryMs.size()];
+        }
+
+        char PhysBodiesBuf[40]{};
+        std::snprintf(PhysBodiesBuf, sizeof(PhysBodiesBuf), "%u / %u", Phys.ActiveBodies, Phys.ActiveConstraints);
+        char PhysStepsBuf[40]{};
+        std::snprintf(PhysStepsBuf, sizeof(PhysStepsBuf), "%llu  (%llu logs)", static_cast<unsigned long long>(Phys.CompletedSteps), static_cast<unsigned long long>(Phys.DebugLogSequence));
+
+        std::vector<DiagnosticsStatRow> PhysRows {
+            { "Bodies / Constraints", PhysBodiesBuf                         },
+            { "Trigger Overlaps",     FormatCount(Phys.ActiveTriggerOverlaps) },
+            { "Materials",            FormatCount(Phys.RegisteredMaterials) },
+            { "Sim Steps / Logs",     PhysStepsBuf                          },
+        };
+        const std::size_t MaxLogRows = std::min<std::size_t>(Phys.RecentLogLines.size(), 3u);
+        for (std::size_t L = 0u; L < MaxLogRows; ++L)
+        {
+            char TagBuf[16]{};
+            std::snprintf(TagBuf, sizeof(TagBuf), "Log #%zu", L + 1u);
+            PhysRows.push_back({ TagBuf, Phys.RecentLogLines[Phys.RecentLogLines.size() - 1u - L] });
+        }
+
+        auto& Ch = Channels[4];
+        Ch.PrimaryWhole    = PhysWhole;
+        Ch.PrimaryFraction = PhysFrac;
+        Ch.PrimaryUnit     = PhysUnit;
+        Ch.SourceCaption   = PhysSub;
+        Ch.DebugSummary    = Phys.LatestLogSummary.empty() ? "PhysicsDebugLog: idle" : Phys.LatestLogSummary;
+        Ch.Samples         = std::move(OrderedPhysSamples);
+        Ch.PlotMinBound    = 0.0f;
+        Ch.PlotMaxBound    = 8.33f;
+        Ch.BudgetThreshold = 2.0f;
+        Ch.HasBudgetLine   = true;
+        Ch.FixedPlotScale  = true;
+        Ch.AccentColor     = ColorRgba{ 118, 196, 232, 240 };
+        Ch.Rows            = std::move(PhysRows);
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 5u)
+    {
+        const auto& Phys = LastPhysicsTelemetry;
+        char VehWhole[16]{};
+        char VehFrac[16]{};
+        const int VehWholeInt = static_cast<int>(Phys.SpeedKmh);
+        const int VehTenths   = std::clamp(static_cast<int>(std::round((Phys.SpeedKmh - static_cast<float>(VehWholeInt)) * 10.0f)), 0, 9);
+        std::snprintf(VehWhole, sizeof(VehWhole), "%d", VehWholeInt);
+        std::snprintf(VehFrac, sizeof(VehFrac), ".%d", VehTenths);
+
+        char VehSub[80]{};
+        std::snprintf(
+            VehSub,
+            sizeof(VehSub),
+            "G%d  |  %.0f RPM  |  %+.2f bar  |  %u/4 wheels",
+            Phys.ActiveGear,
+            Phys.EngineRpm,
+            Phys.BoostBar,
+            Phys.WheelsInContact);
+        char VehDebug[96]{};
+        std::snprintf(
+            VehDebug,
+            sizeof(VehDebug),
+            "Contact: %s  |  Surface: %s (%.2fx)",
+            Phys.WheelContactModeLabel.c_str(),
+            Phys.ActiveSurfaceLabel.c_str(),
+            Phys.AvgSurfaceGrip);
+        char VehEngBuf[48]{};
+        std::snprintf(VehEngBuf, sizeof(VehEngBuf), "%.0f RPM  (%+.2f bar)", Phys.EngineRpm, Phys.BoostBar);
+        char VehSurfBuf[48]{};
+        std::snprintf(VehSurfBuf, sizeof(VehSurfBuf), "%s  (%.2fx)", Phys.ActiveSurfaceLabel.c_str(), Phys.AvgSurfaceGrip);
+        char VehDfBuf[32]{};
+        std::snprintf(VehDfBuf, sizeof(VehDfBuf), "%.0f N", Phys.DownforceNewtons);
+        char VehFuelBuf[36]{};
+        std::snprintf(VehFuelBuf, sizeof(VehFuelBuf), "%.1f / %.0f L", Phys.FuelLiters, Phys.FuelCapacityLiters);
+        char VehTempBuf[28]{};
+        std::snprintf(VehTempBuf, sizeof(VehTempBuf), "%.1f C", Phys.AvgTreadTempC);
+        char VehAssistBuf[32]{};
+        std::snprintf(
+            VehAssistBuf,
+            sizeof(VehAssistBuf),
+            "%s / %s / %s",
+            Phys.AbsActive ? "ABS" : "--",
+            Phys.TcsActive ? "TCS" : "--",
+            Phys.EscActive ? "ESC" : "--");
+
+        auto& Ch = Channels[5];
+        Ch.PrimaryWhole    = VehWhole;
+        Ch.PrimaryFraction = VehFrac;
+        Ch.PrimaryUnit     = "km/h";
+        Ch.SourceCaption   = VehSub;
+        Ch.DebugSummary    = VehDebug;
+        Ch.AccentColor     = ColorRgba{ 238, 178, 96, 240 };
+        Ch.Rows            = {
+            { "Engine / Boost", VehEngBuf                 },
+            { "Contact Mode",   Phys.WheelContactModeLabel },
+            { "Surface / Grip", VehSurfBuf                },
+            { "Aero Downforce", VehDfBuf                  },
+            { "Fuel Remaining", VehFuelBuf                },
+            { "Tire Tread",     VehTempBuf                },
+            { "Assists",        VehAssistBuf              },
+        };
+    }
 
     DiagnosticsSession.Visible            = DiagnosticsVisible;
     DiagnosticsSession.Paused             = DiagnosticsPaused;
@@ -3222,6 +3215,52 @@ void ViewportPanel::Render(
         WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { FootX, FootY }, 10.0f, StatusInk, StatusWord);
         FootX += WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.0f, StatusWord) + 8.0f;
 
+        float RightReservedW = 4.0f;
+        if (LastViewportTiming.SmoothedFps > 0.1f)
+        {
+            const float ActiveWorldMs = (LastViewportTiming.SmoothedFps > 0.1f)
+                ? (1000.0f / LastViewportTiming.SmoothedFps)
+                : LastViewportTiming.TotalFrameMs;
+            char PerfSummary[96]{};
+            if (LastViewportTiming.RenderWidthPx > 0u && LastViewportTiming.RenderHeightPx > 0u)
+            {
+                std::snprintf(
+                    PerfSummary,
+                    sizeof(PerfSummary),
+                    "%.1f FPS  -  %.1f ms  -  %ux%u",
+                    LastViewportTiming.SmoothedFps,
+                    ActiveWorldMs,
+                    LastViewportTiming.RenderWidthPx,
+                    LastViewportTiming.RenderHeightPx);
+            }
+            else
+            {
+                std::snprintf(
+                    PerfSummary,
+                    sizeof(PerfSummary),
+                    "%.1f FPS  -  %.1f ms",
+                    LastViewportTiming.SmoothedFps,
+                    ActiveWorldMs);
+            }
+            const float PerfW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Medium, 10.0f, PerfSummary);
+            if (FooterBounds.Right() - PerfW - 8.0f > FootX + 64.0f)
+            {
+                const ColorRgba PerfInk = (LastViewportTiming.SmoothedFps >= 30.0f)
+                    ? WorkspaceSurfaceColors::StatusGreen
+                    : ((LastViewportTiming.SmoothedFps >= 20.0f)
+                        ? WorkspaceSurfaceColors::SelectionAmber
+                        : ColorRgba{ 226, 118, 104, 255 });
+                WorkspaceAppearance::ConstructWeightedText(
+                    Surface,
+                    FontWeightClass::Medium,
+                    { FooterBounds.Right() - PerfW - 6.0f, FootY },
+                    10.0f,
+                    PerfInk,
+                    PerfSummary);
+                RightReservedW = PerfW + 18.0f;
+            }
+        }
+
         char TailSummary[224]{};
         std::snprintf(
             TailSummary,
@@ -3237,7 +3276,7 @@ void ViewportPanel::Render(
             Surface,
             FontWeightClass::Regular,
             { FootX, FootY },
-            std::max(20.0f, FooterBounds.Right() - FootX),
+            std::max(20.0f, FooterBounds.Right() - RightReservedW - FootX),
             10.0f,
             ColorRgba{ 118, 118, 118, 255 },
             TailSummary);
