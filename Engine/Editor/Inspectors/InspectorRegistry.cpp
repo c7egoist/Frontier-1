@@ -295,6 +295,7 @@ bool InspectorRegistry::ConstructActiveInspector(
     const char* ActiveSubtitle = UseProjectBlueprint ? ProjectBp->Subtitle.c_str() : ResolveSubtitle(Target, *Entry);
 
     InspectorPrimitives::ResetTooltipQueue();
+    InspectorPrimitives::ResetCarouselFrameAnimationFlag();
 
     Surface.FillRectangle(PaneBounds, ColorRgba{ 18u, 18u, 18u, 255u }, 0.0f);
     Surface.StrokeLine({ PaneBounds.X + 0.5f, PaneBounds.Y }, { PaneBounds.X + 0.5f, PaneBounds.Bottom() }, ColorRgba{ 255u, 255u, 255u, 14u }, 1.0f);
@@ -315,7 +316,9 @@ bool InspectorRegistry::ConstructActiveInspector(
         ScrollView.Advance(ScrollClip, -1.0f, Input.PrimaryPointer, Input.WheelDeltaY, 42.0f);
     const float ScrollOffsetY = ScrollRes.DisplayOffsetY;
 
-    const float PadX       = std::clamp(PaneBounds.Width * 0.055f, 10.0f, InspectorMetrics::PaneInsetX);
+    const float PadX       = (PaneBounds.Width >= 336.0f)
+        ? InspectorMetrics::PaneInsetX
+        : std::clamp(PaneBounds.Width * 0.088f, 10.0f, InspectorMetrics::PaneInsetX);
     const float InnerLeft  = PaneBounds.X + PadX;
     const float InnerWidth = std::max(140.0f, PaneBounds.Width - PadX * 2.0f);
 
@@ -472,7 +475,7 @@ uint64_t InspectorRegistry::QueryActiveSignature() const noexcept
     Sig = RetainedCanvasCache::MixHash(Sig, LastEntryId);
     Sig = RetainedCanvasCache::MixHash(Sig, static_cast<uint64_t>(std::llround(ScrollView.QueryDisplayOffset() * 4.0f)));
     Sig = RetainedCanvasCache::MixHash(Sig, static_cast<uint64_t>(std::llround(ScrollView.QueryTargetOffset() * 4.0f)));
-    if (ScrollView.QueryAnimating())
+    if (ScrollView.QueryAnimating() || InspectorPrimitives::QueryAnyCarouselAnimating())
     {
         const uint64_t Tick = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count() >> 14);
         Sig = RetainedCanvasCache::MixHash(Sig, Tick);

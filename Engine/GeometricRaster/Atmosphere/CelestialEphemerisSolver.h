@@ -62,15 +62,15 @@ struct SolarCelestialConfiguration
     float               DayDurationHours           = 3.0f;                         // [h]   - Full 24h day cycle duration [0.01..168]
     float               SiteLatitudeDegrees    = -26.19f;                      // [deg] - Geographic site latitude [-90..+90]
     float               SiteLongitudeDegrees   = 28.32f;                       // [deg] - Geographic site longitude [-180..+180]
-    uint32_t            DayOfMonth                 = 10u;                          // [d]   - Calendar day [1..31]
-    uint32_t            Month                      = 9u;                           // [mo]  - Calendar month [1..12]
+    uint32_t            DayOfMonth                 = 4u;                           // [d]   - Calendar day [1..31]
+    uint32_t            Month                      = 10u;                          // [mo]  - Calendar month [1..12]
     int32_t             Year                       = 2026;                         // [yr]  - Calendar year
     float               UtcOffsetHours             = 2.0f;                         // [h]   - Observer UTC timezone offset [-12..+14]
     bool                ManualDirectionOverride    = false;                        // [-]   - Overrides ephemeris with ManualAzimuth/Elevation
-    float               ManualAzimuthDegrees       = 295.0f;                       // [deg] - Manual compass bearing from North [0..360)
-    float               ManualElevationDegrees     = 38.0f;                        // [deg] - Manual altitude angle [-90..+90]
-    SolarAppearanceMode AppearanceMode             = SolarAppearanceMode::Radiant; // [-]   - Muted disc or Radiant glare veil
-    float               SunGlareStrength           = 0.25f;                        // [x]   - Optical glare veil strength [0..2] (Radiant mode)
+    float               ManualAzimuthDegrees       = 300.0f;                       // [deg] - Manual compass bearing from North [0..360)
+    float               ManualElevationDegrees     = 25.0f;                        // [deg] - Manual altitude angle [-90..+90]
+    SolarAppearanceMode AppearanceMode             = SolarAppearanceMode::Muted;   // [-]   - Muted disc or Radiant glare veil
+    float               SunGlareStrength           = 1.00f;                        // [x]   - Optical glare veil strength [0..2]
 };
 
 struct SolarEphemerisOutcome

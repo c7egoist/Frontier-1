@@ -77,7 +77,10 @@ public:
         ScrollView.ConfigureImmediateOffset(ScrollPixels);
         ++ActivePanelRevision;
     }
-    [[nodiscard]] bool QueryScrollAnimating() const noexcept { return ScrollView.QueryAnimating(); }
+    [[nodiscard]] bool QueryScrollAnimating() const noexcept
+    {
+        return ScrollView.QueryAnimating() || InspectorPrimitives::QueryAnyCarouselAnimating();
+    }
     void ClearInstances() noexcept { Instances.Clear(); ProjectHost.ClearAll(); ++ActivePanelRevision; }
     [[nodiscard]] uint64_t QueryActiveSignature() const noexcept;
     [[nodiscard]] uint64_t QueryConstructCallCount() const noexcept { return ConstructCallCount; }

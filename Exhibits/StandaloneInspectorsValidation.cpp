@@ -73,23 +73,25 @@ OutlinerSlotToken AppendEntry(
     return Outliner.ConstructDirectEntry(std::move(Record));
 }
 
-bool RenderInspectorSnapshot(
+bool RenderSizedInspectorSnapshot(
     InspectorRegistry&                        Inspectors,
     OutlinerPanel&                            Outliner,
     GeometricRaster::WorldSceneSpecification& Scene,
     ViewportDisplaySettings&                  DisplaySettings,
     OutlinerSlotToken                         TargetToken,
+    int                                       WidthPx,
+    int                                       HeightPx,
     const std::filesystem::path&              OutputPath,
     const PaneInputReading&                   InjectedInput = {})
 {
     Outliner.SelectSingle(TargetToken);
     ImGuiIO& Io    = ImGui::GetIO();
-    Io.DisplaySize = ImVec2(static_cast<float>(CaptureWidth), static_cast<float>(CaptureHeight));
+    Io.DisplaySize = ImVec2(static_cast<float>(WidthPx), static_cast<float>(HeightPx));
     Io.DeltaTime   = 1.0f / 60.0f;
 
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(static_cast<float>(CaptureWidth), static_cast<float>(CaptureHeight)), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(static_cast<float>(WidthPx), static_cast<float>(HeightPx)), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::Begin(
@@ -101,7 +103,7 @@ bool RenderInspectorSnapshot(
     bool Mutated = false;
     (void)Inspectors.ConstructActiveInspector(
         Surface,
-        Rectangle2D{ 0.0f, 0.0f, static_cast<float>(CaptureWidth), static_cast<float>(CaptureHeight) },
+        Rectangle2D{ 0.0f, 0.0f, static_cast<float>(WidthPx), static_cast<float>(HeightPx) },
         Outliner,
         nullptr,
         Scene,
@@ -113,9 +115,23 @@ bool RenderInspectorSnapshot(
     ImGui::PopStyleVar(2);
     ImGui::Render();
 
-    Frontier::Exhibits::SoftwareRasterCanvas Canvas(CaptureWidth, CaptureHeight, Frontier::Components::RgbaColor8{ 24, 24, 24, 255 });
+    Frontier::Exhibits::SoftwareRasterCanvas Canvas(WidthPx, HeightPx, Frontier::Components::RgbaColor8{ 18, 18, 18, 255 });
     Canvas.RasterizeImGuiBatches(ImGui::GetDrawData());
     return Canvas.WritePngFile(OutputPath);
+}
+
+bool RenderInspectorSnapshot(
+    InspectorRegistry&                        Inspectors,
+    OutlinerPanel&                            Outliner,
+    GeometricRaster::WorldSceneSpecification& Scene,
+    ViewportDisplaySettings&                  DisplaySettings,
+    OutlinerSlotToken                         TargetToken,
+    const std::filesystem::path&              OutputPath,
+    const PaneInputReading&                   InjectedInput = {})
+{
+    return RenderSizedInspectorSnapshot(
+        Inspectors, Outliner, Scene, DisplaySettings, TargetToken,
+        CaptureWidth, CaptureHeight, OutputPath, InjectedInput);
 }
 
 } // namespace
@@ -557,6 +573,147 @@ title = "Overview"
         AllOk &= RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, Tok, OutDir / "99-AuxCheck.png");
     }
     std::filesystem::remove(OutDir / "99-AuxCheck.png", DirEc);
+
+    // 9. Project Zero 1:1 Sun Inspector parity suite (all 5 tabs viewport + full-scroll, Baking 3 states, Carousel slide, & shared-variable sync)
+    {
+        const auto SunParityDir = RepoRoot / "_ClaudeScratch/cpp-sun-parity";
+        std::filesystem::create_directories(SunParityDir, DirEc);
+
+        const OutlinerSlotToken EnvFolderTok = AppendEntry(Outliner, "Environment", "Folder", "folder", ConstructSlotCategory::Folder, {});
+        const OutlinerSlotToken PzSunTok     = AppendEntry(Outliner, "Sun", "Directional light", "env:sun", ConstructSlotCategory::PointLuminaire, EnvFolderTok);
+
+        auto& PzSun = Reg.AccessSolar(PzSunTok, Bundle.Scene);
+        PzSun.Solar = GeometricRaster::SolarCelestialConfiguration{}; // Exact Project Zero SpecifySheet("sun") defaults!
+
+        auto& SolarUi = Inspectors.QuerySolar();
+        SolarUi.SetActivePage(0u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 870,  SunParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 2150, SunParityDir / "tab-1-overview-full.png"),
+            "Sun parity Tab 1 (Overview) viewport + full-scroll rendered");
+
+        SolarUi.SetActivePage(1u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 870,  SunParityDir / "tab-2-temperature-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 1060, SunParityDir / "tab-2-temperature-full.png"),
+            "Sun parity Tab 2 (Temperature) viewport + full-scroll rendered");
+
+        SolarUi.SetActivePage(2u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 870, SunParityDir / "tab-3-disc-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 780, SunParityDir / "tab-3-disc-full.png"),
+            "Sun parity Tab 3 (Sun disc) viewport + full-scroll rendered");
+
+        SolarUi.SetActivePage(3u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 870,  SunParityDir / "tab-4-dynamic-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 2120, SunParityDir / "tab-4-dynamic-full.png"),
+            "Sun parity Tab 4 (Dynamic) viewport + full-scroll rendered");
+
+        SolarUi.SetActivePage(4u, false);
+        const uint32_t UploadsBeforeBake = SolarUi.QuerySkyViewUploads();
+        AllOk &= VerifyRequirement(
+            UploadsBeforeBake == 0u &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 760, SunParityDir / "tab-5-baking-full.png") &&
+            SolarUi.QuerySkyViewUploads() == 0u,
+            "Sun parity Tab 5 (Baking - unbaked, 0 GPU uploads) rendered");
+
+        PzSun.LightingBake.SettingsOpen = true;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 960, SunParityDir / "tab-5-baking-settings.png"),
+            "Sun parity Tab 5 (Baking - 2x2 settings open) rendered");
+
+        PzSun.LightingBake.SettingsOpen = false;
+        PzSun.LightingBake.Baked        = true;
+        PzSun.DiskBake.Baked            = true;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 980, SunParityDir / "tab-5-baking-baked.png") &&
+            SolarUi.QuerySkyViewUploads() == 2u,
+            "Sun parity Tab 5 (Baking - baked LUTs live) rendered");
+
+        // Carousel horizontal dual-page slide progression frames (Overview -> Temperature at 18%, 45%, 78% progress)
+        SolarUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.18f);
+        const bool Slide18Ok = SolarUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 870, SunParityDir / "carousel-slide-0-to-1-p18.png");
+        SolarUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool Slide45Ok = SolarUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 870, SunParityDir / "carousel-slide-0-to-1-p45.png");
+        SolarUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.78f);
+        const bool Slide78Ok = SolarUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSunTok, 340, 870, SunParityDir / "carousel-slide-0-to-1-p78.png");
+        AllOk &= VerifyRequirement(
+            Slide18Ok && Slide45Ok && Slide78Ok,
+            "Sun PageCarousel dual-page cubic-bezier horizontal slide sequence (18% / 45% / 78%) rendered");
+        SolarUi.ConfigureSimulatedSlide(0u, 0u, +1, 1.0f);
+
+        // Interactive shared-variable synchronization verification via real PixelSpace pointer input!
+        {
+            auto DriveSunInput = [&](float X, float Y, bool Pressed, bool Down) -> bool
+            {
+                Outliner.SelectSingle(PzSunTok);
+                Io.DisplaySize = ImVec2(340.0f, 2200.0f);
+                Io.DeltaTime   = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(340.0f, 2200.0f), ImGuiCond_Always);
+                ImGui::Begin("##SunInputStage", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                PixelSpace ScratchSurface(ImGui::GetWindowDrawList(), Point2D{ 0.0f, 0.0f }, 1.0f, ImGui::GetFont());
+                PaneInputReading In {};
+                In.PrimaryPointer.Enabled = true;
+                In.PrimaryPointer.X       = X;
+                In.PrimaryPointer.Y       = Y;
+                In.PrimaryPointer.Pressed = Pressed;
+                In.PrimaryPointer.Down    = Down;
+                bool Mutated = false;
+                (void)Inspectors.ConstructActiveInspector(ScratchSurface, Rectangle2D{ 0.0f, 0.0f, 340.0f, 2200.0f }, Outliner, nullptr, Bundle.Scene, &DisplaySettings, In, Mutated);
+                ImGui::End();
+                ImGui::Render();
+                return Mutated;
+            };
+
+            // 1) Dragging Tab 1 Overview Latitude pill slider updates shared SiteLatitudeDegrees immediately on Tab 4 Dynamic!
+            SolarUi.SetActivePage(0u, false);
+            PzSun.Solar = GeometricRaster::SolarCelestialConfiguration{};
+            (void)DriveSunInput(225.0f, 616.0f, true,  true);  // Press & drag Overview .sun-ref-lat right (Track Y = 607..625)
+            (void)DriveSunInput(225.0f, 616.0f, false, false); // Release
+            AllOk &= VerifyRequirement(
+                PzSun.Solar.SiteLatitudeDegrees > 15.0f,
+                "Interactive sync: Tab 1 Overview Latitude slider updates shared SiteLatitudeDegrees live across Tab 4 Dynamic");
+
+            // 2) Dragging Tab 1 Azimuth slider enables ManualDirectionOverride and disables Day cycle & Real time
+            PzSun.RealTime                    = true;
+            PzSun.Solar.CycleAnimationEnabled = true;
+            (void)DriveSunInput(210.0f, 845.0f, true,  true);  // Azimuth slider track on Overview
+            (void)DriveSunInput(210.0f, 845.0f, false, false);
+            AllOk &= VerifyRequirement(
+                PzSun.Solar.ManualDirectionOverride && !PzSun.RealTime && !PzSun.Solar.CycleAnimationEnabled,
+                "Interactive sync: Dragging Overview Azimuth slider enables ManualDirectionOverride and clears RealTime/DayCycle");
+
+            // 3) Dragging Tab 2 Colour Temperature slider switches TintSource -> KelvinTemperature while preserving ManualRgbTint
+            SolarUi.SetActivePage(1u, false);
+            PzSun.Solar.ManualRgbTint = { 0.82f, 0.90f, 1.00f };
+            PzSun.Solar.TintSource    = GeometricRaster::SolarTintSource::RgbTint;
+            (void)DriveSunInput(195.0f, 724.0f, true,  true);  // Kelvin gradient pill track (Track Y = 717..731)
+            (void)DriveSunInput(195.0f, 724.0f, false, false);
+            AllOk &= VerifyRequirement(
+                PzSun.Solar.TintSource == GeometricRaster::SolarTintSource::KelvinTemperature &&
+                std::fabs(PzSun.Solar.ManualRgbTint.R - 0.82f) < 1.0e-4f &&
+                PzSun.Solar.ColorTemperatureKelvin > 10000.0f,
+                "Interactive sync: Dragging Colour Temperature switches source to Kelvin while preserving ManualRgbTint");
+
+            // 4) Quick controls mutual exclusion: Day cycle <-> Real time <-> Manual direction
+            SolarUi.SetActivePage(0u, false);
+            PzSun.RealTime                      = true;
+            PzSun.Solar.CycleAnimationEnabled   = false;
+            PzSun.Solar.ManualDirectionOverride = true;
+            (void)DriveSunInput(205.0f, 1585.0f, true, true); // Tap "Day cycle" cell center (Tile Y = 1546..1632)
+            (void)DriveSunInput(205.0f, 1585.0f, false, false);
+            AllOk &= VerifyRequirement(
+                PzSun.Solar.CycleAnimationEnabled && !PzSun.RealTime && !PzSun.Solar.ManualDirectionOverride,
+                "Interactive sync: Quick controls enforce mutual exclusion (Day cycle disables Real time & Manual direction)");
+        }
+    }
+
     AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");
 
     TypographyRepository::AssignCurrent(nullptr);

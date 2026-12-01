@@ -1,0 +1,62 @@
+# Scene Workspace · World Folder 1:1 UI Parity Plan (`07302227`)
+
+Reference commit: `https://github.com/eosclient0005-crypto/Frontier-/commit/07302227e8eca10e4f962ea4bd7de2b388ee88c7`
+
+## Governing Rules (Zero Shortcuts)
+1. **Exact Visual & Metric Fidelity**: Every C++ inspector card, layout inset, typography weight, vector glyph, curve plot, gizmo, and baking state must match the Project Zero HTML reference (`Experimental/ProjectZeroEditor/`).
+2. **Dual Render Verification**: Both the HTML UI (via headless Chromium against `Experimental/ProjectZeroEditor`) and the native C++ UI (via `StandaloneInspectorsValidation` software canvas rasterizer) are rendered at matching `340px` dock geometry and inspected side-by-side (`Exhibits/Images/*Comparison*.png`). Any visual discrepancy or glyph fallback is rewritten immediately.
+3. **Live Shared-Variable Interactivity**: Controls bound to the same underlying variable across cards or tabs update simultaneously on the same frame, with explicit mode-exclusion rules enforced (`Real time` vs `Day cycle` vs `Manual direction`; `KelvinTemperature` vs `RgbTint`; `DayDurationHours` vs `CycleSpeedPreset`).
+4. **True Sliding `PageCarousel`**: Tab navigation renders both outgoing and incoming pages simultaneously inside a horizontal clip (`0.32s` dual-page cubic-bezier slide, `±42%` travel, animated pill rail centering with `28px` edge fades, and horizontal swipe support).
+
+---
+
+## Phase 1 — Shared Inspector Chrome & Sliding `PageCarousel` [COMPLETED & VERIFIED]
+- **Files**: `Engine/Components/Controls/InspectorSectionPrimitives.{h,cpp}`, `Engine/Editor/Inspectors/InspectorRegistry.{h,cpp}`, `Engine/Editor/Inspectors/InspectorInstanceRegister.h`, `Engine/GeometricRaster/Atmosphere/CelestialEphemerisSolver.h`
+- **Deliverables**:
+  - `30px` dock horizontal inset at `>= 336px` (`InnerWidth = 280px`), `#121212` dock surface, `#202020` `25px`-radius `.property-card` (`1px #ffffff08` border, `16px` vertical gap), `14px` Light card `h3` with `#dbbd85` vector mark glyphs (`Sun`, `Sparkles`, `CelestialOrbit`, `Bake`), `46px` Light `.metric` readouts, and word-wrapped paragraph notes (`ConstructWrappedParagraph`).
+  - `InspectorPageCarouselState` + `ConstructPageStrip` + `ConstructCarouselPages`: `26×26` circular `‹` / `›` steppers, `#141416` capsule rail with active `#34343a` pill & `#ececef` circular index badge, smooth rail scroll with `28px` edge fade masks, `N / M` counter, `0.32s` dual-page horizontal slide (`cubic-bezier(0.22,0.8,0.24,1)` incoming over `cubic-bezier(0.4,0,0.6,1)` outgoing), horizontal pointer-drag swipe, and live repaint invalidation in `InspectorRegistry::QueryActiveSignature()`.
+  - Shared Project Zero controls: `ConstructWorldPresenceQuickControls` (`.world-quick-presence` 4-column tap grid), `ConstructSelectFieldRow`, `ConstructInteractiveTagsCard`, `ConstructInteractiveNotesCard`, and interactive `ConstructLivePlot`.
+
+---
+
+## Phase 2 — Sun (`env:sun`) 5-Tab Inspector 1:1 Parity [COMPLETED & VERIFIED]
+- **Files**: `Engine/Editor/Inspectors/SolarInspector.{h,cpp}`, `Exhibits/StandaloneInspectorsValidation.cpp`
+- **Side-by-Side Comparison Artifacts**: `Exhibits/Images/SunInspectorParity/01..06-*.png`
+- **All 5 Tabs Verified 1:1 Against HTML Reference**:
+  1. **Tab 1 — `Overview`**:
+     - `.sun-ref-status` (`Above horizon | 34.4°` & `Day | 283° W`)
+     - `.sun-ref-card` (`☼ Position` + `2 PROPS`, `Solar Orbit` + `15.50 h  283°`, interactive `360:280` isometric `SunGizmo` matching `environment-graphics.jsx` exact projection, `.sun-ref-lat` pill slider `-26.2°` synced live with Tab 4 `Latitude`)
+     - `.sun-ref-facts` (`SUNRISE 05:43`, `SUNSET 18:08`, `DAYLIGHT 12.4 h` / `NOON ALT. 68.2°`, `PHASE Day`, `AIR MASS 1.77`)
+     - Cardless `.direction-sliders` (`Azimuth`, `Elevation` — dragging enables `Manual direction` and clears `Real time` & `Day cycle`)
+     - `Sunlight intensity` (`22.0 ×`, `"Sunlight intensity multiplier"`, interactive `0..300` `"Combined gain"` plot coupled to Tab 4 `Direct` & `Intensity`, `"0 ×"` / `"60 ×"` bounds)
+     - 4-column `.world-quick-presence` (`Enabled`, mutually exclusive `Real time` / `Day cycle` / `Manual direction`)
+     - Interactive `Tags` (`environment`, `sky`, `light`, `+ Add tag`) & `Notes` (`1 note`, `+ Add note`, editor)
+  2. **Tab 2 — `Temperature`**:
+     - `6500 K` metric, `Colour source` (`RGB tint` / `Blackbody (K)`), normalized `0..1` Planck spectrum (`380–780 nm`, `Relative power 0.906`), `1000..40000 K` `SunTemperatureControl` gradient pill (dragging switches to Kelvin while preserving `ManualRgbTint`), conditional RGB note, and dark-bezel `Sun Tint` (`#FFFFFF`, disabled in Kelvin mode).
+  3. **Tab 3 — `Sun disc`**:
+     - `0.53°` metric, borderless glowing `.solar-disc` directly on `#202020`, `Angular Diameter` (`0.53 deg`), `Appearance` (`Muted disc` / `Radiant glare veil`), and `Flare / glare` (`1 ×`).
+  4. **Tab 4 — `Dynamic`**:
+     - `Daylight cycle` (`15:30`, live running/stopped status caption, interactive 24-hour solar altitude curve synced with `Local Hours`)
+     - `Dynamic settings` (`Day duration` <-> `Speed` `x1 / x8 / x30 / x100 / Custom` bidirectional sync, `Direct` synced with Tab 1 gain plot)
+     - `Observer and date` (interactive 365-day `Noon elevation` curve synced with `Month` & `Day of Month`, `Latitude` synced with Tab 1, `Longitude`, `Day of Month`, `Month`, `Year`, `UTC offset`, read-only NOAA `Declination -4.49°` & `Equation of Time 11.30 min`)
+  5. **Tab 5 — `Baking`**:
+     - `BAKING` + `Engine bakes · the 3D viewport uses these` caption
+     - Full 3-state `BakedMapCards` parity for both `Sun lighting bake` (`256 × 64` beam-over-fill LUT with `Now 34.4°` marker & `-12°..90°` ticks) and `Sun disk bake` (`192 × 192` angular sky+disc sprite with `-3°..3°` ticks):
+       - **State 1 (Unbaked)**: `0` GPU uploads, disabled `Use baked image / UNAVAILABLE` tile + `Bake` + `Load image` + `Not baked · W × H`
+       - **State 2 (Settings)**: `2×2` resolution preset grid (`default` amber highlight) + `RESOLUTION / FORMAT / TEXELS / SIZE / X / Y` metadata table + `Cancel` / `Bake`
+       - **State 3 (Baked)**: `✓ Baked` badge + `↻` Rebake & `↓` Save buttons + axis-labeled LUT preview
+
+---
+
+## Phase 3 — Next World Folder Celestial & Sky Inspectors (Queued Next)
+Following the Scene Workspace `World` Outliner hierarchy (`00-scene-workspace-sun.png`), apply the identical HTML capture -> C++ `ConstructCarouselPages` + `BakedMapCards` -> side-by-side PNG verification loop to:
+1. **`Atmosphere` (`AtmosphereInspector.{h,cpp}`)** — 6 sliding tabs (`Overview`, `Scattering`, `Density`, `Sky colour`, `View`, `Baking` with 0-upload unbaked `Atmosphere bake` & `Baked atmosphere` 3-state cards) + child **`Rainbow` (`RainbowInspector.{h,cpp}`)**.
+2. **`God Rays` (`GodRaysInspector.{h,cpp}`)** — child of `Sun` in Outliner (`Overview` + `Marching` / occlusion controls synced with `Sun` direction).
+3. **`Moons` (`LunarInspector.{h,cpp}`)** — 6-slot lunar body selector (`MoonPresets` / `MoonPresetSizes`), synodic phase gizmo, orbital inclination/direction, and appearance tabs with `ConstructCarouselPages`.
+4. **`Stars` (`StarfieldInspector.{h,cpp}`)** — magnitude distribution, Milky Way band, scintillation, and 3-state `Star field bake` (`1024 × 512`, 0 uploads until explicit Bake).
+
+## Phase 4 — World Folder Weather, Wind, Clouds & Fog Inspectors
+5. **`Wind` (`WindInspector.{h,cpp}`)** — compass vector gizmo, gust envelope plot, and multi-source vector sum.
+6. **`Height Fog`, `Atmospheric Fog`, `Local Fog` (`HeightFogInspector`, `AtmosphericFogInspector`, `LocalFogInspector`)** — density falloff plots, inscattering tint, and `.world-quick-presence` toggles.
+7. **`Clouds`, `Precipitation`, `Local Cloud` (`CloudInspector`, `PrecipitationInspector`, `LocalCloudInspector`)** — cloud deck altitude/coverage diagram, rain/snow rate & streak optics, and bounded volume controls.
+8. **`World` Collection Folder (`FolderInspector.{h,cpp}`)** — collection summary, `Visible` / `Hidden` tiles, composition bar,tags, and notes.

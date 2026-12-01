@@ -28,11 +28,24 @@ struct AtmosphereInstanceData
     bool                                            LineAtCivilOnly = true;
 };
 
+struct SunBakeSlotState
+{
+    bool     Baked           = false;
+    bool     SettingsOpen    = false;
+    bool     UseBakedLut     = true;
+    uint32_t ResolutionIndex = 2u; // 0 = 64x16 / 64x64, 1 = 128x32 / 128x128, 2 = 256x64 / 192x192 (default), 3 = 512x128 / 256x256
+    uint64_t BakedRevision   = 0u;
+};
+
 struct SolarInstanceData
 {
-    GeometricRaster::SolarCelestialConfiguration Solar       {};
-    uint32_t                                     DesignIndex = 0u;    // [0..2] - Sun now A / B / C visual selector
-    bool                                         RealTime    = false;
+    GeometricRaster::SolarCelestialConfiguration Solar         {};
+    uint32_t                                     DesignIndex   = 0u;
+    bool                                         RealTime      = false;
+    std::vector<std::string>                     Tags          { "environment", "sky", "light" };
+    std::vector<InspectorNoteCardItem>           NoteCards     { InspectorNoteCardItem{} };
+    SunBakeSlotState                             LightingBake  {};
+    SunBakeSlotState                             DiskBake      {};
 };
 
 struct CloudInstanceData

@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                              SOLARINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Sun (Solar) Inspector (5 tabs: Overview, Temperature, Sun disc, Dynamic, Baking)
+// 🧩 1:1 Project Zero parity Sun (Solar) Inspector (5 sliding carousel tabs: Overview, Temperature, Sun disc, Dynamic, Baking)
 
 #pragma once
 
@@ -23,19 +23,36 @@ public:
         const GeometricRaster::AtmosphericMediumConfiguration& ActiveMedium,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
-    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return ActivePage; }
-    [[nodiscard]] uint32_t QuerySkyViewUploads() const noexcept { return SolarBakeLut.QueryUploadCount(); }
+    void SetActivePage(uint32_t PageIndex, bool Animate = false) noexcept
+    {
+        Carousel.SelectPage(PageIndex, 5u, Animate);
+    }
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress01) noexcept
+    {
+        Carousel.ConfigureSimulatedSlide(FromPage, ToPage, Direction, Progress01);
+    }
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
+    [[nodiscard]] uint32_t QuerySkyViewUploads() const noexcept
+    {
+        return LightingBakeSurface.QueryUploadCount() + DiskBakeSurface.QueryUploadCount();
+    }
 
 private:
-    void UpdateSolarSkySurface(const GeometricRaster::SolarCelestialConfiguration& Solar, uint32_t DesignIndex);
-    void UpdateSolarBakeSurface(const GeometricRaster::SolarCelestialConfiguration& Solar);
+    void UpdateLightingBakeSurface(
+        const GeometricRaster::SolarCelestialConfiguration& Solar,
+        uint32_t                                            ResolutionIndex,
+        uint64_t                                            BakedRevision);
+    void UpdateDiskBakeSurface(
+        const GeometricRaster::SolarCelestialConfiguration& Solar,
+        uint32_t                                            ResolutionIndex,
+        uint64_t                                            BakedRevision);
 
-    uint32_t                ActivePage         = 0u;
-    uint32_t                ActiveDragId       = 0u;
-    float                   PlanckProbeNm      = 550.0f;
-    InspectorPreviewSurface SunNowPreview      {};
-    InspectorPreviewSurface SolarBakeLut       {};
+    InspectorPageCarouselState Carousel            {};
+    uint32_t                   ActiveDragId        = 0u;
+    float                      PlanckProbeNm       = 550.0f;
+    InspectorPreviewSurface    LightingBakeSurface {};
+    InspectorPreviewSurface    DiskBakeSurface     {};
 };
 
 } // namespace Frontier
