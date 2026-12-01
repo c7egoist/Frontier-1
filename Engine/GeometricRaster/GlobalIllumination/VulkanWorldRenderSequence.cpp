@@ -8,7 +8,7 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
-#include "Engine/GeometricRaster/SurfelGi/HtmlSurfelGiRenderPass.h"
+#include "Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h"
 #include "Engine/Lifecycle/ThoughtLog.h"
 #include "Engine/GeometricRaster/Atmosphere/CloudNoiseVolume.h"
 #include "Engine/GeometricRaster/Atmosphere/J2000BrightStarRepository.h"
@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <unordered_map>
 
 namespace Frontier::GeometricRaster
@@ -859,11 +860,11 @@ bool VulkanWorldRenderSequence::InitializeSequence(
                 : "NO");
         std::fflush(stdout);
 
-        HtmlSurfelGiPass = std::make_unique<HtmlSurfelGiRenderPass>();
-        if (!HtmlSurfelGiPass->Initialize(BoundDevice, CompiledShaderDirectory, ActiveEventPump))
+        SurfelGiPass = std::make_unique<SurfelGiRenderPass>();
+        if (!SurfelGiPass->Initialize(BoundDevice, CompiledShaderDirectory, ActiveEventPump))
         {
-            std::fprintf(stderr, "[VulkanWorldRenderSequence] WARNING: HtmlSurfelGiRenderPass failed to initialize (falling back to legacy SurfelGI path)\n");
-            HtmlSurfelGiPass.reset();
+            std::fprintf(stderr, "[VulkanWorldRenderSequence] WARNING: SurfelGiRenderPass failed to initialize (falling back to legacy SurfelGI path)\n");
+            SurfelGiPass.reset();
         }
         DispatchEncoder.PersistProgramCache();
         return true;
@@ -873,10 +874,10 @@ bool VulkanWorldRenderSequence::InitializeSequence(
 
 void VulkanWorldRenderSequence::TeardownSequence() noexcept
 {
-    if (HtmlSurfelGiPass)
+    if (SurfelGiPass)
     {
-        HtmlSurfelGiPass->Teardown();
-        HtmlSurfelGiPass.reset();
+        SurfelGiPass->Teardown();
+        SurfelGiPass.reset();
     }
     if (BoundDevice != nullptr && BoundDevice->Ready())
     {
@@ -1128,9 +1129,9 @@ bool VulkanWorldRenderSequence::QueryHardwareGpuActive() const noexcept
 
 bool VulkanWorldRenderSequence::QueryNeedsTemporalSettleFrame() const noexcept
 {
-    if (LastRenderedUsedSurfelGi && HtmlSurfelGiPass != nullptr && HtmlSurfelGiPass->Ready())
+    if (LastRenderedUsedSurfelGi && SurfelGiPass != nullptr && SurfelGiPass->Ready())
     {
-        return HtmlSurfelGiPass->QueryHasPendingSettleFrames();
+        return SurfelGiPass->QueryHasPendingSettleFrames();
     }
     return HighEndSvgfSettleFramesRemaining > 0u;
 }
@@ -1245,7 +1246,7 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
     if (Slot.HasGpuTimestamps && Slot.TimestampQueryPool != VK_NULL_HANDLE)
     {
         uint64_t Stamps[10u]{};
-        const uint32_t QueryCount = Slot.UsedHtmlSurfelGi ? 9u : 10u;
+        const uint32_t QueryCount = Slot.UsedSurfelGi ? 9u : 10u;
         if (vkGetQueryPoolResults(
                 BoundDevice->AccessDevice(),
                 Slot.TimestampQueryPool,
@@ -1265,14 +1266,14 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
                 const uint64_t DB = Stamps[B] & Mask;
                 return (DB >= DA) ? static_cast<float>(static_cast<double>(DB - DA) * PeriodMs) : 0.0f;
             };
-            if (Slot.UsedHtmlSurfelGi && HtmlSurfelGiPass)
+            if (Slot.UsedSurfelGi && SurfelGiPass)
             {
                 uint64_t MaskedStamps[9u]{};
                 for (uint32_t K = 0u; K < 9u; ++K)
                 {
                     MaskedStamps[K] = Stamps[K] & Mask;
                 }
-                HtmlSurfelGiPass->PopulateTimingFromTimestamps(
+                SurfelGiPass->PopulateTimingFromTimestamps(
                     MaskedStamps, 8u, BoundDevice->QueryTimestampPeriodNs(), LastViewportTiming);
                 LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(7u, 8u);
                 LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 8u);
@@ -1303,7 +1304,7 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
     Slot.CommandBuffer    = VK_NULL_HANDLE;
     Slot.TimelineSignal   = 0ull;
     Slot.HasGpuTimestamps = false;
-    Slot.UsedHtmlSurfelGi = false;
+    Slot.UsedSurfelGi     = false;
 }
 
 void VulkanWorldRenderSequence::RetirePendingPrecompute(bool BlockIfBusy) noexcept
@@ -8071,7 +8072,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         LastSceneSyncMilliseconds = 0.0f;
     }
 
-    // Native HTML 6-Pass Adaptive 3D Surfel GI + Hi-Z GTAO Pipeline (Engine == SurfelGi)
+    // Adaptive 3D Surfel GI + 4-Tier Hybrid Direct + SVGF + Hi-Z GTAO Pipeline (Engine == SurfelGi)
     const bool SurfelSupportedDebug =
         (Config.DebugChannel == 0u) ||
         (Config.DebugChannel >= 1u && Config.DebugChannel <= 11u) ||
@@ -8080,10 +8081,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         SurfelSupportedDebug &&
         !Config.NaniteWireframeOverlay &&
         Scene.Portals.empty() &&
-        HtmlSurfelGiPass &&
-        HtmlSurfelGiPass->Ready())
+        SurfelGiPass &&
+        SurfelGiPass->Ready())
     {
-        return ExecuteHtmlSurfelGiDispatch(
+        return ExecuteSurfelGiDispatch(
             Config, FrameIndex, Camera, Scene,
             CopyToReadbackStaging, CopyToDisplayImage2D, OutDisplayRgba8);
     }
@@ -10058,7 +10059,7 @@ void VulkanWorldRenderSequence::RecordPendingClusterInstanceUpload(VkCommandBuff
     PendingClusterInstGpuCopy = false;
 }
 
-bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
+bool VulkanWorldRenderSequence::ExecuteSurfelGiDispatch(
     const WorldRenderConfiguration& Config,
     uint32_t                        FrameIndex,
     const PerspectiveCameraBasis&   Camera,
@@ -10132,7 +10133,7 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
 
     // Ensure CWBVH8 TLAS is live ONLY before split warmup traces hemisphere rays;
     // normal live drags record the TLAS copy inline inside Cmd with ZERO GPU queue drain!
-    if (PendingTlasGpuCopy && HtmlSurfelGiPass->QueryNeedsWarmup())
+    if (PendingTlasGpuCopy && SurfelGiPass->QueryNeedsWarmup())
     {
         VkCommandBuffer TlasCmd = BoundDevice->BeginSingleTimeCommands();
         if (TlasCmd != VK_NULL_HANDLE)
@@ -10156,7 +10157,7 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     WarmupExt.CwbvhTlasPrimIndices = CwbvhTlasPrimIndexBuffer.BufferHandle;
     WarmupExt.CwbvhTlasNodeCount   = UploadedCwbvhTlasNodeCount;
 
-    if (!HtmlSurfelGiPass->PrepareSceneAndRunSplitWarmupIfNeeded(SlotIdx, Config, Camera, Scene, WarmupExt))
+    if (!SurfelGiPass->PrepareSceneAndRunSplitWarmupIfNeeded(SlotIdx, Config, Camera, Scene, WarmupExt))
     {
         return false;
     }
@@ -10288,7 +10289,7 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     Ext.VisibleClusterDrawTable = VisibleClusterDrawBuffer.BufferHandle;
     Ext.LegacyShadedTriangles   = ShadedTriangleBuffer.BufferHandle;
 
-    if (!HtmlSurfelGiPass->RecordSurfelGiFrame(
+    if (!SurfelGiPass->RecordSurfelGiFrame(
             Cmd, SlotIdx, Config, FrameIndex, Camera, Scene, Ext,
             UseGpuTimers ? ActiveQueryPool : VK_NULL_HANDLE, 0u))
     {
@@ -10297,7 +10298,7 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
     }
 
     // 5. Copy DisplayRgba8 -> DisplayOutputImage2D (editor viewport) and/or OutputReadbackStagingBuffer (validation)
-    const VkImage SrcImg = HtmlSurfelGiPass->AccessDisplayImage();
+    const VkImage SrcImg = SurfelGiPass->AccessDisplayImage();
     if (SrcImg != VK_NULL_HANDLE && (CopyToDisplayImage2D || CopyToReadbackStaging))
     {
         VkImageMemoryBarrier SrcToXfer {};
@@ -10407,34 +10408,34 @@ bool VulkanWorldRenderSequence::ExecuteHtmlSurfelGiDispatch(
 
     // Submit async & await when readback requested (Phase 1: immediate failure on submit error / VK_ERROR_DEVICE_LOST)
     const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd);
-    HtmlSurfelGiPass->NotifySubmittedTick(SyncPoint);
+    SurfelGiPass->NotifySubmittedTick(SyncPoint);
     if (SyncPoint == 0ull)
     {
-        std::fprintf(stderr, "[VulkanWorldRenderSequence] HtmlSurfelGi DispatchCommandBufferAsync failed (%ux%u, DeviceLost=%d)\n",
+        std::fprintf(stderr, "[VulkanWorldRenderSequence] SurfelGi DispatchCommandBufferAsync failed (%ux%u, DeviceLost=%d)\n",
                      WidthPx, HeightPx, BoundDevice->QueryDeviceLost() ? 1 : 0);
         BoundDevice->FreeCommandBuffer(Cmd);
         ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
         ActiveSlot.TimelineSignal   = 0ull;
         ActiveSlot.HasGpuTimestamps = false;
-        ActiveSlot.UsedHtmlSurfelGi = false;
+        ActiveSlot.UsedSurfelGi     = false;
         return false;
     }
     ActiveSlot.CommandBuffer    = Cmd;
     ActiveSlot.TimelineSignal   = SyncPoint;
     ActiveSlot.HasGpuTimestamps = UseGpuTimers;
-    ActiveSlot.UsedHtmlSurfelGi = true;
+    ActiveSlot.UsedSurfelGi     = true;
 
     if (SyncReadbackMode)
     {
         const uint64_t ReadbackTimeoutNs = QueryHardwareGpuActive() ? 60000000000ull : 180000000000ull;
         if (!BoundDevice->AwaitTimelineTick(SyncPoint, ReadbackTimeoutNs))
         {
-            std::fprintf(stderr, "[VulkanWorldRenderSequence] HtmlSurfelGi AwaitTimelineTick timed out (%ux%u)\n", WidthPx, HeightPx);
+            std::fprintf(stderr, "[VulkanWorldRenderSequence] SurfelGi AwaitTimelineTick timed out (%ux%u)\n", WidthPx, HeightPx);
             BoundDevice->FreeCommandBuffer(Cmd);
             ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
             ActiveSlot.TimelineSignal   = 0ull;
             ActiveSlot.HasGpuTimestamps = false;
-            ActiveSlot.UsedHtmlSurfelGi = false;
+            ActiveSlot.UsedSurfelGi     = false;
             return false;
         }
         RetireLiveFrameSlot(SlotIdx, false);
@@ -10495,9 +10496,9 @@ bool VulkanWorldRenderSequence::PickObjectAtPixel(
 
     if (LastRenderedUsedSurfelGi)
     {
-        if (HtmlSurfelGiPass && HtmlSurfelGiPass->Ready())
+        if (SurfelGiPass && SurfelGiPass->Ready())
         {
-            return HtmlSurfelGiPass->PickObjectAtPixel(PixelX, PixelY, OutResult, IsSelectableInstance);
+            return SurfelGiPass->PickObjectAtPixel(PixelX, PixelY, OutResult, IsSelectableInstance);
         }
         return false;
     }

@@ -9,12 +9,14 @@
 //                                                        INCLUDES
 //------------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #if __has_include("FrontierBuildInfo.h")
@@ -76,12 +78,12 @@ struct ViewportTimingBreakdown
     float AvgLightEvalsPerPixel     = 0.0f;  // [cnt]- Average light evaluations per pixel for active lighting mode
     float LightRelativeRmsePct      = 0.0f;  // [%]  - Measured relative RMSE vs ExactReference
 
-    // Native HTML 6-Pass Adaptive 3D Surfel GI + Hi-Z GTAO per-pass GPU timestamps [ms]
+    // Adaptive 3D Surfel GI + 4-Tier Hybrid Direct + SVGF + Hi-Z GTAO per-pass GPU timestamps [ms]
     float SurfelGiVisGBufferMs      = 0.0f;  // [ms] - Pass 1: SurfelVisibilityGBuffer
     float SurfelGiLodTransferMs     = 0.0f;  // [ms] - Pass 2a: SurfelLodTransfer
     float SurfelGiRadiosityMs       = 0.0f;  // [ms] - Pass 2b: SurfelRadiosityIntegrate (0 ms when Frozen)
-    float SurfelGiDirectShadowMs    = 0.0f;  // [ms] - Pass 3: EmissiveDirectShadow
-    float SurfelGiPenumbraFilterMs  = 0.0f;  // [ms] - Pass 4: BlockerPenumbraFilter
+    float SurfelGiDirectShadowMs    = 0.0f;  // [ms] - Pass 3: 4-Tier Hybrid Deterministic Direct Lighting
+    float SurfelGiPenumbraFilterMs  = 0.0f;  // [ms] - Pass 4: Temporal Shadow + 3-Step Joint SVGF A-Trous Denoiser
     float SurfelGiHiZGtaoMs         = 0.0f;  // [ms] - Pass 4a+4b: SurfelDepthPyramid + SurfelHiZGtao
     float SurfelGiSpecularResolveMs = 0.0f;  // [ms] - Pass 5+6: SurfelGiSpecularResolve
 };
@@ -152,7 +154,7 @@ struct PhysicsTelemetryReading
     {
     case 0u: return "NoShadow";      // MatCap has no lighting/shadow pipeline
     case 1u: return QueryShadowShortLabel(ShadowAlg);
-    case 2u: return "ReSTIR-DI";     // 3D Surfel GI uses ReSTIR-DI + Penumbra Filter (not solar ContactPCSS)
+    case 2u: return "4Tier-SVGF";    // 3D Surfel GI uses 4-Tier Deterministic Direct + 3-Step SVGF (zero ReSTIR)
     case 3u: return "CWBVH8-SVGF";   // High-End GI uses CWBVH8 + Stokes + Temporal SVGF
     case 4u: return "PathMIS";       // Path Tracer Realtime
     case 5u: return "PathMIS";       // Path Tracer Final

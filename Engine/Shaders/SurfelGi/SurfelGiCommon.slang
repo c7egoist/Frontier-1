@@ -1,8 +1,8 @@
 /*============================================================================================================================================
                                                         SURFELGICOMMON.SLANG
 ============================================================================================================================================*/
-// Shared 1:1 HTML/WebGPU 3D Surfel GI uniforms, CWBVH8 TLAS/BLAS traversal, Toroidal Clipmap SH1 cloud evaluation,
-// unified luminaire (AreaQuad / IES / Tube / Sun / Point) + Karis GGX specular BRDF, and AgX Studio Neutral tonemapper.
+// Frontier Adaptive 3D Surfel GI shared uniforms, CWBVH8 TLAS/BLAS traversal, Toroidal Clipmap SH1 cloud evaluation,
+// 4-Tier Deterministic Hybrid Direct Lighting (Sun / Top-K / CubeGridPodAtlas / StaticToroidalClipmap), Karis GGX BRDF, and AgX Studio Neutral tonemapper.
 
 #ifndef FRONTIER_SURFEL_GI_COMMON_SLANG
 #define FRONTIER_SURFEL_GI_COMMON_SLANG
@@ -20,7 +20,7 @@ static const uint  kSurfelCellsPerLevel = 32768u;
 static const uint  kSurfelMatFlagThinGlass = 1u << 0u;
 static const uint  kSurfelMatFlagSkyDome   = 1u << 1u;
 
-// Exact 432-byte UBO (static_assert enforced in HtmlSurfelGiRenderPass.h, 512-byte dynamic ring slice)
+// Exact 496-byte UBO (static_assert enforced in SurfelGiRenderPass.h, fits cleanly inside 512-byte dynamic ring slice)
 struct GpuSurfelGiFrameUniforms
 {
     float4 CamOriginTanX;        // [0]   xyz = CameraOrigin,  w = TanHalfFovX
@@ -35,7 +35,7 @@ struct GpuSurfelGiFrameUniforms
     uint4  SceneMeta;            // [144] x = TlasNodeCount, y = LumCount, z = SurfelCount (HighWater), w = IesCount
     uint4  GridAndVisMeta;       // [160] x = HeaderWordCount, y = VisBufferMode (0=CWBVH8,1=Phase7A,2=LegacyFlat), z = MatCount, w = InstCount
     float4 SkyTopAndExposure;    // [176] xyz = SkyZenithRgb, w = ExposureGain * 1.38
-    float4 SkyGroundAndFlags;    // [192] xyz = SkyGroundRgb, w = FlagsMask (1=Dust,2=Refl,4=ContactRay,8=HasPrevHist,16=Dynamic,32=Warmup)
+    float4 SkyGroundAndFlags;    // [192] xyz = SkyGroundRgb, w = FlagsMask (2=Refl,4=ContactRay,8=PrevHist,16=Dyn,32=Warmup,64=LumTopo,128=Lights,256=Geom,512=FullRefl,1024=CacheRefl,2048=SunMoved,4096=ShadowSettle)
     float4 QualityKnobs;         // [208] x = GiIntensity, y = ShadowSoftness, z = ReflectionStrength, w = SplitRatio
     float4 GiTraceKnobs;         // [224] x = RaysPerSurfel, y = MaxTraceDistM, z = DiffusionBlend, w = ContactRayRangeM
     float4 ClipmapMeta;          // [240] x = BaseCellSize (0.40), y = InvBaseCellSize (2.5), z = TimeSec, w = WarmupBounceFlag (>0.5 warmup, <-0.5 dynamic, 0 steady)
@@ -43,8 +43,23 @@ struct GpuSurfelGiFrameUniforms
     int4   ClipmapOrigin[6];     // [272..367] 6 x int4 toroidal clipmap window cell origins
     float4 HiZGtaoParams;        // [368] x = Strength, y = SearchRadiusM, z = SliceCount, w = StepsPerSide
     uint4  DebugAndGtaoMeta;     // [384] x = DebugChannel (0=Lit,1..22=Modular,28=HiZGtaoVis,29=HiZGtaoBentN,30..37=Surfel1..8), y = GtaoEnabled, z = HiZMipCount, w = QualityTier
-    uint4  SelectionOutlineMeta; // [400] x = SelectedInstanceIndex (0xFFFFFFFF => none), y = asuint(WidthPx), z = Reserved, w = Reserved
+    uint4  SelectionOutlineMeta; // [400] x = SelectedInstanceIndex (0xFFFFFFFF => none), y = asuint(WidthPx), z = LocalShadowRayBudget, w = CoarseClipmapRes
     float4 SelectionOutlineColor;// [416] xyz = Selection outline sRGB/Linear color, w = Reserved
+    float4 SunDirAndRadius;      // [432] xyz = Unit World DirectionToSun, w = SunAngularRadiusRadians
+    float4 SunIrradianceAndMode; // [448] xyz = Linear SolarIrradiance, w = asfloat(PackedDirectMeta: bits0..1=Mode, bits4..11=PodCount, bit12=StaticClipmap, bit13=SunEnabled)
+    float4 ClipmapFineParams;    // [464] xy = Snapped FineCenterWorldXY (Z-up horiz), z = FineHalfSpanM, w = FineRes
+    float4 ClipmapCoarseAndGate; // [480] xy = CoarseCenterWorldXY (Z-up horiz), z = CoarseHalfSpanM, w = StaticClipmapErrorGate
+};
+
+// Exact 96-byte Tier-2 Baked Cube-Grid Light Pod record (matching CubeGridPodAtlas.h bit-for-bit)
+struct GpuSurfelLightPod96
+{
+    float4 CenterAndDiameter;    // xyz = FluxCentroidWorld (Z-up), w = BoundingDiameterM
+    float4 RadiusAndPromote;     // x = InfluenceRadiusM, y = NearPromoteRadiusM, z = Lod2ApertureRadiusM, w = TotalFlux
+    float4 Pole0AnchorAndRad;    // xyz = BimodalPole0 Anchor (Z-up), w = Pole0ApertureRadM
+    float4 Pole1AnchorAndRad;    // xyz = BimodalPole1 Anchor (Z-up), w = Pole1ApertureRadM
+    uint4  TilePack0;            // x = Lod2OriginX|(Lod2OriginY<<16), y = Lod2Res|(Lod3Res<<16), z = Lod3OriginX|(Lod3OriginY<<16), w = Flags (bit0=HasBimodal)
+    uint4  TilePack1;            // x = Pole0OriginX|(Pole0OriginY<<16), y = Pole0Res, z = Pole1OriginX|(Pole1OriginY<<16), w = Pole1Res
 };
 
 // Exact 80-byte PBR Material record (5 x float4)
@@ -985,7 +1000,7 @@ float3 EvaluateSurfelAreaQuadIrradiance(float3 P, float3 N, GpuSurfelLuminaire64
     return EvaluateSurfelAreaQuadIrradianceFast(P, N, Lum, EmitN);
 }
 
-// Lean diffuse-only luminaire irradiance evaluator (used by SurfelRadiosity, ReSTIR Pass 3a & Pass 3b)
+// Lean diffuse-only luminaire irradiance evaluator (used by SurfelRadiosity)
 [noinline]
 float3 EvaluateSurfelLuminaireDiffuse(
     GpuSurfelLuminaire64    Lum,
@@ -1319,7 +1334,191 @@ SurfelEmitterSample SampleSurfelLuminaireShadowRay(GpuSurfelLuminaire64 Lum, flo
     return Out;
 }
 
-// Bit-for-bit HTML DisplayPresentOverlay.wgsl AgX Studio Neutral Filmic Curve
+// Shared Karis area-normalized GGX + Clearcoat specular evaluation helper for Tier 0 (Sun), Tier 2 (Pods), & Tier 3 (Clipmap)
+float3 EvaluateSurfelKarisSpecular(
+    float3            N,
+    float3            V,
+    float3            L,
+    float3            SpecLi,
+    float             SpecAngR,
+    SurfelPbrMaterial Mat)
+{
+    float NDotL = max(0.0, dot(N, L));
+    float NDotV = max(1.0e-4, dot(N, V));
+    if (NDotL <= 0.0 || max(SpecLi.x, max(SpecLi.y, SpecLi.z)) <= 1.0e-5)
+    {
+        return float3(0.0);
+    }
+
+    float3 H        = normalize(V + L);
+    float  NDotH    = max(0.0, dot(N, H));
+    float  VDotH    = max(0.0, dot(V, H));
+    float  DielecF0 = pow((Mat.Ior - 1.0) / (Mat.Ior + 1.0), 2.0) * Mat.SpecWeight;
+    float3 F0       = lerp(float3(DielecF0), Mat.Albedo, Mat.Metalness);
+
+    float  Alpha    = max(0.035, Mat.Roughness * Mat.Roughness);
+    float  AlphaP   = clamp(Alpha + SpecAngR * 0.55, 0.035, 1.0);
+    float  AreaNorm = (Alpha * Alpha) / (AlphaP * AlphaP);
+    float  D        = SurfelD_GGX(NDotH, AlphaP) * AreaNorm;
+    float  Vis      = SurfelV_SmithGGXFast(NDotV, NDotL, Alpha);
+    float3 F        = SurfelF_Schlick(VDotH, F0);
+    float3 BrdfSpec = F * (D * Vis * NDotL);
+
+    if (Mat.CoatWeight > 0.01)
+    {
+        float  AlphaC    = max(0.03, Mat.CoatRoughness * Mat.CoatRoughness);
+        float  AlphaCP   = clamp(AlphaC + SpecAngR * 0.55, 0.03, 1.0);
+        float  AreaNormC = (AlphaC * AlphaC) / (AlphaCP * AlphaCP);
+        float  Dc        = SurfelD_GGX(NDotH, AlphaCP) * AreaNormC;
+        float  Vc        = SurfelV_SmithGGXFast(NDotV, NDotL, AlphaC);
+        float3 Fc        = SurfelF_Schlick(VDotH, float3(0.04)) * Mat.CoatWeight;
+        BrdfSpec         = BrdfSpec * (float3(1.0) - Fc) + Fc * (Dc * Vc * NDotL);
+    }
+    return min(float3(14.0), SpecLi * BrdfSpec);
+}
+
+// Tier 0 — Dedicated Analytical Directional Sun Evaluation (evaluated crisp at full-res in Resolve, multiplied by filtered SunVis!)
+SurfelDirectEvalPair EvaluateSurfelTier0Sun(
+    GpuSurfelGiFrameUniforms U,
+    float3                   N,
+    float3                   V,
+    SurfelPbrMaterial        Mat,
+    bool                     ComputeSpec)
+{
+    SurfelDirectEvalPair Out;
+    Out.DiffuseIrradiance = float3(0.0);
+    Out.SpecularRadiance  = float3(0.0);
+    Out.Importance        = 0.0;
+
+    uint PackedMeta = asuint(U.SunIrradianceAndMode.w);
+    if ((PackedMeta & (1u << 13u)) == 0u)
+    {
+        return Out;
+    }
+
+    float3 SunDir = normalize(U.SunDirAndRadius.xyz);
+    float  NDotL  = max(0.0, dot(N, SunDir));
+    if (NDotL <= 0.0)
+    {
+        return Out;
+    }
+
+    float3 SunIrr = U.SunIrradianceAndMode.xyz;
+    Out.DiffuseIrradiance = SunIrr * NDotL;
+    if (ComputeSpec)
+    {
+        float SunAngR = clamp(U.SunDirAndRadius.w, 0.005, 0.25);
+        Out.SpecularRadiance = EvaluateSurfelKarisSpecular(N, V, SunDir, SunIrr, SunAngR, Mat);
+    }
+    Out.Importance = dot(Out.DiffuseIrradiance, float3(0.2126, 0.7152, 0.0722))
+                   + dot(Out.SpecularRadiance,  float3(0.2126, 0.7152, 0.0722)) * 0.85;
+    return Out;
+}
+
+// Tier 2 — Exact -Y-pole Octahedral Directional Codec & Bleed-Free Integer Load (bit-exact with CubeGridPodAtlas.cpp)
+float2 SurfelOctahedralEncodeMinusY(float3 UnitDir)
+{
+    float3 Q     = float3(UnitDir.x, -UnitDir.y, UnitDir.z);
+    float  InvL1 = 1.0 / max(1.0e-6, abs(Q.x) + abs(Q.y) + abs(Q.z));
+    float2 O     = Q.xz * InvL1;
+    if (Q.y < 0.0)
+    {
+        float2 SignO = float2(O.x >= 0.0 ? 1.0 : -1.0, O.y >= 0.0 ? 1.0 : -1.0);
+        O = (1.0 - abs(O.yx)) * SignO;
+    }
+    return O * 0.5 + 0.5;
+}
+
+float3 SampleSurfelPodOctahedralTile(
+    Texture2D<float4> PodAtlasSheet,
+    uint2             TileOriginPx,
+    uint              TileResPx,
+    float3            UnitRayFromLight)
+{
+    if (TileResPx == 0u) return float3(0.0);
+    float2 Uv    = SurfelOctahedralEncodeMinusY(UnitRayFromLight);
+    float  ResF  = float(TileResPx);
+    float2 Coord = clamp(Uv * ResF - 0.5, 0.0, ResF - 1.0);
+    uint2  P0    = uint2(floor(Coord));
+    uint2  P1    = min(P0 + uint2(1, 1), uint2(TileResPx - 1, TileResPx - 1));
+    float2 F     = Coord - float2(P0);
+
+    float3 C00 = PodAtlasSheet.Load(int3(int2(TileOriginPx + uint2(P0.x, P0.y)), 0)).rgb;
+    float3 C10 = PodAtlasSheet.Load(int3(int2(TileOriginPx + uint2(P1.x, P0.y)), 0)).rgb;
+    float3 C01 = PodAtlasSheet.Load(int3(int2(TileOriginPx + uint2(P0.x, P1.y)), 0)).rgb;
+    float3 C11 = PodAtlasSheet.Load(int3(int2(TileOriginPx + uint2(P1.x, P1.y)), 0)).rgb;
+
+    return lerp(lerp(C00, C10, F.x), lerp(C01, C11, F.x), F.y);
+}
+
+// Tier 3 — Static 2-Cascade Toroidal Light Clipmap Lookup (Z-up horizontal WorldPos.xy mapped to toroidal cell grid)
+int2 SurfelWrapToroidalCoord(int2 WorldCell, int Res)
+{
+    int2 M = WorldCell % Res;
+    if (M.x < 0) M.x += Res;
+    if (M.y < 0) M.y += Res;
+    return M;
+}
+
+void SampleSurfelStaticClipmapZUp(
+    Texture2D<float4>        FineIrrTex,
+    Texture2D<float4>        FineDirTex,
+    Texture2D<float4>        CoarseIrrTex,
+    Texture2D<float4>        CoarseDirTex,
+    GpuSurfelGiFrameUniforms U,
+    float3                   WorldPos,
+    float3                   ShadeN,
+    float3                   ViewDir,
+    SurfelPbrMaterial        Mat,
+    out float3               OutDiffIrr,
+    out float3               OutSpecRad,
+    out float                OutCellError)
+{
+    OutDiffIrr   = float3(0.0);
+    OutSpecRad   = float3(0.0);
+    OutCellError = 0.0;
+
+    float FineHalf   = max(0.5, U.ClipmapFineParams.z);
+    float CoarseHalf = max(1.0, U.ClipmapCoarseAndGate.z);
+    int   FineRes    = max(1, int(U.ClipmapFineParams.w + 0.5));
+    int   CoarseRes  = max(1, int(U.SelectionOutlineMeta.w));
+
+    float2 FineUv   = (WorldPos.xy - (U.ClipmapFineParams.xy - float2(FineHalf, FineHalf))) / (2.0 * FineHalf);
+    float  EdgeDist = min(min(FineUv.x, 1.0 - FineUv.x), min(FineUv.y, 1.0 - FineUv.y));
+    float  FineW    = smoothstep(0.0, 0.14, EdgeDist);
+
+    float  CoarseCell  = (2.0 * CoarseHalf) / float(CoarseRes);
+    int2   CoarseCoord = SurfelWrapToroidalCoord(int2(floor(WorldPos.xy / CoarseCell)), CoarseRes);
+    float4 CIrr        = CoarseIrrTex.Load(int3(CoarseCoord, 0));
+    float4 CDir        = CoarseDirTex.Load(int3(CoarseCoord, 0));
+
+    float3 L0     = max(float3(0.0), CIrr.rgb);
+    float  DirR   = saturate(CIrr.a);
+    // Unswizzle Y-up (X, Y_up, Z) stored by StaticToroidalLightClipmap back into Z-up (X, Y_horiz, Z_up)
+    float3 DomDir = normalize(float3(CDir.x, CDir.z, max(0.05, CDir.y)));
+    OutCellError  = CDir.a;
+
+    if (FineW > 0.001)
+    {
+        float  FineCell  = (2.0 * FineHalf) / float(FineRes);
+        int2   FineCoord = SurfelWrapToroidalCoord(int2(floor(WorldPos.xy / FineCell)), FineRes);
+        float4 FIrr      = FineIrrTex.Load(int3(FineCoord, 0));
+        float4 FDir      = FineDirTex.Load(int3(FineCoord, 0));
+        float3 FDomDir   = normalize(float3(FDir.x, FDir.z, max(0.05, FDir.y)));
+
+        L0           = lerp(L0, max(float3(0.0), FIrr.rgb), FineW);
+        DirR         = lerp(DirR, saturate(FIrr.a), FineW);
+        DomDir       = normalize(lerp(DomDir, FDomDir, FineW));
+        OutCellError = lerp(OutCellError, FDir.a, FineW);
+    }
+
+    float NDotL     = max(0.0, dot(ShadeN, DomDir));
+    float NormalMod = lerp(1.0, max(0.16, NDotL / max(0.25, DomDir.z)), DirR * 0.85);
+    OutDiffIrr      = L0 * NormalMod;
+    OutSpecRad      = EvaluateSurfelKarisSpecular(ShadeN, ViewDir, DomDir, L0 * DirR, 0.25, Mat);
+}
+
+// AgX Studio Neutral Filmic Tone Curve
 float3 SurfelAgxStudioNeutralTonemap(float3 HdrIn)
 {
     // Note: WGSL mat3x3f(c0, c1, c2) is column-major! In Slang mul(row-major M, v): rows are transposed from WGSL columns.

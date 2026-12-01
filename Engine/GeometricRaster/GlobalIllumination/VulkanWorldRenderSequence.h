@@ -30,7 +30,7 @@
 namespace Frontier::GeometricRaster
 {
 
-class HtmlSurfelGiRenderPass;
+class SurfelGiRenderPass;
 
 //------------------------------------------------------------------------------------------------------------------------
 //                                           VULKAN WORLD RENDER SEQUENCE
@@ -153,7 +153,7 @@ public:
         uint32_t                       DebugChannel,
         std::vector<uint8_t>&          OutDisplayRgba8);
 
-    [[nodiscard]] const HtmlSurfelGiRenderPass* QueryHtmlSurfelGiPass() const noexcept { return HtmlSurfelGiPass.get(); }
+    [[nodiscard]] const SurfelGiRenderPass* QuerySurfelGiPass() const noexcept { return SurfelGiPass.get(); }
     [[nodiscard]] uint64_t QueryDisplayOutputGeneration() const noexcept { return DisplayOutputGeneration; }
 
     // Unreal HitProxy / Blender GPU-ID style pixel-exact picking with 5x5 spiral tolerance (0.000 ms steady-state cost)
@@ -242,7 +242,7 @@ private:
         std::vector<VkCommandBuffer> ExtraChunkCmds      {}; // WDDM-preemptible strip submits retired with TimelineSignal
         uint64_t                     TimelineSignal      = 0ull;
         bool                         HasGpuTimestamps    = false;
-        bool                         UsedHtmlSurfelGi    = false;
+        bool                         UsedSurfelGi        = false;
     };
 
     struct TopBranchGateRule
@@ -639,15 +639,15 @@ private:
     UnifiedLightingSystem  UnifiedLights                 {};
     std::array<UnifiedLightModeMetrics, 5u> CachedLightModeMetrics {};
 
-    // Native HTML 6-Pass Adaptive 3D Surfel GI Pipeline (Engine == SurfelGi)
-    std::unique_ptr<HtmlSurfelGiRenderPass> HtmlSurfelGiPass {};
+    // Adaptive 3D Surfel GI + 4-Tier Hybrid Direct + SVGF Pipeline (Engine == SurfelGi)
+    std::unique_ptr<SurfelGiRenderPass>     SurfelGiPass {};
     DeviceBufferResource                    PickReadbackBuffer {}; // Tiny 2 KB host-visible buffer for 5x5 click readback
     uint32_t                                LastRenderedPickWidthPx      = 0u;
     uint32_t                                LastRenderedPickHeightPx     = 0u;
     bool                                    LastRenderedUsedSurfelGi     = false;
     bool                                    HasValidRadiometricPickGBuf  = false;
     bool                                    LegacyFlatSceneNeedsSync     = false;
-    [[nodiscard]] bool ExecuteHtmlSurfelGiDispatch(
+    [[nodiscard]] bool ExecuteSurfelGiDispatch(
         const WorldRenderConfiguration& Config,
         uint32_t                        FrameIndex,
         const PerspectiveCameraBasis&   Camera,

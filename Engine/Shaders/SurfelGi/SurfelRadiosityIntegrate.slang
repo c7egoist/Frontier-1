@@ -2,7 +2,7 @@
                                                     SURFELRADIOSITYINTEGRATE.SLANG
 ============================================================================================================================================*/
 // Pass 2b: 3D World Surfel Multi-Bounce Radiosity + Coplanar Spatial Diffusion + Variance-Contracting SH1 Accumulation (@numthreads(64, 1, 1))
-// 1:1 port of AutoSpace HTML SurfelRadiosityIntegrate.wgsl with CWBVH8 tracing & bounded zero-firefly self-emission clamp.
+// Adaptive 3D Surfel Radiosity integration with CWBVH8 tracing & bounded zero-firefly self-emission clamp.
 
 #define SURFEL_DEPTH_ATLAS_RW 1
 #include "SurfelGiCommon.slang"

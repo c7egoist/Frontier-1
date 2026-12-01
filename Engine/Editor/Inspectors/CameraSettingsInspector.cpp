@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <vector>
 
 namespace Frontier
 {
@@ -630,13 +632,13 @@ float CameraSettingsInspector::Construct(
     {
         UpdateRendererHeroSurface(Data);
 
-        // 1:1 HTML Render type hero card (01-camsettings-overview-top.png & 03-cs-ray-overview.png)
+        // Render type hero card
         static constexpr std::array<const char*, 4u> HeroTitles = {{
             "A · PBR", "B · 3D Surfel GI", "C · Ray traced", "D · MatCap"
         }};
         static constexpr std::array<const char*, 4u> HeroSubtitles = {{
             "Direct OpenPBR shading with solar shadows",
-            "CWBVH8 ReSTIR-DI shadows with 3D Surfel GI",
+            "4-Tier Deterministic Direct + 3D Surfel GI + SVGF",
             "BVH or path-traced light, shadows and reflections",
             "Material capture clay & studio surface inspection"
         }};
@@ -737,14 +739,14 @@ float CameraSettingsInspector::Construct(
         WorkspaceAppearance::ConstructTruncatedText(Surface, FontWeightClass::Regular, { LeftX + PadX, Y }, BodyW, 9.6f, ColorRgba{ 138u, 142u, 150u, 255u }, HeroCaptions[EIdx]);
         CursorY = HeroSec.Bottom() + InspectorMetrics::SectionGap;
 
-        // 1:1 HTML Active engine summary navigation card ("Each line opens its page")
+        // Active engine summary navigation card ("Each line opens its page")
         static constexpr std::array<const char*, 4u> SumHeading = {{ "OpenPBR Direct", "Surfel GI", "Ray tracing", "MatCap shading" }};
         static constexpr std::array<const char*, 4u> SumBig     = {{ "PBR", "Surfel", "Ray traced", "MatCap" }};
         static constexpr std::array<const char*, 4u> SumTag     = {{ "Direct", "3D GI", "CWBVH8 GI", "Clay" }};
         const float ScalePct = DisplaySettings ? DisplaySettings->RenderScalePercent : 100.0f;
         char ShadowLine[48]{}, SurfelShadowLine[48]{}, GiLine[48]{}, AoLine[48]{}, OutLine[48]{}, TracerLine[48]{};
         std::snprintf(ShadowLine,       sizeof(ShadowLine),       "CWBVH8 · %.0f rays · %.0f steps", Data.SmrtShadowRays, Data.SmrtMarchSteps);
-        std::snprintf(SurfelShadowLine, sizeof(SurfelShadowLine), "ReSTIR-DI · %.0f emissive rays", Data.EmissiveShadowRayBudget);
+        std::snprintf(SurfelShadowLine, sizeof(SurfelShadowLine), "4-Tier SVGF · %.0f local rays", Data.EmissiveShadowRayBudget);
         std::snprintf(GiLine,           sizeof(GiLine),           "Surfel GI · %.0f m reach", Data.SurfelMaxTraceDistanceM);
         std::snprintf(AoLine,           sizeof(AoLine),           "Hi-Z GTAO · %.0f slices", Data.HiZGtaoSliceCount);
         std::snprintf(OutLine,          sizeof(OutLine),          "%.0f%% · exposure × %.2f", ScalePct, Data.ExposureGain);
@@ -930,20 +932,20 @@ float CameraSettingsInspector::Construct(
         if (ActivePage == 1u)
         {
             const Rectangle2D S { LeftX, CursorY, InnerWidth, 636.0f };
-            InspectorPrimitives::ConstructSectionSurface(Surface, S, "CWBVH8 & ReSTIR shadows");
+            InspectorPrimitives::ConstructSectionSurface(Surface, S, "4-Tier CWBVH8 & SVGF shadows");
             float Y = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
             static constexpr std::array<const char*, 3u> TierTitles = {{
                 "Low (Baked .Irradiance)", "Mid (Dynamic + Hi-Z GTAO)", "High (Full Dynamic + Specular GI)"
             }};
             static constexpr std::array<const char*, 3u> TierSubs = {{
                 "Baked surfel .Irradiance lookup + Hi-Z GTAO crevices.",
-                "Adaptive 3D Surfel GI + Hi-Z GTAO + bent normals + Light-BVH ReSTIR.",
-                "High-density Surfel GI + CWBVH8 glossy specular GI + temporal SVGF."
+                "Adaptive 3D Surfel GI + Hi-Z GTAO + 4-Tier Hybrid Direct + SVGF.",
+                "High-density Surfel GI + CWBVH8 glossy specular GI + 3-Step SVGF."
             }};
             const uint32_t TierIdx = std::min(Data.SurfelGiTierIndex, 2u);
             char NumBuf[8]{}, SubBuf[80]{};
             std::snprintf(NumBuf, sizeof(NumBuf), "%u", TierIdx);
-            std::snprintf(SubBuf, sizeof(SubBuf), "CWBVH8 ReSTIR-DI · %.0f emissive rays · Penumbra Filter", Data.EmissiveShadowRayBudget);
+            std::snprintf(SubBuf, sizeof(SubBuf), "4-Tier Deterministic · %.0f local rays · 3-Step SVGF", Data.EmissiveShadowRayBudget);
             Y = InspectorPrimitives::ConstructMetricReadout(Surface, LeftX + PadX, Y, NumBuf, TierTitles[TierIdx], SubBuf);
             PaintShadowStudyWell(Surface, { LeftX + PadX, Y, BodyW, 108.0f }, TierIdx, Data.SmrtMarchSteps);
             Y += 120.0f;
@@ -974,7 +976,7 @@ float CameraSettingsInspector::Construct(
                 if (PickRefl >= 0) { DisplaySettings->SurfelReflectionMethodIndex = static_cast<uint32_t>(PickRefl); Local = true; }
                 Y += 6.0f;
 
-                static constexpr std::array<const char*, 3u> SurfelDirect = {{ "Auto", "ReSTIR", "Exact" }};
+                static constexpr std::array<const char*, 3u> SurfelDirect = {{ "4-Tier", "Exact", "Fast" }};
                 int32_t PickDirect = -1;
                 (void)InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "DIRECT LIGHTING PATH", SurfelDirect, std::min(DisplaySettings->SurfelDirectLightingIndex, 2u), Input, PickDirect);
                 if (PickDirect >= 0) { DisplaySettings->SurfelDirectLightingIndex = static_cast<uint32_t>(PickDirect); Local = true; }

@@ -2070,7 +2070,7 @@ void ViewportPanel::RenderSettingsSheet(
         WorkspaceAppearance::ConstructWeightedText(
             Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
             WorkspaceSurfaceColors::SecondaryInk, "Direct Light");
-        constexpr std::array<const char*, 3> DirectLabels = {{ "Auto", "ReSTIR", "Exact" }};
+        constexpr std::array<const char*, 3> DirectLabels = {{ "4-Tier", "Exact", "Fast" }};
         for (uint32_t ModeIdx = 0u; ModeIdx < 3u; ++ModeIdx)
         {
             const Rectangle2D Capsule{ GroupX + static_cast<float>(ModeIdx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
@@ -2500,7 +2500,7 @@ void ViewportPanel::RenderSettingsSheet(
     }
     else if (LightEng == 2u)
     {
-        // 3D Surfel GI uses CWBVH8 ReSTIR-DI + Penumbra Filter (never solar Contact PCSS)
+        // 3D Surfel GI uses 4-Tier Deterministic Direct Lighting + 3-Step SVGF Denoiser (zero ReSTIR)
         ShadowDropdownOpen = false;
         const Rectangle2D SurfelTierBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
         SurfelTierButtonBounds      = SurfelTierBtn;
@@ -2551,7 +2551,7 @@ void ViewportPanel::RenderSettingsSheet(
 
         WorkspaceAppearance::ConstructWeightedText(
             Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.6f,
-            ColorRgba{ 144, 148, 156, 255 }, "CWBVH8 ReSTIR-DI + Penumbra Filter active.");
+            ColorRgba{ 144, 148, 156, 255 }, "4-Tier Deterministic Direct + SVGF active.");
         RowY += 22.0f;
     }
     else

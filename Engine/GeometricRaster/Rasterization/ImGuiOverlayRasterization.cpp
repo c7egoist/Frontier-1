@@ -738,7 +738,7 @@ bool ImGuiOverlayRasterization::RebuildSwapchainOrOffscreenTarget(uint32_t Width
         ScSpec.preTransform     = Caps.currentTransform;
         ScSpec.compositeAlpha   = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
         VkPresentModeKHR ChosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
-        if (vkGetPhysicalDeviceSurfacePresentModesKHR != nullptr)
+        if (!RequestedVSyncFifo && vkGetPhysicalDeviceSurfacePresentModesKHR != nullptr)
         {
             uint32_t ModeCount = 0u;
             vkGetPhysicalDeviceSurfacePresentModesKHR(BoundDevice->AccessPhysicalDevice(), WindowSurface, &ModeCount, nullptr);
@@ -767,9 +767,11 @@ bool ImGuiOverlayRasterization::RebuildSwapchainOrOffscreenTarget(uint32_t Width
                 }
             }
         }
-        ScSpec.presentMode      = ChosenPresentMode;
-        ScSpec.clipped          = VK_TRUE;
-        ScSpec.oldSwapchain     = OldSwapchain;
+        ActivePresentMode         = ChosenPresentMode;
+        PendingPresentModeRebuild = false;
+        ScSpec.presentMode        = ChosenPresentMode;
+        ScSpec.clipped            = VK_TRUE;
+        ScSpec.oldSwapchain       = OldSwapchain;
 
         const VkResult CreateScRes = vkCreateSwapchainKHR(LogicalVk, &ScSpec, nullptr, &SwapchainHandle);
         if (OldSwapchain != VK_NULL_HANDLE && vkDestroySwapchainKHR != nullptr)
@@ -1109,7 +1111,8 @@ bool ImGuiOverlayRasterization::PresentImGuiBatches(
 
     TargetWidthPx  = std::max(16u, TargetWidthPx);
     TargetHeightPx = std::max(16u, TargetHeightPx);
-    if (TargetWidthPx != Stats.WidthPx || TargetHeightPx != Stats.HeightPx || TargetAttachments.empty())
+    if (TargetWidthPx != Stats.WidthPx || TargetHeightPx != Stats.HeightPx ||
+        TargetAttachments.empty() || (PendingPresentModeRebuild && Stats.LiveWindowSwapchain))
     {
         if (!RebuildSwapchainOrOffscreenTarget(TargetWidthPx, TargetHeightPx))
         {

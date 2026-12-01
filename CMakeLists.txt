@@ -589,10 +589,9 @@ frontier_compile_modular_slang_shader(SurfelGi/SurfelActiveCompact.slang        
 frontier_compile_modular_slang_shader(SurfelGi/SurfelActiveFinalize.slang                        ComputeEntry                    compute  SurfelActiveFinalize.comp.spv)
 frontier_compile_modular_slang_shader(SurfelGi/SurfelRadiosityCommit.slang                       ComputeEntry                    compute  SurfelRadiosityCommit.comp.spv)
 frontier_compile_modular_slang_shader(SurfelGi/SurfelRadiosityIntegrate.slang                    ComputeEntry                    compute  SurfelRadiosityIntegrate.comp.spv)
-frontier_compile_modular_slang_shader(SurfelGi/EmissiveDirectShadow.slang                        ComputeEntry                    compute  EmissiveDirectShadow.comp.spv)
-frontier_compile_modular_slang_shader(SurfelGi/EmissiveDirectShadowExact.slang                   ComputeEntry                    compute  EmissiveDirectShadowExact.comp.spv)
-frontier_compile_modular_slang_shader(SurfelGi/SurfelRestirSpatial.slang                         ComputeEntry                    compute  SurfelRestirSpatial.comp.spv)
-frontier_compile_modular_slang_shader(SurfelGi/BlockerPenumbraFilter.slang                       ComputeEntry                    compute  BlockerPenumbraFilter.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelDirectLighting.slang                        ComputeEntry                    compute  SurfelDirectLighting.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelShadowTemporal.slang                        ComputeEntry                    compute  SurfelShadowTemporal.comp.spv)
+frontier_compile_modular_slang_shader(SurfelGi/SurfelSvgfAtrous.slang                            ComputeEntry                    compute  SurfelSvgfAtrous.comp.spv)
 frontier_compile_modular_slang_shader(SurfelGi/SurfelDepthPyramid.slang                          ComputeEntry                    compute  SurfelDepthPyramid.comp.spv)
 frontier_compile_modular_slang_shader(SurfelGi/SurfelHiZGtao.slang                               ComputeEntry                    compute  SurfelHiZGtao.comp.spv)
 frontier_compile_modular_slang_shader(SurfelGi/SurfelTileClassify.slang                          ClassifyEntry                   compute  SurfelTileClassify.comp.spv)
@@ -1063,7 +1062,7 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/GeometricRaster/SurfelGi/SurfelLodHierarchy.cpp
     Engine/GeometricRaster/SurfelGi/ToroidalSurfelClipmap.cpp
     Engine/GeometricRaster/SurfelGi/UnifiedLuminairePacker.cpp
-    Engine/GeometricRaster/SurfelGi/HtmlSurfelGiRenderPass.cpp
+    Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.cpp
     Engine/GeometricRaster/Atmosphere/CelestialEphemerisSolver.cpp
     Engine/GeometricRaster/Atmosphere/AtmosphericWindSolver.cpp
     Engine/GeometricRaster/Atmosphere/AtmosphericSkySequence.cpp
@@ -1839,14 +1838,14 @@ if(BUILD_TESTING)
     target_link_libraries(SvgfAndSphericalShadowValidation PRIVATE AutoSpaceProject)
     add_test(NAME SvgfAndSphericalShadowValidation COMMAND SvgfAndSphericalShadowValidation)
 
-    add_executable(HtmlSurfelGiValidation Exhibits/HtmlSurfelGiValidation.cpp)
-    target_include_directories(HtmlSurfelGiValidation PRIVATE
+    add_executable(SurfelGiValidation Exhibits/SurfelGiValidation.cpp)
+    target_include_directories(SurfelGiValidation PRIVATE
         "${CMAKE_SOURCE_DIR}"
         "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
         "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
-    target_compile_definitions(HtmlSurfelGiValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
-    target_link_libraries(HtmlSurfelGiValidation PRIVATE AutoSpaceProject)
-    add_test(NAME HtmlSurfelGiValidation COMMAND HtmlSurfelGiValidation)
+    target_compile_definitions(SurfelGiValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(SurfelGiValidation PRIVATE AutoSpaceProject)
+    add_test(NAME SurfelGiValidation COMMAND SurfelGiValidation)
 
     if(FRONTIER_PROFILE STREQUAL "Editor")
         add_executable(ObjectPickingAndOutlineValidation Exhibits/ObjectPickingAndOutlineValidation.cpp)

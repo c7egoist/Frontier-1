@@ -64,8 +64,8 @@ struct CachedLocalSmoothTriangle
 
 struct ShowcaseWorldAssetEntry
 {
-    std::string            Title                {};                          // [-]   - Outliner & HTML mirror entry title
-    std::string            StableIdentifier     {};                          // [-]   - 1:1 HTML mirror row identifier
+    std::string            Title                {};                          // [-]   - Outliner & scene entry title
+    std::string            StableIdentifier     {};                          // [-]   - Stable scene outliner row identifier
     std::string            MaterialTitle        {};                          // [-]   - Assigned OpenPBR material identifier
     std::string            Subtitle             {};                          // [-]   - Outliner secondary summary caption
     std::string            AuthorNotes          {};                          // [-]   - Authored inspector documentation

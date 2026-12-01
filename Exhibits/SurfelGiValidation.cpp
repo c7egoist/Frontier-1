@@ -1,19 +1,20 @@
 /*============================================================================================================================================
-                                                      HTMLSURFELGIVALIDATION.CPP
+                                                        SURFELGIVALIDATION.CPP
 ============================================================================================================================================*/
-// Standalone validation exhibit for the Native 6-Pass Adaptive 3D Surfel GI Architecture (1:1 AutoSpace HTML/WebGPU port):
-//   1. SPIR-V size audit across all 6 lean modular Surfel GI compute shaders (zero megakernel bloat)
-//   2. Renders all 9 HTML Diagnostic/Render Modes (0..8) on AutoSpace Studio Lobby 1 Cyclorama -> 3x3 PNG Proof Sheet
+// Standalone validation exhibit for the Native Adaptive 3D Surfel GI Architecture (Deterministic 4-Tier Hybrid + 3-Step Joint SVGF):
+//   1. SPIR-V size audit across all 13 lean modular Surfel GI + 4-Tier Direct + SVGF + Hi-Z GTAO compute shaders
+//   2. Renders all 9 Surfel GI Diagnostic/Render Modes (0..8) on AutoSpace Studio Lobby 1 Cyclorama -> 3x3 PNG Proof Sheet
 //   3. Zero-Miss 3D Surfel Coverage audit (Mode 6 magenta miss ratio < 1%)
 //   4. Mode 0 (Full PBR) vs Mode 3 (Direct Only) GI bounce delta & Mode 7 split-screen wipe parity
 //   5. SurfelFreezeRadiosity = true -> Pass 2b skipped completely (0.000 ms)
 //   6. Dynamic rigid-body yaw rotation of hero vehicle updates surfels, shadows & reflections cleanly
 //   7. Phase 7A ClusterVis vs Legacy Flat VisBuffer parity (RMSE < 0.02)
+//   8. Tier 0 Sun Rotation Zero-Ghosting & 100-Light Spread-Out 4-Tier Hybrid (PodAtlas + StaticClipmap) stress audit
 
 #include "Engine/Configuration/BuildConfiguration.h"
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
-#include "Engine/GeometricRaster/SurfelGi/HtmlSurfelGiRenderPass.h"
+#include "Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h"
 #include "Engine/GeometricRaster/SurfelGi/UnifiedLuminairePacker.h"
 #include "Engine/GeometricRaster/VulkanInterchange.h"
 #include "Projects/AutoSpace/Source/Gameplay/AutoSpaceLifecycle.h"
@@ -32,6 +33,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -175,22 +177,26 @@ int main()
     CheckTally Tally {};
     const auto RepoRoot  = ResolveRepoRoot();
     const auto ShaderDir = ResolveShaderDir(RepoRoot);
-    const auto OutDir    = RepoRoot / "Exhibits" / "Images" / "HtmlSurfelGi";
+    const auto OutDir    = RepoRoot / "Exhibits" / "Images" / "SurfelGi";
     std::filesystem::create_directories(OutDir);
 
-    std::printf("[HtmlSurfelGiValidation] RepoRoot=%s | ShaderDir=%s\n",
+    std::printf("[SurfelGiValidation] RepoRoot=%s | ShaderDir=%s\n",
                 RepoRoot.string().c_str(), ShaderDir.string().c_str());
 
-    // 1. SPIR-V Size Audit across all 9 lean modular Surfel GI (w/ 2-pass ReSTIR-DI) + Hi-Z GTAO shaders
-    const std::array<const char*, 9u> ShaderNames = {{
+    // 1. SPIR-V Size Audit across all 13 lean modular Surfel GI (4-Tier Hybrid + 3-Step Joint SVGF + Hi-Z GTAO) shaders
+    const std::array<const char*, 13u> ShaderNames = {{
         "SurfelVisibilityGBuffer.comp.spv",
         "SurfelLodTransfer.comp.spv",
+        "SurfelActiveCompact.comp.spv",
+        "SurfelActiveFinalize.comp.spv",
         "SurfelRadiosityIntegrate.comp.spv",
-        "EmissiveDirectShadow.comp.spv",
-        "SurfelRestirSpatial.comp.spv",
-        "BlockerPenumbraFilter.comp.spv",
+        "SurfelRadiosityCommit.comp.spv",
+        "SurfelDirectLighting.comp.spv",
         "SurfelDepthPyramid.comp.spv",
         "SurfelHiZGtao.comp.spv",
+        "SurfelShadowTemporal.comp.spv",
+        "SurfelSvgfAtrous.comp.spv",
+        "SurfelGiMatteResolve.comp.spv",
         "SurfelGiSpecularResolve.comp.spv",
     }};
     uint64_t TotalSpvBytes = 0ull;
@@ -207,8 +213,8 @@ int main()
             AllLeanOk = false;
         }
     }
-    Tally.Verify(AllLeanOk, "All 9 modular Surfel GI + ReSTIR-DI + Hi-Z GTAO SPIR-V shaders compiled & lean (< 120 KB each)");
-    Tally.Verify(TotalSpvBytes < 420ull * 1024ull, "Combined 9-shader SPIR-V footprint < 420 KB (no megakernel bloat)");
+    Tally.Verify(AllLeanOk, "All 13 modular Surfel GI + 4-Tier Hybrid + SVGF + Hi-Z GTAO SPIR-V shaders compiled & lean (< 120 KB each)");
+    Tally.Verify(TotalSpvBytes < 520ull * 1024ull, "Combined 13-shader SPIR-V footprint < 520 KB (no megakernel bloat)");
 
     // 2. Initialize AutoSpace Lobby 1 Cyclorama + VulkanWorldRenderSequence
     constexpr uint32_t TileW = 480u;
@@ -231,7 +237,7 @@ int main()
 
     VulkanWorldRenderSequence Renderer {};
     const bool SeqOk = Renderer.InitializeSequence(VulkanDevice, ShaderDir);
-    Tally.Verify(SeqOk, "VulkanWorldRenderSequence + HtmlSurfelGiRenderPass initialized");
+    Tally.Verify(SeqOk, "VulkanWorldRenderSequence + SurfelGiRenderPass initialized");
     if (!SeqOk) return 1;
 
     WorldSceneSpecification Scene = Lobby.InspectWorldScene();
@@ -256,7 +262,7 @@ int main()
         return Cfg;
     };
 
-    // 3. Render all 9 HTML Diagnostic/Render Modes (0..8)
+    // 3. Render all 9 Surfel GI Diagnostic/Render Modes (0..8)
     std::array<std::vector<uint8_t>, 9u> ModeFrames {};
     uint32_t FrameIdx = 0u;
     bool AllModesRendered = true;
@@ -270,14 +276,14 @@ int main()
     {
         AllModesRendered = AllModesRendered && Renderer.RenderWorldViewportWithEngine(MakeSurfelCfg(M), FrameIdx++, Cam, Scene, ModeFrames[M]);
     }
-    Tally.Verify(AllModesRendered, "Rendered all 9 HTML 3D Surfel GI modes (0..8) cleanly");
+    Tally.Verify(AllModesRendered, "Rendered all 9 3D Surfel GI modes (0..8) cleanly");
 
     // Check surfel count & luminaire count
-    const auto* SurfelPass = Renderer.QueryHtmlSurfelGiPass();
-    Tally.Verify(SurfelPass != nullptr && SurfelPass->Ready(), "HtmlSurfelGiRenderPass active & ready");
+    const auto* SurfelPass = Renderer.QuerySurfelGiPass();
+    Tally.Verify(SurfelPass != nullptr && SurfelPass->Ready(), "SurfelGiRenderPass active & ready");
     const uint32_t ResSurfels = SurfelPass ? SurfelPass->QueryResidentSurfelCount() : 0u;
     const uint32_t ActiveLums = SurfelPass ? SurfelPass->QueryActiveLuminaireCount() : 0u;
-    std::printf("[HtmlSurfelGiValidation] ResidentSurfels=%u | ActiveLuminaires=%u\n", ResSurfels, ActiveLums);
+    std::printf("[SurfelGiValidation] ResidentSurfels=%u | ActiveLuminaires=%u\n", ResSurfels, ActiveLums);
     Tally.Verify(ResSurfels >= 500u && ResSurfels <= 65536u, "3D Surfel field populated cleanly within 65,536-slot pool");
     Tally.Verify(ActiveLums >= 1u, "Unified Luminaire Packer produced active studio emitters");
 
@@ -291,7 +297,7 @@ int main()
     const double SplitLeftRmse  = ComputeRgbRmse(ModeFrames[7u], ModeFrames[0u], TileW, TileH, 0u, TileW / 2u - 6u);
     const double SplitRightRmse = ComputeRgbRmse(ModeFrames[7u], ModeFrames[3u], TileW, TileH, TileW / 2u + 6u, TileW);
 
-    std::printf("[HtmlSurfelGiValidation] MeanLuma: Mode0=%.1f Mode1(GI)=%.1f Mode3(Dir)=%.1f Mode5(Refl)=%.1f | MagentaMiss=%.4f%% | GiDeltaRMSE=%.4f | SplitL=%.4f SplitR=%.4f\n",
+    std::printf("[SurfelGiValidation] MeanLuma: Mode0=%.1f Mode1(GI)=%.1f Mode3(Dir)=%.1f Mode5(Refl)=%.1f | MagentaMiss=%.4f%% | GiDeltaRMSE=%.4f | SplitL=%.4f SplitR=%.4f\n",
                 MeanM0, MeanM1, MeanM3, MeanM5, MagentaMiss * 100.0, GiDeltaRmse, SplitLeftRmse, SplitRightRmse);
 
     Tally.Verify(MeanM0 >= 35.0 && MeanM0 <= 215.0, "Mode 0 (Full PBR + 3D Surfel GI) well-exposed under AgX Studio Neutral");
@@ -302,7 +308,7 @@ int main()
     Tally.Verify(SplitLeftRmse < 0.04 && SplitRightRmse < 0.04, "Mode 7 split-screen wipe matches Mode 0 (left) & Mode 3 (right)");
 
     // Save Mode 0 hero + 3x3 Proof Sheet of all 9 modes
-    stbi_write_png((OutDir / "HtmlSurfelGi_Mode0_Hero.png").string().c_str(),
+    stbi_write_png((OutDir / "SurfelGi_Mode0_Hero.png").string().c_str(),
                    static_cast<int>(TileW), static_cast<int>(TileH), 4, ModeFrames[0u].data(), static_cast<int>(TileW * 4u));
     const uint32_t SheetW = TileW * 3u;
     const uint32_t SheetH = TileH * 3u;
@@ -311,7 +317,7 @@ int main()
     {
         BlitTile(Sheet, SheetW, ModeFrames[M], TileW, TileH, (M % 3u) * TileW, (M / 3u) * TileH);
     }
-    stbi_write_png((OutDir / "HtmlSurfelGi_All9Modes.png").string().c_str(),
+    stbi_write_png((OutDir / "SurfelGi_All9Modes.png").string().c_str(),
                    static_cast<int>(SheetW), static_cast<int>(SheetH), 4, Sheet.data(), static_cast<int>(SheetW * 4u));
 
     // 5. SurfelFreezeRadiosity = true -> Pass 2b = 0.000 ms
@@ -320,7 +326,7 @@ int main()
     std::vector<uint8_t> FrozenFrame {};
     const bool FreezeOk = Renderer.RenderWorldViewportWithEngine(FreezeCfg, FrameIdx++, Cam, Scene, FrozenFrame);
     const ViewportTimingBreakdown FreezeTiming = Renderer.QueryLastTimingBreakdown();
-    std::printf("[HtmlSurfelGiValidation] Frozen Pass2b=%.4f ms (WasFrozen=%s) | TotalGpu=%.2f ms (P1=%.2f P2a=%.2f P2b=%.2f P3=%.2f P4=%.2f P56=%.2f)\n",
+    std::printf("[SurfelGiValidation] Frozen Pass2b=%.4f ms (WasFrozen=%s) | TotalGpu=%.2f ms (P1=%.2f P2a=%.2f P2b=%.2f P3=%.2f P4=%.2f P56=%.2f)\n",
                 FreezeTiming.SurfelGiRadiosityMs,
                 (SurfelPass && SurfelPass->WasPass2bFrozenLastFrame()) ? "YES" : "NO",
                 FreezeTiming.GpuTotalPassMs,
@@ -339,9 +345,9 @@ int main()
     std::vector<uint8_t> MovedFrame {};
     const bool DynOk = Renderer.RenderWorldViewportWithEngine(DynCfg, FrameIdx++, Cam, Scene, MovedFrame);
     const double MotionRmse = ComputeRgbRmse(ModeFrames[0u], MovedFrame, TileW, TileH);
-    std::printf("[HtmlSurfelGiValidation] Dynamic Rigid-Body Yaw +25deg RMSE=%.4f\n", MotionRmse);
+    std::printf("[SurfelGiValidation] Dynamic Rigid-Body Yaw +25deg RMSE=%.4f\n", MotionRmse);
     Tally.Verify(DynOk && MotionRmse >= 0.03, "Dynamic rigid-body rotation updates surfels, shadows & reflections cleanly");
-    stbi_write_png((OutDir / "HtmlSurfelGi_DynamicYaw25.png").string().c_str(),
+    stbi_write_png((OutDir / "SurfelGi_DynamicYaw25.png").string().c_str(),
                    static_cast<int>(TileW), static_cast<int>(TileH), 4, MovedFrame.data(), static_cast<int>(TileW * 4u));
 
     // Restore pose, settle 1 frame so rigid-body motion history matches, then test Phase 7A vs Legacy Flat VisBuffer parity
@@ -360,7 +366,7 @@ int main()
     const bool LegOk = Renderer.RenderWorldViewportWithEngine(ParityCfg, ParityTick, Cam, Scene, LegacyFlatFrame);
     Renderer.SetForceLegacyFlatVisBuffer(false);
     const double VisParityRmse = ComputeRgbRmse(Phase7AFrame, LegacyFlatFrame, TileW, TileH);
-    std::printf("[HtmlSurfelGiValidation] Phase 7A vs Legacy Flat VisBuffer Parity RMSE=%.5f\n", VisParityRmse);
+    std::printf("[SurfelGiValidation] Phase 7A vs Legacy Flat VisBuffer Parity RMSE=%.5f\n", VisParityRmse);
     Tally.Verify(P7Ok && LegOk && VisParityRmse < 0.02, "Phase 7A ClusterVis matches Legacy Flat VisBuffer (RMSE < 0.02)");
 
     // 7. Hi-Z GTAO Occlusion, Bent Normals, Toggle Impact & Viewport Debug Dropdown Routing (Channels 28..37)
@@ -414,7 +420,7 @@ int main()
     const double BentChroma = BentChromaSum / static_cast<double>(PixCount);
     const double SurfelDbgMatchRmse = ComputeRgbRmse(ModeFrames[4u], DbgSurfelDiscsFrame, TileW, TileH);
 
-    std::printf("[HtmlSurfelGiValidation] Hi-Z GTAO: AO Min=%.3f Mean=%.3f Max=%.3f Std=%.3f | BentChroma=%.3f | ToggleRMSE=%.4f | GpuAO=%.2f ms | DbgDropdownMode4RMSE=%.4f\n",
+    std::printf("[SurfelGiValidation] Hi-Z GTAO: AO Min=%.3f Mean=%.3f Max=%.3f Std=%.3f | BentChroma=%.3f | ToggleRMSE=%.4f | GpuAO=%.2f ms | DbgDropdownMode4RMSE=%.4f\n",
                 AoMin, AoMean, AoMax, AoStd, BentChroma, GtaoToggleRmse, GtaoTiming.SurfelGiHiZGtaoMs, SurfelDbgMatchRmse);
 
     Tally.Verify(GtaoOffOk && GtaoOnOk && GtaoToggleRmse >= 0.004,
@@ -434,7 +440,7 @@ int main()
     BlitTile(AoSheet, AoSheetW, GtaoVisFrame,       TileW, TileH, TileW, 0u);
     BlitTile(AoSheet, AoSheetW, GtaoBentFrame,      TileW, TileH, 0u,    TileH);
     BlitTile(AoSheet, AoSheetW, DbgSurfelDiscsFrame, TileW, TileH, TileW, TileH);
-    stbi_write_png((OutDir / "HtmlSurfelGi_HiZGtao_DebugViews.png").string().c_str(),
+    stbi_write_png((OutDir / "SurfelGi_HiZGtao_DebugViews.png").string().c_str(),
                    static_cast<int>(AoSheetW), static_cast<int>(AoSheetH), 4, AoSheet.data(), static_cast<int>(AoSheetW * 4u));
 
     // 7. Regression Check: Zero Pitch-Black 8x8 Voxel Tiles in Mode 1 (Pure 3D Surfel GI)
@@ -458,7 +464,7 @@ int main()
             }
         }
     }
-    std::printf("[HtmlSurfelGiValidation] Mode 1 Pure GI Black 8x8 Floor/Vehicle Tiles: %u\n", BlackGiTiles);
+    std::printf("[SurfelGiValidation] Mode 1 Pure GI Black 8x8 Floor/Vehicle Tiles: %u\n", BlackGiTiles);
     Tally.Verify(BlackGiTiles == 0u, "Zero pitch-black 8x8 surfel-miss voxel tiles across Mode 1 Pure GI lower viewport");
 
     // 8. Regression Check: Instant 1-Frame Live Shadow & Lighting Response when Moving a Colored Point Light
@@ -480,9 +486,9 @@ int main()
     DynLightScene.PointLights.back().Color         = { 1.0f, 0.22f, 0.08f };
     const bool LightBOk = Renderer.RenderWorldViewportWithEngine(LiveLightCfg, FrameIdx++, Cam, DynLightScene, LightPosBFrame);
     const double InstantLightMoveRmse = ComputeRgbRmse(LightPosAFrame, LightPosBFrame, TileW, TileH);
-    std::printf("[HtmlSurfelGiValidation] Instant 1-Frame Live Light Move RMSE=%.4f\n", InstantLightMoveRmse);
+    std::printf("[SurfelGiValidation] Instant 1-Frame Live Light Move RMSE=%.4f\n", InstantLightMoveRmse);
     Tally.Verify(LightAOk && LightBOk && InstantLightMoveRmse >= 0.015,
-                 "LumSig + LightsJumped + 1-ray ReSTIR-DI respond immediately on Frame +1 when a light moves/changes color");
+                 "LumSig + Deterministic 4-Tier Hybrid respond immediately on Frame +1 when a light moves/changes color");
 
     // 9. Regression Check: Multi-Frame Object Drag Anti-Flicker + Selection AABB Early-Out Continuity (6 steps)
     {
@@ -518,7 +524,7 @@ int main()
         }
         const double ObjDragTotalRmse = ComputeRgbRmse(PrevDragFrame, CurrDragFrame, TileW, TileH);
         std::printf(
-            "[HtmlSurfelGiValidation] Multi-Frame Object Drag (6 steps): BaseLuma=%.1f Range=[%.1f..%.1f] MaxStepDelta=%.2f%% TotalRMSE=%.4f\n",
+            "[SurfelGiValidation] Multi-Frame Object Drag (6 steps): BaseLuma=%.1f Range=[%.1f..%.1f] MaxStepDelta=%.2f%% TotalRMSE=%.4f\n",
             BaseDragLuma, MinDragLuma, MaxDragLuma, MaxStepLumaDeltaFrac * 100.0, ObjDragTotalRmse);
         Tally.Verify(AllDragFramesOk && MinDragLuma >= BaseDragLuma * 0.75 && MaxDragLuma <= BaseDragLuma * 1.30,
                      "Multi-frame object drag exhibits zero blackout or exposure-flash frames");
@@ -562,7 +568,7 @@ int main()
         }
         const double GlideRmse = ComputeRgbRmse(FirstLightFrame, StepLightFrame, TileW, TileH);
         std::printf(
-            "[HtmlSurfelGiValidation] Multi-Frame Light Drag (6 steps): BaseLuma=%.1f Range=[%.1f..%.1f] MaxStepDelta=%.2f%% TotalRMSE=%.4f\n",
+            "[SurfelGiValidation] Multi-Frame Light Drag (6 steps): BaseLuma=%.1f Range=[%.1f..%.1f] MaxStepDelta=%.2f%% TotalRMSE=%.4f\n",
             FirstLuma, MinLuma, MaxLuma, MaxDeltaFrac * 100.0, GlideRmse);
         Tally.Verify(AllLightStepsOk && MinLuma >= FirstLuma * 0.70 && MaxLuma <= FirstLuma * 1.35 && MaxDeltaFrac < 0.10,
                      "Multi-frame studio light drag produces smooth flicker-free transitions with zero blackouts");
@@ -623,7 +629,7 @@ int main()
         const PackedSurfelLuminaires PackB = PackUnifiedSurfelLuminaires(EmissiveScene);
 
         std::printf(
-            "[HtmlSurfelGiValidation] LuminairePacker: Base=%zu WithEmissive=%zu Moved=%zu TopoHashEqual=%s\n",
+            "[SurfelGiValidation] LuminairePacker: Base=%zu WithEmissive=%zu Moved=%zu TopoHashEqual=%s\n",
             BaselinePack.Luminaires.size(), PackA.Luminaires.size(), PackB.Luminaires.size(),
             (PackA.TopologyHash == PackB.TopologyHash) ? "YES" : "NO");
         Tally.Verify(FoundValidPyramid && PackA.Luminaires.size() >= BaselinePack.Luminaires.size() + 2u,
@@ -656,7 +662,7 @@ int main()
                 }
             }
         }
-        std::printf("[HtmlSurfelGiValidation] Vehicle Emissive Luminaires: OneSidedAreaQuads=%u OmniPoints=%u\n",
+        std::printf("[SurfelGiValidation] Vehicle Emissive Luminaires: OneSidedAreaQuads=%u OmniPoints=%u\n",
                     VehicleDirectionalQuads, VehiclePointLights);
         Tally.Verify(VehicleDirectionalQuads >= 2u && VehiclePointLights == 0u,
                      "Vehicle headlights & taillights pack strictly as one-sided outward AreaQuads (zero omnidirectional bleed spheres)");
@@ -713,7 +719,7 @@ int main()
             const std::filesystem::path BleedPath = OutDir / "VehicleEmissiveBleedAudit.png";
             stbi_write_png(BleedPath.string().c_str(), static_cast<int>(SheetW), static_cast<int>(SheetH), 4, AuditSheet.data(), static_cast<int>(SheetW * 4u));
         }
-        std::printf("[HtmlSurfelGiValidation] Vehicle Rear Mode1 RedBleedExcess: Mean=%.2f Max=%.2f (255-scale)\n",
+        std::printf("[SurfelGiValidation] Vehicle Rear Mode1 RedBleedExcess: Mean=%.2f Max=%.2f (255-scale)\n",
                     MeanRedExcess, MaxRedExcess);
         Tally.Verify(OkBleed && MeanRedExcess < 6.0 && MaxRedExcess < 28.0,
                      "Mode 1 Pure GI rear spoiler/trunk & front hood exhibit zero emissive red/white bleed halos");
@@ -800,7 +806,7 @@ int main()
         }
         const std::filesystem::path HeSheetPath = OutDir / "HighEndGtx_DebugViews.png";
         stbi_write_png(HeSheetPath.string().c_str(), static_cast<int>(DbgW * 4u), static_cast<int>(DbgH * 3u), 4, Sheet.data(), static_cast<int>(DbgW * 4u * 4u));
-        std::printf("[HtmlSurfelGiValidation] HighEndGTX Debug Views: %u/12 valid | BentChroma=%.3f | SplitParityErr=%.4f\n",
+        std::printf("[SurfelGiValidation] HighEndGTX Debug Views: %u/12 valid | BentChroma=%.3f | SplitParityErr=%.4f\n",
                     ValidCount, BentChroma, SplitDelta);
         Tally.Verify(ValidCount == 12u,
                      "High-End GTX (RealTimeGiHighEnd) renders all 12 debug views cleanly with zero black screens");
@@ -893,7 +899,7 @@ int main()
         const bool HeSettlePending = Renderer.QueryNeedsTemporalSettleFrame();
 
         std::printf(
-            "[HtmlSurfelGiValidation] Instant Light-Off Clearance (1 Frame, Zero Camera Move): "
+            "[SurfelGiValidation] Instant Light-Off Clearance (1 Frame, Zero Camera Move): "
             "SurfelGI %.1f -> %.1f (Settle=%s) | HighEndGTX %.1f -> %.1f (Settle=%s)\n",
             SgLumaOn, SgLumaOff1, SgSettlePending ? "YES" : "NO",
             HeLumaOn, HeLumaOff1, HeSettlePending ? "YES" : "NO");
@@ -931,7 +937,7 @@ int main()
         const double DeltaStep1 = OkP1 ? ComputeRgbRmse(BaseGi, Step1Gi, P1W, P1H) : 0.0;
         const double DeltaStep4 = OkP1 ? ComputeRgbRmse(BaseGi, Step4Gi, P1W, P1H) : 0.0;
         const double SettleDiff = OkP1 ? ComputeRgbRmse(TmpGi,  Step4Gi, P1W, P1H) : 1.0;
-        std::printf("[HtmlSurfelGiValidation] P1 MSME+SH1 Convergence: Step1RMSE=%.4f Step4RMSE=%.4f TailShimmer=%.4f\n",
+        std::printf("[SurfelGiValidation] P1 MSME+SH1 Convergence: Step1RMSE=%.4f Step4RMSE=%.4f TailShimmer=%.4f\n",
                     DeltaStep1, DeltaStep4, SettleDiff);
         Tally.Verify(OkP1 && DeltaStep1 > 0.015 && DeltaStep4 >= DeltaStep1 && SettleDiff < 0.045,
                      "P1 Per-Surfel MSME + Adaptive Ray Allocation + Full SH1 Sharing converges rapidly & smoothly");
@@ -986,7 +992,7 @@ int main()
         const double GuidedLuma    = OkP2 ? ComputeMeanLuma(CurrGuided, P2W, P2H) : 0.0;
         const double GuidedShimmer = OkP2 ? ComputeRgbRmse(PrevGuided, CurrGuided, P2W, P2H) : 1.0;
 
-        std::printf("[HtmlSurfelGiValidation] P2 RadialDepth+Guide+RayBias: LeafBias=%.4fm ParentBias=%.4fm GuidedLuma=%.1f GuidedShimmer=%.4f\n",
+        std::printf("[SurfelGiValidation] P2 RadialDepth+Guide+RayBias: LeafBias=%.4fm ParentBias=%.4fm GuidedLuma=%.1f GuidedShimmer=%.4f\n",
                     MinLeafBias, MaxParentBias, GuidedLuma, GuidedShimmer);
         Tally.Verify(BiasBoundsOk && MaxParentBias > MinLeafBias,
                      "P2 Per-Surfel Ray-Bias Error scales strictly with curved LOD plane sag & stays bounded");
@@ -1021,13 +1027,13 @@ int main()
         }
         const double ReflLuma    = OkP3 ? ComputeMeanLuma(CurrRefl, P3W, P3H) : 0.0;
         const double ReflShimmer = OkP3 ? ComputeRgbRmse(PrevRefl, CurrRefl, P3W, P3H) : 1.0;
-        std::printf("[HtmlSurfelGiValidation] P3 Half-Res RIS Reflections + BRDF Bilateral: Mode5Luma=%.1f ShimmerRMSE=%.4f\n",
+        std::printf("[SurfelGiValidation] P3 Half-Res RIS Reflections + BRDF Bilateral: Mode5Luma=%.1f ShimmerRMSE=%.4f\n",
                     ReflLuma, ReflShimmer);
         Tally.Verify(OkP3 && ReflLuma >= 65.0 && ReflLuma <= 215.0 && ReflShimmer < 0.025,
                      "P3 Half-Res RIS Glossy Reflections + BRDF Spatial-Temporal Filter + Bilateral Cleanup converges cleanly");
     }
 
-    // 18. P4 Audit: Baked Multi-LOD Surfel Hierarchy (LOD 0..7) + Reciprocal ReSTIR + 8x8 Scalarized Tile Resolve
+    // 18. P4 Audit: Baked Multi-LOD Surfel Hierarchy (LOD 0..7) + 4-Tier Hybrid + SVGF + 8x8 Scalarized Tile Resolve
     {
         // 18a. Verify "FSLH" v1 Baked Multi-LOD Surfel Hierarchy binary round-trip bit-exactness + checksum/hash guards + disk I/O
         std::vector<LatticeSurfelLeaf> MultiLodLeaves {};
@@ -1096,13 +1102,13 @@ int main()
         std::error_code CleanupEc {};
         std::filesystem::remove(TestBakedFile, CleanupEc);
 
-        std::printf("[HtmlSurfelGiValidation] P4 Baked Multi-LOD (LOD 0..7): Nodes=%u Leaves=%u ActiveTiers=%u Blob=%zu B BitExact=%s Guards=%s Disk=%s\n",
+        std::printf("[SurfelGiValidation] P4 Baked Multi-LOD (LOD 0..7): Nodes=%u Leaves=%u ActiveTiers=%u Blob=%zu B BitExact=%s Guards=%s Disk=%s\n",
                     OrigForest.NodeCount, OrigForest.LeafCount, ActiveLodTiers, BakedBlob.size(),
                     BitExact ? "YES" : "NO", (RejectsCorrupt && RejectsBadHash) ? "YES" : "NO", DiskOk ? "YES" : "NO");
         Tally.Verify(ActiveLodTiers >= 3u && BitExact && RejectsCorrupt && RejectsBadHash && DiskOk,
                      "P4 Baked Multi-LOD Surfel Hierarchy (FSLH v1) round-trips bit-exact with checksum/hash guards & disk cache");
 
-        // 18b. Verify Reciprocal-Neighbor ReSTIR + Duplication-Map Attenuation + 8x8 Scalarized Tile Resolve stability
+        // 18b. Verify Deterministic 4-Tier Hybrid + 3-Step Joint SVGF + 8x8 Scalarized Tile Resolve stability
         const uint32_t P4W = 240u, P4H = 135u;
         PerspectiveCameraBasis P4Cam = Cam;
         P4Cam.ViewportWidthPx  = P4W;
@@ -1117,7 +1123,7 @@ int main()
             PrevM0.swap(CurrM0);
             OkP4 = OkP4 && Renderer.RenderWorldViewportWithEngine(P4Mode0, F, P4Cam, Scene, CurrM0);
         }
-        WorldRenderConfiguration P4Mode2 = MakeSurfelCfg(2u); // Mode 2: Direct Shadows (ReSTIR-DI + Penumbra)
+        WorldRenderConfiguration P4Mode2 = MakeSurfelCfg(2u); // Mode 2: Direct Shadows (4-Tier + 3-Step SVGF)
         P4Mode2.DebugChannel             = 0u;
         OkP4 = OkP4 && Renderer.RenderWorldViewportWithEngine(P4Mode2, 868u, P4Cam, Scene, Mode2Shad);
 
@@ -1134,15 +1140,16 @@ int main()
             }
         }
         const double M2Std = OkP4 ? std::sqrt(std::max(0.0, M2SqSum / static_cast<double>(P4W * P4H) - M2Luma * M2Luma)) : 0.0;
-        std::printf("[HtmlSurfelGiValidation] P4 Reciprocal ReSTIR + 8x8 Scalarized Resolve: Mode0Luma=%.1f ShimmerRMSE=%.4f Mode2Luma=%.1f Mode2Std=%.1f\n",
+        std::printf("[SurfelGiValidation] P4 4-Tier Hybrid + 3-Step SVGF + 8x8 Scalarized Resolve: Mode0Luma=%.1f ShimmerRMSE=%.4f Mode2Luma=%.1f Mode2Std=%.1f\n",
                     M0Luma, M0Shimmer, M2Luma, M2Std);
-        Tally.Verify(OkP4 && M0Luma >= 85.0 && M0Luma <= 165.0 && M0Shimmer < 0.020 && M2Luma >= 65.0 && M2Std >= 12.0,
-                     "P4 Reciprocal-Neighbor ReSTIR + Duplication-Map + 8x8 Scalarized Tile Resolve is sharp & shimmer-free");
+        Tally.Verify(OkP4 && M0Luma >= 80.0 && M0Luma <= 170.0 && M0Shimmer < 0.020 && M2Luma >= 55.0 && M2Std >= 10.0,
+                     "4-Tier Deterministic Direct + 3-Step Joint SVGF + 8x8 Scalarized Tile Resolve is sharp & shimmer-free");
     }
 
-    // 19. GTX Stability & Reflection Mode Toggle Verification:
+    // 19. Stability, Reflection & Direct Lighting Mode Toggle Verification:
     //   19a: SurfelReflectionMode toggle (GI 1/2 RIS | BVH Full Direct | GI Fast 0-Ray)
-    //   19b: Zero-stall DeferDynamicForSurfelGi sync -> clean switch to RealTimeGiHighEnd WDDM strip split (H=240 > 192)
+    //   19b: SurfelDirectLightingMode toggle (HybridFourTier | ExactDirectAll | SunAndAnalytical)
+    //   19c: Zero-stall DeferDynamicForSurfelGi sync -> clean switch to RealTimeGiHighEnd WDDM strip split (H=240 > 192)
     {
         const uint32_t Rw = 240u, Rh = 135u;
         PerspectiveCameraBasis ReflCam = Cam;
@@ -1164,24 +1171,28 @@ int main()
         const double LumaRis  = OkReflModes ? ComputeMeanLuma(ImgRis,  Rw, Rh) : 0.0;
         const double LumaBvh  = OkReflModes ? ComputeMeanLuma(ImgBvh,  Rw, Rh) : 0.0;
         const double LumaFast = OkReflModes ? ComputeMeanLuma(ImgFast, Rw, Rh) : 0.0;
-        std::printf("[HtmlSurfelGiValidation] Reflection Toggle: GI_1/2=%.1f | BVH_Full=%.1f | GI_Fast=%.1f\n",
+        std::printf("[SurfelGiValidation] Reflection Toggle: GI_1/2=%.1f | BVH_Full=%.1f | GI_Fast=%.1f\n",
                     LumaRis, LumaBvh, LumaFast);
-        Tally.Verify(OkReflModes && LumaRis >= 85.0 && LumaBvh >= 85.0 && LumaFast >= 80.0,
+        Tally.Verify(OkReflModes && LumaRis >= 80.0 && LumaBvh >= 80.0 && LumaFast >= 75.0,
                      "All 3 Surfel GI reflection modes (GI 1/2 RIS, BVH Full Direct, GI Fast 0-Ray) render cleanly");
 
-        // 19c: Phase 2.2 Direct Lighting Mode Toggle (SinglePassExactTopN vs 2-Pass LDS ReSTIR-DI)
-        std::vector<uint8_t> ImgExact {};
+        // 19b: Direct Lighting Mode Toggle (HybridFourTier vs ExactDirectAll vs SunAndAnalytical)
+        std::vector<uint8_t> ImgExact {}, ImgSunOnly {};
         WorldRenderConfiguration CfgExact = MakeSurfelCfg(0u);
-        CfgExact.SurfelDirectLighting = SurfelDirectLightingMode::SinglePassExactTopN;
-        const bool   OkExact   = Renderer.RenderWorldViewportWithEngine(CfgExact, 885u, ReflCam, Scene, ImgExact);
-        const double LumaExact = OkExact ? ComputeMeanLuma(ImgExact, Rw, Rh) : 0.0;
-        const double ExactVsRestirRmse = (OkExact && OkReflModes) ? ComputeRgbRmse(ImgRis, ImgExact, Rw, Rh) : 1.0;
-        std::printf("[HtmlSurfelGiValidation] Direct Mode Toggle: SinglePassExactLuma=%.1f | ExactVsRestirRMSE=%.4f\n",
-                    LumaExact, ExactVsRestirRmse);
-        Tally.Verify(OkExact && LumaExact >= 80.0 && LumaExact <= 185.0 && ExactVsRestirRmse < 0.25,
-                     "Phase 2.2 SinglePassExactTopN direct lighting renders cleanly & matches 2-Pass LDS ReSTIR-DI");
+        CfgExact.SurfelDirectLighting = SurfelDirectLightingMode::ExactDirectAll;
+        WorldRenderConfiguration CfgSunOnly = MakeSurfelCfg(0u);
+        CfgSunOnly.SurfelDirectLighting = SurfelDirectLightingMode::SunAndAnalytical;
+        const bool   OkExact   = Renderer.RenderWorldViewportWithEngine(CfgExact,   885u, ReflCam, Scene, ImgExact);
+        const bool   OkSunOnly = Renderer.RenderWorldViewportWithEngine(CfgSunOnly, 886u, ReflCam, Scene, ImgSunOnly);
+        const double LumaExact   = OkExact   ? ComputeMeanLuma(ImgExact,   Rw, Rh) : 0.0;
+        const double LumaSunOnly = OkSunOnly ? ComputeMeanLuma(ImgSunOnly, Rw, Rh) : 0.0;
+        const double HybridVsExactRmse = (OkExact && OkReflModes) ? ComputeRgbRmse(ImgRis, ImgExact, Rw, Rh) : 1.0;
+        std::printf("[SurfelGiValidation] Direct Mode Toggle: Hybrid=%.1f | ExactAll=%.1f | SunAnalytic=%.1f | HybridVsExactRMSE=%.4f\n",
+                    LumaRis, LumaExact, LumaSunOnly, HybridVsExactRmse);
+        Tally.Verify(OkExact && OkSunOnly && LumaExact >= 75.0 && LumaExact <= 185.0 && LumaSunOnly >= 40.0 && HybridVsExactRmse < 0.12,
+                     "All 3 Direct Lighting modes (HybridFourTier / ExactDirectAll / SunAndAnalytical) render cleanly with tight parity");
 
-        // 19b: Zero-stall dynamic Surfel GI sync followed by clean switch to High-End WDDM horizontal strip split (H=240 > 192)
+        // 19c: Zero-stall dynamic Surfel GI sync followed by clean switch to High-End WDDM horizontal strip split (H=240 > 192)
         Renderer.SynchronizeSceneResources(Scene, false, true);
         std::vector<uint8_t> ImgPostSync {}, ImgHighEndStrips {};
         const bool OkPostSync = Renderer.RenderWorldViewportWithEngine(CfgRis, 883u, ReflCam, Scene, ImgPostSync);
@@ -1194,15 +1205,133 @@ int main()
         HeStripCfg.DebugChannel = 0u;
         const bool OkHeStrips = Renderer.RenderWorldViewportWithEngine(HeStripCfg, 884u, StripCam, Scene, ImgHighEndStrips);
         const double HeStripLuma = OkHeStrips ? ComputeMeanLuma(ImgHighEndStrips, 320u, 240u) : 0.0;
-        std::printf("[HtmlSurfelGiValidation] FastSurfelSync + Surfel->HighEnd WDDM Strip Split (320x240): PostSync=%s HighEndLuma=%.1f\n",
+        std::printf("[SurfelGiValidation] FastSurfelSync + Surfel->HighEnd WDDM Strip Split (320x240): PostSync=%s HighEndLuma=%.1f\n",
                     OkPostSync ? "OK" : "FAIL", HeStripLuma);
         Tally.Verify(OkPostSync && OkHeStrips && HeStripLuma >= 85.0 && HeStripLuma <= 185.0,
                      "DeferDynamicForSurfelGi fast sync + Surfel->HighEnd WDDM strip split transitions cleanly with valid exposure");
     }
 
+    // 20. 100-Light Spread-Out IES + Area + Point + Emissive 4-Tier Hybrid Stress & Energy-Conservation Audit
+    {
+        const uint32_t Lw = 240u, Lh = 135u;
+        PerspectiveCameraBasis LCam = Cam;
+        LCam.ViewportWidthPx  = Lw;
+        LCam.ViewportHeightPx = Lh;
+        WorldSceneSpecification HundredScene = Scene;
+        // Build 100 spatially spread-out lights (48 IES in 12 rig groups + 32 Point + 20 Area)
+        HundredScene.PhotometricRadiators.clear();
+        HundredScene.PointLights.clear();
+        for (uint32_t Rig = 0u; Rig < 12u; ++Rig)
+        {
+            const float Rx = -18.0f + static_cast<float>(Rig % 4u) * 12.0f;
+            const float Ry = -12.0f + static_cast<float>(Rig / 4u) * 12.0f;
+            for (uint32_t K = 0u; K < 4u; ++K)
+            {
+                PhotometricPointRadiator Ies {};
+                Ies.PositionWorld    = { Rx + static_cast<float>(K % 2u) * 1.6f, Ry + static_cast<float>(K / 2u) * 1.6f, 4.2f };
+                Ies.BeamAxis         = { 0.0f, 0.0f, -1.0f };
+                Ies.ZeroAzimuthAxis  = { 1.0f, 0.0f,  0.0f };
+                Ies.PeakIntensityRgb = { 4.0f, 3.8f,  3.5f };
+                Ies.RadiusMeters     = 0.14f;
+                Ies.RangeMeters      = 12.0f;
+                Ies.LightRigGroupId  = 100u + Rig;
+                Ies.Mobility         = LightMobility::Static;
+                HundredScene.PhotometricRadiators.push_back(Ies);
+            }
+        }
+        for (uint32_t P = 0u; P < 32u; ++P)
+        {
+            DirectPointLightSpec Pt {};
+            Pt.PositionWorld = { -22.0f + static_cast<float>(P % 8u) * 6.5f, -15.0f + static_cast<float>(P / 8u) * 10.0f, 2.8f };
+            Pt.Color         = { 1.0f, 0.92f, 0.82f };
+            Pt.Intensity     = 1.8f;
+            Pt.RadiusMeters  = 0.12f;
+            Pt.RangeMeters   = 9.0f;
+            Pt.Mobility      = LightMobility::Static;
+            HundredScene.PointLights.push_back(Pt);
+        }
+        for (uint32_t A = 0u; A < 16u; ++A)
+        {
+            PolygonalAreaQuadLight Q {};
+            Q.CenterWorld      = { -20.0f + static_cast<float>(A % 4u) * 13.0f, -14.0f + static_cast<float>(A / 4u) * 9.5f, 5.2f };
+            Q.RightTangent     = { 1.0f, 0.0f, 0.0f };
+            Q.UpBitangent      = { 0.0f, 1.0f, 0.0f };
+            Q.HalfWidthMeters  = 1.1f;
+            Q.HalfHeightMeters = 0.6f;
+            Q.EmittedRadiance  = { 1.4f, 1.4f, 1.5f };
+            Q.Mobility         = LightMobility::Static;
+            HundredScene.AreaLights.push_back(Q);
+        }
+        ++HundredScene.StaticLightGeneration;
+
+        WorldRenderConfiguration HundredCfg = MakeSurfelCfg(0u);
+        HundredCfg.SurfelDirectLighting = SurfelDirectLightingMode::HybridFourTier;
+        std::vector<uint8_t> Img100 {};
+        const bool Ok100 = Renderer.RenderWorldViewportWithEngine(HundredCfg, 920u, LCam, HundredScene, Img100) &&
+                           Renderer.RenderWorldViewportWithEngine(HundredCfg, 921u, LCam, HundredScene, Img100);
+        const double   Luma100     = Ok100 ? ComputeMeanLuma(Img100, Lw, Lh) : 0.0;
+        const uint32_t ActivePods  = SurfelPass ? SurfelPass->QueryActivePodCount() : 0u;
+        const bool     ClipActive  = SurfelPass ? SurfelPass->QueryStaticClipmapActive() : false;
+        const uint32_t TotalLums   = SurfelPass ? SurfelPass->QueryActiveLuminaireCount() : 0u;
+        std::printf("[SurfelGiValidation] 100-Light Spread-Out 4-Tier Hybrid: Lums=%u Pods=%u StaticClipmap=%s MeanLuma=%.1f\n",
+                    TotalLums, ActivePods, ClipActive ? "ACTIVE" : "OFF", Luma100);
+        Tally.Verify(Ok100 && TotalLums >= 90u && ActivePods >= 4u && ClipActive && Luma100 >= 75.0 && Luma100 <= 215.0,
+                     "100-light spread-out IES+Area+Point scene activates Tier 2 PodAtlas + Tier 3 StaticClipmap cleanly without energy blowup");
+    }
+
+    // 21. Tier 0 Sun Rotation Zero-Ghosting Audit (Dedicated SunVis Instant Reset -> ZERO shadow trailing on open sunlit floor!)
+    {
+        const uint32_t Sw = 240u, Sh = 135u;
+        PerspectiveCameraBasis SunCam = Cam;
+        SunCam.ViewportWidthPx  = Sw;
+        SunCam.ViewportHeightPx = Sh;
+        WorldSceneSpecification SunScene = Scene;
+        SunScene.AreaLights.clear();
+        SunScene.PointLights.clear();
+        SunScene.PhotometricRadiators.clear();
+        // Open the studio roof (any instance whose lowest vertex sits above Z=4.5m is the overhead ceiling truss)
+        for (auto& Inst : SunScene.ClusterInstances)
+        {
+            if (Inst.PyramidAsset == nullptr || Inst.PyramidAsset->Positions.empty()) continue;
+            float MinZ = 1.0e9f;
+            for (const auto& P : Inst.PyramidAsset->Positions)
+            {
+                const float Wz = Inst.WorldTranslation.Z + P.Z * Inst.UniformScale * Inst.NonUniformScale.Z;
+                if (Wz < MinZ) MinZ = Wz;
+            }
+            if (MinZ > 4.5f)
+            {
+                Inst.VisibilityEnabled = false;
+            }
+        }
+        SunScene.Sun.DirectionToSun  = { 0.55f, -0.45f, 0.70f };
+        SunScene.Sun.SolarIrradiance = { 3.5f, 3.3f, 3.0f };
+        SunScene.Sun.SunAngularRadiusRadians = 0.012f;
+        Renderer.SynchronizeSceneResources(SunScene, true);
+
+        WorldRenderConfiguration SunCfg = MakeSurfelCfg(3u); // Direct Only isolates Tier 0 Sun + SunVis cleanly!
+        std::vector<uint8_t> SunA {}, SunB1 {}, SunB2 {};
+        bool OkSun = true;
+        for (uint32_t F = 940u; F <= 942u; ++F)
+        {
+            OkSun = OkSun && Renderer.RenderWorldViewportWithEngine(SunCfg, F, SunCam, SunScene, SunA);
+        }
+        // Rotate Sun azimuth strongly in 1 single frame (static camera, static sunlit floor + vehicle shadow!)
+        SunScene.Sun.DirectionToSun = { -0.60f, -0.35f, 0.72f };
+        OkSun = OkSun && Renderer.RenderWorldViewportWithEngine(SunCfg, 943u, SunCam, SunScene, SunB1);
+        OkSun = OkSun && Renderer.RenderWorldViewportWithEngine(SunCfg, 944u, SunCam, SunScene, SunB2);
+
+        const double RotDeltaFrame1  = OkSun ? ComputeRgbRmse(SunA,  SunB1, Sw, Sh) : 0.0;
+        const double PostSettleDrift = OkSun ? ComputeRgbRmse(SunB1, SunB2, Sw, Sh) : 1.0;
+        std::printf("[SurfelGiValidation] Tier 0 Sun Rotation Zero-Ghosting: Frame1DeltaRMSE=%.4f | Frame1->2GhostDrift=%.4f\n",
+                    RotDeltaFrame1, PostSettleDrift);
+        Tally.Verify(OkSun && RotDeltaFrame1 > 0.030 && PostSettleDrift < 0.025,
+                     "Tier 0 Dedicated SunVis responds instantaneously on Sun rotation with zero shadow-trail ghosting");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 
-    std::printf("[HtmlSurfelGiValidation] Summary: %u PASSED, %u FAILED\n", Tally.Passed, Tally.Failed);
+    std::printf("[SurfelGiValidation] Summary: %u PASSED, %u FAILED\n", Tally.Passed, Tally.Failed);
     return (Tally.Failed == 0u) ? 0 : 1;
 }

@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                         SURFELLODHIERARCHY.H
 ============================================================================================================================================*/
-// Nanite-style Bottom-Up Surfel Level-Of-Detail Hierarchy (1:1 port of AutoSpace HTML SurfelLodHierarchy.js).
+// Nanite-style Bottom-Up Surfel Level-Of-Detail Hierarchy for Adaptive 3D Surfel GI.
 
 #pragma once
 

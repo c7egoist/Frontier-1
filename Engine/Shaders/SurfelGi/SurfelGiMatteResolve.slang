@@ -26,6 +26,7 @@
 [[vk::binding(15, 0)]] Texture2D<float4>                          tGtaoBentVis;
 [[vk::binding(16, 0)]] RWTexture2D<float4>                        outNextHistGi;
 [[vk::binding(17, 0)]] RWTexture2D<float4>                        outDisplayRgba8;
+[[vk::binding(18, 0)]] Texture2D<float2>                          tFilteredSunVis;
 
 groupshared float3 sTileGi[8][8];
 groupshared float  sTileDep[8][8];
@@ -425,9 +426,10 @@ void ComputeEntry(
         ViewDir = normalize(CamPos - WorldPos);
         NDotV   = max(1.0e-4, dot(ShadeN, ViewDir));
 
-        float4 GtaoData = EnableHiZGtao ? FilterHiZGtao5TapMatte(Px, Dims, NormDep.w, ShadeN) : float4(ShadeN, 1.0);
-        BentWorldN = GtaoData.xyz;
-        HiZGtaoVis = GtaoData.w;
+        // tGtaoBentVis is already jointly denoised by Pass 4b+4c (Temporal + 3-Step SVGF A-Trous)
+        float4 GtaoData = EnableHiZGtao ? tGtaoBentVis.Load(int3(Px, 0)) : float4(ShadeN, 1.0);
+        BentWorldN = (dot(GtaoData.xyz, GtaoData.xyz) > 1.0e-5) ? normalize(GtaoData.xyz) : ShadeN;
+        HiZGtaoVis = saturate(GtaoData.w);
     }
 
     // 8x8 Uniform-Cell Scalarized LDS Surfel Prefetch
@@ -606,12 +608,21 @@ void ComputeEntry(
 
     outNextHistGi[Px] = float4(ResolvedGi, ResolvedAo);
 
-    // Final OpenPBR + Multi-Bounce Hi-Z GTAO + Modes 0/1/2/3/7
-    float4 FiltDiff         = tFilteredDiff.Load(int3(Px, 0));
-    float4 FiltSpec         = tFilteredSpec.Load(int3(Px, 0));
-    float3 DirectIrradiance = FiltDiff.xyz;
-    float3 DirectSpecular   = FiltSpec.xyz * uFrame.QualityKnobs.z;
-    float  ScalarShadowVis  = FiltSpec.w;
+    // Final OpenPBR + Tier 0 Dedicated SunVis + SVGF Local Direct + Multi-Bounce SVGF Hi-Z GTAO + Modes 0/1/2/3/7
+    float4 FiltDiff   = tFilteredDiff.Load(int3(Px, 0));
+    float4 FiltSpec   = tFilteredSpec.Load(int3(Px, 0));
+    float  SunVis     = saturate(tFilteredSunVis.Load(int3(Px, 0)).x);
+    uint   DirectMode = asuint(uFrame.SunIrradianceAndMode.w) & 3u;
+    float  FastAoMod  = (DirectMode == 2u && EnableHiZGtao) ? lerp(0.45, 1.0, ResolvedAo) : 1.0;
+
+    SurfelDirectEvalPair SunEval = EvaluateSurfelTier0Sun(uFrame, ShadeN, ViewDir, Mat, true);
+    float3 DirectIrradiance = FiltDiff.xyz * FastAoMod + SunEval.DiffuseIrradiance * SunVis;
+    float3 DirectSpecular   = (FiltSpec.xyz * FastAoMod + SunEval.SpecularRadiance * SunVis) * uFrame.QualityKnobs.z;
+    float  SunLuma          = dot(SunEval.DiffuseIrradiance, float3(0.2126, 0.7152, 0.0722));
+    float  LocLuma          = dot(FiltDiff.xyz,              float3(0.2126, 0.7152, 0.0722));
+    float  ScalarShadowVis  = (SunLuma > 1.0e-4)
+        ? ((LocLuma > 1.0e-4) ? lerp(SunVis, FiltSpec.w, LocLuma / (LocLuma + SunLuma)) : SunVis)
+        : FiltSpec.w;
 
     float  DielecF0 = pow((Mat.Ior - 1.0) / (Mat.Ior + 1.0), 2.0) * Mat.SpecWeight;
     float3 F0       = lerp(float3(DielecF0), Mat.Albedo, Mat.Metalness);

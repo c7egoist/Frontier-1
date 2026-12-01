@@ -42,9 +42,9 @@ enum class WorldRenderTier : uint8_t
 enum class WorldRenderEngine : uint8_t
 {
     MatCap                     = 0u, // [-] - Order 1: Studio MatCap Normal/Roughness Shading (Zero GI)
-    OpenPbrDirect              = 1u, // [-] - Order 1: Standalone Direct OpenPBR + LTC + .ies + Emissive Light-BVH ReSTIR-DI
-    SurfelGi                   = 2u, // [-] - Order 2: Adaptive 3D Surfel GI + Hi-Z GTAO + Emissive Light-BVH ReSTIR-DI (Zero SDF)
-    RealTimeGiHighEnd          = 3u, // [-] - Order 2: High-End CWBVH8 Real-Time GI + Temporal SVGF + ReSTIR-DI (Zero SDF)
+    OpenPbrDirect              = 1u, // [-] - Order 1: Standalone Direct OpenPBR + LTC + .ies + Deterministic Direct Shadows
+    SurfelGi                   = 2u, // [-] - Order 2: Adaptive 3D Surfel GI + Hi-Z GTAO + 4-Tier Hybrid Direct + SVGF (Zero SDF)
+    RealTimeGiHighEnd          = 3u, // [-] - Order 2: High-End CWBVH8 Real-Time GI + Temporal SVGF (Zero SDF)
     PathTracerGameRealtime     = 4u, // [-] - Order 3: Unified Deterministic Path Tracer (GameRealtime: Blue-Noise (0,m,2) + A-Trous + Reprojection)
     PathTracerSceneFinalRender = 5u, // [-] - Order 3: Unified Deterministic Path Tracer (SceneFinalRender: Exact progressive convergence)
 };
@@ -71,9 +71,9 @@ enum class SurfelReflectionMode : uint8_t
 
 enum class SurfelDirectLightingMode : uint8_t
 {
-    AutoExactOrRestir   = 0u, // [-] - Exact single-pass Top-4 on <= 6 lights, 2-pass LDS ReSTIR-DI on > 6 lights (default)
-    TwoPassRestirDi     = 1u, // [-] - Always 2-pass temporal + 16x16 LDS reciprocal spatial ReSTIR-DI (many-light scenes)
-    SinglePassExactTopN = 2u, // [-] - Always single-pass exact Top-4 + 1..2 STBN shadow rays (zero reservoir overhead)
+    HybridFourTier      = 0u, // [-] - 4-Tier Deterministic Hybrid: Dedicated Sun + Near Top-4 + CubeGridPodAtlas + StaticToroidalClipmap (default)
+    ExactDirectAll      = 1u, // [-] - Dedicated Sun + Exact Near Top-4 Local Lights (disables mid/far pod/clipmap substitution for A/B reference)
+    SunAndAnalytical    = 2u, // [-] - Dedicated Sun ray + analytical LTC/IES + baked Pods/Clipmap + GTAO micro-shadows (ultra-fast GTX mode)
 };
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -86,7 +86,7 @@ struct WorldRenderConfiguration
     SolarShadowAlgorithm                  ShadowAlgorithm        = SolarShadowAlgorithm::WideTreeRayQuery;
     SpecularReflectionSource              ReflectionSource       = SpecularReflectionSource::WideTreeRaytrace;
     SurfelReflectionMode                  SurfelReflectionMethod = SurfelReflectionMode::GlossyHalfResRis;
-    SurfelDirectLightingMode              SurfelDirectLighting   = SurfelDirectLightingMode::AutoExactOrRestir;
+    SurfelDirectLightingMode              SurfelDirectLighting   = SurfelDirectLightingMode::HybridFourTier;
     RealTimeGiCandidate                   GiCandidate         = RealTimeGiCandidate::SurfelRadiosity;
     SurfelGiQualityTier                   SurfelGiTier        = SurfelGiQualityTier::MidDynamicHiZ;
     uint32_t                              DebugChannel           = 0u;   // [0..37] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23..27=UnifiedLight, 28=HiZGtaoVis, 29=HiZGtaoBentN, 30..37=SurfelGI Modes 1..8
@@ -105,7 +105,7 @@ struct WorldRenderConfiguration
     float                                 HiZGtaoSearchRadiusM   = 0.85f; // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
     float                                 SurfelGiIntensity      = 1.0f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
     float                                 SurfelMaxTraceDistanceM = 18.0f; // [m]   - Surfel hemisphere BVH gather reach [4..64]
-    uint32_t                              SurfelGiRenderMode      = 0u;    // [0..8] - HTML 3D Surfel GI Diagnostic/Render Mode: 0=Full, 1=GI, 2=Shadows, 3=Direct, 4=Discs, 5=Refl, 6=Coverage, 7=Split, 8=LOD
+    uint32_t                              SurfelGiRenderMode      = 0u;    // [0..8] - Adaptive 3D Surfel GI Diagnostic/Render Mode: 0=Full, 1=GI, 2=Shadows, 3=Direct, 4=Discs, 5=Refl, 6=Coverage, 7=Split, 8=LOD
     bool                                  SurfelFreezeRadiosity   = false; // [-]    - Freeze Pass 2b surfel radiosity integration (0 ms GI compute)
     bool                                  SurfelContactRayEnabled = true;  // [-]    - Short-range CWBVH8 sub-surfel crevice contact AO ray
     float                                 SurfelContactRayRangeM  = 0.42f; // [m]    - Short-range crevice contact ray reach [0..1.5]

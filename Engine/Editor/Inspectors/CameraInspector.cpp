@@ -10,7 +10,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <string>
+#include <vector>
 
 namespace Frontier
 {
@@ -643,7 +646,7 @@ float CameraInspector::Construct(
         static constexpr std::array<const char*, 5u> ShadowLabels      = {{ "Contact PCSS", "Plane PCSS", "SMRT Raymarch", "PCF Filter", "BVH RayQuery" }};
         static constexpr std::array<const char*, 3u> SurfelTiers       = {{ "Low (Baked)", "Mid (Dynamic + GTAO)", "High (Full Dynamic)" }};
         static constexpr std::array<const char*, 3u> SurfelReflLabels  = {{ "GI 1/2 RIS", "BVH Full Direct", "GI Fast (0-Ray)" }};
-        static constexpr std::array<const char*, 3u> SurfelDirectLabels = {{ "Auto (<=6 Exact)", "2-Pass ReSTIR-DI", "Exact Top-4" }};
+        static constexpr std::array<const char*, 3u> SurfelDirectLabels = {{ "4-Tier Hybrid", "Exact Top-4", "Sun + Analytical" }};
         static constexpr std::array<const char*, 4u> MatcapLabels      = {{ "Clay", "Ceramic", "Metallic", "Normal" }};
         static constexpr std::array<const char*, 2u> ReflLabels        = {{ "WideTree", "Sky Environment" }};
         static constexpr std::array<const char*, 3u> TraceLabels       = {{ "Full", "Half (1/2)", "Quarter (1/4)" }};

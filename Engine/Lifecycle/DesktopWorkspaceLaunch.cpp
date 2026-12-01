@@ -25,6 +25,7 @@
 #include "Engine/Input/ImGuiInputAdapter.h"
 #include "Engine/Input/InputExtension.h"
 #include "Engine/Windowing/PlatformWindow.h"
+#include "Engine/Codecs/LosslessPngEncoder.h"
 #include "Engine/Workspaces/Fracture/FractureWorkspaceHost.h"
 #include "Engine/Workspaces/Material/MaterialWorkspaceHost.h"
 #include "Engine/Workspaces/ParametricSketcher/Interface/SketcherWorkspaceHost.h"
@@ -43,13 +44,13 @@
 #include "Engine/Editor/Explorer/ContentBrowser.h"
 #include "Engine/Editor/Explorer/ProjectBrowser.h"
 #include "Engine/Lifecycle/EditorLifecycle.h"
-#include "Engine/Codecs/LosslessPngEncoder.h"
 #endif
 
 #include <imgui.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -57,6 +58,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -616,6 +618,12 @@ int LaunchDesktopWorkspace(
     auto& InputParticipant        = *InputParticipantPtr;
     InputParticipant.Initialize();
     GeometricRaster::ImGuiOverlayRasterization SwapchainPresenter {};
+    RenderPresentationSettings                 ActiveRenderSettings {};
+    auto ApplyHostRenderSettings = [&](const RenderPresentationSettings& Settings)
+    {
+        ActiveRenderSettings = Settings;
+        SwapchainPresenter.SetPresentModePreference(Settings.PresentMode == PresentSyncMode::VSyncFifo);
+    };
 
 #if FRONTIER_EDITOR_ENABLED
     std::unique_ptr<Workspaces::MaterialWorkspaceHost>           MaterialHostPtr;
@@ -657,6 +665,15 @@ int LaunchDesktopWorkspace(
         StandaloneControlCentre.AccessDraftAppearance().Theme = ThemePreset::Dark;
         StandaloneControlCentre.ApplyDraftAppearanceImmediate();
         StandaloneControlCentre.AccessNotificationStream().ClearPending();
+        StandaloneControlCentre.ConfigureRenderSettingsCallback(
+            [&](const RenderPresentationSettings& Settings)
+            {
+                ApplyHostRenderSettings(Settings);
+                if (EditorStackReady && EditorLoopPtr)
+                {
+                    EditorLoopPtr->AccessControlCentre().ConfigureRenderSettings(Settings, false);
+                }
+            });
         SharedThemeInitialized = true;
     };
 
@@ -725,6 +742,12 @@ int LaunchDesktopWorkspace(
                 std::fprintf(stderr, "[FrontierHost] EditorLifecycle initialization failed.\n");
                 return false;
             }
+            EditorLoopPtr->AccessControlCentre().ConfigureRenderSettingsCallback(
+                [&](const RenderPresentationSettings& Settings)
+                {
+                    ApplyHostRenderSettings(Settings);
+                    StandaloneControlCentre.ConfigureRenderSettings(Settings, false);
+                });
             EditorLoopPtr->AssignReturnToProjectBrowserCallback(
                 [&]()
                 {
@@ -1253,6 +1276,7 @@ int LaunchDesktopWorkspace(
     StandaloneControlCentre.AccessDraftAppearance().Theme = ThemePreset::Dark;
     StandaloneControlCentre.ApplyDraftAppearanceImmediate();
     StandaloneControlCentre.AccessNotificationStream().ClearPending();
+    StandaloneControlCentre.ConfigureRenderSettingsCallback(ApplyHostRenderSettings);
     StandaloneBrowserPanel.AttachThemeRepository(&StandaloneControlCentre.QueryThemeRepository());
 
     Workspaces::PatternStampWorkspaceHost& ActiveDevVectorHost =
@@ -1927,6 +1951,25 @@ int LaunchDesktopWorkspace(
         }
         (void)WorldDispatchedThisTick;
 #endif
+        if (ActiveRenderSettings.FrameRateCapHz > 0u && InitialOptions.BoundedStepLimit == 0u)
+        {
+            const auto TargetPeriod = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(1.0 / static_cast<double>(ActiveRenderSettings.FrameRateCapHz)));
+            const auto TargetDeadline = NowTick + TargetPeriod;
+            const auto ClockNow       = std::chrono::steady_clock::now();
+            if (ClockNow < TargetDeadline)
+            {
+                constexpr auto SpinGuard = std::chrono::microseconds(1200);
+                if (TargetDeadline - ClockNow > SpinGuard)
+                {
+                    std::this_thread::sleep_until(TargetDeadline - SpinGuard);
+                }
+                while (std::chrono::steady_clock::now() < TargetDeadline)
+                {
+                    std::this_thread::yield();
+                }
+            }
+        }
         ++ExecutedSteps;
     }
 

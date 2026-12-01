@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                         SURFELLODHIERARCHY.CPP
 ============================================================================================================================================*/
-// Nanite-style Bottom-Up Surfel LOD Hierarchy (1:1 port of AutoSpace HTML SurfelLodHierarchy.js).
+// Nanite-style Bottom-Up Surfel LOD Hierarchy for Adaptive 3D Surfel GI.
 
 #include "Engine/GeometricRaster/SurfelGi/SurfelLodHierarchy.h"
 

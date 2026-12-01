@@ -24,6 +24,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <unordered_map>
@@ -1567,7 +1568,7 @@ void RegisterShowcaseGalleryInOutliner(
     {
         Folder->FolderTint  = ColorRgba{ 126, 178, 224, 255 };
         Folder->Subtitle    = "Editor & scene cameras";
-        Folder->AuthorNotes = "Permanent Editor Camera synchronized 1:1 with HTML GTX viewport.";
+        Folder->AuthorNotes = "Permanent Editor Camera synchronized 1:1 with Frontier viewport.";
         Folder->Expanded    = true;
     }
 

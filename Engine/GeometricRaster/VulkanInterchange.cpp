@@ -10,6 +10,8 @@
 #define VOLK_IMPLEMENTATION
 #include "Engine/GeometricRaster/VulkanInterchange.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

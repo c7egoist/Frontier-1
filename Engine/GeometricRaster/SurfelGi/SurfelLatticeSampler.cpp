@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                         SURFELLATTICESAMPLER.CPP
 ============================================================================================================================================*/
-// Surface-Complete 3D Voxel-Normal Lattice Surfel Sampler (1:1 port of AutoSpace HTML SurfelLatticeSampler.js).
+// Surface-Complete 3D Voxel-Normal Lattice Surfel Sampler for Adaptive 3D Surfel GI.
 
 #include "Engine/GeometricRaster/SurfelGi/SurfelLatticeSampler.h"
 

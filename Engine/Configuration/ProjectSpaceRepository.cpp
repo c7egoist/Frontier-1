@@ -89,6 +89,31 @@ namespace
     return false;
 }
 
+[[nodiscard]] const char* EncodePresentSyncMode(PresentSyncMode Mode) noexcept
+{
+    switch (Mode)
+    {
+        case PresentSyncMode::VSyncFifo:         return "VSyncFifo";
+        case PresentSyncMode::LowLatencyMailbox: return "LowLatencyMailbox";
+    }
+    return "LowLatencyMailbox";
+}
+
+[[nodiscard]] bool DecodePresentSyncMode(std::string_view Identifier, PresentSyncMode& OutMode) noexcept
+{
+    if (Identifier == "VSyncFifo")
+    {
+        OutMode = PresentSyncMode::VSyncFifo;
+        return true;
+    }
+    if (Identifier == "LowLatencyMailbox")
+    {
+        OutMode = PresentSyncMode::LowLatencyMailbox;
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -257,6 +282,12 @@ bool ProjectSpaceRepository::Save(
             { "AlertHoldSeconds",     static_cast<double>(Document.Notifications.AlertHoldSeconds) },
         };
 
+        toml::table RenderTable{
+            { "FormatVersion",  1 },
+            { "PresentMode",    EncodePresentSyncMode(Document.RenderSettings.PresentMode) },
+            { "FrameRateCapHz", static_cast<int64_t>(RenderPresentationSettings::SanitizeFrameRateCapHz(Document.RenderSettings.FrameRateCapHz)) },
+        };
+
         toml::table Root{
             { "FormatVersion",          1 },
             { "ProjectTitle",           Document.ProjectTitle },
@@ -265,6 +296,7 @@ bool ProjectSpaceRepository::Save(
             { WorkspaceLayoutSection,   std::move(LayoutSection) },
             { InputSettingsSection,     std::move(InputSection) },
             { NotificationSection,      std::move(NotificationTable) },
+            { RenderSettingsSection,    std::move(RenderTable) },
         };
 
         std::error_code IoFailure{};
@@ -460,6 +492,21 @@ bool ProjectSpaceRepository::Load(
             (*NotificationTable)["AlertHoldSeconds"].value_or(3.5f),
             1.0f,
             10.0f);
+    }
+
+    if (const auto* RenderTable = Root[RenderSettingsSection].as_table())
+    {
+        if (const auto ModeText = (*RenderTable)["PresentMode"].value<std::string_view>())
+        {
+            PresentSyncMode DecodedMode = PresentSyncMode::LowLatencyMailbox;
+            if (DecodePresentSyncMode(*ModeText, DecodedMode))
+            {
+                Candidate.RenderSettings.PresentMode = DecodedMode;
+            }
+        }
+        const int64_t RawCap = (*RenderTable)["FrameRateCapHz"].value_or(int64_t(0));
+        Candidate.RenderSettings.FrameRateCapHz = RenderPresentationSettings::SanitizeFrameRateCapHz(
+            RawCap > 0 ? static_cast<uint32_t>(RawCap) : 0u);
     }
 
         Document = std::move(Candidate);

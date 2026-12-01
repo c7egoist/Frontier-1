@@ -3,7 +3,7 @@
 ============================================================================================================================================*/
 // Passes 5 + 6: 3D World Surfel SH1 Gather + Hi-Z GTAO (Multi-Bounce Colored AO & Bent Normals) + Optional CWBVH8 Contact Ray
 // + CWBVH8 Glossy/Clearcoat Reflections + Thin-Glass Cabin Refraction + Clip-W Temporal Stabilization
-// + Full Viewport Debug Dropdown (G-Buffer, Hi-Z GTAO Occlusion & Bent Normals, All 9 HTML Surfel Modes) + AgX Studio Neutral -> RGBA8!
+// + Full Viewport Debug Dropdown (G-Buffer, Hi-Z GTAO Occlusion & Bent Normals, All 9 Adaptive Surfel Modes) + AgX Studio Neutral -> RGBA8!
 
 #include "SurfelGiCommon.slang"
 
@@ -33,6 +33,7 @@
 [[vk::binding(23, 0)]] Texture2D<float4>                          tGtaoBentVis; // (WorldBentNormal.xyz, AoVisibility)
 [[vk::binding(24, 0)]] StructuredBuffer<float4>                   sSurfelDepthAtlas; // P2: 4x4 MSM4 radial depth atlas (read-only!)
 [[vk::binding(25, 0)]] StructuredBuffer<uint>                     sTileLists;
+[[vk::binding(26, 0)]] Texture2D<float2>                          tFilteredSunVis;   // Tier 0 SVGF-filtered dedicated Sun visibility
 
 struct SurfelTileDispatchPush
 {
@@ -565,10 +566,10 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
 
     if (!DoneEarly)
     {
-        // 0. Hi-Z GTAO 5-tap edge-aware spatial filter (gives clean crevice visibility + world bent normal!)
-        float4 GtaoData = (EnableHiZGtao && !IsThinGlass) ? FilterHiZGtao5Tap(Px, Dims, NormDep.w, ShadeN) : float4(ShadeN, 1.0);
-        BentWorldN = GtaoData.xyz;
-        HiZGtaoVis = GtaoData.w;
+        // 0. SVGF-denoised Hi-Z GTAO crevice visibility + world bent normal (zero raw blue-noise stipple!)
+        float4 GtaoData = (EnableHiZGtao && !IsThinGlass) ? tGtaoBentVis.Load(int3(Px, 0)) : float4(ShadeN, 1.0);
+        BentWorldN = (dot(GtaoData.xyz, GtaoData.xyz) > 1.0e-5) ? normalize(GtaoData.xyz) : ShadeN;
+        HiZGtaoVis = saturate(GtaoData.w);
 
         // Fast path for Hi-Z GTAO Bent Normal debug view (29)
         if (DebugChannel == 29u)
@@ -867,12 +868,21 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
         return;
     }
 
-    // 5. Final Energy-Conserving OpenPBR + Multi-Bounce Hi-Z GTAO + Clearcoat + Thin-Glass Shading
-    float4 FiltDiff         = tFilteredDiff.Load(int3(Px, 0));
-    float4 FiltSpec         = tFilteredSpec.Load(int3(Px, 0));
-    float3 DirectIrradiance = FiltDiff.xyz;
-    float3 DirectSpecular   = FiltSpec.xyz * uFrame.QualityKnobs.z;
-    float  ScalarShadowVis  = FiltSpec.w;
+    // 5. Final Energy-Conserving OpenPBR + Tier 0 Dedicated SunVis + SVGF Local Direct + Multi-Bounce Hi-Z GTAO + Clearcoat + Thin-Glass Shading
+    float4 FiltDiff   = tFilteredDiff.Load(int3(Px, 0));
+    float4 FiltSpec   = tFilteredSpec.Load(int3(Px, 0));
+    float  SunVis     = saturate(tFilteredSunVis.Load(int3(Px, 0)).x);
+    uint   DirectMode = asuint(uFrame.SunIrradianceAndMode.w) & 3u;
+    float  FastAoMod  = (DirectMode == 2u && EnableHiZGtao) ? lerp(0.45, 1.0, ResolvedAo) : 1.0;
+
+    SurfelDirectEvalPair SunEval = EvaluateSurfelTier0Sun(uFrame, ShadeN, ViewDir, Mat, true);
+    float3 DirectIrradiance = FiltDiff.xyz * FastAoMod + SunEval.DiffuseIrradiance * SunVis;
+    float3 DirectSpecular   = (FiltSpec.xyz * FastAoMod + SunEval.SpecularRadiance * SunVis) * uFrame.QualityKnobs.z;
+    float  SunLuma          = dot(SunEval.DiffuseIrradiance, float3(0.2126, 0.7152, 0.0722));
+    float  LocLuma          = dot(FiltDiff.xyz,              float3(0.2126, 0.7152, 0.0722));
+    float  ScalarShadowVis  = (SunLuma > 1.0e-4)
+        ? ((LocLuma > 1.0e-4) ? lerp(SunVis, FiltSpec.w, LocLuma / (LocLuma + SunLuma)) : SunVis)
+        : FiltSpec.w;
 
     // DebugChannel 8 (Solar/Direct Shadow)
     if (DebugChannel == 8u)
