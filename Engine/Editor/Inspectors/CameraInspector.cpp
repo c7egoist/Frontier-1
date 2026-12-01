@@ -629,7 +629,7 @@ float CameraInspector::Construct(
         const bool     IsHigh   = (EngIdx == 3u);
         const bool     IsPt     = (EngIdx >= 4u);
 
-        const uint32_t RowCount = IsPt ? 4u : (IsMatCap ? 5u : (IsSurfel ? 7u : 6u));
+        const uint32_t RowCount = IsPt ? 4u : ((IsMatCap || IsHigh) ? 5u : (IsSurfel ? 7u : 6u));
         const Rectangle2D RenCard { LeftX, CursorY, InnerWidth, 92.0f + static_cast<float>(RowCount) * 68.0f };
         InspectorPrimitives::ConstructSectionSurface(Surface, RenCard, "Render settings");
         float RY = RenCard.Y + 68.0f;
@@ -681,11 +681,16 @@ float CameraInspector::Construct(
             RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "MatCap shader", MatcapLabels[McIdx], Input, Clicked);
             if (Clicked && DisplaySettings) { DisplaySettings->MatcapChannelIndex = (McIdx + 1u) % 4u; OutMutated = true; }
         }
-        else if (IsDirect || IsHigh)
+        else if (IsDirect)
         {
             RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Shadow algorithm", ShadowLabels[ShadIdx], Input, Clicked);
             if (Clicked && DisplaySettings) { DisplaySettings->ShadowAlgorithmIndex = (ShadIdx + 1u) % 5u; OutMutated = true; }
 
+            RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Reflection source", ReflLabels[ReflIdx], Input, Clicked);
+            if (Clicked && DisplaySettings) { DisplaySettings->ReflectionSourceIndex = (ReflIdx + 1u) % 2u; OutMutated = true; }
+        }
+        else if (IsHigh)
+        {
             RY = ConstructInteractiveDropdownField(Surface, BodyX, RY, BodyW, "Reflection source", ReflLabels[ReflIdx], Input, Clicked);
             if (Clicked && DisplaySettings) { DisplaySettings->ReflectionSourceIndex = (ReflIdx + 1u) % 2u; OutMutated = true; }
         }

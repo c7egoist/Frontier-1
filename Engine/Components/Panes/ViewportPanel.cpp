@@ -2471,9 +2471,9 @@ void ViewportPanel::RenderSettingsSheet(
         ShadowDropdownOpen     = false;
         SurfelTierDropdownOpen = false;
     }
-    else if (LightEng == 1u || LightEng == 3u)
+    else if (LightEng == 1u)
     {
-        // Solar Shadow Algorithm Dropdown Button (OpenPBR Direct & High-End CWBVH8 GI)
+        // Solar Shadow Algorithm Dropdown Button (OpenPBR Direct only)
         const Rectangle2D ShadowBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
         ShadowButtonBounds      = ShadowBtn;
         std::string ShadowLabel = "Shadow: ";
@@ -2494,8 +2494,22 @@ void ViewportPanel::RenderSettingsSheet(
         WorkspaceAppearance::ConstructWeightedText(
             Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.6f,
             ColorRgba{ 144, 148, 156, 255 },
-            (LightEng == 3u) ? "CWBVH8 Stokes GI + Temporal SVGF active."
-                             : "Direct solar shading (no indirect GI).");
+            "Direct solar shading (no indirect GI).");
+        RowY += 22.0f;
+    }
+    else if (LightEng == 3u)
+    {
+        // High-End CWBVH8 always traces exact solar cone rays against CWBVH8 (never raster PCSS shadow maps)
+        ShadowDropdownOpen     = false;
+        SurfelTierDropdownOpen = false;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Medium, { Sheet.X + 16.0f, RowY + 4.0f }, 11.0f,
+            WorkspaceSurfaceColors::PrimaryInk, "Shadow: CWBVH8 Ray");
+        RowY += 20.0f;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.6f,
+            ColorRgba{ 144, 148, 156, 255 },
+            "CWBVH8 Stokes GI + Temporal SVGF active.");
         RowY += 22.0f;
     }
     else if (LightEng == 2u)

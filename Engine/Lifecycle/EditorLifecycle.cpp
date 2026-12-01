@@ -295,8 +295,7 @@ bool EditorLifecycle::AttachVulkanGizmoOverlay(
                 {
                     const auto& Disp = Panes->Viewport.QueryDisplaySettings();
                     PreferCwbvhFastInit =
-                        (Disp.RenderEngineIndex == static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::SurfelGi) ||
-                         Disp.RenderEngineIndex == static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd)) &&
+                        (Disp.RenderEngineIndex <= static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd)) &&
                         !Disp.ClusterWireframeOverlay &&
                         ShowcaseBundle->Scene.Portals.empty();
                 }
@@ -2947,7 +2946,9 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
 
     GeometricRaster::WorldRenderConfiguration RenderConfig {};
     RenderConfig.Engine           = static_cast<GeometricRaster::WorldRenderEngine>(std::min(5u, DisplayCfg.RenderEngineIndex));
-    RenderConfig.ShadowAlgorithm  = static_cast<GeometricRaster::SolarShadowAlgorithm>(std::min(4u, DisplayCfg.ShadowAlgorithmIndex));
+    RenderConfig.ShadowAlgorithm  = (RenderConfig.Engine == GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd)
+        ? GeometricRaster::SolarShadowAlgorithm::WideTreeRayQuery
+        : static_cast<GeometricRaster::SolarShadowAlgorithm>(std::min(4u, DisplayCfg.ShadowAlgorithmIndex));
     RenderConfig.SurfelGiTier     = static_cast<GeometricRaster::SurfelGiQualityTier>(std::min(2u, DisplayCfg.SurfelGiTierIndex));
     RenderConfig.ReflectionSource = (DisplayCfg.ReflectionsEnabled && DisplayCfg.RaytracingEnabled && DisplayCfg.ReflectionSourceIndex == 0u)
         ? GeometricRaster::SpecularReflectionSource::WideTreeRaytrace
@@ -3848,10 +3849,10 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 {
                     (void)GpuWorldRenderer->SynchronizeMaterialEntriesIfChanged(ShowcaseBundle->Scene);
                 }
-                // Fast zero-stall dynamic GPU sync for BOTH 3D Surfel GI (Engine 2) and High-End CWBVH8 (Engine 3):
-                // uses inline command-buffer TLAS/cluster updates + host-visible emissives (eliminates 10-38 ms drag spikes!).
+                // Fast zero-stall dynamic GPU sync across all CWBVH8/ClusterVis real-time engines (0..3: MatCap, OpenPBR Direct,
+                // 3D Surfel GI, and High-End CWBVH8): inline command-buffer TLAS/cluster updates + host-visible emissives.
                 const bool CwbvhFastSync =
-                    (DisplayCfg.RenderEngineIndex == 2u || DisplayCfg.RenderEngineIndex == 3u) &&
+                    (DisplayCfg.RenderEngineIndex <= 3u) &&
                     !DisplayCfg.ClusterWireframeOverlay &&
                     ShowcaseBundle->Scene.Portals.empty();
                 GpuWorldRenderer->SynchronizeSceneResources(ShowcaseBundle->Scene, false, CwbvhFastSync);

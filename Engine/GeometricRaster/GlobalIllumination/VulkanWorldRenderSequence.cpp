@@ -5803,6 +5803,8 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
         return false;
     }
 
+    RecordPendingCwbvhTlasUpload(Cmd, 0u);
+
     if (AtmoActive)
     {
         DispatchGpuSkyViewLut(Cmd, Scene);
@@ -8111,8 +8113,14 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 break;
             }
         }
+        const SolarShadowAlgorithm InitialShadowAlgorithm =
+            (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd)
+                ? SolarShadowAlgorithm::WideTreeRayQuery
+                : Config.ShadowAlgorithm;
         const bool TargetUsesCwbvhFastOnly =
-            (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd) &&
+            (Config.Engine == WorldRenderEngine::MatCapStudio ||
+             Config.Engine == WorldRenderEngine::OpenPbrDirect ||
+             Config.Engine == WorldRenderEngine::RealTimeGiHighEnd) &&
             InstancedClusterVisReady &&
             !ForceLegacyFlatVisBuffer &&
             (UploadedCwbvhTlasNodeCount > 0u) &&
@@ -8122,11 +8130,11 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             (Config.DebugChannel == 0u || Config.DebugChannel >= 30u);
         if (TargetUsesCwbvhFastOnly)
         {
-            // High-End CWBVH8 uses CWBVH8 TLAS + Phase 7A ClusterVis + host-visible Emissives/Surfels and
-            // never reads legacy flat BVH4. Materialize only lightweight emissives/surfels/shadows here (~0.5 ms vs 178 ms!).
+            // Real-time CWBVH8 + Phase 7A ClusterVis engines (MatCap, OpenPBR Direct, High-End CWBVH8)
+            // never read legacy flat BVH4. Materialize only lightweight emissives/surfels/shadows here (~0.5 ms vs 178 ms!).
             const auto FastSwitchStart = std::chrono::steady_clock::now();
             (void)SynchronizeMaterialEntriesIfChanged(Scene);
-            SynchronizeStokesSurfelPortalBuffers(Scene, true);
+            SynchronizeStokesSurfelPortalBuffers(Scene, Config.Engine == WorldRenderEngine::RealTimeGiHighEnd);
             if (!Scene.PhotometricProfiles.empty() && UploadedPhotometricProfiles != static_cast<uint32_t>(Scene.PhotometricProfiles.size()))
             {
                 std::vector<float> FlatTables;
@@ -8146,7 +8154,8 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 UploadedPhotometricProfiles = static_cast<uint32_t>(Scene.PhotometricProfiles.size());
                 CachedPhotometricSignature  = 0ull; // Force live lamp sync on this frame
             }
-            if (Config.ShadowAlgorithm != SolarShadowAlgorithm::WideTreeRayQuery &&
+            if (Config.Engine == WorldRenderEngine::OpenPbrDirect &&
+                InitialShadowAlgorithm != SolarShadowAlgorithm::WideTreeRayQuery &&
                 (!CascadeFocusInitialized || SolarShadowDepthBuffer.BufferHandle == VK_NULL_HANDLE))
             {
                 ActiveClipFocusWorld       = ResolveDynamicClipFocusWorld(nullptr, Scene);
@@ -8305,41 +8314,56 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     const bool SunDirectionShifted = Mathematics::EvaluateDot(SunDir, LastSyncedSunDir) < 0.99995f;
     (void)SynchronizeMaterialEntriesIfChanged(Scene);
 
-    uint32_t PrecomputeMask = 0u;
-    if (!ActiveClipFocusInitialized || !CascadeFocusInitialized)
-    {
-        PrecomputeMask = kPrecomputeFineShadow | kPrecomputeCoarseShadow;
-    }
-    else
-    {
-        if (SunDirectionShifted)
-        {
-            PrecomputeMask |= (kPrecomputeFineShadow | kPrecomputeCoarseShadow);
-        }
+    const SolarShadowAlgorithm EffectiveShadowAlgorithm =
+        (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd)
+            ? SolarShadowAlgorithm::WideTreeRayQuery
+            : Config.ShadowAlgorithm;
+    const bool UsesRasterShadowCascades =
+        (Config.Engine == WorldRenderEngine::OpenPbrDirect) &&
+        (EffectiveShadowAlgorithm != SolarShadowAlgorithm::WideTreeRayQuery);
 
-        // Scroll the Fine Sun Shadow Cascade ONLY when solar irradiance is active and focus leaves its core.
-        const bool HasActiveSolarIrradiance =
-            AtmoActive ||
-            (Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f;
-        if (HasActiveSolarIrradiance)
+    uint32_t PrecomputeMask = 0u;
+    if (UsesRasterShadowCascades)
+    {
+        if (!ActiveClipFocusInitialized || !CascadeFocusInitialized)
         {
-            constexpr float FineSunHalfMeters = 6.00f;
-            const Mathematics::Axis3D SceneObjectAnchor = ResolveDynamicClipFocusWorld(nullptr, Scene);
-            const float FocusFromObject = std::max({
-                std::abs(DesiredClipFocus.X - SceneObjectAnchor.X),
-                std::abs(DesiredClipFocus.Y - SceneObjectAnchor.Y),
-                std::abs(DesiredClipFocus.Z - SceneObjectAnchor.Z),
-            });
-            const Mathematics::Axis3D DesiredFineShadowAnchor =
-                (FocusFromObject <= FineSunHalfMeters * 0.55f) ? SceneObjectAnchor : DesiredClipFocus;
-            const float FineShadowDrift = std::max({
-                std::abs(DesiredFineShadowAnchor.X - LastFineShadowFocusWorld.X),
-                std::abs(DesiredFineShadowAnchor.Y - LastFineShadowFocusWorld.Y),
-                std::abs(DesiredFineShadowAnchor.Z - LastFineShadowFocusWorld.Z),
-            });
-            if (FineShadowDrift >= FineSunHalfMeters * 0.55f)
+            PrecomputeMask = kPrecomputeFineShadow | kPrecomputeCoarseShadow;
+        }
+        else
+        {
+            if (SunDirectionShifted)
+            {
+                PrecomputeMask |= (kPrecomputeFineShadow | kPrecomputeCoarseShadow);
+            }
+            if (PendingTlasGpuCopy)
             {
                 PrecomputeMask |= kPrecomputeFineShadow;
+            }
+
+            // Scroll the Fine Sun Shadow Cascade ONLY when solar irradiance is active and focus leaves its core.
+            const bool HasActiveSolarIrradiance =
+                AtmoActive ||
+                (Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f;
+            if (HasActiveSolarIrradiance)
+            {
+                constexpr float FineSunHalfMeters = 6.00f;
+                const Mathematics::Axis3D SceneObjectAnchor = ResolveDynamicClipFocusWorld(nullptr, Scene);
+                const float FocusFromObject = std::max({
+                    std::abs(DesiredClipFocus.X - SceneObjectAnchor.X),
+                    std::abs(DesiredClipFocus.Y - SceneObjectAnchor.Y),
+                    std::abs(DesiredClipFocus.Z - SceneObjectAnchor.Z),
+                });
+                const Mathematics::Axis3D DesiredFineShadowAnchor =
+                    (FocusFromObject <= FineSunHalfMeters * 0.55f) ? SceneObjectAnchor : DesiredClipFocus;
+                const float FineShadowDrift = std::max({
+                    std::abs(DesiredFineShadowAnchor.X - LastFineShadowFocusWorld.X),
+                    std::abs(DesiredFineShadowAnchor.Y - LastFineShadowFocusWorld.Y),
+                    std::abs(DesiredFineShadowAnchor.Z - LastFineShadowFocusWorld.Z),
+                });
+                if (FineShadowDrift >= FineSunHalfMeters * 0.55f)
+                {
+                    PrecomputeMask |= kPrecomputeFineShadow;
+                }
             }
         }
     }
@@ -8347,7 +8371,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     const bool SunHasEnergy =
         AtmoActive ||
         (Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f;
-    if (SunHasEnergy && PrecomputeMask != 0u && EnsureShadowCascadeProgram())
+    if (UsesRasterShadowCascades && SunHasEnergy && PrecomputeMask != 0u && EnsureShadowCascadeProgram())
     {
         ActiveClipFocusWorld       = DesiredClipFocus;
         ActiveClipFocusInitialized = true;
@@ -8477,7 +8501,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     }
 
     Uniforms.EngineShadowReflPad[0] = EngineOrdinal;
-    Uniforms.EngineShadowReflPad[1] = static_cast<uint32_t>(Config.ShadowAlgorithm);
+    Uniforms.EngineShadowReflPad[1] = static_cast<uint32_t>(EffectiveShadowAlgorithm);
     Uniforms.EngineShadowReflPad[2] = static_cast<uint32_t>(Config.ReflectionSource);
     Uniforms.EngineShadowReflPad[3] = EffectiveTickOrSample;
 
@@ -9915,7 +9939,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     LastViewportTiming.RenderWidthPx       = WidthPx;
     LastViewportTiming.RenderHeightPx      = HeightPx;
     LastViewportTiming.EngineMode          = EngIdx;
-    LastViewportTiming.ShadowAlgorithm     = static_cast<uint32_t>(Config.ShadowAlgorithm);
+    LastViewportTiming.ShadowAlgorithm     = static_cast<uint32_t>(EffectiveShadowAlgorithm);
     LastViewportTiming.QualityTier         = Config.QualityTier;
     LastViewportTiming.HardwareGpuActive   = QueryHardwareGpuActive();
     LastViewportTiming.WorldDispatched     = true;
