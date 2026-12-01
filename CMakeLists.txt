@@ -622,6 +622,10 @@ frontier_compile_modular_slang_shader(Baking/MeshThumbnailPbrRaster.slang       
 frontier_compile_modular_slang_shader(Baking/MeshThumbnailPbrRaster.slang                       MeshThumbFragmentEntry          fragment MeshThumbnailPbrMesh.frag.spv)
 frontier_compile_modular_slang_shader(GeometricRaster/InspectorPreviewCompute.slang             ComputeEntry                    compute  InspectorPreviewCompute.comp.spv)
 frontier_compile_modular_slang_shader(DistanceField/EvaluateSolidArcFieldCompute.slang          EvaluateSolidArcFieldEntry      compute  EvaluateSolidArcFieldCompute.comp.spv)
+frontier_compile_modular_slang_shader(Instrumentation/InstrumentPrimitiveRasterization.slang   VertexEntry                     vertex   InstrumentPrimitiveRasterization.vert.spv)
+frontier_compile_modular_slang_shader(Instrumentation/InstrumentPrimitiveRasterization.slang   FragmentEntry                   fragment InstrumentPrimitiveRasterization.frag.spv)
+frontier_compile_modular_slang_shader(Instrumentation/CockpitSurfaceRasterization.slang        VertexEntry                     vertex   CockpitSurfaceRasterization.vert.spv)
+frontier_compile_modular_slang_shader(Instrumentation/CockpitSurfaceRasterization.slang        FragmentEntry                   fragment CockpitSurfaceRasterization.frag.spv)
 
 function(frontier_compile_sketcher_slang_shader SLANG_FILE ENTRY_NAME SHADER_UNIT OUT_SPV_NAME)
     set(IN_SLANG "${CMAKE_SOURCE_DIR}/Engine/Shaders/Sketcher/${SLANG_FILE}")
@@ -1072,6 +1076,13 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/GeometricRaster/Atmosphere/LensFlareSequence.cpp
     Engine/Components/Camera/CameraComponent.cpp
     Engine/Components/Camera/CameraLagComponent.cpp
+    Engine/Components/Instrumentation/CenterConsoleHmiEncoder.cpp
+    Engine/Components/Instrumentation/InstrumentClusterEncoder.cpp
+    Engine/Components/Instrumentation/InstrumentPrimitiveBuffer.cpp
+    Engine/Components/Instrumentation/InstrumentSpringMotion.cpp
+    Engine/Components/Instrumentation/ModularGaugeComponents.cpp
+    Engine/Components/Instrumentation/WindshieldOpticalHudEncoder.cpp
+    Engine/GeometricRaster/Instrumentation/CockpitSurfaceRegister.cpp
     Engine/Components/Camera/VisualEffects/CameraOpticsEncoder.cpp
     Engine/GeometrySpace/Network/PolygonNetwork.cpp
     Engine/GeometrySpace/Network/GeometryInstance.cpp
@@ -1846,6 +1857,12 @@ if(BUILD_TESTING)
     target_compile_definitions(SurfelGiValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
     target_link_libraries(SurfelGiValidation PRIVATE AutoSpaceProject)
     add_test(NAME SurfelGiValidation COMMAND SurfelGiValidation)
+
+    add_executable(VehicleInstrumentationValidation Exhibits/VehicleInstrumentationValidation.cpp)
+    target_include_directories(VehicleInstrumentationValidation PRIVATE "${CMAKE_SOURCE_DIR}")
+    target_compile_definitions(VehicleInstrumentationValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(VehicleInstrumentationValidation PRIVATE FrontierEngine)
+    add_test(NAME VehicleInstrumentationValidation COMMAND VehicleInstrumentationValidation)
 
     if(FRONTIER_PROFILE STREQUAL "Editor")
         add_executable(ObjectPickingAndOutlineValidation Exhibits/ObjectPickingAndOutlineValidation.cpp)

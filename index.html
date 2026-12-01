@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frontier — GPU Vehicle Instrumentation &amp; AR Windshield HUD Workbench</title>
+    <link rel="stylesheet" href="Workbench/Styles/InstrumentationWorkbench.css">
+</head>
+<body>
+    <canvas id="GpuViewportCanvas"></canvas>
+
+    <!-- Top Camera & Real-Time GPU Telemetry Bar -->
+    <header class="top-bar">
+        <div class="glass-panel brand-strip">
+            <div class="brand-mark"><i class="fa-solid fa-gauge-high"></i></div>
+            <div>
+                <div class="brand-title">Frontier Vehicle Instrumentation</div>
+                <div class="brand-subtitle">1:1 C++20 / Slang AR-HUD · Cluster · HMI Shaders</div>
+            </div>
+        </div>
+
+        <nav class="glass-panel camera-bar" aria-label="Viewport Camera Presets">
+            <button class="seg-btn active" data-camera="0"><i class="fa-solid fa-eye"></i> Driver Cockpit</button>
+            <button class="seg-btn" data-camera="1"><i class="fa-solid fa-tablet-screen-button"></i> HMI Touch Cam</button>
+            <button class="seg-btn" data-camera="2"><i class="fa-solid fa-crosshairs"></i> HUD Collimation</button>
+            <button class="seg-btn" data-camera="3"><i class="fa-solid fa-car-side"></i> Exterior Chase</button>
+            <button class="seg-btn" data-camera="4"><i class="fa-solid fa-layer-group"></i> Tri-Surface Grid</button>
+        </nav>
+
+        <div class="glass-panel metrics-strip">
+            <div class="metric-cell">
+                <span class="metric-label">Frame Rate</span>
+                <span class="metric-number accent" id="MetricFps">60 FPS</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric-cell">
+                <span class="metric-label">CPU UI Encode</span>
+                <span class="metric-number" id="MetricCpuEncode">26 us</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric-cell">
+                <span class="metric-label">GPU Primitives</span>
+                <span class="metric-number" id="MetricInstances">940 (3 draws)</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric-cell">
+                <span class="metric-label">PCIe / Tick</span>
+                <span class="metric-number" id="MetricPcieUpload">88.1 KB</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Left Collapsible Cockpit, AR Windshield HUD & HMI Inspector Dock -->
+    <aside class="glass-panel inspector-dock" id="InspectorDock">
+        <div class="dock-header" id="DockToggleHeader">
+            <span class="dock-heading"><i class="fa-solid fa-sliders"></i> Cockpit &amp; AR-HUD Controls</span>
+            <i class="fa-solid fa-chevron-down" style="color: var(--text-faint); font-size: 11px;"></i>
+        </div>
+
+        <div class="inspector-body">
+            <!-- NEW: Interactive AR Windshield HUD Scenarios -->
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Surface 1 · AR Windshield Events</span>
+                    <span style="color: var(--accent);">Click HUD / Toggle</span>
+                </div>
+                <div class="btn-grid-3">
+                    <button class="compact-btn active" id="BtnArRoadCarpet" title="Perspective Lane Carpet">
+                        <i class="fa-solid fa-road"></i>
+                        <span>Lane Path</span>
+                    </button>
+                    <button class="compact-btn active" id="BtnArFuelRoute" title="AR Fuel Station Road Carpet (Key: F)">
+                        <i class="fa-solid fa-gas-pump"></i>
+                        <span>Fuel Route</span>
+                    </button>
+                    <button class="compact-btn active" id="BtnArLeadCar" title="75m Ahead Lead Vehicle Lock (Key: L)">
+                        <i class="fa-solid fa-car"></i>
+                        <span>75m Vehicle</span>
+                    </button>
+                    <button class="compact-btn" id="BtnArOncoming" title="Wrong-Lane Oncoming Vehicle Alert (Key: O)">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        <span>Oncoming!</span>
+                    </button>
+                    <button class="compact-btn" id="BtnArLowFuel" title="Interactive Low / Out-of-Fuel HUD Prompt (Key: E)">
+                        <i class="fa-solid fa-gas-pump"></i>
+                        <span>Low Fuel</span>
+                    </button>
+                    <button class="compact-btn" id="BtnArAnimal" title="Bio-LiDAR Animal Crossing Stag Alert (Key: X)">
+                        <i class="fa-solid fa-paw"></i>
+                        <span>Animal Xing</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Surface 2 · Cluster Design</span>
+                    <span style="color: var(--accent);">1280×480 GPU</span>
+                </div>
+                <div class="btn-grid-3">
+                    <button class="compact-btn active" data-cluster="0">
+                        <i class="fa-solid fa-gauge-high"></i>
+                        <span>Chrono Dial</span>
+                    </button>
+                    <button class="compact-btn" data-cluster="1">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>GT Ribbon</span>
+                    </button>
+                    <button class="compact-btn" data-cluster="2">
+                        <i class="fa-solid fa-rotate"></i>
+                        <span>Halo Ring</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Surface 3 · HMI Tablet OS</span>
+                    <span style="color: var(--accent);">Click 3D Screen</span>
+                </div>
+                <div class="btn-grid-5">
+                    <button class="compact-btn" data-hmipage="0" title="Route Navigation">
+                        <i class="fa-solid fa-compass"></i>
+                        <span>Nav</span>
+                    </button>
+                    <button class="compact-btn active" data-hmipage="1" title="Vehicle Dynamics & Dyno">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>Dyn</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="2" title="Cabin Climate">
+                        <i class="fa-solid fa-temperature-half"></i>
+                        <span>Air</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="3" title="Surround Camera & Oscilloscope">
+                        <i class="fa-solid fa-video"></i>
+                        <span>Cam</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="4" title="Studio Acoustics & Soundstage">
+                        <i class="fa-solid fa-music"></i>
+                        <span>Audio</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Collimated Optics</span>
+                    <span id="ValHudFocal" style="color: var(--accent);">2.4 m</span>
+                </div>
+                <div class="slider-row">
+                    <div class="slider-top">
+                        <span>Virtual Focal Depth</span>
+                        <span id="ValHudGain">115%</span>
+                    </div>
+                    <input type="range" id="SliderHudFocal" min="1.2" max="6.0" step="0.2" value="2.4">
+                </div>
+                <div class="slider-row">
+                    <div class="slider-top">
+                        <span>Combiner Luminance</span>
+                        <span>Gain</span>
+                    </div>
+                    <input type="range" id="SliderHudGain" min="0.5" max="1.8" step="0.05" value="1.15">
+                </div>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Telemetry Source</span>
+                    <span>VR38 6-Speed</span>
+                </div>
+                <div class="btn-grid-2">
+                    <button class="compact-btn active" id="BtnAutoLap">
+                        <i class="fa-solid fa-play"></i>
+                        <span>Auto-Apex Lap</span>
+                    </button>
+                    <button class="compact-btn" id="BtnManualDrive">
+                        <i class="fa-solid fa-gamepad"></i>
+                        <span>Manual WASD</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Bottom Keyboard Hint & Architecture Plan Viewer Link -->
+    <div class="glass-panel bottom-hint">
+        <span><span class="kbd-tag">Click</span> 3D HUD / HMI</span>
+        <span><span class="kbd-tag">F L O E X</span> AR Events</span>
+        <span><span class="kbd-tag">W A S D</span> Drive</span>
+        <span><span class="kbd-tag">1 2 3</span> Cluster</span>
+        <span style="color: var(--border-hi);">|</span>
+        <a class="doc-link" href="Documentation/Plans/MarkdownStudioViewer.html" target="_blank">
+            <i class="fa-solid fa-book-open"></i> Architecture Plan
+        </a>
+    </div>
+
+    <script type="module" src="Workbench/Runtime/CockpitGpuWorkbenchApp.js"></script>
+</body>
+</html>
