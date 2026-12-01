@@ -1518,6 +1518,52 @@ int main()
                      "ThinGlass shadow rays transmit partial tinted irradiance (neither 100% invisible nor 100% pitch-black)");
     }
 
+    // 23. Fast-Init SurfelGi -> Live RealTimeGiHighEnd / OpenPbrDirect / MatCap Engine Switch Safety Audit
+    {
+        VulkanWorldRenderSequence FastSwitchRenderer {};
+        const bool FastSeqOk = FastSwitchRenderer.InitializeSequence(VulkanDevice, ShaderDir);
+        PerspectiveCameraBasis SwitchCam = Cam;
+        SwitchCam.ViewportWidthPx  = 160u;
+        SwitchCam.ViewportHeightPx = 90u;
+
+        bool SwitchAllOk = FastSeqOk;
+        double HighEndLuma = 0.0;
+        double DirectLuma  = 0.0;
+        if (FastSeqOk)
+        {
+            // Reproduce exact Editor fast-boot path (DeferDynamicForSurfelGi = true skips legacy BVH4/SolarCascade upload)
+            FastSwitchRenderer.SynchronizeSceneResources(Scene, false, true);
+
+            std::vector<uint8_t> SurfelOut {}, HighEndOut {}, DirectOut {}, MatCapOut {};
+            WorldRenderConfiguration CfgSurfel = MakeSurfelCfg(0u);
+            SwitchAllOk = SwitchAllOk && FastSwitchRenderer.RenderWorldViewportWithEngine(CfgSurfel, 980u, SwitchCam, Scene, SurfelOut);
+
+            WorldRenderConfiguration CfgHighEnd = CfgSurfel;
+            CfgHighEnd.Engine          = WorldRenderEngine::RealTimeGiHighEnd;
+            CfgHighEnd.ShadowAlgorithm = SolarShadowAlgorithm::WideTreeRayQuery;
+            SwitchAllOk = SwitchAllOk && FastSwitchRenderer.RenderWorldViewportWithEngine(CfgHighEnd, 981u, SwitchCam, Scene, HighEndOut);
+
+            WorldRenderConfiguration CfgDirect = CfgSurfel;
+            CfgDirect.Engine = WorldRenderEngine::OpenPbrDirect;
+            SwitchAllOk = SwitchAllOk && FastSwitchRenderer.RenderWorldViewportWithEngine(CfgDirect, 982u, SwitchCam, Scene, DirectOut);
+
+            WorldRenderConfiguration CfgMatCap = CfgSurfel;
+            CfgMatCap.Engine = WorldRenderEngine::MatCap;
+            SwitchAllOk = SwitchAllOk && FastSwitchRenderer.RenderWorldViewportWithEngine(CfgMatCap, 983u, SwitchCam, Scene, MatCapOut);
+
+            if (SwitchAllOk)
+            {
+                HighEndLuma = ComputeMeanLuma(HighEndOut, SwitchCam.ViewportWidthPx, SwitchCam.ViewportHeightPx);
+                DirectLuma  = ComputeMeanLuma(DirectOut,  SwitchCam.ViewportWidthPx, SwitchCam.ViewportHeightPx);
+            }
+            FastSwitchRenderer.TeardownSequence();
+        }
+        std::printf("[SurfelGiValidation] FastInitLiveSwitch: AllOk=%u | HighEndMeanLuma=%.2f | OpenPbrDirectMeanLuma=%.2f\n",
+                    SwitchAllOk ? 1u : 0u, HighEndLuma, DirectLuma);
+        Tally.Verify(SwitchAllOk && HighEndLuma > 8.0 && DirectLuma > 8.0,
+                     "Fast-init SurfelGi switches live into RealTimeGiHighEnd / OpenPbrDirect / MatCap without null-descriptor faults");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

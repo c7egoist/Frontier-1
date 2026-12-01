@@ -454,7 +454,6 @@ struct SurfelShadowHit
     float  FirstBlockerT;
 };
 
-[noinline]
 SurfelShadowHit TraceSurfelShadowTransmittance(
     StructuredBuffer<float4>                 CwbvhNodes,
     StructuredBuffer<float4>                 CwbvhTris,
@@ -480,8 +479,8 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
     float3 SafeD = select(abs(Dir) > float3(1.0e-10), Dir, float3(1.0e-10));
     float3 InvD  = 1.0 / SafeD;
 
-    uint   TlasStack[24];
-    float  TlasNear[24];
+    uint   TlasStack[16];
+    float  TlasNear[16];
     int    Sp            = 0;
     float  ClosestMaxT   = TMax;
     float3 GlassTransmit = float3(1.0, 1.0, 1.0);
@@ -496,7 +495,7 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
         uint  NodeIdx   = TlasStack[Sp];
         float EntryT    = TlasNear[Sp];
         Sp -= 1;
-        float PruneMaxT = HitOpaque ? min(ClosestMaxT, 0.50) : ClosestMaxT;
+        float PruneMaxT = HitOpaque ? min(ClosestMaxT, 0.40) : ClosestMaxT;
         if (EntryT >= PruneMaxT || NodeIdx >= TlasNodeCount)
         {
             continue;
@@ -520,17 +519,17 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
             {
                 if (TL <= TR)
                 {
-                    if (Sp < 22) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
-                    if (Sp < 22) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                    if (Sp < 14) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                    if (Sp < 14) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
                 }
                 else
                 {
-                    if (Sp < 22) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
-                    if (Sp < 22) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                    if (Sp < 14) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                    if (Sp < 14) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
                 }
             }
-            else if (HitL && Sp < 23) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
-            else if (HitR && Sp < 23) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+            else if (HitL && Sp < 15) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+            else if (HitR && Sp < 15) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
         }
         else
         {
@@ -547,6 +546,10 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
                     continue;
                 }
                 bool ForceGlass = HeroGlassAndClosest && ((InstanceBitmask & kCwbvhInstanceThinGlassShadowBit) != 0u);
+                if (HitOpaque && ForceGlass)
+                {
+                    continue;
+                }
 
                 float3 LocalO = float3(
                     dot(Inst.WorldToLocalRow0.xyz, Origin) + Inst.WorldToLocalRow0.w,
@@ -557,7 +560,7 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
                     dot(Inst.WorldToLocalRow1.xyz, Dir),
                     dot(Inst.WorldToLocalRow2.xyz, Dir));
 
-                float HitT = HitOpaque ? min(ClosestMaxT, 0.50) : ClosestMaxT;
+                float HitT = HitOpaque ? min(ClosestMaxT, 0.40) : ClosestMaxT;
                 if (IntersectBlasShadowTransmittanceCwbvh8(
                         CwbvhNodes, CwbvhTris,
                         Inst.BlasOffsets.x, Inst.BlasOffsets.y,
@@ -566,7 +569,7 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
                 {
                     ClosestMaxT = min(ClosestMaxT, HitT);
                     HitOpaque   = true;
-                    if (!HeroGlassAndClosest || ClosestMaxT <= 0.50)
+                    if (!HeroGlassAndClosest || ClosestMaxT <= 0.40)
                     {
                         Out.Transmittance = float3(0.0, 0.0, 0.0);
                         Out.FirstBlockerT = max(TMin, ClosestMaxT);
@@ -1052,11 +1055,41 @@ float3 SurfelClippedEdgeFormFactor(float3 A, float3 B)
     float  CosTh    = clamp(dot(A, B), -0.9999, 0.9999);
     float  Theta    = acos(CosTh);
     float3 CrossVec = cross(A, B);
-    float  SinLen   = length(CrossVec);
-    return (SinLen > 1.0e-6) ? (CrossVec * (Theta / SinLen)) : float3(0.0);
+    float  SinSq    = dot(CrossVec, CrossVec);
+    return (SinSq > 1.0e-12) ? (CrossVec * (Theta * rsqrt(SinSq))) : float3(0.0);
 }
 
-[noinline]
+void SurfelStreamClipEdge(
+    float3       VA,
+    float        DA,
+    float3       VB,
+    float        DB,
+    inout float3 FirstDir,
+    inout float3 PrevDir,
+    inout float3 VecSum,
+    inout uint   EmitCount)
+{
+    if (DA >= 0.0)
+    {
+        float3 CurDir = VA * rsqrt(max(1.0e-12, dot(VA, VA)));
+        if (EmitCount == 0u) FirstDir = CurDir;
+        else                 VecSum  += SurfelClippedEdgeFormFactor(PrevDir, CurDir);
+        PrevDir    = CurDir;
+        EmitCount += 1u;
+    }
+    if ((DA >= 0.0) != (DB >= 0.0))
+    {
+        float  T      = DA / (DA - DB);
+        float3 HitV   = lerp(VA, VB, T);
+        float3 HitDir = HitV * rsqrt(max(1.0e-12, dot(HitV, HitV)));
+        if (EmitCount == 0u) FirstDir = HitDir;
+        else                 VecSum  += SurfelClippedEdgeFormFactor(PrevDir, HitDir);
+        PrevDir    = HitDir;
+        EmitCount += 1u;
+    }
+}
+
+// Zero-array streaming Lambertian polygon form-factor integration (0 bytes Private scratch memory)
 float3 EvaluateSurfelAreaQuadIrradianceFast(float3 P, float3 N, GpuSurfelLuminaire64 Lum, float3 EmitN)
 {
     float3 AxisU    = Lum.AxisUAndParamU.xyz;
@@ -1068,61 +1101,51 @@ float3 EvaluateSurfelAreaQuadIrradianceFast(float3 P, float3 N, GpuSurfelLuminai
         return float3(0.0);
     }
 
-    float3 Poly[4];
-    Poly[0] = (Center - AxisU - AxisV) - P;
-    Poly[1] = (Center + AxisU - AxisV) - P;
-    Poly[2] = (Center + AxisU + AxisV) - P;
-    Poly[3] = (Center - AxisU + AxisV) - P;
+    float3 P0 = (ToCenter - AxisU) - AxisV;
+    float3 P1 = (ToCenter + AxisU) - AxisV;
+    float3 P2 = (ToCenter + AxisU) + AxisV;
+    float3 P3 = (ToCenter - AxisU) + AxisV;
 
-    float Depth[4];
-    Depth[0] = dot(Poly[0], N);
-    Depth[1] = dot(Poly[1], N);
-    Depth[2] = dot(Poly[2], N);
-    Depth[3] = dot(Poly[3], N);
+    float D0 = dot(P0, N);
+    float D1 = dot(P1, N);
+    float D2 = dot(P2, N);
+    float D3 = dot(P3, N);
 
-    // Fast-reject: entire emitter below horizon
-    if (Depth[0] <= 0.0 && Depth[1] <= 0.0 && Depth[2] <= 0.0 && Depth[3] <= 0.0)
+    if (D0 <= 0.0 && D1 <= 0.0 && D2 <= 0.0 && D3 <= 0.0)
     {
         return float3(0.0);
     }
 
-    float3 Clipped[8];
-    uint   OutCount = 0u;
-    // Fast-path (~85% of pixels): all 4 corners above horizon -> skip Sutherland-Hodgman clipper
-    if (Depth[0] >= 0.0 && Depth[1] >= 0.0 && Depth[2] >= 0.0 && Depth[3] >= 0.0)
+    float3 VecSum = float3(0.0);
+    if (D0 >= 0.0 && D1 >= 0.0 && D2 >= 0.0 && D3 >= 0.0)
     {
-        Clipped[0] = Poly[0];
-        Clipped[1] = Poly[1];
-        Clipped[2] = Poly[2];
-        Clipped[3] = Poly[3];
-        OutCount   = 4u;
+        float3 Q0 = P0 * rsqrt(max(1.0e-12, dot(P0, P0)));
+        float3 Q1 = P1 * rsqrt(max(1.0e-12, dot(P1, P1)));
+        float3 Q2 = P2 * rsqrt(max(1.0e-12, dot(P2, P2)));
+        float3 Q3 = P3 * rsqrt(max(1.0e-12, dot(P3, P3)));
+        VecSum = SurfelClippedEdgeFormFactor(Q0, Q1)
+               + SurfelClippedEdgeFormFactor(Q1, Q2)
+               + SurfelClippedEdgeFormFactor(Q2, Q3)
+               + SurfelClippedEdgeFormFactor(Q3, Q0);
     }
     else
     {
-        for (uint I = 0u; I < 4u; ++I)
+        float3 FirstDir  = float3(0.0);
+        float3 PrevDir   = float3(0.0);
+        uint   EmitCount = 0u;
+        SurfelStreamClipEdge(P0, D0, P1, D1, FirstDir, PrevDir, VecSum, EmitCount);
+        SurfelStreamClipEdge(P1, D1, P2, D2, FirstDir, PrevDir, VecSum, EmitCount);
+        SurfelStreamClipEdge(P2, D2, P3, D3, FirstDir, PrevDir, VecSum, EmitCount);
+        SurfelStreamClipEdge(P3, D3, P0, D0, FirstDir, PrevDir, VecSum, EmitCount);
+        if (EmitCount < 3u)
         {
-            uint  Nxt  = (I + 1u) & 3u;
-            float DCur = Depth[I];
-            float DNxt = Depth[Nxt];
-            if (DCur >= 0.0) Clipped[OutCount++] = Poly[I];
-            if ((DCur >= 0.0) != (DNxt >= 0.0))
-            {
-                float T = DCur / (DCur - DNxt);
-                Clipped[OutCount++] = lerp(Poly[I], Poly[Nxt], T);
-            }
+            return float3(0.0);
         }
-        if (OutCount < 3u) return float3(0.0);
+        VecSum += SurfelClippedEdgeFormFactor(PrevDir, FirstDir);
     }
 
-    for (uint I = 0u; I < OutCount; ++I) Clipped[I] = normalize(Clipped[I]);
-    float3 VecSum = float3(0.0);
-    for (uint I = 0u; I < OutCount; ++I)
-    {
-        uint Nxt = (I + 1u == OutCount) ? 0u : (I + 1u);
-        VecSum += SurfelClippedEdgeFormFactor(Clipped[I], Clipped[Nxt]);
-    }
-    float FormFactor = max(0.0, abs(dot(VecSum, N)) * (0.5 * kSurfelInvPi));
-    return Lum.RadianceAndExtra.xyz * (FormFactor * kSurfelPi);
+    float HalfForm = max(0.0, abs(dot(VecSum, N)) * 0.5);
+    return Lum.RadianceAndExtra.xyz * HalfForm;
 }
 
 float3 EvaluateSurfelAreaQuadIrradiance(float3 P, float3 N, GpuSurfelLuminaire64 Lum)

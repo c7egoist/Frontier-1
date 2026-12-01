@@ -832,16 +832,28 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         CachedClipBufferSignature     = 0ull;
         CachedSurfelLightSignature    = 0ull;
         LastEmissiveInputSignature    = 0ull;
+        const SpatialAcceleration::WideTreeEntry ZeroBvhEntry {};
+        UploadToDeviceBuffer(BvhEntryBuffer, &ZeroBvhEntry, sizeof(ZeroBvhEntry), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuShadedTriangle96 ZeroShadedTri {};
+        UploadToDeviceBuffer(ShadedTriangleBuffer, &ZeroShadedTri, sizeof(ZeroShadedTri), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuWorldMaterial80 ZeroMaterial {};
+        UploadHostVisibleBuffer(MaterialEntryBuffer, &ZeroMaterial, sizeof(ZeroMaterial), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const std::array<float, 4u> ZeroSolarDepth { 60.0f, 60.0f, 60.0f, 60.0f };
+        UploadToDeviceBuffer(SolarShadowDepthBuffer, ZeroSolarDepth.data(), sizeof(ZeroSolarDepth), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         MaskSliceOffsetBytes = 256ull;
         EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         if (ActiveClusterMaskBuffer.HostAddress != nullptr)
         {
             std::memset(ActiveClusterMaskBuffer.HostAddress, 0xFF, static_cast<std::size_t>(MaskSliceOffsetBytes * 2ull));
         }
+        UploadedBvhCount              = 0u;
+        UploadedTriangleCount         = 0u;
+        UploadedMaterialCount         = 0u;
         UploadedPhotometricProfiles   = 0u;
         UploadedPhotometricLamps      = 0u;
     }
     (void)InitializePrimaryVisRasterPipeline();
+    (void)EnsurePrimaryVisTargets(1u, 1u);
     PumpEvents();
     (void)InitializeInstancedClusterPipelines();
     PumpEvents();
@@ -9188,6 +9200,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             ? true
             : (PrimaryVisPipeline != VK_NULL_HANDLE && UploadedTriangleCount > 0u)) &&
         EnsurePrimaryVisTargets(WidthPx, HeightPx);
+    if (PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE || PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE)
+    {
+        (void)EnsurePrimaryVisTargets(1u, 1u);
+    }
     ClusterVisStats.Active = UseHardwarePrimaryVis && UseInstancedClusterVis;
 
     const bool CwbvhFastEligible =

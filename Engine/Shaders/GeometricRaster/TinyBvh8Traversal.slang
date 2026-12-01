@@ -260,11 +260,9 @@ bool TraverseSingleBlasCwbvh8(
 }
 
 // Shadow-specific CWBVH8 traversal:
-//   - Tightens InOutTMax across opaque hits so FirstBlockerT accurately reflects closest contact/penumbra blockers
-//     (early-exiting immediately once a sub-50 cm blocker is hit; beyond 50 cm SVGF's 17x17 penumbra footprint is already saturated).
-//   - Accumulates grazing-aware Schlick Fresnel + tinted crown-glass Beer-Lambert transmittance across ThinGlass triangles
-//     ((TaggedPrim & kCwbvhOpaqueShadowBit) == 0u) instead of treating automotive glass as 100% invisible or 100% opaque.
-[noinline]
+//   - Front-to-back octant ordering (OctInv4) immediately exits on first opaque triangle hit while recording FirstBlockerT.
+//   - Accumulates grazing-aware Schlick Fresnel with tinted crown-glass transmittance across ThinGlass triangles
+//     ((TaggedPrim & kCwbvhOpaqueShadowBit) == 0u) rather than treating automotive glass as invisible or solid black.
 bool IntersectBlasShadowTransmittanceCwbvh8(
     StructuredBuffer<float4> CwbvhNodes,
     StructuredBuffer<float4> CwbvhTris,
@@ -286,15 +284,15 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
     uint   SignMx   = 0u - (asuint(RD.x) >> 31u);
     uint   SignMy   = 0u - (asuint(RD.y) >> 31u);
     uint   SignMz   = 0u - (asuint(RD.z) >> 31u);
+    float  InvDirSq = rsqrt(max(1.0e-16, dot(SafeD, SafeD)));
 
-    static const uint kBlasStackMax = 24u;
+    static const uint kBlasStackMax = 16u;
     uint Stack[kBlasStackMax];
     Stack[0]            = 0u;
     uint StackPtr       = 0u;
     uint2 NGroup        = uint2(0u, 0x80000000u);
     uint2 TGroup        = uint2(0u, 0u);
     uint EnclosingIndex = 0u;
-    bool HitOpaque      = false;
 
     [loop]
     while (true)
@@ -331,7 +329,6 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
                 asfloat(((E4 >> 16u) & 255u) << 23u) * RDs.z);
             float3 Orig = (N0.xyz - O) * RD - IDir;
 
-            float PruneTMax = HitOpaque ? min(InOutTMax, 0.50) : InOutTMax;
             uint U2x = asuint(N2.x), U3z = asuint(N3.z), Dx0 = (U2x ^ U3z) & SignMx;
             uint U2z = asuint(N2.z), U4x = asuint(N4.x), Dy0 = (U2z ^ U4x) & SignMy;
             uint U3x = asuint(N3.x), U4z = asuint(N4.z), Dz0 = (U3x ^ U4z) & SignMz;
@@ -340,7 +337,7 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
                 CwbvhUnpackQ8x4(U2x ^ Dx0), CwbvhUnpackQ8x4(U3z ^ Dx0),
                 CwbvhUnpackQ8x4(U2z ^ Dy0), CwbvhUnpackQ8x4(U4x ^ Dy0),
                 CwbvhUnpackQ8x4(U3x ^ Dz0), CwbvhUnpackQ8x4(U4z ^ Dz0),
-                IDir, Orig, PruneTMax);
+                IDir, Orig, InOutTMax);
             uint U2y = asuint(N2.y), U3w = asuint(N3.w), Dx1 = (U2y ^ U3w) & SignMx;
             uint U2w = asuint(N2.w), U4y = asuint(N4.y), Dy1 = (U2w ^ U4y) & SignMy;
             uint U3y = asuint(N3.y), U4w = asuint(N4.w), Dz1 = (U3y ^ U4w) & SignMz;
@@ -349,7 +346,7 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
                 CwbvhUnpackQ8x4(U2y ^ Dx1), CwbvhUnpackQ8x4(U3w ^ Dx1),
                 CwbvhUnpackQ8x4(U2w ^ Dy1), CwbvhUnpackQ8x4(U4y ^ Dy1),
                 CwbvhUnpackQ8x4(U3y ^ Dz1), CwbvhUnpackQ8x4(U4w ^ Dz1),
-                IDir, Orig, PruneTMax);
+                IDir, Orig, InOutTMax);
 
             NGroup.y = (HitMask & 0xFF000000u) | (E4 >> 24u);
             TGroup.y = HitMask & 0x00FFFFFFu;
@@ -385,19 +382,16 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
             if (IsOpaque)
             {
                 InOutTMax = T;
-                HitOpaque = true;
-                if (!HeroGlassAndClosest || T <= 0.50)
-                {
-                    return true;
-                }
+                return true;
             }
             else if (InOutGlassHits < 4u)
             {
-                float3 DirUnit = normalize(SafeD);
-                float3 TriN = cross(E2, E1);
-                float  NLen = length(TriN);
-                float  CosI = (NLen > 1.0e-8) ? abs(dot(DirUnit, TriN / NLen)) : 0.7;
-                float  Fres = 0.05 + 0.82 * pow(saturate(1.0 - CosI), 4.0);
+                float3 TriN   = cross(E2, E1);
+                float  InvTri = rsqrt(max(1.0e-16, dot(TriN, TriN)));
+                float  CosI   = saturate(abs(dot(SafeD, TriN)) * InvDirSq * InvTri);
+                float  OneMC  = 1.0 - CosI;
+                float  Omc2   = OneMC * OneMC;
+                float  Fres   = 0.05 + 0.82 * (Omc2 * Omc2);
                 InOutGlassTransmittance *= float3(0.72, 0.77, 0.81) * (1.0 - Fres);
                 InOutGlassHits += 1u;
             }
@@ -413,7 +407,7 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
             NGroup.y = ((Entry & 255u) << 24u) | (asuint(CwbvhNodes[EnclosingAddr + 0u].w) >> 24u);
         }
     }
-    return HitOpaque;
+    return false;
 }
 
 #endif // FRONTIER_TINYBVH8_TRAVERSAL_SLANG

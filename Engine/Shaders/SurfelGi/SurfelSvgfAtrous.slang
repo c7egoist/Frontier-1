@@ -154,11 +154,14 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             uint   MatQ    = MetaQ & 0xFFFFu;
             uint   InstQ   = MetaQ >> 16u;
 
-            // Strict geometric edge-stopping (plane-distance + normal^64 + instance/material boundary)
+            // Strict geometric edge-stopping (plane-distance, normal^64, instance/material boundary)
             float  PlaneDist = abs(dot(PosMatQ.xyz - WorldP, GeomNP));
             float  Wz        = exp(-PlaneDist / DepthSigma);
             float  NdotN     = max(0.0, dot(ShadeNP, normalize(NormDepQ.xyz)));
-            float  Wn        = pow(NdotN, 64.0);
+            float  N2        = NdotN * NdotN;
+            float  N4        = N2 * N2;
+            float  N16       = N4 * N4; N16 *= N16;
+            float  Wn        = N16 * N16;
             float  Wmat      = (InstQ == InstP) ? ((MatQ == MatP) ? 1.0 : 0.45) : 0.08;
             float  KWeight   = kKernel1D[Dx + 1] * kKernel1D[Dy + 1];
             float  WGeom     = KWeight * Wz * Wn * Wmat;
