@@ -447,23 +447,31 @@ int main()
     Inspectors.QueryAtmosphere().SetActivePage(5u); // Baking page
     {
         PaneInputReading ClickOpenBake {};
-        ClickOpenBake.PrimaryPointer.X = 220.0f;
-        ClickOpenBake.PrimaryPointer.Y = 236.0f; // Click "Bake" button on Unbaked card #1
+        ClickOpenBake.PrimaryPointer.Enabled = true;
+        ClickOpenBake.PrimaryPointer.X       = 224.0f;
+        ClickOpenBake.PrimaryPointer.Y       = 306.0f; // Click "Bake" button on Unbaked Transmittance LUT slot
         ClickOpenBake.PrimaryPointer.Pressed = true;
         (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, AtmoTok, OutDir / "30-Atmosphere-BakeSettings.png", ClickOpenBake);
         AllOk &= VerifyRequirement(
+            Reg.AccessAtmosphere(AtmoTok, Bundle.Scene).TransmittanceBake.SettingsOpen &&
             RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, AtmoTok, OutDir / "30-Atmosphere-BakeSettings.png"),
             "30-Atmosphere-BakeSettings.png");
 
         PaneInputReading ClickConfirmBake {};
-        ClickConfirmBake.PrimaryPointer.X = 276.0f;
-        ClickConfirmBake.PrimaryPointer.Y = 472.0f; // Click gold "Bake" button inside Bake Settings
+        ClickConfirmBake.PrimaryPointer.Enabled = true;
+        ClickConfirmBake.PrimaryPointer.X       = 250.0f;
+        ClickConfirmBake.PrimaryPointer.Y       = 624.0f; // Click amber "Bake" button inside Bake Settings
         ClickConfirmBake.PrimaryPointer.Pressed = true;
         (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, AtmoTok, OutDir / "29-Atmosphere-BakingTooltip.png", ClickConfirmBake);
+        AllOk &= VerifyRequirement(
+            Reg.AccessAtmosphere(AtmoTok, Bundle.Scene).TransmittanceBake.Baked &&
+            Inspectors.QueryAtmosphere().QueryTransmittanceLutUploads() == 1u,
+            "Clicking Bake inside Bake Settings bakes Transmittance LUT on demand (1 upload)");
 
         PaneInputReading HoverBaked {};
-        HoverBaked.PrimaryPointer.X = 64.0f;
-        HoverBaked.PrimaryPointer.Y = 230.0f; // Hover over green ✓ Baked pill
+        HoverBaked.PrimaryPointer.Enabled = true;
+        HoverBaked.PrimaryPointer.X       = 86.0f;
+        HoverBaked.PrimaryPointer.Y       = 300.0f; // Hover over green ✓ Baked pill
         AllOk &= VerifyRequirement(
             RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, AtmoTok, OutDir / "29-Atmosphere-BakingTooltip.png", HoverBaked),
             "29-Atmosphere-BakingTooltip.png");
@@ -711,6 +719,134 @@ title = "Overview"
             AllOk &= VerifyRequirement(
                 PzSun.Solar.CycleAnimationEnabled && !PzSun.RealTime && !PzSun.Solar.ManualDirectionOverride,
                 "Interactive sync: Quick controls enforce mutual exclusion (Day cycle disables Real time & Manual direction)");
+        }
+
+        // 10. Project Zero 1:1 Atmosphere Inspector parity suite (all 6 tabs, Baking 3 states, Carousel slide, & shared-variable sync)
+        const auto AtmoParityDir = RepoRoot / "_ClaudeScratch/cpp-atmo-parity";
+        std::filesystem::create_directories(AtmoParityDir, DirEc);
+
+        const OutlinerSlotToken PzAtmoTok = AppendEntry(Outliner, "Atmosphere", "Procedural sky", "env:atmosphere", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        auto& PzAtmo = Reg.AccessAtmosphere(PzAtmoTok, Bundle.Scene);
+        PzAtmo = AtmosphereInstanceData{};
+        PzAtmo.Medium.AtmosphereEnabled  = true;
+        PzAtmo.Medium.PlanetRadiusMeters = 6371000.0f;
+        PzAtmo.Medium.GroundAlbedo       = { 0.1912f, 0.1559f, 0.1169f }; // #796E60
+
+        auto& AtmoUi = Inspectors.QueryAtmosphere();
+        AtmoUi.SetActivePage(0u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870,  AtmoParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 1569, AtmoParityDir / "tab-1-overview-full.png"),
+            "Atmosphere parity Tab 1 (Overview) viewport + full-scroll rendered");
+
+        AtmoUi.SetActivePage(1u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870,  AtmoParityDir / "tab-2-scattering-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 2142, AtmoParityDir / "tab-2-scattering-full.png"),
+            "Atmosphere parity Tab 2 (Scattering) viewport + full-scroll rendered");
+
+        AtmoUi.SetActivePage(2u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870,  AtmoParityDir / "tab-3-density-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 1168, AtmoParityDir / "tab-3-density-full.png"),
+            "Atmosphere parity Tab 3 (Density) viewport + full-scroll rendered");
+
+        AtmoUi.SetActivePage(3u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870, AtmoParityDir / "tab-4-colour-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 900, AtmoParityDir / "tab-4-colour-full.png"),
+            "Atmosphere parity Tab 4 (Sky colour) viewport + full-scroll rendered");
+
+        AtmoUi.SetActivePage(4u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870,  AtmoParityDir / "tab-5-view-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 1123, AtmoParityDir / "tab-5-view-full.png"),
+            "Atmosphere parity Tab 5 (View) viewport + full-scroll rendered");
+
+        // Tab 6 Baking: capture matching HTML states (Transmittance unbaked + SkyView baked, Settings open, Both baked)
+        AtmoUi.SetActivePage(5u, false);
+        PzAtmo.TransmittanceBake.Baked = false;
+        PzAtmo.SkyViewBake.Baked       = true;
+        PzAtmo.SkyViewBake.BakedRevision = 1u;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870,  AtmoParityDir / "tab-6-baking-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 1185, AtmoParityDir / "tab-6-baking-full.png"),
+            "Atmosphere parity Tab 6 (Baking - default viewport state) rendered");
+
+        PzAtmo.TransmittanceBake.SettingsOpen = true;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 1418, AtmoParityDir / "tab-6-baking-settings.png"),
+            "Atmosphere parity Tab 6 (Baking - 2x2 Transmittance settings) rendered");
+
+        PzAtmo.TransmittanceBake.SettingsOpen = false;
+        PzAtmo.TransmittanceBake.Baked        = true;
+        PzAtmo.TransmittanceBake.BakedRevision = 1u;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 1203, AtmoParityDir / "tab-6-baking-baked.png"),
+            "Atmosphere parity Tab 6 (Baking - both LUTs baked) rendered");
+
+        // Carousel horizontal dual-page slide progression frames (Overview -> Scattering at 18%, 45%, 78% progress)
+        AtmoUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.18f);
+        const bool AtmoSlide18 = AtmoUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870, AtmoParityDir / "carousel-slide-0-to-1-p18.png");
+        AtmoUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool AtmoSlide45 = AtmoUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870, AtmoParityDir / "carousel-slide-0-to-1-p45.png");
+        AtmoUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.78f);
+        const bool AtmoSlide78 = AtmoUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAtmoTok, 340, 870, AtmoParityDir / "carousel-slide-0-to-1-p78.png");
+        AllOk &= VerifyRequirement(
+            AtmoSlide18 && AtmoSlide45 && AtmoSlide78,
+            "Atmosphere PageCarousel dual-page cubic-bezier horizontal slide sequence (18% / 45% / 78%) rendered");
+        AtmoUi.ConfigureSimulatedSlide(0u, 0u, +1, 1.0f);
+
+        // Interactive shared-variable synchronization verification via real PixelSpace pointer input!
+        {
+            auto DriveAtmoInput = [&](float X, float Y, bool Pressed, bool Down) -> bool
+            {
+                Outliner.SelectSingle(PzAtmoTok);
+                Io.DisplaySize = ImVec2(340.0f, 2200.0f);
+                Io.DeltaTime   = 1.0f / 60.0f;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(ImVec2(340.0f, 2200.0f), ImGuiCond_Always);
+                ImGui::Begin("##AtmoInputStage", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+                PixelSpace ScratchSurface(ImGui::GetWindowDrawList(), Point2D{ 0.0f, 0.0f }, 1.0f, ImGui::GetFont());
+                PaneInputReading In {};
+                In.PrimaryPointer.Enabled = true;
+                In.PrimaryPointer.X       = X;
+                In.PrimaryPointer.Y       = Y;
+                In.PrimaryPointer.Pressed = Pressed;
+                In.PrimaryPointer.Down    = Down;
+                bool Mutated = false;
+                (void)Inspectors.ConstructActiveInspector(ScratchSurface, Rectangle2D{ 0.0f, 0.0f, 340.0f, 2200.0f }, Outliner, nullptr, Bundle.Scene, &DisplaySettings, In, Mutated);
+                ImGui::End();
+                ImGui::Render();
+                return Mutated;
+            };
+
+            // 1) Dragging Tab 1 sky hero canvas updates shared Turbidity & RayleighStrength (synced with Tab 2 Scattering!)
+            AtmoUi.SetActivePage(0u, false);
+            (void)DriveAtmoInput(255.0f, 305.0f, true,  true);
+            (void)DriveAtmoInput(255.0f, 305.0f, false, false);
+            AllOk &= VerifyRequirement(
+                PzAtmo.Turbidity > 12.0f && PzAtmo.Medium.RayleighStrength > 2.5f,
+                "Interactive sync: Dragging Tab 1 sky study canvas updates Turbidity & shared RayleighStrength live across Tab 2");
+
+            // 2) Dragging Tab 1 Planet & Atmosphere 'Atmosphere top' slider updates shared AtmosphereThicknessMeters across Tab 3 Density & Tab 6 Baking!
+            (void)DriveAtmoInput(265.0f, 833.0f, true,  true);
+            (void)DriveAtmoInput(265.0f, 833.0f, false, false);
+            AllOk &= VerifyRequirement(
+                PzAtmo.Medium.AtmosphereThicknessMeters > 90000.0f,
+                "Interactive sync: Tab 1 Atmosphere top slider updates shared AtmosphereThicknessMeters live across Tab 3 & Tab 6");
+
+            // 3) Dragging Tab 4 Sky Brightness slider updates shared SkyBrightnessMultiplier live on Tab 1 Sky light card!
+            AtmoUi.SetActivePage(3u, false);
+            (void)DriveAtmoInput(260.0f, 333.0f, true,  true);
+            (void)DriveAtmoInput(260.0f, 333.0f, false, false);
+            AllOk &= VerifyRequirement(
+                PzAtmo.Medium.SkyBrightnessMultiplier > 1.8f,
+                "Interactive sync: Tab 4 Sky Brightness slider updates shared SkyBrightnessMultiplier live on Tab 1 Sky light");
         }
     }
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Frontier UI Parity · Sun Inspector (HTML Reference vs Native C++)</title>
+  <title>Frontier UI Parity Studio · World Inspectors (HTML Reference vs Native C++)</title>
   <style>
     :root {
       --bg: #0f1013;
@@ -62,7 +62,13 @@
       color: var(--muted);
       font-size: 12px;
     }
-    .mode-switch {
+    .top-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .inspector-switch, .mode-switch {
       display: flex;
       gap: 6px;
       background: #141519;
@@ -70,7 +76,7 @@
       border-radius: 999px;
       border: 1px solid var(--border);
     }
-    .mode-switch button {
+    .inspector-switch button, .mode-switch button {
       appearance: none;
       border: 0;
       background: transparent;
@@ -81,6 +87,11 @@
       font-weight: 500;
       cursor: pointer;
       transition: background 0.16s, color 0.16s;
+    }
+    .inspector-switch button.active {
+      background: rgba(229, 185, 110, 0.18);
+      color: var(--gold);
+      border: 1px solid rgba(229, 185, 110, 0.38);
     }
     .mode-switch button.active {
       background: #2c2f38;
@@ -94,7 +105,6 @@
     .view-panel { display: none; }
     .view-panel.active { display: block; }
 
-    /* Sub-navigation pills */
     .subbar {
       display: flex;
       flex-wrap: wrap;
@@ -127,12 +137,13 @@
       gap: 7px;
     }
     .pill-btn .idx {
-      width: 18px;
+      min-width: 18px;
       height: 18px;
-      border-radius: 50%;
+      padding: 0 4px;
+      border-radius: 999px;
       display: inline-grid;
       place-items: center;
-      font-size: 11px;
+      font-size: 10.5px;
       font-weight: 700;
       background: #272930;
       color: #aeb4c0;
@@ -163,7 +174,6 @@
       cursor: pointer;
     }
 
-    /* 3-column workbench: HTML left | C++ middle | Interactive Wipe/Blend right */
     .compare-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
@@ -213,7 +223,6 @@
       -webkit-user-drag: none;
     }
 
-    /* Split wipe overlay */
     .wipe-stage {
       position: relative;
       width: 340px;
@@ -255,7 +264,6 @@
     .wipe-tag.left { left: 10px; color: var(--gold); }
     .wipe-tag.right { right: 10px; color: var(--green); }
 
-    /* Carousel interactive simulator */
     .carousel-demo-dock {
       width: 340px;
       height: 870px;
@@ -298,7 +306,6 @@
       to   { transform: translateX(0%); opacity: 1; }
     }
 
-    /* Live split view */
     .live-split {
       display: grid;
       grid-template-columns: 1fr 380px;
@@ -330,7 +337,6 @@
       background: #121212;
     }
 
-    /* Boards gallery */
     .board-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -372,30 +378,28 @@
     <div class="brand">
       <span class="badge">1:1 Verified · 07302227</span>
       <div>
-        <h1>Frontier UI Parity Studio — Scene Workspace · Sun Inspector</h1>
+        <h1 id="studio-title">Frontier UI Parity Studio — Atmosphere Inspector (6 Tabs)</h1>
         <small>Side-by-side HTML Reference (Project Zero) vs Native C++ Engine Software Rasterizer</small>
       </div>
     </div>
-    <nav class="mode-switch" role="tablist">
-      <button class="active" data-view="side-by-side">Side-by-Side + Wipe Inspector</button>
-      <button data-view="live-ref">Live HTML App + C++ Sliding Carousel</button>
-      <button data-view="all-boards">All 6 Comparison Boards &amp; Plan</button>
-    </nav>
+    <div class="top-actions">
+      <div class="inspector-switch" aria-label="Inspector Switcher">
+        <button class="active" data-insp="atmosphere">Atmosphere · 6 Tabs</button>
+        <button data-insp="sun">Sun · 5 Tabs</button>
+      </div>
+      <nav class="mode-switch" role="tablist">
+        <button class="active" data-view="side-by-side">Side-by-Side + Wipe</button>
+        <button data-view="live-ref">Live HTML + C++ Carousel</button>
+        <button data-view="all-boards">Comparison Boards &amp; Plan</button>
+      </nav>
+    </div>
   </header>
 
   <main>
     <!-- VIEW 1: SIDE-BY-SIDE 1:1 + SPLIT WIPE -->
     <section id="view-side-by-side" class="view-panel active">
       <div class="subbar">
-        <div class="pill-group" id="tab-selector">
-          <button class="pill-btn active" data-shot="tab1"><span class="idx">1</span>Overview (Full)</button>
-          <button class="pill-btn" data-shot="tab2"><span class="idx">2</span>Temperature</button>
-          <button class="pill-btn" data-shot="tab3"><span class="idx">3</span>Sun disc</button>
-          <button class="pill-btn" data-shot="tab4"><span class="idx">4</span>Dynamic (Full)</button>
-          <button class="pill-btn" data-shot="tab5a"><span class="idx">5a</span>Baking · Unbaked</button>
-          <button class="pill-btn" data-shot="tab5b"><span class="idx">5b</span>Baking · 2×2 Settings</button>
-          <button class="pill-btn" data-shot="tab5c"><span class="idx">5c</span>Baking · Baked LUTs</button>
-        </div>
+        <div class="pill-group" id="tab-selector"></div>
         <div class="controls-inline">
           <label>
             Split Wipe:
@@ -417,17 +421,17 @@
             <span>Commit 07302227 · 340px Dock</span>
           </header>
           <div class="frame-wrap">
-            <img id="img-html" src="./captures/html/tab-1-overview-full.png" alt="HTML Reference" />
+            <img id="img-html" alt="HTML Reference" />
           </div>
         </div>
 
         <div class="dock-col">
           <header>
-            <strong>Native C++ · SolarInspector.cpp</strong>
+            <strong id="cpp-source-label">Native C++ · AtmosphereInspector.cpp</strong>
             <span>PixelSpace Software Raster · 340px Dock</span>
           </header>
           <div class="frame-wrap">
-            <img id="img-cpp" src="./captures/cpp/tab-1-overview-full.png" alt="Native C++ Render" />
+            <img id="img-cpp" alt="Native C++ Render" />
           </div>
         </div>
 
@@ -437,11 +441,11 @@
             <span>Drag horizontally across the card</span>
           </header>
           <div class="wipe-stage" id="wipe-stage">
-            <img id="wipe-cpp" class="base-cpp" src="./captures/cpp/tab-1-overview-full.png" alt="C++ Base" />
+            <img id="wipe-cpp" class="base-cpp" alt="C++ Base" />
             <div class="html-clip" id="wipe-clip">
-              <img id="wipe-html" src="./captures/html/tab-1-overview-full.png" alt="HTML Overlay" />
+              <img id="wipe-html" alt="HTML Overlay" />
             </div>
-            <img id="onion-cpp" src="./captures/cpp/tab-1-overview-full.png" alt="Onion C++"
+            <img id="onion-cpp" alt="Onion C++"
                  style="position:absolute;inset:0;width:340px;height:auto;opacity:0;pointer-events:none;" />
             <span class="wipe-tag left">HTML</span>
             <span class="wipe-tag right">C++</span>
@@ -456,7 +460,7 @@
         <div class="live-iframe-box">
           <header>
             <strong>Live Interactive HTML Reference (`/Experimental/ProjectZeroEditor/index.html`)</strong>
-            <span style="color:var(--muted)">Click Sun in Outliner or switch tabs live inside the reference editor</span>
+            <span style="color:var(--muted)">Select World items in Outliner or switch tabs live</span>
           </header>
           <iframe id="pz-iframe" data-src="/Experimental/ProjectZeroEditor/index.html" title="Project Zero Live Reference"></iframe>
         </div>
@@ -466,19 +470,9 @@
             <strong>Native C++ Sliding Carousel (`0.32s`)</strong>
             <span>Click pills or ‹ / › to slide</span>
           </header>
-          <div class="pill-group" id="cpp-carousel-Btns" style="margin-bottom:12px;justify-content:center;">
-            <button class="pill-btn" id="cpp-prev">‹</button>
-            <button class="pill-btn active" data-cpage="0"><span class="idx">1</span>Overview</button>
-            <button class="pill-btn" data-cpage="1"><span class="idx">2</span>Temp</button>
-            <button class="pill-btn" data-cpage="2"><span class="idx">3</span>Disc</button>
-            <button class="pill-btn" data-cpage="3"><span class="idx">4</span>Dynamic</button>
-            <button class="pill-btn" data-cpage="4"><span class="idx">5</span>Baking</button>
-            <button class="pill-btn" id="cpp-next">›</button>
-          </div>
+          <div class="pill-group" id="cpp-carousel-btns" style="margin-bottom:12px;justify-content:center;"></div>
           <div class="carousel-demo-dock">
-            <div class="carousel-demo-stage" id="cpp-stage">
-              <img src="./captures/cpp/tab-1-overview-viewport.png" alt="Native C++ Active Tab" />
-            </div>
+            <div class="carousel-demo-stage" id="cpp-stage"></div>
           </div>
           <p style="font-size:11.5px;color:var(--muted);margin:12px 0 0;text-align:center;">
             Exact `ConstructCarouselPages` cubic-bezier curves: outgoing `0% → ±42%` (`cubic-bezier(0.4,0,0.6,1)`), incoming `∓42% → 0%` (`cubic-bezier(0.22,0.8,0.24,1)`).
@@ -487,50 +481,9 @@
       </div>
     </section>
 
-    <!-- VIEW 3: ALL 6 COMPARISON BOARDS + MASTER PLAN -->
+    <!-- VIEW 3: COMPARISON BOARDS + MASTER PLAN -->
     <section id="view-all-boards" class="view-panel">
-      <div class="board-card">
-        <h3>0. Scene Workspace Context (World Folder · Sun Selected)</h3>
-        <p>Full Project Zero Scene Workspace reference showing the World folder hierarchy (`Atmosphere`, `Rainbow`, `Sun`, `God Rays`, `Moons`, `Stars`, `Wind`, `Fog`, `Clouds`) and the Sun inspector dock.</p>
-        <img src="./captures/html/00-scene-workspace-sun.png" alt="Scene Workspace Sun" />
-      </div>
-
-      <div class="board-card">
-        <h3>1. Tab 1 — Overview (HTML Reference vs Native C++)</h3>
-        <p>NOAA topocentric elevation/azimuth tiles, 360:280 isometric Solar Orbit gizmo, synced observer Latitude slider, 3×2 ephemeris grid, direction sliders, Combined gain plot, 4-cell Quick controls, Tags, and Notes.</p>
-        <img src="./01-sun-overview-comparison.png" alt="Tab 1 Overview Comparison" />
-      </div>
-
-      <div class="board-card">
-        <h3>2. Tab 2 — Temperature (HTML Reference vs Native C++)</h3>
-        <p>6500 K metric, Colour source selector, normalized 0..1 Planck blackbody spectrum (380–780 nm), linear 1000..40000 K gradient pill, and dark-bezel #FFFFFF Sun Tint.</p>
-        <img src="./02-sun-temperature-comparison.png" alt="Tab 2 Temperature Comparison" />
-      </div>
-
-      <div class="board-card">
-        <h3>3. Tab 3 — Sun disc (HTML Reference vs Native C++)</h3>
-        <p>0.53° metric, borderless glowing solar disc on #202020 card surface, Angular Diameter, Appearance mode, and Flare / glare.</p>
-        <img src="./03-sun-disc-comparison.png" alt="Tab 3 Sun Disc Comparison" />
-      </div>
-
-      <div class="board-card">
-        <h3>4. Tab 4 — Dynamic (HTML Reference vs Native C++)</h3>
-        <p>15:30 Daylight cycle + 24h elevation curve, x8 Dynamic settings, and 365-day Noon elevation curve + NOAA Declination &amp; Equation of Time.</p>
-        <img src="./04-sun-dynamic-comparison.png" alt="Tab 4 Dynamic Comparison" />
-      </div>
-
-      <div class="board-card">
-        <h3>5. Tab 5 — Baking: All 3 Interactive States (HTML Reference vs Native C++)</h3>
-        <p>State 1: Unbaked (0 GPU uploads) · State 2: 2×2 preset grid + RGBA8 metadata table · State 3: Baked 256×64 beam/fill LUT with Now 34.4° marker &amp; 192×192 angular solar disc map.</p>
-        <img src="./05-sun-baking-states-comparison.png" alt="Tab 5 Baking States Comparison" />
-      </div>
-
-      <div class="board-card">
-        <h3>6. Native C++ PageCarousel — 5-Frame Horizontal Slide Progression (0% → 18% → 45% → 78% → 100%)</h3>
-        <p>Rendered directly by C++ `ConstructCarouselPages` via `ConfigureSimulatedSlide`, proving simultaneous dual-page clipping, translation, fade, and pill-rail auto-scroll.</p>
-        <img src="./06-sun-carousel-slide-strip.png" alt="Carousel Slide Strip" />
-      </div>
-
+      <div id="boards-container"></div>
       <div class="board-card">
         <h3>Master Implementation Plan (`Plans/SceneWorkspaceWorldUIParityPlan.md`)</h3>
         <pre class="plan-box" id="plan-content">Loading plan...</pre>
@@ -539,17 +492,201 @@
   </main>
 
   <script>
-    const SHOTS = {
-      tab1:  { html: "./captures/html/tab-1-overview-full.png",    cpp: "./captures/cpp/tab-1-overview-full.png" },
-      tab2:  { html: "./captures/html/tab-2-temperature-full.png", cpp: "./captures/cpp/tab-2-temperature-full.png" },
-      tab3:  { html: "./captures/html/tab-3-disc-full.png",        cpp: "./captures/cpp/tab-3-disc-full.png" },
-      tab4:  { html: "./captures/html/tab-4-dynamic-full.png",     cpp: "./captures/cpp/tab-4-dynamic-full.png" },
-      tab5a: { html: "./captures/html/tab-5-baking-full.png",      cpp: "./captures/cpp/tab-5-baking-full.png" },
-      tab5b: { html: "./captures/html/tab-5-baking-settings.png",  cpp: "./captures/cpp/tab-5-baking-settings.png" },
-      tab5c: { html: "./captures/html/tab-5-baking-baked.png",     cpp: "./captures/cpp/tab-5-baking-baked.png" },
+    const INSPECTORS = {
+      atmosphere: {
+        title: "Frontier UI Parity Studio — Atmosphere Inspector (6 Tabs)",
+        cppLabel: "Native C++ · AtmosphereInspector.cpp",
+        outlinerLabel: "Atmosphere",
+        shots: [
+          { id: "t1",  idx: "1",  label: "Overview (Full)",       html: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/tab-1-overview-full.png",   cpp: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-1-overview-full.png" },
+          { id: "t2",  idx: "2",  label: "Scattering (Full)",     html: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/tab-2-scattering-full.png", cpp: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-2-scattering-full.png" },
+          { id: "t3",  idx: "3",  label: "Density",               html: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/tab-3-density-full.png",    cpp: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-3-density-full.png" },
+          { id: "t4",  idx: "4",  label: "Sky colour",            html: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/tab-4-colour-full.png",     cpp: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-4-colour-full.png" },
+          { id: "t5",  idx: "5",  label: "View (3D Globe)",       html: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/tab-5-view-full.png",       cpp: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-5-view-full.png" },
+          { id: "t6a", idx: "6a", label: "Baking · Default",      html: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/tab-6-baking-full.png",     cpp: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-6-baking-full.png" },
+          { id: "t6b", idx: "6b", label: "Baking · 2×2 Settings", html: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/tab-6-baking-settings.png", cpp: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-6-baking-settings.png" },
+          { id: "t6c", idx: "6c", label: "Baking · Both Baked",   html: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/tab-6-baking-baked.png",    cpp: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-6-baking-baked.png" },
+        ],
+        carousel: [
+          { label: "Overview",   img: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-1-overview-viewport.png" },
+          { label: "Scatter",    img: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-2-scattering-viewport.png" },
+          { label: "Density",    img: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-3-density-viewport.png" },
+          { label: "Colour",     img: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-4-colour-viewport.png" },
+          { label: "View",       img: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-5-view-viewport.png" },
+          { label: "Baking",     img: "/Exhibits/Images/AtmosphereInspectorParity/captures/cpp/tab-6-baking-viewport.png" },
+        ],
+        boards: [
+          { h: "0. Scene Workspace Context (World Folder · Atmosphere Selected)", p: "Full Project Zero Scene Workspace reference with Atmosphere selected in the World folder.", src: "/Exhibits/Images/AtmosphereInspectorParity/captures/html/00-scene-workspace-atmosphere.png" },
+          { h: "1. Tab 1 — Overview (HTML Reference vs Native C++)", p: "Visibility 3.1 km & Sky light 1.00× duo, interactive Sky Study hero, 4-pill rail, Planet & Atmosphere schematic, 3-cell Quick Controls, Tags, and Notes.", src: "/Exhibits/Images/AtmosphereInspectorParity/01-atmosphere-overview-comparison.png" },
+          { h: "2. Tab 2 — Scattering (HTML Reference vs Native C++)", p: "Atmospheric scattering (Rayleigh λ⁻⁴ + Mie λ⁻¹·³), Aerosol haze path transmission, and Ozone Chappuis absorption envelope.", src: "/Exhibits/Images/AtmosphereInspectorParity/02-atmosphere-scattering-comparison.png" },
+          { h: "3. Tab 3 — Density (HTML Reference vs Native C++)", p: "Density falloff (Molecules & Aerosols scale heights 0..60,000 m) and Planet & air synced radius/top.", src: "/Exhibits/Images/AtmosphereInspectorParity/03-atmosphere-density-comparison.png" },
+          { h: "4. Tab 4 — Sky colour (HTML Reference vs Native C++)", p: "Sky Tint #FFFFFF, Sky Brightness, Horizon Glow, White Line, and Ground Albedo #796E60.", src: "/Exhibits/Images/AtmosphereInspectorParity/04-atmosphere-colour-comparison.png" },
+          { h: "5. Tab 5 — View (HTML Reference vs Native C++)", p: "Atmosphere from space 20-step single-scatter 3D globe raymarch + orbit drag + Wind binding.", src: "/Exhibits/Images/AtmosphereInspectorParity/05-atmosphere-view-comparison.png" },
+          { h: "6. Tab 6 — Baking: All 3 Interactive States (HTML Reference vs Native C++)", p: "2-slot Atmosphere bake (Transmittance LUT + Sky-view map Unbaked / 2×2 Settings / Both Baked) + Baked atmosphere.", src: "/Exhibits/Images/AtmosphereInspectorParity/06-atmosphere-baking-states-comparison.png" },
+          { h: "7. Native C++ PageCarousel — Dual-Page Horizontal Slide (18% / 45% / 78%)", p: "Rendered directly by C++ ConstructCarouselPages via ConfigureSimulatedSlide.", src: "/Exhibits/Images/AtmosphereInspectorParity/07-atmosphere-carousel-slide-strip.png" },
+        ],
+      },
+      sun: {
+        title: "Frontier UI Parity Studio — Sun Inspector (5 Tabs)",
+        cppLabel: "Native C++ · SolarInspector.cpp",
+        outlinerLabel: "Sun",
+        shots: [
+          { id: "s1",  idx: "1",  label: "Overview (Full)",       html: "/Exhibits/Images/SunInspectorParity/captures/html/tab-1-overview-full.png",    cpp: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-1-overview-full.png" },
+          { id: "s2",  idx: "2",  label: "Temperature",           html: "/Exhibits/Images/SunInspectorParity/captures/html/tab-2-temperature-full.png", cpp: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-2-temperature-full.png" },
+          { id: "s3",  idx: "3",  label: "Sun disc",              html: "/Exhibits/Images/SunInspectorParity/captures/html/tab-3-disc-full.png",        cpp: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-3-disc-full.png" },
+          { id: "s4",  idx: "4",  label: "Dynamic (Full)",        html: "/Exhibits/Images/SunInspectorParity/captures/html/tab-4-dynamic-full.png",     cpp: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-4-dynamic-full.png" },
+          { id: "s5a", idx: "5a", label: "Baking · Unbaked",      html: "/Exhibits/Images/SunInspectorParity/captures/html/tab-5-baking-full.png",      cpp: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-5-baking-full.png" },
+          { id: "s5b", idx: "5b", label: "Baking · 2×2 Settings", html: "/Exhibits/Images/SunInspectorParity/captures/html/tab-5-baking-settings.png",  cpp: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-5-baking-settings.png" },
+          { id: "s5c", idx: "5c", label: "Baking · Baked LUTs",   html: "/Exhibits/Images/SunInspectorParity/captures/html/tab-5-baking-baked.png",     cpp: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-5-baking-baked.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-1-overview-viewport.png" },
+          { label: "Temp",     img: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-2-temperature-viewport.png" },
+          { label: "Disc",     img: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-3-disc-viewport.png" },
+          { label: "Dynamic",  img: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-4-dynamic-viewport.png" },
+          { label: "Baking",   img: "/Exhibits/Images/SunInspectorParity/captures/cpp/tab-5-baking-baked.png" },
+        ],
+        boards: [
+          { h: "0. Scene Workspace Context (World Folder · Sun Selected)", p: "Full Project Zero Scene Workspace reference showing the World folder hierarchy and Sun inspector dock.", src: "/Exhibits/Images/SunInspectorParity/captures/html/00-scene-workspace-sun.png" },
+          { h: "1. Tab 1 — Overview (HTML Reference vs Native C++)", p: "NOAA topocentric elevation/azimuth tiles, 360:280 isometric Solar Orbit gizmo, synced Latitude slider, ephemeris grid, Combined gain plot, Quick controls, Tags, and Notes.", src: "/Exhibits/Images/SunInspectorParity/01-sun-overview-comparison.png" },
+          { h: "2. Tab 2 — Temperature (HTML Reference vs Native C++)", p: "6500 K metric, Colour source selector, normalized 0..1 Planck blackbody spectrum, 1000..40000 K gradient pill, and Sun Tint.", src: "/Exhibits/Images/SunInspectorParity/02-sun-temperature-comparison.png" },
+          { h: "3. Tab 3 — Sun disc (HTML Reference vs Native C++)", p: "0.53° metric, borderless glowing solar disc, Angular Diameter, Appearance mode, and Flare / glare.", src: "/Exhibits/Images/SunInspectorParity/03-sun-disc-comparison.png" },
+          { h: "4. Tab 4 — Dynamic (HTML Reference vs Native C++)", p: "15:30 Daylight cycle + 24h elevation curve, x8 Dynamic settings, and 365-day Noon elevation curve + NOAA ephemeris.", src: "/Exhibits/Images/SunInspectorParity/04-sun-dynamic-comparison.png" },
+          { h: "5. Tab 5 — Baking: All 3 Interactive States (HTML Reference vs Native C++)", p: "Unbaked 0 uploads, 2×2 preset grid + RGBA8 metadata table, and Baked 256×64 beam/fill LUT & 192×192 solar disc map.", src: "/Exhibits/Images/SunInspectorParity/05-sun-baking-states-comparison.png" },
+          { h: "6. Native C++ PageCarousel — 5-Frame Horizontal Slide Progression", p: "Rendered directly by C++ ConstructCarouselPages via ConfigureSimulatedSlide.", src: "/Exhibits/Images/SunInspectorParity/06-sun-carousel-slide-strip.png" },
+        ],
+      },
     };
 
-    // Top view switching (lazy-loads the 25MB self-contained ProjectZeroEditor bundle on demand)
+    let currentInspectorKey = "atmosphere";
+    let activeCppPage = 0;
+
+    const imgHtml   = document.getElementById("img-html");
+    const imgCpp    = document.getElementById("img-cpp");
+    const wipeHtml  = document.getElementById("wipe-html");
+    const wipeCpp   = document.getElementById("wipe-cpp");
+    const onionCpp  = document.getElementById("onion-cpp");
+    const tabSel    = document.getElementById("tab-selector");
+    const carBtns   = document.getElementById("cpp-carousel-btns");
+    const cppStage  = document.getElementById("cpp-stage");
+    const boardsBox = document.getElementById("boards-container");
+    const pzIframe  = document.getElementById("pz-iframe");
+
+    function applyShot(shot) {
+      imgHtml.src  = shot.html;
+      imgCpp.src   = shot.cpp;
+      wipeHtml.src = shot.html;
+      wipeCpp.src  = shot.cpp;
+      onionCpp.src = shot.cpp;
+    }
+
+    function syncLiveOutlinerSelection() {
+      try {
+        const doc = pzIframe.contentDocument;
+        if (!doc) return;
+        const target = INSPECTORS[currentInspectorKey].outlinerLabel;
+        const node = Array.from(doc.querySelectorAll("*")).find((el) => el.children.length === 0 && el.textContent?.trim() === target);
+        if (node) node.click();
+      } catch (_) {}
+    }
+
+    function selectCppCarouselPage(nextIdx) {
+      const pages = INSPECTORS[currentInspectorKey].carousel;
+      const count = pages.length;
+      nextIdx = ((nextIdx % count) + count) % count;
+      if (nextIdx === activeCppPage) return;
+      let dir = nextIdx > activeCppPage ? 1 : -1;
+      if (activeCppPage === count - 1 && nextIdx === 0) dir = 1;
+      if (activeCppPage === 0 && nextIdx === count - 1) dir = -1;
+
+      const prevSrc = pages[activeCppPage].img;
+      const nextSrc = pages[nextIdx].img;
+      activeCppPage = nextIdx;
+
+      carBtns.querySelectorAll("[data-cpage]").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.cpage) === activeCppPage);
+      });
+
+      cppStage.innerHTML = "";
+      const outImg = document.createElement("img");
+      outImg.src = prevSrc;
+      outImg.style.animation = `${dir > 0 ? "cppSlideOutLeft" : "cppSlideOutRight"} 0.32s cubic-bezier(0.4, 0, 0.6, 1) forwards`;
+
+      const inImg = document.createElement("img");
+      inImg.src = nextSrc;
+      inImg.style.animation = `${dir > 0 ? "cppSlideInRight" : "cppSlideInLeft"} 0.32s cubic-bezier(0.22, 0.8, 0.24, 1) forwards`;
+
+      cppStage.appendChild(outImg);
+      cppStage.appendChild(inImg);
+    }
+
+    function renderInspector(key) {
+      currentInspectorKey = key;
+      const spec = INSPECTORS[key];
+      document.getElementById("studio-title").textContent = spec.title;
+      document.getElementById("cpp-source-label").textContent = spec.cppLabel;
+
+      // Pills
+      tabSel.innerHTML = "";
+      spec.shots.forEach((s, i) => {
+        const btn = document.createElement("button");
+        btn.className = "pill-btn" + (i === 0 ? " active" : "");
+        btn.innerHTML = `<span class="idx">${s.idx}</span>${s.label}`;
+        btn.addEventListener("click", () => {
+          tabSel.querySelectorAll(".pill-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          applyShot(s);
+        });
+        tabSel.appendChild(btn);
+      });
+      applyShot(spec.shots[0]);
+
+      // Carousel
+      activeCppPage = 0;
+      carBtns.innerHTML = "";
+      const prevBtn = document.createElement("button");
+      prevBtn.className = "pill-btn";
+      prevBtn.textContent = "‹";
+      prevBtn.addEventListener("click", () => selectCppCarouselPage(activeCppPage - 1));
+      carBtns.appendChild(prevBtn);
+
+      spec.carousel.forEach((c, i) => {
+        const b = document.createElement("button");
+        b.className = "pill-btn" + (i === 0 ? " active" : "");
+        b.dataset.cpage = String(i);
+        b.innerHTML = `<span class="idx">${i + 1}</span>${c.label}`;
+        b.addEventListener("click", () => selectCppCarouselPage(i));
+        carBtns.appendChild(b);
+      });
+
+      const nextBtn = document.createElement("button");
+      nextBtn.className = "pill-btn";
+      nextBtn.textContent = "›";
+      nextBtn.addEventListener("click", () => selectCppCarouselPage(activeCppPage + 1));
+      carBtns.appendChild(nextBtn);
+
+      cppStage.innerHTML = `<img src="${spec.carousel[0].img}" alt="Native C++ Active Tab" />`;
+
+      // Boards
+      boardsBox.innerHTML = spec.boards.map((b) => `
+        <div class="board-card">
+          <h3>${b.h}</h3>
+          <p>${b.p}</p>
+          <img src="${b.src}" alt="${b.h}" loading="lazy" />
+        </div>
+      `).join("");
+
+      syncLiveOutlinerSelection();
+    }
+
+    document.querySelectorAll(".inspector-switch button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".inspector-switch button").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderInspector(btn.dataset.insp);
+      });
+    });
+
     document.querySelectorAll(".mode-switch button").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".mode-switch button").forEach((b) => b.classList.remove("active"));
@@ -557,35 +694,15 @@
         btn.classList.add("active");
         document.getElementById("view-" + btn.dataset.view).classList.add("active");
         if (btn.dataset.view === "live-ref") {
-          const frame = document.getElementById("pz-iframe");
-          if (frame && !frame.getAttribute("src")) {
-            frame.setAttribute("src", frame.dataset.src);
+          if (pzIframe && !pzIframe.getAttribute("src")) {
+            pzIframe.setAttribute("src", pzIframe.dataset.src);
+          } else {
+            syncLiveOutlinerSelection();
           }
         }
       });
     });
 
-    // Side-by-side tab switching
-    const imgHtml  = document.getElementById("img-html");
-    const imgCpp   = document.getElementById("img-cpp");
-    const wipeHtml = document.getElementById("wipe-html");
-    const wipeCpp  = document.getElementById("wipe-cpp");
-    const onionCpp = document.getElementById("onion-cpp");
-
-    document.querySelectorAll("#tab-selector .pill-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll("#tab-selector .pill-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        const s = SHOTS[btn.dataset.shot];
-        imgHtml.src  = s.html;
-        imgCpp.src   = s.cpp;
-        wipeHtml.src = s.html;
-        wipeCpp.src  = s.cpp;
-        onionCpp.src = s.cpp;
-      });
-    });
-
-    // Split wipe + pointer drag
     const wipeSlider = document.getElementById("wipe-slider");
     const wipeClip   = document.getElementById("wipe-clip");
     const wipeVal    = document.getElementById("wipe-val");
@@ -613,7 +730,6 @@
     });
     wipeStage.addEventListener("pointerup", () => { draggingWipe = false; });
 
-    // Onion-skin blend
     const onionSlider = document.getElementById("onion-slider");
     const onionVal    = document.getElementById("onion-val");
     onionSlider.addEventListener("input", () => {
@@ -622,72 +738,16 @@
       onionVal.textContent = v === 0 ? "Off" : v + "%";
     });
 
-    // Native C++ 5-tab sliding carousel preview
-    const CPP_VIEWPORT_IMGS = [
-      "./captures/cpp/tab-1-overview-viewport.png",
-      "./captures/cpp/tab-2-temperature-viewport.png",
-      "./captures/cpp/tab-3-disc-viewport.png",
-      "./captures/cpp/tab-4-dynamic-viewport.png",
-      "./captures/cpp/tab-5-baking-baked.png",
-    ];
-    let activeCppPage = 0;
-    const cppStage = document.getElementById("cpp-stage");
-
-    function selectCppCarouselPage(nextIdx) {
-      const count = CPP_VIEWPORT_IMGS.length;
-      nextIdx = ((nextIdx % count) + count) % count;
-      if (nextIdx === activeCppPage) return;
-      let dir = nextIdx > activeCppPage ? 1 : -1;
-      if (activeCppPage === count - 1 && nextIdx === 0) dir = 1;
-      if (activeCppPage === 0 && nextIdx === count - 1) dir = -1;
-
-      const prevSrc = CPP_VIEWPORT_IMGS[activeCppPage];
-      const nextSrc = CPP_VIEWPORT_IMGS[nextIdx];
-      activeCppPage = nextIdx;
-
-      document.querySelectorAll("[data-cpage]").forEach((b) => {
-        b.classList.toggle("active", Number(b.dataset.cpage) === activeCppPage);
-      });
-
-      cppStage.innerHTML = "";
-      const outImg = document.createElement("img");
-      outImg.src = prevSrc;
-      outImg.style.animation = `${dir > 0 ? "cppSlideOutLeft" : "cppSlideOutRight"} 0.32s cubic-bezier(0.4, 0, 0.6, 1) forwards`;
-
-      const inImg = document.createElement("img");
-      inImg.src = nextSrc;
-      inImg.style.animation = `${dir > 0 ? "cppSlideInRight" : "cppSlideInLeft"} 0.32s cubic-bezier(0.22, 0.8, 0.24, 1) forwards`;
-
-      cppStage.appendChild(outImg);
-      cppStage.appendChild(inImg);
-    }
-
-    document.querySelectorAll("[data-cpage]").forEach((b) => {
-      b.addEventListener("click", () => selectCppCarouselPage(Number(b.dataset.cpage)));
-    });
-    document.getElementById("cpp-prev").addEventListener("click", () => selectCppCarouselPage(activeCppPage - 1));
-    document.getElementById("cpp-next").addEventListener("click", () => selectCppCarouselPage(activeCppPage + 1));
-
-    // Auto-select "Sun" in the embedded live ProjectZeroEditor iframe once loaded
-    const pzIframe = document.getElementById("pz-iframe");
     pzIframe.addEventListener("load", () => {
-      setTimeout(() => {
-        try {
-          const doc = pzIframe.contentDocument;
-          if (!doc) return;
-          const items = Array.from(doc.querySelectorAll("[data-node-id='sun'], .outliner-row, button, div"));
-          const sunRow = items.find((el) => el.getAttribute?.("data-node-id") === "sun")
-            || Array.from(doc.querySelectorAll("*")).find((el) => el.children.length === 0 && el.textContent?.trim() === "Sun");
-          if (sunRow) sunRow.click();
-        } catch (_) {}
-      }, 600);
+      setTimeout(syncLiveOutlinerSelection, 600);
     });
 
-    // Load Master Plan markdown
     fetch("/Plans/SceneWorkspaceWorldUIParityPlan.md")
       .then((r) => r.ok ? r.text() : "Plan available at Plans/SceneWorkspaceWorldUIParityPlan.md")
       .then((txt) => { document.getElementById("plan-content").textContent = txt; })
       .catch(() => {});
+
+    renderInspector("atmosphere");
   </script>
 </body>
 </html>

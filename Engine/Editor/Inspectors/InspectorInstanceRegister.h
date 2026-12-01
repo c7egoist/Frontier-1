@@ -21,13 +21,6 @@
 namespace Frontier
 {
 
-struct AtmosphereInstanceData
-{
-    GeometricRaster::AtmosphericMediumConfiguration Medium          {};
-    float                                           SunAtLimbDeg    = 6.0f;
-    bool                                            LineAtCivilOnly = true;
-};
-
 struct SunBakeSlotState
 {
     bool     Baked           = false;
@@ -35,6 +28,27 @@ struct SunBakeSlotState
     bool     UseBakedLut     = true;
     uint32_t ResolutionIndex = 2u; // 0 = 64x16 / 64x64, 1 = 128x32 / 128x128, 2 = 256x64 / 192x192 (default), 3 = 512x128 / 256x256
     uint64_t BakedRevision   = 0u;
+};
+
+struct AtmosphereInstanceData
+{
+    GeometricRaster::AtmosphericMediumConfiguration Medium                {};
+    float                                           SunAtLimbDeg          = 6.0f;
+    float                                           WhiteLineIntensity    = 1.0f;
+    float                                           Turbidity             = 3.4f;
+    bool                                            LineAtCivilOnly       = true;
+    uint32_t                                        WindSourceIndex       = 0u;
+    bool                                            FetchBakedDome        = false;
+    float                                           SpaceAltitudeKm       = 15000.0f;
+    float                                           SpaceSunAngleDeg      = 35.0f;
+    float                                           SpaceLimbExaggeration = 8.0f;
+    float                                           SpaceYawDeg           = 25.0f;
+    float                                           SpacePitchDeg         = 15.0f;
+    bool                                            AnimateOrbit          = false;
+    std::vector<std::string>                        Tags                  { "environment", "sky" };
+    std::vector<InspectorNoteCardItem>              NoteCards             { InspectorNoteCardItem{} };
+    SunBakeSlotState                                TransmittanceBake     {};
+    SunBakeSlotState                                SkyViewBake           {};
 };
 
 struct SolarInstanceData

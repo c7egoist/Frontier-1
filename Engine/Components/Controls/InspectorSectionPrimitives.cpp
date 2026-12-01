@@ -2811,13 +2811,31 @@ float ConstructLivePlot(
             return;
         }
         std::snprintf(Buf, Cap, "%.3f", Num);
-        // Strip trailing zeros & decimal point to match JS toLocaleString({maximumFractionDigits:3})
+        // Strip trailing zeros & decimal point and add thousands commas to match JS toLocaleString({maximumFractionDigits:3})
         char* Dot = std::strchr(Buf, '.');
         if (Dot != nullptr)
         {
             char* End = Buf + std::strlen(Buf) - 1;
             while (End > Dot && *End == '0') *End-- = '\0';
             if (End == Dot) *End = '\0';
+        }
+        char* IntStart = (Buf[0] == '-') ? (Buf + 1) : Buf;
+        char* IntEnd   = std::strchr(IntStart, '.');
+        if (IntEnd == nullptr) IntEnd = IntStart + std::strlen(IntStart);
+        const std::ptrdiff_t IntLen = IntEnd - IntStart;
+        if (IntLen > 3)
+        {
+            char Tmp[48]{};
+            std::size_t Out = 0u;
+            if (Buf[0] == '-') Tmp[Out++] = '-';
+            for (std::ptrdiff_t Idx = 0; Idx < IntLen && Out + 2u < sizeof(Tmp); ++Idx)
+            {
+                if (Idx > 0 && ((IntLen - Idx) % 3) == 0) Tmp[Out++] = ',';
+                Tmp[Out++] = IntStart[Idx];
+            }
+            for (const char* P = IntEnd; *P != '\0' && Out + 1u < sizeof(Tmp); ++P) Tmp[Out++] = *P;
+            Tmp[Out] = '\0';
+            std::snprintf(Buf, Cap, "%s", Tmp);
         }
     };
 
@@ -3073,11 +3091,24 @@ float ConstructWorldPresenceQuickControls(
             OutL1.assign(Sv);
             return;
         }
-        const std::size_t Space = Sv.find(' ');
-        if (Space != std::string_view::npos)
+        std::size_t BestSpace  = std::string_view::npos;
+        std::size_t FirstSpace = std::string_view::npos;
+        for (std::size_t Pos = 0u; Pos < Sv.size(); ++Pos)
         {
-            OutL1.assign(Sv.substr(0u, Space));
-            OutL2.assign(Sv.substr(Space + 1u));
+            if (Sv[Pos] == ' ')
+            {
+                if (FirstSpace == std::string_view::npos) FirstSpace = Pos;
+                if (WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.0f, Sv.substr(0u, Pos)) <= MaxW)
+                {
+                    BestSpace = Pos;
+                }
+            }
+        }
+        const std::size_t SplitPos = (BestSpace != std::string_view::npos) ? BestSpace : FirstSpace;
+        if (SplitPos != std::string_view::npos)
+        {
+            OutL1.assign(Sv.substr(0u, SplitPos));
+            OutL2.assign(Sv.substr(SplitPos + 1u));
         }
         else
         {

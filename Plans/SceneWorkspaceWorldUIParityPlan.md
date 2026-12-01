@@ -48,12 +48,19 @@ Reference commit: `https://github.com/eosclient0005-crypto/Frontier-/commit/0730
 
 ---
 
-## Phase 3 — Next World Folder Celestial & Sky Inspectors (Queued Next)
+## Phase 3 — World Folder Celestial & Sky Inspectors [IN PROGRESS]
 Following the Scene Workspace `World` Outliner hierarchy (`00-scene-workspace-sun.png`), apply the identical HTML capture -> C++ `ConstructCarouselPages` + `BakedMapCards` -> side-by-side PNG verification loop to:
-1. **`Atmosphere` (`AtmosphereInspector.{h,cpp}`)** — 6 sliding tabs (`Overview`, `Scattering`, `Density`, `Sky colour`, `View`, `Baking` with 0-upload unbaked `Atmosphere bake` & `Baked atmosphere` 3-state cards) + child **`Rainbow` (`RainbowInspector.{h,cpp}`)**.
-2. **`God Rays` (`GodRaysInspector.{h,cpp}`)** — child of `Sun` in Outliner (`Overview` + `Marching` / occlusion controls synced with `Sun` direction).
-3. **`Moons` (`LunarInspector.{h,cpp}`)** — 6-slot lunar body selector (`MoonPresets` / `MoonPresetSizes`), synodic phase gizmo, orbital inclination/direction, and appearance tabs with `ConstructCarouselPages`.
-4. **`Stars` (`StarfieldInspector.{h,cpp}`)** — magnitude distribution, Milky Way band, scintillation, and 3-state `Star field bake` (`1024 × 512`, 0 uploads until explicit Bake).
+1. **`Atmosphere` (`AtmosphereInspector.{h,cpp}`)** — **[COMPLETED & VERIFIED]** (`Exhibits/Images/AtmosphereInspectorParity/01..07-*.png`):
+   - **Tab 1 — `Overview`**: `.mp-duo` (`Visibility 3.1 km` with `< 5 km` red alert / `>= 5 km` green eye badge + `Sky light 1.00 ×` synced with Tab 4), interactive `.sk-hero` Sky Study (`Turbidity` × `Rayleigh` 2D drag, illustrated Sun at `14°`, `.mp-cap` clarity caption), 4-pill `.mp-rail`, interactive `Planet & Atmosphere` schematic (`6371 km R`, `60 km top` quadratic Bézier limb + shell drag synced across Tab 3 & Tab 6), 3-cell `.world-quick-presence` (`Visible`, `Line at civil only`, `Orbital view`), `Tags` (`environment`, `sky`), and `Notes`.
+   - **Tab 2 — `Scattering`**: `Atmospheric scattering` (`1.0 ×`, `380..780 nm` Rayleigh `λ⁻⁴` & Mie `λ⁻¹·³` with vector `λ` glyphs), `Aerosol haze` (`1.00 ×`, `0..10 path` transmission `13.534 %`, `Mie` + `Mie Anisotropy`), and `Ozone absorption` (`1.20 ×`, `380..780 nm` Chappuis band `44.399 %`).
+   - **Tab 3 — `Density`**: `Density falloff` (`Rayleigh Scale H 8000 m`, `0..60,000 m` Molecules & Aerosols plot with thousands commas, `Mie Scale H 1200 m`) and `Planet and air` (`Atmosphere 60000 m`, `Planet radius 6371 km`, `Air Mass —` with vector spec-note glyph).
+   - **Tab 4 — `Sky colour`**: `Sky Tint #FFFFFF`, `Sky Brightness`, `Horizon Glow`, `White Line`, and `Ground reflectance` (`Ground Albedo #796E60`).
+   - **Tab 5 — `View`**: `Atmosphere from space` (`↗` focus button, 20-step single-scatter 3D globe raymarch, orbit pointer drag, `Animate orbit`, `Observer altitude`, `Preview sun angle`, `Limb thickness`) and `Wind binding` (`Wind source` 6-option selector).
+   - **Tab 6 — `Baking`**: `BAKING` caption, 2-slot `Atmosphere bake` card (`Transmittance LUT` `256 × 64` + `Sky-view map` `1024 × 512` 3-state Unbaked `0`-upload / `2×2` Settings / Baked LUTs), and `Baked atmosphere` (`No native dome image loaded`, `Fetch Baked Dome`, `Dome Path` / `Sheet` / `Tier Samples`).
+2. **`Rainbow` (`RainbowInspector.{h,cpp}`)** — child of `Atmosphere` in Outliner (queued next).
+3. **`God Rays` (`GodRaysInspector.{h,cpp}`)** — child of `Sun` in Outliner (`Overview` + `Marching` / occlusion controls synced with `Sun` direction).
+4. **`Moons` (`LunarInspector.{h,cpp}`)** — 6-slot lunar body selector (`MoonPresets` / `MoonPresetSizes`), synodic phase gizmo, orbital inclination/direction, and appearance tabs with `ConstructCarouselPages`.
+5. **`Stars` (`StarfieldInspector.{h,cpp}`)** — magnitude distribution, Milky Way band, scintillation, and 3-state `Star field bake` (`1024 × 512`, 0 uploads until explicit Bake).
 
 ## Phase 4 — World Folder Weather, Wind, Clouds & Fog Inspectors
 5. **`Wind` (`WindInspector.{h,cpp}`)** — compass vector gizmo, gust envelope plot, and multi-source vector sum.

@@ -99,7 +99,21 @@ AtmosphereInstanceData& InspectorInstanceRegister::AccessAtmosphere(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = Atmospheres.try_emplace(Token.Identifier);
-    if (Inserted) It->second.Medium = Scene.Atmosphere.Medium;
+    if (Inserted)
+    {
+        It->second.Medium = Scene.Atmosphere.Medium;
+        if (std::fabs(It->second.Medium.PlanetRadiusMeters - 6360000.0f) < 1.0f)
+        {
+            It->second.Medium.PlanetRadiusMeters = 6371000.0f;
+        }
+        if (std::fabs(It->second.Medium.GroundAlbedo.R - 0.045f) < 1.0e-3f &&
+            std::fabs(It->second.Medium.GroundAlbedo.G - 0.088f) < 1.0e-3f &&
+            std::fabs(It->second.Medium.GroundAlbedo.B - 0.165f) < 1.0e-3f)
+        {
+            // Project Zero default Ground Albedo #796E60 in linear RGB
+            It->second.Medium.GroundAlbedo = { 0.1912f, 0.1559f, 0.1169f };
+        }
+    }
     return It->second;
 }
 
