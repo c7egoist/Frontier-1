@@ -69,38 +69,56 @@ float EvaluateScreenContactVisibility(
 
     uint2  Dims       = uFrame.ViewportAndFrame.xy;
     float2 DimsF      = float2(max(1u, Dims.x), max(1u, Dims.y));
-    float  InvTanX    = 1.0 / max(1.0e-5, uFrame.CamOriginTanX.w);
-    float  InvTanY    = 1.0 / max(1.0e-5, uFrame.CamRightTanY.w);
-    float  PixelSizeW = max(0.004, (2.0 * ViewZ * uFrame.CamRightTanY.w) / max(1.0, DimsF.y));
+    float2 InvDimsF   = 1.0 / DimsF;
+    float  TanX       = uFrame.CamOriginTanX.w;
+    float  TanY       = uFrame.CamRightTanY.w;
+    float  InvTanX    = 1.0 / max(1.0e-5, TanX);
+    float  InvTanY    = 1.0 / max(1.0e-5, TanY);
+    float  PixelSizeW = max(0.004, (2.0 * ViewZ * TanY) / max(1.0, DimsF.y));
     float  MaxPerpR   = max(0.007, PixelSizeW * 1.15);
+    float  MaxPerpRSq = MaxPerpR * MaxPerpR;
+    float3 CamO       = uFrame.CamOriginTanX.xyz;
+    float3 CamF       = uFrame.CamForwardFarZ.xyz;
+    float3 CamR       = uFrame.CamRightTanY.xyz;
+    float3 CamU       = uFrame.CamUpNearZ.xyz;
     float3 BaseOrig   = WorldPos + GeomN * max(0.0012, ViewZ * 0.0003);
+    float3 BaseRel    = BaseOrig - CamO;
+    float  BaseVz     = dot(BaseRel, CamF);
+    float  StepVz     = dot(RayDir,  CamF);
+    float  BaseRx     = dot(BaseRel, CamR) * InvTanX;
+    float  StepRx     = dot(RayDir,  CamR) * InvTanX;
+    float  BaseUy     = dot(BaseRel, CamU) * InvTanY;
+    float  StepUy     = dot(RayDir,  CamU) * InvTanY;
 
     [unroll]
     for (uint StepIdx = 0u; StepIdx < 4u; ++StepIdx)
     {
         float  FracT    = (float(StepIdx) + 0.5) * 0.25;
         float  StepDist = ContactRange * FracT;
-        float3 SampleP  = BaseOrig + RayDir * StepDist;
-        float3 CamRel   = SampleP - uFrame.CamOriginTanX.xyz;
-        float  RayVz    = dot(CamRel, uFrame.CamForwardFarZ.xyz);
+        float  RayVz    = BaseVz + StepVz * StepDist;
         if (RayVz <= 1.0e-3) continue;
 
-        float NdcX = (dot(CamRel, uFrame.CamRightTanY.xyz) / RayVz) * InvTanX;
-        float NdcY = (dot(CamRel, uFrame.CamUpNearZ.xyz)   / RayVz) * InvTanY;
-        int2  SPx  = int2(floor(float2(NdcX * 0.5 + 0.5, 0.5 - NdcY * 0.5) * DimsF));
+        float InvRayVz = 1.0 / RayVz;
+        float NdcX     = (BaseRx + StepRx * StepDist) * InvRayVz;
+        float NdcY     = (BaseUy + StepUy * StepDist) * InvRayVz;
+        int2  SPx      = int2(floor(float2(NdcX * 0.5 + 0.5, 0.5 - NdcY * 0.5) * DimsF));
         if (SPx.x < 0 || SPx.y < 0 || SPx.x >= int(Dims.x) || SPx.y >= int(Dims.y)) continue;
 
         float SurfVz = tGBufNormDep.Load(int3(SPx, 0)).w;
         float Dz     = RayVz - SurfVz;
         if (Dz > 0.002 && Dz < ContactRange)
         {
-            float3 SurfWorld = tGBufPosMat.Load(int3(SPx, 0)).xyz;
+            // Reconstruct exact 32-bit world position from SurfVz without a second random 128-bit tGBufPosMat gather!
+            float2 SUv       = (float2(SPx) + 0.5) * InvDimsF;
+            float  SNdcX     = SUv.x * 2.0 - 1.0;
+            float  SNdcY     = 1.0 - SUv.y * 2.0;
+            float3 SurfWorld = CamO + (CamF + CamR * (SNdcX * TanX) + CamU * (SNdcY * TanY)) * SurfVz;
             float3 ToSurf    = SurfWorld - BaseOrig;
             float  AlongRay  = dot(ToSurf, RayDir);
             if (AlongRay > 0.002 && AlongRay <= ContactRange && dot(SurfWorld - WorldPos, GeomN) > 0.0035)
             {
-                float3 ClosestP = BaseOrig + RayDir * AlongRay;
-                if (length(SurfWorld - ClosestP) <= MaxPerpR)
+                float3 DiffP = SurfWorld - (BaseOrig + RayDir * AlongRay);
+                if (dot(DiffP, DiffP) <= MaxPerpRSq)
                 {
                     OutContactDistM = max(0.004, AlongRay);
                     return 0.12;
@@ -277,7 +295,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             }
             SurfelShadowHit SunTr = TraceSurfelShadowTransmittance(
                 CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
-                ShadowOrig, SunRayDir, 0.004, 250.0);
+                ShadowOrig, SunRayDir, 0.004, 250.0, true);
             SunVisRaw = dot(SunTr.Transmittance, float3(0.2126, 0.7152, 0.0722));
             if (SunTr.FirstBlockerT >= 0.0)
             {
@@ -412,7 +430,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     bool   LockLocalCenter = false;
     float3 KeyVis          = float3(1.0);
 
-    [unroll]
+    [loop]
     for (uint Slot = 0u; Slot < 4u; ++Slot)
     {
         uint Li = TopIdx[Slot];
@@ -435,12 +453,15 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             }
             else
             {
+                // Hero local key light (Slot 0) evaluates ThinGlass transmittance + closest blocker <= 0.50 m + screen contact;
+                // secondary local fill lights (Slots 1..3) terminate on first AnyHit while still recording FirstBlockerT for PCSS Wp!
+                bool HeroSlot = (Slot == 0u);
                 SurfelShadowHit Tr = TraceSurfelShadowTransmittance(
                     CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices, uFrame.SceneMeta.x,
-                    ShadowOrig, Sp.RayDir, 0.004, Sp.RayDist);
-                Vis = Tr.Transmittance;
+                    ShadowOrig, Sp.RayDir, 0.004, Sp.RayDist, HeroSlot);
+                Vis            = Tr.Transmittance;
                 float BlockerT = Tr.FirstBlockerT;
-                if (BlockerT < 0.0 && Slot == 0u && dot(Vis, float3(0.3333)) > 0.25)
+                if (HeroSlot && BlockerT < 0.0 && dot(Vis, float3(0.3333)) > 0.25)
                 {
                     float ContactT = -1.0;
                     float ContactV = EvaluateScreenContactVisibility(WorldPos, GeomN, NormDep.w, Sp.RayDir, Sp.RayDist, ContactT);

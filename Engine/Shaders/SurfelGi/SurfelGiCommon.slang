@@ -454,6 +454,7 @@ struct SurfelShadowHit
     float  FirstBlockerT;
 };
 
+[noinline]
 SurfelShadowHit TraceSurfelShadowTransmittance(
     StructuredBuffer<float4>                 CwbvhNodes,
     StructuredBuffer<float4>                 CwbvhTris,
@@ -464,7 +465,8 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
     float3                                   Origin,
     float3                                   Dir,
     float                                    TMin,
-    float                                    TMax)
+    float                                    TMax,
+    bool                                     HeroGlassAndClosest)
 {
     SurfelShadowHit Out;
     Out.Transmittance = float3(1.0, 1.0, 1.0);
@@ -478,8 +480,8 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
     float3 SafeD = select(abs(Dir) > float3(1.0e-10), Dir, float3(1.0e-10));
     float3 InvD  = 1.0 / SafeD;
 
-    uint   TlasStack[32];
-    float  TlasNear[32];
+    uint   TlasStack[24];
+    float  TlasNear[24];
     int    Sp            = 0;
     float  ClosestMaxT   = TMax;
     float3 GlassTransmit = float3(1.0, 1.0, 1.0);
@@ -494,7 +496,7 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
         uint  NodeIdx   = TlasStack[Sp];
         float EntryT    = TlasNear[Sp];
         Sp -= 1;
-        float PruneMaxT = HitOpaque ? min(ClosestMaxT, 0.85) : ClosestMaxT;
+        float PruneMaxT = HitOpaque ? min(ClosestMaxT, 0.50) : ClosestMaxT;
         if (EntryT >= PruneMaxT || NodeIdx >= TlasNodeCount)
         {
             continue;
@@ -518,17 +520,17 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
             {
                 if (TL <= TR)
                 {
-                    if (Sp < 30) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
-                    if (Sp < 30) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                    if (Sp < 22) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                    if (Sp < 22) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
                 }
                 else
                 {
-                    if (Sp < 30) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
-                    if (Sp < 30) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+                    if (Sp < 22) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+                    if (Sp < 22) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
                 }
             }
-            else if (HitL && Sp < 31) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
-            else if (HitR && Sp < 31) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
+            else if (HitL && Sp < 23) { TlasStack[++Sp] = LeftIdx;  TlasNear[Sp] = TL; }
+            else if (HitR && Sp < 23) { TlasStack[++Sp] = RightIdx; TlasNear[Sp] = TR; }
         }
         else
         {
@@ -537,12 +539,14 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
                 uint InstSlot        = TlasPrimIndices[LeftFirst + P];
                 GpuCwbvhTlasInstance128 Inst = TlasInstances[InstSlot];
                 uint InstanceBitmask = Inst.InstanceFlags.x;
-                if ((InstanceBitmask & kCwbvhInstanceFlagVisible) == 0u ||
-                    (InstanceBitmask & (kCwbvhInstanceFlagCastShadows | kCwbvhInstanceThinGlassShadowBit)) == 0u)
+                uint ShadowMask      = HeroGlassAndClosest
+                    ? (kCwbvhInstanceFlagCastShadows | kCwbvhInstanceThinGlassShadowBit)
+                    : kCwbvhInstanceFlagCastShadows;
+                if ((InstanceBitmask & kCwbvhInstanceFlagVisible) == 0u || (InstanceBitmask & ShadowMask) == 0u)
                 {
                     continue;
                 }
-                bool ForceGlass = ((InstanceBitmask & kCwbvhInstanceThinGlassShadowBit) != 0u);
+                bool ForceGlass = HeroGlassAndClosest && ((InstanceBitmask & kCwbvhInstanceThinGlassShadowBit) != 0u);
 
                 float3 LocalO = float3(
                     dot(Inst.WorldToLocalRow0.xyz, Origin) + Inst.WorldToLocalRow0.w,
@@ -553,16 +557,16 @@ SurfelShadowHit TraceSurfelShadowTransmittance(
                     dot(Inst.WorldToLocalRow1.xyz, Dir),
                     dot(Inst.WorldToLocalRow2.xyz, Dir));
 
-                float HitT = HitOpaque ? min(ClosestMaxT, 0.85) : ClosestMaxT;
+                float HitT = HitOpaque ? min(ClosestMaxT, 0.50) : ClosestMaxT;
                 if (IntersectBlasShadowTransmittanceCwbvh8(
                         CwbvhNodes, CwbvhTris,
                         Inst.BlasOffsets.x, Inst.BlasOffsets.y,
-                        LocalO, LocalD, TMin, ForceGlass, HitT,
+                        LocalO, LocalD, TMin, ForceGlass, HeroGlassAndClosest, HitT,
                         GlassTransmit, GlassHits))
                 {
                     ClosestMaxT = min(ClosestMaxT, HitT);
                     HitOpaque   = true;
-                    if (ClosestMaxT <= 0.22)
+                    if (!HeroGlassAndClosest || ClosestMaxT <= 0.50)
                     {
                         Out.Transmittance = float3(0.0, 0.0, 0.0);
                         Out.FirstBlockerT = max(TMin, ClosestMaxT);

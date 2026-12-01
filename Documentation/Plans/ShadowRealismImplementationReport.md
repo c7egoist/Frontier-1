@@ -51,3 +51,38 @@ While implementing the 7-part plan from [ShadowBlueNoiseRealismReport.md](Shadow
    - Follow the **tripod legs and car body upward**: shadows progressively widen and melt into a smooth studio softbox gradient (`FloorPenumbraLap = 0.394`).
 3. **Inspect Vehicle Windshield & `ThinGlass` Props**: Sunlight and overhead studio softboxes transmit a cool-tinted partial shadow through glass rather than casting pitch-black opaque metal shadows or disappearing completely.
 4. **Scale Any Emissive Sphere/Capsule (`> 2.8:1` aspect) into a Neon/LED Batten**: Automatically packs as `Category 2` (`Tube`) with elongated linear highlights and anisotropic shadows (crisp across the tube width, soft along its length).
+
+---
+
+## 4. RDNA 4 (`RX 9060 XT`) Pass-3 (`Shd`) Optimization & Pixel-by-Pixel Parity Proof
+
+Live `AMD Radeon RX 9060 XT` (`960×658`, `FrontierTiming-2.log`) profiling on `b3f9a55` showed Pass 3 (`Shd`, `SurfelDirectLighting.comp.spv`) growing from `4.30–4.85 ms` (`c2d8721`) to `5.76–6.55 ms` stationary (`91–112 FPS`), due to `[unroll]` duplicating 4 copies of 32-entry TLAS stacks, closest-blocker interior BVH scanning up to `0.85 m` on all `5` rays/pixel, and random `128-bit` `tGBufPosMat` neighbor loads in `EvaluateScreenContactVisibility`.
+
+Three targeted optimizations (`🥇 + 🥈 + 🥉`) were applied across `SurfelDirectLighting.slang`, `SurfelGiCommon.slang`, and `TinyBvh8Traversal.slang`:
+
+1. **🥇 Unified `[loop]` + `[noinline]` `HeroGlassAndClosest` Dispatch (`Slots 1..3` Fast `AnyHit` + Exact `FirstBlockerT`)**:
+   - Replaced `[unroll]` on the `4`-slot Tier-1 loop with `[loop]` and `[noinline] TraceSurfelShadowTransmittance(..., HeroGlassAndClosest)` (`TlasStack[24]`), cutting `SurfelDirectLighting.comp.spv` from `107,984 B` down to **`102,852 B`** (`498,964 B` combined across all `13` shaders).
+   - `Sun` (`Tier 0`) + `Slot 0` (dominant local key light per pixel) evaluate full `ThinGlass` Fresnel/tint + closest-blocker + screen contact; secondary `Slots 1..3` skip non-opaque glass triangles pre-Möller-Trumbore and early-exit on the first opaque hit (`!HeroGlassAndClosest`) while still returning `FirstBlockerT` for physical PCSS `Wp` weighting.
+2. **🥈 `0.50 m` SVGF Saturation Cutoff & Deferred `normalize(SafeD)` (`TinyBvh8Traversal.slang:268`)**:
+   - Tightened post-hit `PruneTMax` (`0.85 m -> 0.50 m`) and immediate opaque early-out (`0.22 m -> 0.50 m`) because `0.50 m` already saturates SVGF's `3`-step `17×17` penumbra kernel (`PenumbraOpen = 1.0`), and moved `normalize(SafeD)` inside the `< 2%` `ThinGlass` hit branch.
+3. **🥉 `128-bit` `tGBufPosMat` Elimination + Hoisted Affine Screen-Ray Projection (`EvaluateScreenContactVisibility`)**:
+   - Hoisted camera-space step derivatives outside the `4`-step loop (`dot(DiffP, DiffP) <= MaxPerpRSq`) and reconstructed exact `FP32` `SurfWorld` directly from `tGBufNormDep.w` (`VK_FORMAT_R32G32B32A32_SFLOAT`), removing all neighbor `tGBufPosMat` gathers.
+
+### Pixel-by-Pixel Render Parity (`b3f9a55` Before vs. Optimized `HEAD`)
+
+| Render Target (`SurfelGiValidation` + `SvgfAndSphericalShadowValidation`) | Resolution | PSNR (`dB`) | RMSE (`0..1`) | MAE (`/ 255`) | `P99` Diff | Bit-Exact (`0/255`) | Within `<= 2/255` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`SurfelGi_Mode0_Hero.png`** *(Full PBR Studio + Glass + Multi-Light Shadows)* | `480×270` | **`70.71 dB`** | `0.000291` | `0.0026` | `0.0` | **`99.68%`** | **`99.98%`** |
+| **`SurfelGi_All9Modes.png`** *(Full `3×3` Diagnostic Proof Sheet)* | `1440×810` | **`71.28 dB`** | `0.000273` | `0.0017` | `0.0` | **`99.79%`** | **`99.99%`** |
+| ↳ **`Mode 1` (`Pure 3D Surfel GI`)** / **`Mode 4`** / **`Mode 5` (`Reflections`)** / **`Mode 8`** | `480×270` | **`∞` (`99.99`)** | `0.000000` | `0.0000` | `0.0` | **`100.00%`** | **`100.00%`** |
+| ↳ **`Mode 2` (`Shadows Clay` — Isolated Raw Shadows)** | `480×270` | **`64.67 dB`** | `0.000584` | `0.0063` | `0.0` | **`99.27%`** | **`99.95%`** |
+| ↳ **`Mode 3` (`Direct Lighting Only`)** | `480×270` | **`68.25 dB`** | `0.000387` | `0.0032` | `0.0` | **`99.67%`** | **`99.97%`** |
+| **`SurfelGi_DynamicYaw25.png`** *(Dynamic Motion + Shadow Update)* | `480×270` | **`75.03 dB`** | `0.000177` | `0.0009` | `0.0` | **`99.82%`** | **`100.00%`** |
+| **`SurfelGi_HiZGtao_DebugViews.png`** *(Lit + GTAO + Bent Normals)* | `960×540` | **`80.20 dB`** | `0.000098` | `0.0005` | `0.0` | **`99.93%`** | **`100.00%`** |
+| **`VehicleEmissiveBleedAudit.png`** *(Close-Up Front/Rear Vehicle & Glass)* | `640×360` | **`75.56 dB`** | `0.000167` | `0.0014` | `0.0` | **`99.75%`** | **`100.00%`** |
+| **`HighEndGtx_DebugViews.png`** *(Engine 3 CWBVH8 12-View Sheet)* | `960×405` | **`∞` (`99.99`)** | `0.000000` | `0.0000` | `0.0` | **`100.00%`** | **`100.00%`** |
+| **`SvgfAndSphericalShadowProof.png`** *(Spherical Orb Penumbra + Tripod Contrast)* | `978×558` | **`78.80 dB`** | `0.000115` | `0.0005` | `0.0` | **`99.93%`** | **`100.00%`** |
+
+- **Pass 3 (`P3` / `Shd`) Compute Reduction**: `2,774.43 ms -> 2,471.27 ms` (**`-10.9%` pure instruction/BVH work** on CPU Subzero, plus smaller `102.9 KB` SPIR-V, `[loop]` + `TlasStack[24]` VGPR/scratch reduction, and `50%` fewer random `128-bit` texture gathers on `RX 9060 XT`).
+- **Shadow Realism Metrics**: `FloorPenumbraLap = 0.394`, `GlassShadow Open=198.7 / Glass=158.3 / Opaque=23.5`, `TripodContrast = 79.0`, `MaxStepDelta = 0.54%` — **100% preserved (`73/73` passing)**.
+
