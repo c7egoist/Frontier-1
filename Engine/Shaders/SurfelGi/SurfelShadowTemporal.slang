@@ -30,18 +30,68 @@
 [[vk::binding(18, 0)]] RWTexture2D<float4>                        outSvgfDiff0;     // SVGF Step 0 input (LocalDiff.rgb, LocalVariance)
 [[vk::binding(19, 0)]] RWTexture2D<float4>                        outSvgfSun0;      // SVGF Step 0 input (SunVis, SunBlockerM, LocalPenumbraM, TierPromotedShare)
 
+// 10x10 workgroup SRAM neighborhood (8x8 tile + 1-pixel border = 100 texels, 8.0 KB total):
+// replaces 45 redundant Texture2D.Load calls per pixel with 8 cooperative loads and pre-normalizes normals!
+groupshared float4 sTempPosMat[100];
+groupshared float4 sTempNormDep[100];
+groupshared float4 sTempRawDiff[100];
+groupshared float4 sTempRawSpec[100];
+groupshared float4 sTempRawSun[100];
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
+void ComputeEntry(
+    uint3 Tid      : SV_DispatchThreadID,
+    uint3 Gtid     : SV_GroupThreadID,
+    uint3 Gid      : SV_GroupID,
+    uint  GroupIdx : SV_GroupIndex)
 {
-    uint2 Dims = uFrame.ViewportAndFrame.xy;
+    uint2 Dims       = uFrame.ViewportAndFrame.xy;
+    int2  MaxCoord   = int2(max(1u, Dims.x) - 1u, max(1u, Dims.y) - 1u);
+    int2  TileOrigin = int2(Gid.xy * 8u) - int2(1, 1);
+
+    [unroll]
+    for (uint LoadRound = 0u; LoadRound < 2u; ++LoadRound)
+    {
+        uint FlatIdx = GroupIdx + LoadRound * 64u;
+        if (FlatIdx < 100u)
+        {
+            uint RowY  = FlatIdx / 10u;
+            uint ColX  = FlatIdx - RowY * 10u;
+            int2 LoadP = clamp(TileOrigin + int2(int(ColX), int(RowY)), int2(0, 0), MaxCoord);
+
+            float4 RawNd = tGBufNormDep.Load(int3(LoadP, 0));
+            if (RawNd.w > 0.0 && RawNd.w < 1.0e5)
+            {
+                float3 Nv  = RawNd.xyz;
+                float  NSq = dot(Nv, Nv);
+                RawNd.xyz  = (NSq > 1.0e-12) ? (Nv * rsqrt(NSq)) : float3(0.0, 0.0, 1.0);
+                sTempPosMat[FlatIdx]  = tGBufPosMat.Load(int3(LoadP, 0));
+                sTempNormDep[FlatIdx] = RawNd;
+                sTempRawDiff[FlatIdx] = tRawLocalDiff.Load(int3(LoadP, 0));
+                sTempRawSpec[FlatIdx] = tRawLocalSpec.Load(int3(LoadP, 0));
+                sTempRawSun[FlatIdx]  = tRawSunVis.Load(int3(LoadP, 0));
+            }
+            else
+            {
+                sTempPosMat[FlatIdx]  = float4(0.0);
+                sTempNormDep[FlatIdx] = float4(0.0, 0.0, 1.0, RawNd.w);
+                sTempRawDiff[FlatIdx] = float4(0.0);
+                sTempRawSpec[FlatIdx] = float4(0.0, 0.0, 0.0, 1.0);
+                sTempRawSun[FlatIdx]  = float4(1.0, 0.0, 0.0, 0.0);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     if (Tid.x >= Dims.x || Tid.y >= Dims.y)
     {
         return;
     }
 
-    int2   Px      = int2(Tid.xy);
-    float4 NormDep = tGBufNormDep.Load(int3(Px, 0));
+    int2   Px       = int2(Tid.xy);
+    uint   CenterLi = (Gtid.y + 1u) * 10u + (Gtid.x + 1u);
+    float4 NormDep  = sTempNormDep[CenterLi];
     if (NormDep.w <= 0.0 || NormDep.w >= 1.0e5)
     {
         outCurrHistDiff[Px]   = float4(0.0, 0.0, 0.0, 0.0);
@@ -53,17 +103,17 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         return;
     }
 
-    float4 PosMat   = tGBufPosMat.Load(int3(Px, 0));
+    float4 PosMat   = sTempPosMat[CenterLi];
     float4 GeomData = tGBufGeomNorm.Load(int3(Px, 0));
     float3 WorldPos = PosMat.xyz;
     uint   MetaWord = asuint(PosMat.w);
     uint   InstIdx  = MetaWord >> 16u;
-    float3 ShadeN   = normalize(NormDep.xyz);
+    float3 ShadeN   = NormDep.xyz;
     float3 GeomN    = normalize(GeomData.xyz);
 
-    float4 RawDiff  = tRawLocalDiff.Load(int3(Px, 0));
-    float4 RawSpec  = tRawLocalSpec.Load(int3(Px, 0));
-    float4 RawSun   = tRawSunVis.Load(int3(Px, 0));
+    float4 RawDiff  = sTempRawDiff[CenterLi];
+    float4 RawSpec  = sTempRawSpec[CenterLi];
+    float4 RawSun   = sTempRawSun[CenterLi];
     float4 RawGtao  = tRawGtao.Load(int3(Px, 0));
 
     float3 CurrDiff      = RawDiff.xyz;
@@ -98,24 +148,26 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float  MaxSunBlock  = CurrSunBlock;
     float  MinLocalPen  = (CurrLocalPen > 0.0) ? CurrLocalPen : 1.0e6;
     float  MaxLocalPen  = CurrLocalPen;
+    float  PlaneThresh  = max(0.03, NormDep.w * 0.025);
 
-    int2 MaxCoord = int2(Dims) - int2(1, 1);
+    [unroll]
     for (int Dy = -1; Dy <= 1; ++Dy)
     {
+        [unroll]
         for (int Dx = -1; Dx <= 1; ++Dx)
         {
             if (Dx == 0 && Dy == 0) continue;
-            int2 Q = clamp(Px + int2(Dx, Dy), int2(0, 0), MaxCoord);
-            float4 Qnd = tGBufNormDep.Load(int3(Q, 0));
+            uint   TapLi = uint((int(Gtid.y) + 1 + Dy) * 10 + (int(Gtid.x) + 1 + Dx));
+            float4 Qnd   = sTempNormDep[TapLi];
             if (Qnd.w <= 0.0 || Qnd.w >= 1.0e5) continue;
-            float3 QPos = tGBufPosMat.Load(int3(Q, 0)).xyz;
+            float3 QPos = sTempPosMat[TapLi].xyz;
             float  PlaneDist = abs(dot(QPos - WorldPos, GeomN));
-            if (PlaneDist > max(0.03, NormDep.w * 0.025)) continue;
-            if (dot(normalize(Qnd.xyz), ShadeN) < 0.85) continue;
+            if (PlaneDist > PlaneThresh) continue;
+            if (dot(Qnd.xyz, ShadeN) < 0.85) continue;
 
-            float3 Qd   = tRawLocalDiff.Load(int3(Q, 0)).xyz;
-            float3 Qs   = tRawLocalSpec.Load(int3(Q, 0)).xyz;
-            float4 QSun = tRawSunVis.Load(int3(Q, 0));
+            float3 Qd   = sTempRawDiff[TapLi].xyz;
+            float3 Qs   = sTempRawSpec[TapLi].xyz;
+            float4 QSun = sTempRawSun[TapLi];
             float  Ql   = dot(Qd, float3(0.2126, 0.7152, 0.0722));
             DiffM1  += Qd;
             DiffM2  += Qd * Qd;

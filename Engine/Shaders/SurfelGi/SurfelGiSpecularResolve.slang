@@ -216,6 +216,7 @@ groupshared uint   sTileUniformCount;    // CSR surfel count for uniform-cell ti
 groupshared uint   sTileSurfIdx[32];     // Coalesced LDS prefetch of up to 32 surfel IDs
 groupshared float4 sTileSurfG0[32];      // Coalesced LDS prefetch of G0 (Pos.xyz, RawRadius)
 groupshared float4 sTileSurfG1[32];      // Coalesced LDS prefetch of G1 (Norm.xyz, RayBiasError)
+groupshared uint   sTileSurfMeta[32];    // Coalesced LDS prefetch of G2.w MetaW (LodLvl + InstIdx)
 
 // P4 Scalarized Surfel GI Gather: reads SIdx/G0/G1 from ultra-fast on-chip LDS on uniform 8x8 tiles (up to 64x fewer VRAM loads!)
 [noinline]
@@ -260,9 +261,10 @@ SurfelGatherResult EvaluateTileScalarizedSurfelGi(
             if (RawRad <= 0.0) continue;
 
             float  SRad    = RawRad * 1.10;
+            float  SRadSq  = SRad * SRad;
             float3 Delta   = P - G0.xyz;
             float  DistSq  = dot(Delta, Delta);
-            if (DistSq >= SRad * SRad) continue;
+            if (DistSq >= SRadSq) continue;
 
             float4 G1      = FromLds ? sTileSurfG1[I]  : sSurfelGeometry[GBase + 1u];
             float3 SNorm   = G1.xyz;
@@ -277,8 +279,9 @@ SurfelGatherResult EvaluateTileScalarizedSurfelGi(
             float NormDist  = max(abs(DNormRec), abs(DNormSrf));
             float TanDistSq = max(0.0, DistSq - DNormSrf * DNormSrf);
             float NormSc    = NormDist * (StrictOk ? 2.85 : 2.45);
-            float UEllipSq  = (TanDistSq + NormSc * NormSc) / max(1.0e-5, SRad * SRad);
-            if (UEllipSq >= 1.0) continue;
+            float EllipNum  = TanDistSq + NormSc * NormSc;
+            if (EllipNum >= SRadSq) continue;
+            float UEllipSq  = EllipNum / max(1.0e-5, SRadSq);
 
             float UEllip = sqrt(UEllipSq);
             float OneMU  = 1.0 - UEllip;
@@ -287,8 +290,7 @@ SurfelGatherResult EvaluateTileScalarizedSurfelGi(
             float WPre   = WEllip * WNorm;
             if (WPre <= 1.0e-5) continue;
 
-            float4 G2    = sSurfelGeometry[GBase + 2u];
-            uint   MetaW = asuint(G2.w);
+            uint   MetaW = FromLds ? sTileSurfMeta[I] : asuint(sSurfelGeometry[GBase + 2u].w);
             uint   SInst = MetaW >> 16u;
             float  WInst = (SInst == ReceiverInst) ? 1.0 : 0.20;
 
@@ -296,9 +298,10 @@ SurfelGatherResult EvaluateTileScalarizedSurfelGi(
             float RadialVis = 1.0;
             if (DistSq > (RawRad * 0.35) * (RawRad * 0.35) && abs(DNormSrf) > RawRad * 0.04)
             {
-                float Dist  = sqrt(DistSq);
-                uint  Cell4 = SurfelHemiDirToCell4x4(Delta / max(Dist, 1.0e-5), SNorm);
-                RadialVis   = EvaluateSurfelMsm4Visibility(sSurfelDepthAtlas[SIdx * 16u + Cell4], Dist, RawRad);
+                float InvDist = rsqrt(DistSq);
+                float Dist    = DistSq * InvDist;
+                uint  Cell4   = SurfelHemiDirToCell4x4(Delta * InvDist, SNorm);
+                RadialVis     = EvaluateSurfelMsm4Visibility(sSurfelDepthAtlas[SIdx * 16u + Cell4], Dist, RawRad);
             }
 
             float WBase = WPre * WInst * RadialVis;
@@ -648,9 +651,10 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
             uint HeaderWords = uFrame.GridAndVisMeta.x;
             uint SIdx        = sSurfelGrid[HeaderWords + sTileUniformStart + FlatLane];
             uint GBase       = SIdx * 3u;
-            sTileSurfIdx[FlatLane] = SIdx;
-            sTileSurfG0[FlatLane]  = sSurfelGeometry[GBase + 0u];
-            sTileSurfG1[FlatLane]  = sSurfelGeometry[GBase + 1u];
+            sTileSurfIdx[FlatLane]  = SIdx;
+            sTileSurfG0[FlatLane]   = sSurfelGeometry[GBase + 0u];
+            sTileSurfG1[FlatLane]   = sSurfelGeometry[GBase + 1u];
+            sTileSurfMeta[FlatLane] = asuint(sSurfelGeometry[GBase + 2u].w);
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -780,9 +784,10 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
 
     if (HasPrevHist && !IsThinGlass)
     {
-        float3 GiM1  = IndirectIrr;
-        float3 GiM2  = IndirectIrr * IndirectIrr;
-        float  TileW = 1.0;
+        float3 GiM1       = IndirectIrr;
+        float3 GiM2       = IndirectIrr * IndirectIrr;
+        float  TileW      = 1.0;
+        float  MaxDepDiff = max(0.25, NormDep.w) * 0.08;
 
         for (int Dy = -1; Dy <= 1; ++Dy)
         {
@@ -796,7 +801,7 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
 
                 float NDep = sTileDep[Ly][Lx];
                 if (NDep <= 0.0) continue;
-                if (abs(NDep - NormDep.w) / max(0.25, NormDep.w) > 0.08) continue;
+                if (abs(NDep - NormDep.w) > MaxDepDiff) continue;
 
                 float3 NGi = sTileGi[Ly][Lx];
                 GiM1  += NGi;

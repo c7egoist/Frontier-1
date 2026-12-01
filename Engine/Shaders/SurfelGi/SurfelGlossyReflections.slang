@@ -37,17 +37,14 @@ struct SurfelTileDispatchPush
 
 [[vk::push_constant]] SurfelTileDispatchPush uTilePush;
 
-// Sample GGX microfacet half-vector around N & return GGX PDF of reflected direction L
-float3 SampleGgxReflectDir(float2 Xi, float3 N, float3 V, float Alpha, out float OutPdf)
+// Sample GGX microfacet half-vector around prebuilt basis (T, B, N) & return GGX PDF of reflected direction L
+float3 SampleGgxReflectDirBasis(float2 Xi, float3 T, float3 B, float3 N, float3 V, float A2, out float OutPdf)
 {
-    float A2    = max(1.0e-4, Alpha * Alpha);
     float Phi   = kSurfelTau * Xi.x;
     float CosT2 = (1.0 - Xi.y) / max(1.0e-5, 1.0 + (A2 - 1.0) * Xi.y);
     float CosT  = sqrt(saturate(CosT2));
     float SinT  = sqrt(max(0.0, 1.0 - CosT2));
 
-    float3 T, B;
-    SurfelBuildOrthonormalBasis(N, T, B);
     float3 H = normalize(T * (SinT * cos(Phi)) + B * (SinT * sin(Phi)) + N * CosT);
     float3 L = reflect(-V, H);
 
@@ -191,9 +188,12 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
         if (EffRough > 0.08 && !IsThinGlass)
         {
             float  AlphaGgx = clamp(EffRough * EffRough, 0.015, 0.30);
+            float  A2       = max(1.0e-4, AlphaGgx * AlphaGgx);
+            float3 T, B;
+            SurfelBuildOrthonormalBasis(ShadeN, T, B);
             float2 Xi       = SurfelSampleBlueNoise2D(sBlueNoise, Pix, FrameIdx & 63u);
             float2 TrimXi   = float2(Xi.x, Xi.y * 0.72);
-            RayDir          = SampleGgxReflectDir(TrimXi, ShadeN, ViewDir, AlphaGgx, BrdfPdf);
+            RayDir          = SampleGgxReflectDirBasis(TrimXi, T, B, ShadeN, ViewDir, A2, BrdfPdf);
         }
         if (dot(RayDir, GeomN) < 0.02)
         {
@@ -207,35 +207,38 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
         SurfelGatherResult LocalGi = EvaluateWorldSurfelGi(
             uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
             WorldPos, ShadeN, GeomN, InstIdx, false, false);
-        float BaseSh1Luma = max(0.08, dot(LocalGi.ShL0 * kSurfelInvPi, float3(0.2126, 0.7152, 0.0722)));
-        float AlphaGgx    = clamp(EffRough * EffRough, 0.015, 0.35);
-        uint  StbnPhase   = FrameIdx & 15u;
+        float  BaseSh1Luma = max(0.08, dot(LocalGi.ShL0 * kSurfelInvPi, float3(0.2126, 0.7152, 0.0722)));
+        float  AlphaGgx    = clamp(EffRough * EffRough, 0.015, 0.35);
+        float  A2          = max(1.0e-4, AlphaGgx * AlphaGgx);
+        float3 T, B;
+        SurfelBuildOrthonormalBasis(ShadeN, T, B);
+        uint   StbnPhase   = FrameIdx & 15u;
 
         float  WSum     = 0.0;
         float  WinW     = 1.0;
         float3 WinDir   = MirrorDir;
         float  WinPdf   = 16.0;
-        uint   RngState = SurfelPcgHash((Pix.x * 73856093u) ^ (Pix.y * 19349663u) ^ (FrameIdx * 83492791u));
+        uint   RngSeed  = SurfelPcgHash((Pix.x * 73856093u) ^ (Pix.y * 19349663u) ^ (FrameIdx * 83492791u));
 
         [loop]
         for (uint Cand = 0u; Cand < 4u; ++Cand)
         {
             float2 Xi = SurfelSampleBlueNoise2D(sBlueNoise, Pix, StbnPhase * 4u + Cand);
             // Stratified lobe-trimmed GGX VNDF sampling (trims grazing tail > 0.90 for clean reflections)
-            float2 TrimXi = float2(Xi.x, Xi.y * 0.88);
+            float2 TrimXi  = float2(Xi.x, Xi.y * 0.88);
             float  CandPdf = 1.0;
-            float3 CandDir = SampleGgxReflectDir(TrimXi, ShadeN, ViewDir, AlphaGgx, CandPdf);
+            float3 CandDir = SampleGgxReflectDirBasis(TrimXi, T, B, ShadeN, ViewDir, A2, CandPdf);
             if (dot(CandDir, GeomN) < 0.02)
             {
                 CandDir = normalize(CandDir - GeomN * (dot(CandDir, GeomN) - 0.03));
             }
-            float3 ShEst  = ReconstructSurfelDirectionalIrradiance(
+            float3 ShEst   = ReconstructSurfelDirectionalIrradiance(
                 LocalGi.ShL0, LocalGi.ShL1x, LocalGi.ShL1y, LocalGi.ShL1z, CandDir) * kSurfelInvPi;
             // Defensive mixture floor (0.22 * BaseSh1Luma) guarantees bounded zero-firefly unbiased RIS weight!
             float  TargetW = max(BaseSh1Luma * 0.22, dot(ShEst, float3(0.2126, 0.7152, 0.0722)));
             WSum += TargetW;
-            RngState = SurfelPcgHash(RngState);
-            if (Cand == 0u || (SurfelHashToUnit(RngState) * WSum < TargetW))
+            RngSeed = SurfelPcgHash(RngSeed);
+            if (Cand == 0u || (SurfelHashToUnit(RngSeed) * WSum < TargetW))
             {
                 WinDir = CandDir;
                 WinW   = TargetW;

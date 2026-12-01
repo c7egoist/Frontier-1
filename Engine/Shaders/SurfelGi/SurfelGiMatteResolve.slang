@@ -38,6 +38,7 @@ groupshared uint   sTileUniformCount;
 groupshared uint   sTileSurfIdx[32];
 groupshared float4 sTileSurfG0[32];
 groupshared float4 sTileSurfG1[32];
+groupshared uint   sTileSurfInst[32];
 
 float4 FilterHiZGtao5TapMatte(int2 Px, uint2 Dims, float CenterZ, float3 ShadeN)
 {
@@ -229,9 +230,10 @@ SurfelGatherResult EvaluateMatteScalarizedSurfelGi(
             if (RawRad <= 0.0) continue;
 
             float  SRad    = RawRad * 1.10;
+            float  SRadSq  = SRad * SRad;
             float3 Delta   = P - G0.xyz;
             float  DistSq  = dot(Delta, Delta);
-            if (DistSq >= SRad * SRad) continue;
+            if (DistSq >= SRadSq) continue;
 
             float4 G1      = FromLds ? sTileSurfG1[I]  : sSurfelGeometry[GBase + 1u];
             float3 SNorm   = G1.xyz;
@@ -246,8 +248,9 @@ SurfelGatherResult EvaluateMatteScalarizedSurfelGi(
             float NormDist  = max(abs(DNormRec), abs(DNormSrf));
             float TanDistSq = max(0.0, DistSq - DNormSrf * DNormSrf);
             float NormSc    = NormDist * (StrictOk ? 2.85 : 2.45);
-            float UEllipSq  = (TanDistSq + NormSc * NormSc) / max(1.0e-5, SRad * SRad);
-            if (UEllipSq >= 1.0) continue;
+            float EllipNum  = TanDistSq + NormSc * NormSc;
+            if (EllipNum >= SRadSq) continue;
+            float UEllipSq  = EllipNum / max(1.0e-5, SRadSq);
 
             float UEllip = sqrt(UEllipSq);
             float OneMU  = 1.0 - UEllip;
@@ -256,17 +259,16 @@ SurfelGatherResult EvaluateMatteScalarizedSurfelGi(
             float WPre   = WEllip * WNorm;
             if (WPre <= 1.0e-5) continue;
 
-            float4 G2    = sSurfelGeometry[GBase + 2u];
-            uint   MetaW = asuint(G2.w);
-            uint   SInst = MetaW >> 16u;
+            uint   SInst = FromLds ? sTileSurfInst[I] : (asuint(sSurfelGeometry[GBase + 2u].w) >> 16u);
             float  WInst = (SInst == ReceiverInst) ? 1.0 : 0.20;
 
             float RadialVis = 1.0;
             if (DistSq > (RawRad * 0.35) * (RawRad * 0.35) && abs(DNormSrf) > RawRad * 0.04)
             {
-                float Dist  = sqrt(DistSq);
-                uint  Cell4 = SurfelHemiDirToCell4x4(Delta / max(Dist, 1.0e-5), SNorm);
-                RadialVis   = EvaluateSurfelMsm4Visibility(sSurfelDepthAtlas[SIdx * 16u + Cell4], Dist, RawRad);
+                float InvDist = rsqrt(DistSq);
+                float Dist    = DistSq * InvDist;
+                uint  Cell4   = SurfelHemiDirToCell4x4(Delta * InvDist, SNorm);
+                RadialVis     = EvaluateSurfelMsm4Visibility(sSurfelDepthAtlas[SIdx * 16u + Cell4], Dist, RawRad);
             }
 
             float WBase = WPre * WInst * RadialVis;
@@ -482,9 +484,10 @@ void ComputeEntry(
             uint HeaderWords = uFrame.GridAndVisMeta.x;
             uint SIdx        = sSurfelGrid[HeaderWords + sTileUniformStart + FlatLane];
             uint GBase       = SIdx * 3u;
-            sTileSurfIdx[FlatLane] = SIdx;
-            sTileSurfG0[FlatLane]  = sSurfelGeometry[GBase + 0u];
-            sTileSurfG1[FlatLane]  = sSurfelGeometry[GBase + 1u];
+            sTileSurfIdx[FlatLane]  = SIdx;
+            sTileSurfG0[FlatLane]   = sSurfelGeometry[GBase + 0u];
+            sTileSurfG1[FlatLane]   = sSurfelGeometry[GBase + 1u];
+            sTileSurfInst[FlatLane] = asuint(sSurfelGeometry[GBase + 2u].w) >> 16u;
         }
         GroupMemoryBarrierWithGroupSync();
     }
@@ -529,9 +532,10 @@ void ComputeEntry(
 
     if (HasPrevHist)
     {
-        float3 GiM1  = IndirectIrr;
-        float3 GiM2  = IndirectIrr * IndirectIrr;
-        float  TileW = 1.0;
+        float3 GiM1       = IndirectIrr;
+        float3 GiM2       = IndirectIrr * IndirectIrr;
+        float  TileW      = 1.0;
+        float  MaxDepDiff = max(0.25, NormDep.w) * 0.08;
 
         for (int Dy = -1; Dy <= 1; ++Dy)
         {
@@ -545,7 +549,7 @@ void ComputeEntry(
 
                 float NDep = sTileDep[Ly][Lx];
                 if (NDep <= 0.0) continue;
-                if (abs(NDep - NormDep.w) / max(0.25, NormDep.w) > 0.08) continue;
+                if (abs(NDep - NormDep.w) > MaxDepDiff) continue;
 
                 float3 NGi = sTileGi[Ly][Lx];
                 GiM1  += NGi;

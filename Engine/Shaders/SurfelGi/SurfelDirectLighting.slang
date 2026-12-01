@@ -218,6 +218,7 @@ SurfelShadowHit TraceDirectShadowSharedSram(
                 float3 SafeD           = select(abs(D) > float3(1.0e-12), D, float3(1.0e-12));
                 float3 RD              = 1.0 / SafeD;
                 float3 RDs             = RD * 256.0;
+                float3 NegOrigMulRd    = -O * RD;
                 uint   OctInv4         = (7u - (((asuint(SafeD.x) >> 29u) & 4u) | ((asuint(SafeD.y) >> 30u) & 2u) | (asuint(SafeD.z) >> 31u))) * 0x01010101u;
                 uint   SignMx          = 0u - (asuint(RD.x) >> 31u);
                 uint   SignMy          = 0u - (asuint(RD.y) >> 31u);
@@ -229,10 +230,12 @@ SurfelShadowHit TraceDirectShadowSharedSram(
                 uint2 TGroup         = uint2(0u, 0u);
                 uint  EnclosingIndex = 0u;
                 bool  BlasOpaqueHit  = false;
+                uint  BlasSteps      = 0u;
 
                 [loop]
-                while (true)
+                while (BlasSteps < 128u)
                 {
+                    ++BlasSteps;
                     if (NGroup.y > 0x00FFFFFFu)
                     {
                         uint IMask            = NGroup.y;
@@ -263,7 +266,7 @@ SurfelShadowHit TraceDirectShadowSharedSram(
                             asfloat((E4 & 255u) << 23u) * RDs.x,
                             asfloat(((E4 >> 8u) & 255u) << 23u) * RDs.y,
                             asfloat(((E4 >> 16u) & 255u) << 23u) * RDs.z);
-                        float3 Orig = (N0.xyz - O) * RD - IDir;
+                        float3 Orig = N0.xyz * RD + NegOrigMulRd - IDir;
 
                         uint U2x = asuint(N2.x), U3z = asuint(N3.z), Dx0 = (U2x ^ U3z) & SignMx;
                         uint U2z = asuint(N2.z), U4x = asuint(N4.x), Dy0 = (U2z ^ U4x) & SignMy;
@@ -743,20 +746,21 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
     float3 ResidualSpec = float3(0.0);
     bool   EvalSpecLobe = (Mat.SpecWeight > 0.01) || (Mat.Metalness > 0.01) || (Mat.CoatWeight > 0.01);
 
+    uint ActiveMaskWords = (MaskedLumLimit + 31u) >> 5u;
     uint WordIdx = 0u;
-    uint CurMask = sActiveLumMask[0];
+    uint CurMask = (ActiveMaskWords > 0u) ? sActiveLumMask[0] : 0u;
     uint TailLi  = 128u;
 
     [loop]
     while (true)
     {
         uint Li = 0xFFFFFFFFu;
-        while (WordIdx < 4u && CurMask == 0u)
+        while (WordIdx < ActiveMaskWords && CurMask == 0u)
         {
             ++WordIdx;
-            CurMask = (WordIdx < 4u) ? sActiveLumMask[WordIdx] : 0u;
+            CurMask = (WordIdx < ActiveMaskWords) ? sActiveLumMask[WordIdx] : 0u;
         }
-        if (WordIdx < 4u)
+        if (WordIdx < ActiveMaskWords)
         {
             uint Bit = firstbitlow(CurMask);
             CurMask &= (CurMask - 1u);
@@ -942,82 +946,86 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
             }
         }
 
-        uint RayKey = IsSunRay ? 0xFFFEu : Li;
-        if (TilePlanarSmooth)
+        float BlockerT           = -1.0;
+        bool  TracedSlot         = DoTrace;
+        bool  UniformSlotTraced  = IsSunRay ? SunEnabled : (TraceLocalShadows && (Slot < LocalRayBudget));
+        if (UniformSlotTraced)
         {
-            if (GroupIdx == 0u)
+            uint RayKey = IsSunRay ? 0xFFFEu : Li;
+            if (TilePlanarSmooth)
             {
-                sTileRayConsensus[1] = 0u;
-                sTileRayConsensus[2] = RayKey;
-            }
-            GroupMemoryBarrierWithGroupSync();
-        }
-
-        float BlockerT   = -1.0;
-        bool  TracedSlot = DoTrace;
-        [loop]
-        for (uint PhaseIdx = 0u; PhaseIdx < PhaseLimit; ++PhaseIdx)
-        {
-            bool ExecutePhase = !TilePlanarSmooth || ((PhaseIdx == 0u) ? LeaderLane : !LeaderLane);
-            if (ExecutePhase && TilePlanarSmooth && PhaseIdx == 1u)
-            {
-                uint ConsensusBits = sTileRayConsensus[1];
-                if (DoTrace && RayKey == sTileRayConsensus[2])
+                if (GroupIdx == 0u)
                 {
-                    if (ConsensusBits == 1u)
-                    {
-                        Vis      = float3(1.0);
-                        BlockerT = -1.0;
-                        DoTrace  = false;
-                    }
-                    else if (ConsensusBits == 2u)
-                    {
-                        Vis      = float3(0.0);
-                        BlockerT = max(0.25, RayMaxT * 0.35);
-                        DoTrace  = false;
-                    }
-                }
-            }
-
-            if (ExecutePhase && DoTrace)
-            {
-                SurfelShadowHit Tr = TraceDirectShadowSharedSram(GroupIdx, ShadowOrig, RayDir, 0.004, RayMaxT, HeroGlass);
-                Vis      = Tr.Transmittance;
-                BlockerT = Tr.FirstBlockerT;
-                if (HeroGlass && BlockerT < 0.0 && max(Vis.x, max(Vis.y, Vis.z)) > 0.05)
-                {
-                    float ContactT = -1.0;
-                    float ContactV = EvaluateScreenContactVisibility(WorldPos, GeomN, NormDep.w, RayDir, RayMaxT, ContactT);
-                    if (ContactV < 0.5)
-                    {
-                        Vis      *= ContactV;
-                        BlockerT  = ContactT;
-                    }
-                }
-            }
-
-            if (TilePlanarSmooth && PhaseIdx == 0u)
-            {
-                if (LeaderLane)
-                {
-                    uint VoteBit = 4u;
-                    if (DoTrace && RayKey == sTileRayConsensus[2])
-                    {
-                        float MinVis = min(Vis.x, min(Vis.y, Vis.z));
-                        float MaxVis = max(Vis.x, max(Vis.y, Vis.z));
-                        if (BlockerT < 0.0 && MinVis > 0.999)
-                        {
-                            VoteBit = 1u;
-                        }
-                        else if (MaxVis < 0.001 && BlockerT > max(0.10, SourceRadius * 1.5))
-                        {
-                            VoteBit = 2u;
-                        }
-                    }
-                    uint PrevVote;
-                    InterlockedOr(sTileRayConsensus[1], VoteBit, PrevVote);
+                    sTileRayConsensus[1] = 0u;
+                    sTileRayConsensus[2] = RayKey;
                 }
                 GroupMemoryBarrierWithGroupSync();
+            }
+
+            [loop]
+            for (uint PhaseIdx = 0u; PhaseIdx < PhaseLimit; ++PhaseIdx)
+            {
+                bool ExecutePhase = !TilePlanarSmooth || ((PhaseIdx == 0u) ? LeaderLane : !LeaderLane);
+                if (ExecutePhase && TilePlanarSmooth && PhaseIdx == 1u)
+                {
+                    uint ConsensusBits = sTileRayConsensus[1];
+                    if (DoTrace && RayKey == sTileRayConsensus[2])
+                    {
+                        if (ConsensusBits == 1u)
+                        {
+                            Vis      = float3(1.0);
+                            BlockerT = -1.0;
+                            DoTrace  = false;
+                        }
+                        else if (ConsensusBits == 2u)
+                        {
+                            Vis      = float3(0.0);
+                            BlockerT = max(0.25, RayMaxT * 0.35);
+                            DoTrace  = false;
+                        }
+                    }
+                }
+
+                if (ExecutePhase && DoTrace)
+                {
+                    SurfelShadowHit Tr = TraceDirectShadowSharedSram(GroupIdx, ShadowOrig, RayDir, 0.004, RayMaxT, HeroGlass);
+                    Vis      = Tr.Transmittance;
+                    BlockerT = Tr.FirstBlockerT;
+                    if (HeroGlass && BlockerT < 0.0 && max(Vis.x, max(Vis.y, Vis.z)) > 0.05)
+                    {
+                        float ContactT = -1.0;
+                        float ContactV = EvaluateScreenContactVisibility(WorldPos, GeomN, NormDep.w, RayDir, RayMaxT, ContactT);
+                        if (ContactV < 0.5)
+                        {
+                            Vis      *= ContactV;
+                            BlockerT  = ContactT;
+                        }
+                    }
+                }
+
+                if (TilePlanarSmooth && PhaseIdx == 0u)
+                {
+                    if (LeaderLane)
+                    {
+                        uint VoteBit = 4u;
+                        if (DoTrace && RayKey == sTileRayConsensus[2])
+                        {
+                            float MinVis = min(Vis.x, min(Vis.y, Vis.z));
+                            float MaxVis = max(Vis.x, max(Vis.y, Vis.z));
+                            if (BlockerT < 0.0 && MinVis > 0.999)
+                            {
+                                VoteBit = 1u;
+                            }
+                            else if (MaxVis < 0.001 && BlockerT > max(0.10, SourceRadius * 1.5))
+                            {
+                                VoteBit = 2u;
+                            }
+                        }
+                        uint PrevVote;
+                        InterlockedOr(sTileRayConsensus[1], VoteBit, PrevVote);
+                    }
+                    GroupMemoryBarrierWithGroupSync();
+                }
             }
         }
 

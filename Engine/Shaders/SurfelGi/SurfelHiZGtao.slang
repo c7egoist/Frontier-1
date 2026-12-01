@@ -57,11 +57,14 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float3 CamF    = uFrame.CamForwardFarZ.xyz;
 
     // Slight view-space depth bias along geometric normal prevents self-shadow acne on grazing curved meshes
-    float2 CenterPxF = float2(Px) + float2(0.5, 0.5);
-    float3 ViewPos   = ReconstructViewPosFromPixel(uFrame, CenterPxF, ViewZ);
-    float3 ViewNorm  = normalize(float3(dot(ShadeN, CamR), dot(ShadeN, CamU), dot(ShadeN, CamF)));
-    float3 ViewGeomN = normalize(float3(dot(GeomN,  CamR), dot(GeomN,  CamU), dot(GeomN,  CamF)));
-    ViewPos         += ViewGeomN * clamp(0.002 + ViewZ * 0.0008, 0.002, 0.025);
+    float2 DimsF       = float2(max(1u, Dims.x), max(1u, Dims.y));
+    float2 ViewMulXY   = float2(2.0 / DimsF.x, -2.0 / DimsF.y) * float2(uFrame.CamOriginTanX.w, uFrame.CamRightTanY.w);
+    float2 ViewAddXY   = float2(-uFrame.CamOriginTanX.w, uFrame.CamRightTanY.w);
+    float2 CenterPxF   = float2(Px) + float2(0.5, 0.5);
+    float3 ViewPos     = float3((CenterPxF * ViewMulXY + ViewAddXY) * ViewZ, ViewZ);
+    float3 ViewNorm    = normalize(float3(dot(ShadeN, CamR), dot(ShadeN, CamU), dot(ShadeN, CamF)));
+    float3 ViewGeomN   = normalize(float3(dot(GeomN,  CamR), dot(GeomN,  CamU), dot(GeomN,  CamF)));
+    ViewPos           += ViewGeomN * clamp(0.002 + ViewZ * 0.0008, 0.002, 0.025);
 
     float3 ViewDir   = normalize(-ViewPos); // From surface toward camera at (0,0,0)
 
@@ -127,12 +130,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
 
         for (uint Step = 0u; Step < StepsPerSide; ++Step)
         {
-            float U = (float(Step) + 0.25 + StepJitter * 0.70) / float(StepsPerSide);
-            float DistPx = max(1.25, U * U * ScreenRadPx);
-            uint  Mip = min(MaxMip, uint(max(0.0, floor(log2(max(1.0, DistPx * 0.25))))));
-            int2  MipDims = int2(max(1u, Dims.x >> Mip), max(1u, Dims.y >> Mip));
-            int2  MaxMipPx = MipDims - int2(1, 1);
-            float MipScale = 1.0 / float(1u << Mip);
+            float U          = (float(Step) + 0.25 + StepJitter * 0.70) / float(StepsPerSide);
+            float DistPx     = max(1.25, U * U * ScreenRadPx);
+            uint  RawMipExp  = (asuint(max(1.0, DistPx * 0.25)) >> 23u);
+            uint  Mip        = min(MaxMip, (RawMipExp > 127u) ? (RawMipExp - 127u) : 0u);
+            int2  MipDims    = int2(max(1u, Dims.x >> Mip), max(1u, Dims.y >> Mip));
+            int2  MaxMipPx   = MipDims - int2(1, 1);
+            float MipScale   = asfloat((127u - Mip) << 23u);
 
             // +Omega side (h2) and -Omega side (h1)
             [unroll]
@@ -140,7 +144,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             {
                 float  SignS     = (Side == 0) ? -1.0 : 1.0;
                 float2 SamplePxF = CenterPxF + OmegaPx * (SignS * DistPx);
-                if (SamplePxF.x < 0.0 || SamplePxF.y < 0.0 || SamplePxF.x >= float(Dims.x) || SamplePxF.y >= float(Dims.y))
+                if (SamplePxF.x < 0.0 || SamplePxF.y < 0.0 || SamplePxF.x >= DimsF.x || SamplePxF.y >= DimsF.y)
                 {
                     continue;
                 }
@@ -151,13 +155,14 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                     continue;
                 }
 
-                float3 SampleV = ReconstructViewPosFromPixel(uFrame, SamplePxF, SampleZ);
-                float3 DeltaV  = SampleV - ViewPos;
-                float  DistSq  = dot(DeltaV, DeltaV);
+                float3 SampleV  = float3((SamplePxF * ViewMulXY + ViewAddXY) * SampleZ, SampleZ);
+                float3 DeltaV   = SampleV - ViewPos;
+                float  DistSq   = dot(DeltaV, DeltaV);
                 if (DistSq <= 1.0e-6) continue;
 
-                float  DistM   = sqrt(DistSq);
-                float  CosH    = dot(DeltaV, ViewDir) / DistM;
+                float  InvDistM = rsqrt(DistSq);
+                float  DistM    = DistSq * InvDistM;
+                float  CosH     = dot(DeltaV, ViewDir) * InvDistM;
 
                 // Distance falloff + thin-occluder thickness heuristic (prevents dark halos around thin props/mirrors)
                 float Falloff = saturate((FalloffEnd - DistM) * InvFalloff);

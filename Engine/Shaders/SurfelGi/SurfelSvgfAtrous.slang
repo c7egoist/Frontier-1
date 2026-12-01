@@ -33,22 +33,80 @@ struct SvgfAtrousPush
 
 [[vk::push_constant]] SvgfAtrousPush uPush;
 
+// 10x10 workgroup SRAM neighborhood (8x8 tile + 1-pixel border = 100 texels, 9.6 KB total) for StepSize == 1:
+// eliminates 5x redundant neighbor Texture2D.Load calls and pre-normalizes shading normals once per texel!
+groupshared float4 sAtrousPosMat[100];
+groupshared float4 sAtrousNormDep[100];
+groupshared float4 sAtrousDiffVar[100];
+groupshared float4 sAtrousSpecVis[100];
+groupshared float4 sAtrousSunVis[100];
+groupshared float4 sAtrousGtao[100];
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
+void ComputeEntry(
+    uint3 Tid      : SV_DispatchThreadID,
+    uint3 Gtid     : SV_GroupThreadID,
+    uint3 Gid      : SV_GroupID,
+    uint  GroupIdx : SV_GroupIndex)
 {
-    uint2 Dims = uFrame.ViewportAndFrame.xy;
+    uint2 Dims     = uFrame.ViewportAndFrame.xy;
+    int2  MaxCoord = int2(max(1u, Dims.x) - 1u, max(1u, Dims.y) - 1u);
+    int   Step     = max(1, uPush.StepSize);
+    bool  UseTileSram = (Step == 1);
+
+    if (UseTileSram)
+    {
+        int2 TileOrigin = int2(Gid.xy * 8u) - int2(1, 1);
+        [unroll]
+        for (uint LoadRound = 0u; LoadRound < 2u; ++LoadRound)
+        {
+            uint FlatIdx = GroupIdx + LoadRound * 64u;
+            if (FlatIdx < 100u)
+            {
+                uint RowY  = FlatIdx / 10u;
+                uint ColX  = FlatIdx - RowY * 10u;
+                int2 LoadP = clamp(TileOrigin + int2(int(ColX), int(RowY)), int2(0, 0), MaxCoord);
+
+                float4 RawNd = tGBufNormDep.Load(int3(LoadP, 0));
+                if (RawNd.w > 0.0 && RawNd.w < 1.0e5)
+                {
+                    float3 Nv = RawNd.xyz;
+                    float  NSq = dot(Nv, Nv);
+                    RawNd.xyz = (NSq > 1.0e-12) ? (Nv * rsqrt(NSq)) : float3(0.0, 0.0, 1.0);
+                    sAtrousPosMat[FlatIdx]  = tGBufPosMat.Load(int3(LoadP, 0));
+                    sAtrousNormDep[FlatIdx] = RawNd;
+                    sAtrousDiffVar[FlatIdx] = tInDiffVar.Load(int3(LoadP, 0));
+                    sAtrousSpecVis[FlatIdx] = tInSpecVis.Load(int3(LoadP, 0));
+                    sAtrousSunVis[FlatIdx]  = tInSunVis.Load(int3(LoadP, 0));
+                    sAtrousGtao[FlatIdx]    = tInGtao.Load(int3(LoadP, 0));
+                }
+                else
+                {
+                    sAtrousPosMat[FlatIdx]  = float4(0.0);
+                    sAtrousNormDep[FlatIdx] = float4(0.0, 0.0, 1.0, RawNd.w);
+                    sAtrousDiffVar[FlatIdx] = tInDiffVar.Load(int3(LoadP, 0));
+                    sAtrousSpecVis[FlatIdx] = tInSpecVis.Load(int3(LoadP, 0));
+                    sAtrousSunVis[FlatIdx]  = tInSunVis.Load(int3(LoadP, 0));
+                    sAtrousGtao[FlatIdx]    = tInGtao.Load(int3(LoadP, 0));
+                }
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
     if (Tid.x >= Dims.x || Tid.y >= Dims.y)
     {
         return;
     }
 
     int2   Px       = int2(Tid.xy);
-    float4 NormDepP = tGBufNormDep.Load(int3(Px, 0));
-    float4 CenterD  = tInDiffVar.Load(int3(Px, 0));
-    float4 CenterS  = tInSpecVis.Load(int3(Px, 0));
-    float4 CenterU  = tInSunVis.Load(int3(Px, 0));
-    float4 CenterG  = tInGtao.Load(int3(Px, 0));
+    uint   CenterLi = (Gtid.y + 1u) * 10u + (Gtid.x + 1u);
+    float4 NormDepP = UseTileSram ? sAtrousNormDep[CenterLi] : tGBufNormDep.Load(int3(Px, 0));
+    float4 CenterD  = UseTileSram ? sAtrousDiffVar[CenterLi] : tInDiffVar.Load(int3(Px, 0));
+    float4 CenterS  = UseTileSram ? sAtrousSpecVis[CenterLi] : tInSpecVis.Load(int3(Px, 0));
+    float4 CenterU  = UseTileSram ? sAtrousSunVis[CenterLi]  : tInSunVis.Load(int3(Px, 0));
+    float4 CenterG  = UseTileSram ? sAtrousGtao[CenterLi]    : tInGtao.Load(int3(Px, 0));
 
     if (NormDepP.w <= 0.0 || NormDepP.w >= 1.0e5)
     {
@@ -59,17 +117,16 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         return;
     }
 
-    float4 PosMatP  = tGBufPosMat.Load(int3(Px, 0));
+    float4 PosMatP  = UseTileSram ? sAtrousPosMat[CenterLi] : tGBufPosMat.Load(int3(Px, 0));
     float3 WorldP   = PosMatP.xyz;
     uint   MetaP    = asuint(PosMatP.w);
     uint   MatP     = MetaP & 0xFFFFu;
     uint   InstP    = MetaP >> 16u;
-    float3 ShadeNP  = normalize(NormDepP.xyz);
+    float3 ShadeNP  = UseTileSram ? NormDepP.xyz : normalize(NormDepP.xyz);
     float3 GeomNP   = normalize(tGBufGeomNorm.Load(int3(Px, 0)).xyz);
     float  ViewZP   = NormDepP.w;
 
     // 3x3 Gaussian-filtered local variance + local peak luminance for blocker-guided penumbra reconstruction
-    int2  MaxCoord     = int2(Dims) - int2(1, 1);
     float CenterLuma   = dot(CenterD.xyz, float3(0.2126, 0.7152, 0.0722));
     float PeakLocalLum = CenterLuma;
     float FiltVar      = CenterD.w * 0.25;
@@ -78,24 +135,33 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     [unroll]
     for (uint K = 0u; K < 4u; ++K)
     {
-        int2   Qv = clamp(Px + VarOff[K], int2(0, 0), MaxCoord);
-        float4 Dv = tInDiffVar.Load(int3(Qv, 0));
+        float4 Dv;
+        if (UseTileSram)
+        {
+            int2 LocalQv = int2(int(Gtid.x) + 1 + VarOff[K].x, int(Gtid.y) + 1 + VarOff[K].y);
+            Dv = sAtrousDiffVar[uint(LocalQv.y * 10 + LocalQv.x)];
+        }
+        else
+        {
+            int2 Qv = clamp(Px + VarOff[K], int2(0, 0), MaxCoord);
+            Dv = tInDiffVar.Load(int3(Qv, 0));
+        }
         FiltVar      += Dv.w * 0.125;
         VarWSum      += 0.125;
         PeakLocalLum  = max(PeakLocalLum, dot(Dv.xyz, float3(0.2126, 0.7152, 0.0722)));
     }
 
-    int   Step        = max(1, uPush.StepSize);
     float StepF       = float(Step);
     float Softness    = clamp(uFrame.QualityKnobs.y, 0.2, 2.5);
     float DepthSigma  = max(0.012, ViewZP * 0.016) * StepF;
     float PixelSizeW  = max(1.0e-4, (2.0 * ViewZP * uFrame.CamRightTanY.w) / max(1.0, float(Dims.y)));
+    float InvPixelSzW = 1.0 / PixelSizeW;
 
     // Contact-hardening Local & Sun penumbra widths in screen pixels:
     //   - Pass 0 (Step=1, 3x3 immediate neighborhood) always smooths 1-spp binary area-light stipple cleanly;
     //   - Pass 1/2 (Step=2, 4) scale SigmaL continuously with physical LocalPenPx so tight contacts stay crisp
     //     while elevated softbox/orb penumbras melt into smooth gradients without salt-and-pepper islands!
-    float LocalPenPx       = clamp((CenterU.z * Softness) / PixelSizeW, 0.0, 14.0);
+    float LocalPenPx       = clamp((CenterU.z * Softness) * InvPixelSzW, 0.0, 14.0);
     float PenumbraOpen     = (CenterU.z > 1.0e-4)
         ? ((uPush.PassIndex == 0u) ? saturate(LocalPenPx / 1.15) : saturate((LocalPenPx - StepF * 0.48) / max(0.6, StepF * 1.75)))
         : 0.0;
@@ -107,9 +173,17 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     float CenterSpecL  = dot(CenterS.xyz, float3(0.2126, 0.7152, 0.0722));
     float SunAngRad    = clamp(uFrame.SunDirAndRadius.w * Softness, 0.004, 0.25);
     float SunWorldPen  = CenterU.y * SunAngRad * 2.2;
-    float SunPenPx     = clamp(SunWorldPen / PixelSizeW, 0.0, 10.0);
+    float SunPenPx     = clamp(SunWorldPen * InvPixelSzW, 0.0, 10.0);
     bool  AllowSunStep = ((uPush.FilterFlags & 1u) != 0u) && (SunPenPx >= StepF * 0.45);
     bool  AllowGtao    = ((uPush.FilterFlags & 2u) != 0u);
+
+    // Hoisted -log2(e)/sigma reciprocals turn every per-tap exp() into a single-cycle exp2() SFU op!
+    float NegLog2InvDepth = -1.44269504 / DepthSigma;
+    float NegLog2InvLum   = -1.44269504 / SigmaL;
+    float NegLog2InvSpec  = -1.44269504 / (0.12 + CenterSpecL * 0.35);
+    float NegLog2InvVis   = -1.44269504 / VisSigma;
+    static const float NegLog2InvSun = -1.44269504 / 0.75;
+    static const float NegLog2InvAo  = -1.44269504 / 0.42;
 
     // 3x3 A-Trous B3-spline kernel weights: [1/4, 1/2, 1/4] outer product
     static const float kKernel1D[3] = { 0.25, 0.50, 0.25 };
@@ -146,18 +220,20 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             int2 Q = Px + int2(Dx * Step, Dy * Step);
             if (Q.x < 0 || Q.y < 0 || Q.x > MaxCoord.x || Q.y > MaxCoord.y) continue;
 
-            float4 NormDepQ = tGBufNormDep.Load(int3(Q, 0));
+            uint   TapLi    = uint((int(Gtid.y) + 1 + Dy) * 10 + (int(Gtid.x) + 1 + Dx));
+            float4 NormDepQ = UseTileSram ? sAtrousNormDep[TapLi] : tGBufNormDep.Load(int3(Q, 0));
             if (NormDepQ.w <= 0.0 || NormDepQ.w >= 1.0e5) continue;
 
-            float4 PosMatQ = tGBufPosMat.Load(int3(Q, 0));
+            float4 PosMatQ = UseTileSram ? sAtrousPosMat[TapLi] : tGBufPosMat.Load(int3(Q, 0));
             uint   MetaQ   = asuint(PosMatQ.w);
             uint   MatQ    = MetaQ & 0xFFFFu;
             uint   InstQ   = MetaQ >> 16u;
 
             // Strict geometric edge-stopping (plane-distance, normal^64, instance/material boundary)
             float  PlaneDist = abs(dot(PosMatQ.xyz - WorldP, GeomNP));
-            float  Wz        = exp(-PlaneDist / DepthSigma);
-            float  NdotN     = max(0.0, dot(ShadeNP, normalize(NormDepQ.xyz)));
+            float  Wz        = exp2(PlaneDist * NegLog2InvDepth);
+            float3 ShadeNQ   = UseTileSram ? NormDepQ.xyz : normalize(NormDepQ.xyz);
+            float  NdotN     = max(0.0, dot(ShadeNP, ShadeNQ));
             float  N2        = NdotN * NdotN;
             float  N4        = N2 * N2;
             float  N16       = N4 * N4; N16 *= N16;
@@ -168,12 +244,12 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             if (WGeom <= 1.0e-4) continue;
 
             // 1. Local Direct Diffuse + Blocker-Guided Contact-Hardening SVGF Edge Stopping
-            float4 QD    = tInDiffVar.Load(int3(Q, 0));
-            float4 QU    = tInSunVis.Load(int3(Q, 0));
+            float4 QD    = UseTileSram ? sAtrousDiffVar[TapLi] : tInDiffVar.Load(int3(Q, 0));
+            float4 QU    = UseTileSram ? sAtrousSunVis[TapLi]  : tInSunVis.Load(int3(Q, 0));
             float  QLuma = dot(QD.xyz, float3(0.2126, 0.7152, 0.0722));
             bool   TightPair = (uPush.PassIndex > 0u) && (CenterU.z > 1.0e-4 || QU.z > 1.0e-4)
-                && (max(LocalPenPx, clamp((QU.z * Softness) / PixelSizeW, 0.0, 14.0)) < 0.70);
-            float  Wl    = exp(-abs(QLuma - CenterLuma) / SigmaL) * (TightPair ? 0.45 : 1.0);
+                && (max(LocalPenPx, clamp((QU.z * Softness) * InvPixelSzW, 0.0, 14.0)) < 0.70);
+            float  Wl    = exp2(abs(QLuma - CenterLuma) * NegLog2InvLum) * (TightPair ? 0.45 : 1.0);
             float  Wd    = WGeom * Wl;
             AccDiff  += QD.xyz * Wd;
             AccVar   += QD.w   * (Wd * Wd);
@@ -188,11 +264,11 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             AccPromW     += WGeom;
 
             // 2. Local Direct Specular + Dedicated Contact-Hardened Scalar Visibility (Mode 2)
-            float4 QS     = tInSpecVis.Load(int3(Q, 0));
+            float4 QS     = UseTileSram ? sAtrousSpecVis[TapLi] : tInSpecVis.Load(int3(Q, 0));
             float  QSpecL = dot(QS.xyz, float3(0.2126, 0.7152, 0.0722));
-            float  Wsl    = exp(-abs(QSpecL - CenterSpecL) / (0.12 + CenterSpecL * 0.35));
+            float  Wsl    = exp2(abs(QSpecL - CenterSpecL) * NegLog2InvSpec);
             float  Ws     = WGeom * Wsl * ((uPush.PassIndex == 0u) ? 1.0 : 0.45);
-            float  Wvis   = WGeom * exp(-abs(QS.w - CenterS.w) / VisSigma);
+            float  Wvis   = WGeom * exp2(abs(QS.w - CenterS.w) * NegLog2InvVis);
             AccSpec    += QS.xyz * Ws;
             AccSpecW   += Ws;
             AccLocVis  += QS.w   * Wvis;
@@ -201,9 +277,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             // 3. Dedicated Sun Visibility (contact-hardened penumbra filter!)
             if (AllowSunStep)
             {
-                bool  NeighborTightSun = (QU.y > 1.0e-4) && (clamp((QU.y * SunAngRad * 2.2) / PixelSizeW, 0.0, 10.0) < StepF * 0.45);
+                bool  NeighborTightSun = (QU.y > 1.0e-4) && (clamp((QU.y * SunAngRad * 2.2) * InvPixelSzW, 0.0, 10.0) < StepF * 0.45);
                 float SunGate = NeighborTightSun ? 0.12 : 1.0;
-                float Wsun    = WGeom * exp(-abs(QU.x - CenterU.x) / 0.75) * SunGate;
+                float Wsun    = WGeom * exp2(abs(QU.x - CenterU.x) * NegLog2InvSun) * SunGate;
                 AccSunVis    += QU.x * Wsun;
                 AccSunBlock  += QU.y * Wsun;
                 AccSunW      += Wsun;
@@ -212,8 +288,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
             // 4. Hi-Z GTAO Occlusion + World Bent Normal (smooths STBN blue noise across curved surfaces!)
             if (AllowGtao)
             {
-                float4 QG = tInGtao.Load(int3(Q, 0));
-                float  Wao = WGeom * exp(-abs(QG.w - CenterG.w) / 0.42);
+                float4 QG  = UseTileSram ? sAtrousGtao[TapLi] : tInGtao.Load(int3(Q, 0));
+                float  Wao = WGeom * exp2(abs(QG.w - CenterG.w) * NegLog2InvAo);
                 AccBentN += QG.xyz * Wao;
                 AccAo    += QG.w   * Wao;
                 AccGtaoW += Wao;

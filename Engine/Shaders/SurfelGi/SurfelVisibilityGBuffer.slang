@@ -65,14 +65,14 @@ struct SurfelVisClusterTriAttrib32
 [[vk::binding(17, 0)]] RWTexture2D<float4>                              OutGBufNormDep;        // xyz = SmoothN,  w = LinearForwardDepth (clipW)
 [[vk::binding(18, 0)]] RWTexture2D<float4>                              OutGBufGeomNorm;       // xyz = GeomN,    w = Roughness
 
-float3 UnpackSnorm16OctNormal(uint Packed, float3 Fallback)
+float3 UnpackSnorm16OctNormal(uint Packed)
 {
     int Qx = int(Packed & 0xFFFFu);
     int Qy = int((Packed >> 16u) & 0xFFFFu);
     if (Qx >= 32768) Qx -= 65536;
     if (Qy >= 32768) Qy -= 65536;
-    float Ox = clamp(float(Qx) / 32767.0, -1.0, 1.0);
-    float Oy = clamp(float(Qy) / 32767.0, -1.0, 1.0);
+    float Ox = clamp(float(Qx) * (1.0 / 32767.0), -1.0, 1.0);
+    float Oy = clamp(float(Qy) * (1.0 / 32767.0), -1.0, 1.0);
     float Oz = 1.0 - abs(Ox) - abs(Oy);
     if (Oz < 0.0)
     {
@@ -81,8 +81,7 @@ float3 UnpackSnorm16OctNormal(uint Packed, float3 Fallback)
         Ox = Nx;
         Oy = Ny;
     }
-    float3 V = float3(Ox, Oy, Oz);
-    return (dot(V, V) > 1.0e-8) ? normalize(V) : Fallback;
+    return normalize(float3(Ox, Oy, Oz));
 }
 
 uint ResolveLegacyInstanceIndex(uint GlobalClusterOrd, uint InstCount)
@@ -123,12 +122,26 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         return;
     }
 
-    int2   Px     = int2(Tid.xy);
+    int2 Px      = int2(Tid.xy);
+    uint VisMode = uFrame.GridAndVisMeta.y;
+    uint VisToken = 0u;
+    if (VisMode == 1u || VisMode == 2u)
+    {
+        // Fast sky early-out BEFORE camera ray synthesis or matrix math!
+        VisToken = PrimaryVisImg.Load(int3(Px, 0));
+        if (VisToken == 0u)
+        {
+            OutGBufPosMat[Px]   = float4(0.0, 0.0, 0.0, 0.0);
+            OutGBufNormDep[Px]  = float4(0.0, 0.0, 1.0, 1.0e6);
+            OutGBufGeomNorm[Px] = float4(0.0, 0.0, 1.0, 1.0);
+            return;
+        }
+    }
+
     float3 CamO   = uFrame.CamOriginTanX.xyz;
     float3 CamF   = uFrame.CamForwardFarZ.xyz;
     float  FarZ   = max(1.0, uFrame.CamForwardFarZ.w);
     float3 RayDir = SurfelPrimaryCameraRay(uFrame, Tid.xy);
-    uint   VisMode = uFrame.GridAndVisMeta.y;
 
     bool   Hit         = false;
     float3 WorldPos    = float3(0.0);
@@ -141,8 +154,6 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     if (VisMode == 1u)
     {
         // Phase 7A Hardware Instanced Cluster VisBuffer
-        uint VisToken = PrimaryVisImg.Load(int3(Px, 0));
-        if (VisToken > 0u)
         {
             uint Payload     = VisToken - 1u;
             uint DrawSlot    = Payload >> 7u;
@@ -183,20 +194,17 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                 float  Sum  = U + V;
                 if (Sum > 1.0) { U /= Sum; V /= Sum; }
                 float  W0   = max(0.0, 1.0 - U - V);
-                float  T    = max(0.01, dot(E02, QVec) * InvD);
 
                 WorldPos   = WP0 * W0 + WP1 * U + WP2 * V;
                 ForwardDep = dot(WorldPos - CamO, CamF);
 
                 float3 RawCross = cross(E01, E02);
                 GeomN = (dot(RawCross, RawCross) > 1.0e-12) ? normalize(RawCross) : float3(0.0, 0.0, 1.0);
-                float3 LocalCross = cross(LP1 - LP0, LP2 - LP0);
-                float3 LocalFlatN = (dot(LocalCross, LocalCross) > 1.0e-12) ? normalize(LocalCross) : float3(0.0, 0.0, 1.0);
 
                 SurfelVisClusterTriAttrib32 Attr = ClusterTriAttribPool[GlobalTriIdx];
-                float3 LN0 = UnpackSnorm16OctNormal(Attr.PackedNormal0, LocalFlatN);
-                float3 LN1 = UnpackSnorm16OctNormal(Attr.PackedNormal1, LocalFlatN);
-                float3 LN2 = UnpackSnorm16OctNormal(Attr.PackedNormal2, LocalFlatN);
+                float3 LN0 = UnpackSnorm16OctNormal(Attr.PackedNormal0);
+                float3 LN1 = UnpackSnorm16OctNormal(Attr.PackedNormal1);
+                float3 LN2 = UnpackSnorm16OctNormal(Attr.PackedNormal2);
 
                 float3 WN0 = float3(dot(Inst.NormalToWorldRow0.xyz, LN0), dot(Inst.NormalToWorldRow1.xyz, LN0), dot(Inst.NormalToWorldRow2.xyz, LN0));
                 float3 WN1 = float3(dot(Inst.NormalToWorldRow0.xyz, LN1), dot(Inst.NormalToWorldRow1.xyz, LN1), dot(Inst.NormalToWorldRow2.xyz, LN1));
@@ -220,8 +228,6 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     else if (VisMode == 2u)
     {
         // Legacy Flat GpuShadedTriangle96 VisBuffer (6 x float4 per tri)
-        uint VisToken = PrimaryVisImg.Load(int3(Px, 0));
-        if (VisToken > 0u)
         {
             uint   TriBase = (VisToken - 1u) * 6u;
             float4 C0Pad   = LegacyShadedTriangles[TriBase + 0u];

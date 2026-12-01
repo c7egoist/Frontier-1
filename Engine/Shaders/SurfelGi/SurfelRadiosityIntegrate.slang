@@ -108,6 +108,13 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
     for (uint Li = 0u; Li < LumCount; ++Li)
     {
         GpuSurfelLuminaire64 Lum = Luminaires[Li];
+        uint Cat = uint(Lum.CenterAndCategory.w + 0.5);
+        if (Cat == 1u || Cat == 4u)
+        {
+            float3 ToLum = Lum.CenterAndCategory.xyz - SPos;
+            float  Range = max(0.5, Lum.AxisVAndParamV.w);
+            if (dot(ToLum, ToLum) >= Range * Range || dot(ToLum, SNorm) <= 0.0) continue;
+        }
         float3 DiffIrr = EvaluateSurfelLuminaireDiffuse(Lum, IesProfiles, uFrame.SceneMeta.w, SPos, SNorm);
         float  Imp     = dot(DiffIrr, float3(0.2126, 0.7152, 0.0722));
         if (Imp <= 1.0e-4) continue;
@@ -183,9 +190,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float3 ST, SB;
         SurfelBuildOrthonormalBasis(SNorm, ST, SB);
 
-        float ZMax   = max(SRad * 6.0, 2.5);
-        float AlphaD = (PrevSampCount < 2.0) ? 0.55 : ((AnyMove || IsDynamicChange) ? 0.25 : max(0.06, 1.0 / (PrevSampCount * 0.5 + 2.0)));
-        float AlphaG = (PrevSampCount < 3.0) ? 0.45 : ((AnyMove || PrevIncon > 0.40) ? 0.26 : 0.10);
+        float ZMax    = max(SRad * 6.0, 2.5);
+        float InvZMax = 1.0 / ZMax;
+        float AlphaD  = (PrevSampCount < 2.0) ? 0.55 : ((AnyMove || IsDynamicChange) ? 0.25 : max(0.06, 1.0 / (PrevSampCount * 0.5 + 2.0)));
+        float AlphaG  = (PrevSampCount < 3.0) ? 0.45 : ((AnyMove || PrevIncon > 0.40) ? 0.26 : 0.10);
 
         [loop]
         for (uint R = 0u; R < RayCount; ++R)
@@ -239,7 +247,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
                 RayOrigin, RayDir, 0.012, MaxGiDist, true);
 
             // P2: Update 4x4 Radial Depth Atlas MSM4 moments (E[z], E[z^2], E[z^3], E[z^4])
-            float HitZ  = Hit.Hit ? saturate(Hit.Distance / ZMax) : 1.0;
+            float HitZ  = Hit.Hit ? saturate(Hit.Distance * InvZMax) : 1.0;
             float HitZ2 = HitZ * HitZ;
             uint  DIdx  = DBase16 + SurfelLocalToCell4x4(LocalDir);
             sSurfelDepthAtlas[DIdx] = lerp(sSurfelDepthAtlas[DIdx], float4(HitZ, HitZ2, HitZ2 * HitZ, HitZ2 * HitZ2), AlphaD);

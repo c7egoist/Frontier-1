@@ -118,26 +118,30 @@ bool TraverseSingleBlasCwbvh8(
     OutLocalPrim  = 0u;
     OutLocalGeomN = float3(0.0, 0.0, 1.0);
 
-    float3 SafeD   = select(abs(D) > float3(1.0e-12), D, float3(1.0e-12));
-    float3 RD      = 1.0 / SafeD;
-    float3 RDs     = RD * 256.0;
-    uint   OctInv4 = (7u - (((asuint(SafeD.x) >> 29u) & 4u) | ((asuint(SafeD.y) >> 30u) & 2u) | (asuint(SafeD.z) >> 31u))) * 0x01010101u;
-    uint   SignMx  = 0u - (asuint(RD.x) >> 31u);
-    uint   SignMy  = 0u - (asuint(RD.y) >> 31u);
-    uint   SignMz  = 0u - (asuint(RD.z) >> 31u);
+    float3 SafeD        = select(abs(D) > float3(1.0e-12), D, float3(1.0e-12));
+    float3 RD           = 1.0 / SafeD;
+    float3 RDs          = RD * 256.0;
+    float3 NegOrigMulRd = -O * RD;
+    uint   OctInv4      = (7u - (((asuint(SafeD.x) >> 29u) & 4u) | ((asuint(SafeD.y) >> 30u) & 2u) | (asuint(SafeD.z) >> 31u))) * 0x01010101u;
+    uint   SignMx       = 0u - (asuint(RD.x) >> 31u);
+    uint   SignMy       = 0u - (asuint(RD.y) >> 31u);
+    uint   SignMz       = 0u - (asuint(RD.z) >> 31u);
 
     static const uint kBlasStackMax = 24u;
     uint Stack[kBlasStackMax];
-    Stack[0]        = 0u;
-    uint StackPtr   = 0u;
-    uint2 NGroup    = uint2(0u, 0x80000000u);
-    uint2 TGroup    = uint2(0u, 0u);
-    uint ParentNode = 0u;
-    bool HitAny     = false;
+    Stack[0]         = 0u;
+    uint StackPtr    = 0u;
+    uint2 NGroup     = uint2(0u, 0x80000000u);
+    uint2 TGroup     = uint2(0u, 0u);
+    uint ParentNode  = 0u;
+    bool HitAny      = false;
+    uint BlasStepCap = AnyHit ? 128u : 192u;
+    uint BlasSteps   = 0u;
 
     [loop]
-    while (true)
+    while (BlasSteps < BlasStepCap)
     {
+        ++BlasSteps;
         if (NGroup.y > 0x00FFFFFFu)
         {
             uint IMask         = NGroup.y;
@@ -168,7 +172,7 @@ bool TraverseSingleBlasCwbvh8(
                 asfloat((E4 & 255u) << 23u) * RDs.x,
                 asfloat(((E4 >> 8u) & 255u) << 23u) * RDs.y,
                 asfloat(((E4 >> 16u) & 255u) << 23u) * RDs.z);
-            float3 Orig = (N0.xyz - O) * RD - IDir;
+            float3 Orig = N0.xyz * RD + NegOrigMulRd - IDir;
 
             uint U2x = asuint(N2.x), U3z = asuint(N3.z), Dx0 = (U2x ^ U3z) & SignMx;
             uint U2z = asuint(N2.z), U4x = asuint(N4.x), Dy0 = (U2z ^ U4x) & SignMy;
@@ -277,14 +281,15 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
     inout float3             InOutGlassTransmittance,
     inout uint               InOutGlassHits)
 {
-    float3 SafeD    = select(abs(D) > float3(1.0e-12), D, float3(1.0e-12));
-    float3 RD       = 1.0 / SafeD;
-    float3 RDs      = RD * 256.0;
-    uint   OctInv4  = (7u - (((asuint(SafeD.x) >> 29u) & 4u) | ((asuint(SafeD.y) >> 30u) & 2u) | (asuint(SafeD.z) >> 31u))) * 0x01010101u;
-    uint   SignMx   = 0u - (asuint(RD.x) >> 31u);
-    uint   SignMy   = 0u - (asuint(RD.y) >> 31u);
-    uint   SignMz   = 0u - (asuint(RD.z) >> 31u);
-    float  InvDirSq = rsqrt(max(1.0e-16, dot(SafeD, SafeD)));
+    float3 SafeD        = select(abs(D) > float3(1.0e-12), D, float3(1.0e-12));
+    float3 RD           = 1.0 / SafeD;
+    float3 RDs          = RD * 256.0;
+    float3 NegOrigMulRd = -O * RD;
+    uint   OctInv4      = (7u - (((asuint(SafeD.x) >> 29u) & 4u) | ((asuint(SafeD.y) >> 30u) & 2u) | (asuint(SafeD.z) >> 31u))) * 0x01010101u;
+    uint   SignMx       = 0u - (asuint(RD.x) >> 31u);
+    uint   SignMy       = 0u - (asuint(RD.y) >> 31u);
+    uint   SignMz       = 0u - (asuint(RD.z) >> 31u);
+    float  InvDirSq     = rsqrt(max(1.0e-16, dot(SafeD, SafeD)));
 
     static const uint kBlasStackMax = 16u;
     uint Stack[kBlasStackMax];
@@ -293,10 +298,12 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
     uint2 NGroup        = uint2(0u, 0x80000000u);
     uint2 TGroup        = uint2(0u, 0u);
     uint EnclosingIndex = 0u;
+    uint BlasSteps      = 0u;
 
     [loop]
-    while (true)
+    while (BlasSteps < 128u)
     {
+        ++BlasSteps;
         if (NGroup.y > 0x00FFFFFFu)
         {
             uint IMask            = NGroup.y;
@@ -327,7 +334,7 @@ bool IntersectBlasShadowTransmittanceCwbvh8(
                 asfloat((E4 & 255u) << 23u) * RDs.x,
                 asfloat(((E4 >> 8u) & 255u) << 23u) * RDs.y,
                 asfloat(((E4 >> 16u) & 255u) << 23u) * RDs.z);
-            float3 Orig = (N0.xyz - O) * RD - IDir;
+            float3 Orig = N0.xyz * RD + NegOrigMulRd - IDir;
 
             uint U2x = asuint(N2.x), U3z = asuint(N3.z), Dx0 = (U2x ^ U3z) & SignMx;
             uint U2z = asuint(N2.z), U4x = asuint(N4.x), Dy0 = (U2z ^ U4x) & SignMy;

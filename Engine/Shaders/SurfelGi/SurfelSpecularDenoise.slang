@@ -116,10 +116,20 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
             float3 AccM2   = float3(0.0);
             float  AccDist = 0.0;
             float  AccW    = 0.0;
+            float  InvNormDep = 1.0 / max(0.20, NormDep.w);
 
-            for (int Oy = -1; Oy <= 1; ++Oy)
+            // Crisp mirror / clearcoat surfaces (EffRough < 0.045) gather only the 2x2 nearest half-res quadrant (4 taps instead of 9)!
+            bool   MirrorTight = (!IsThinGlass && EffRough < 0.045);
+            int    MinOx = MirrorTight ? (((Px.x & 1) == 0) ? -1 : 0) : -1;
+            int    MaxOx = MirrorTight ? (MinOx + 1)                   :  1;
+            int    MinOy = MirrorTight ? (((Px.y & 1) == 0) ? -1 : 0) : -1;
+            int    MaxOy = MirrorTight ? (MinOy + 1)                   :  1;
+
+            [loop]
+            for (int Oy = MinOy; Oy <= MaxOy; ++Oy)
             {
-                for (int Ox = -1; Ox <= 1; ++Ox)
+                [loop]
+                for (int Ox = MinOx; Ox <= MaxOx; ++Ox)
                 {
                     int2 Hq = CenterHalf + int2(Ox, Oy);
                     if (Hq.x < 0 || Hq.y < 0 || Hq.x > MaxHalf.x || Hq.y > MaxHalf.y) continue;
@@ -132,7 +142,7 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
                     float4 SrcNd  = tGBufNormDep.Load(int3(SrcPx, 0));
                     if (SrcNd.w <= 0.0 || SrcNd.w >= 1.0e5) continue;
 
-                    float DepthRel = abs(SrcNd.w - NormDep.w) / max(0.20, NormDep.w);
+                    float DepthRel = abs(SrcNd.w - NormDep.w) * InvNormDep;
                     if (DepthRel > 0.14) continue;
 
                     float NormSim = max(0.0, dot(normalize(SrcNd.xyz), ShadeN));
@@ -140,15 +150,18 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
 
                     float4 Hrd      = tHalfReflRadDist.Load(int3(Hq, 0));
                     float  HitDistS = max(0.0, Hrd.w);
-                    float  WGeom    = exp(-DepthRel * 22.0) * pow(NormSim, 12.0);
+                    float  Ns2      = NormSim * NormSim;
+                    float  Ns4      = Ns2 * Ns2;
+                    float  WGeom    = exp2(DepthRel * (-22.0 * 1.44269504)) * (Ns4 * Ns4 * Ns4);
                     float  WMat     = (abs(Hmeta.w - float(MatSlot)) < 0.5) ? 1.0 : 0.15;
-                    float  WRough   = exp(-abs(Hmeta.y - EffRough) * 14.0);
+                    float  WRough   = exp2(abs(Hmeta.y - EffRough) * (-14.0 * 1.44269504));
                     float  WBrdf    = clamp(Hmeta.z / RefPdf, 0.35, 2.2);
 
                     // idTech 8 hit-distance-adaptive spatial footprint: crisp near-contact reflections, silky far reflections
-                    float  DistPx   = length(float2(SrcPx - Px));
+                    float2 DeltaPx  = float2(SrcPx - Px);
+                    float  DistSqPx = dot(DeltaPx, DeltaPx);
                     float  SigmaPx  = clamp(0.85 + min(HitDistS, 8.0) * EffRough * 1.65, 0.85, 2.85);
-                    float  WKern    = exp(-(DistPx * DistPx) / max(0.25, 2.0 * SigmaPx * SigmaPx));
+                    float  WKern    = exp2(-DistSqPx * (1.44269504 / max(0.25, 2.0 * SigmaPx * SigmaPx)));
                     if (SrcPx.x == Px.x && SrcPx.y == Px.y) { WKern *= 1.15; }
 
                     float W = WGeom * WMat * WRough * WBrdf * WKern;
@@ -316,6 +329,9 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
         float CenterL  = dot(TempRefl, float3(0.2126, 0.7152, 0.0722));
         float SigmaR   = max(0.08, StdL * 2.5 + 0.12);
         float SigmaSp  = clamp(0.70 + StdL * 2.0 + min(SpatHitDist, 6.0) * EffRough * 0.80, 0.70, 2.30);
+        float InvRefDep         = 1.0 / max(0.25, NormDep.w);
+        float NegLog2Inv2SigSp2 = -1.44269504 / max(0.25, 2.0 * SigmaSp * SigmaSp);
+        float NegLog2InvSigR    = -1.44269504 / SigmaR;
 
         float3 BAcc = TempRefl;
         float  BW   = 1.0;
@@ -335,7 +351,7 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
                 float4 Ng = sDenGeom[Ly][Lx];
                 if (Ng.w <= 0.0) continue;
 
-                float DepthRel = abs(Ng.w - NormDep.w) / max(0.25, NormDep.w);
+                float DepthRel = abs(Ng.w - NormDep.w) * InvRefDep;
                 if (DepthRel > 0.08) continue;
                 float NormSim = max(0.0, dot(Ng.xyz, ShadeN));
                 if (NormSim < 0.85) continue;
@@ -343,9 +359,12 @@ void ComputeEntry(uint3 Gtid : SV_GroupThreadID, uint3 Gid : SV_GroupID)
                 float3 Nr    = sDenRefl[Ly][Lx].xyz;
                 float  NLuma = dot(Nr, float3(0.2126, 0.7152, 0.0722));
                 float  Dist2 = float(Dx * Dx + Dy * Dy);
-                float  W     = exp(-DepthRel * 24.0) * pow(NormSim, 10.0)
-                             * exp(-Dist2 / max(0.25, 2.0 * SigmaSp * SigmaSp))
-                             * exp(-abs(NLuma - CenterL) / SigmaR);
+                float  Ns2   = NormSim * NormSim;
+                float  Ns4   = Ns2 * Ns2;
+                float  W     = (Ns4 * Ns4 * Ns2) * exp2(
+                    DepthRel * (-24.0 * 1.44269504) +
+                    Dist2    * NegLog2Inv2SigSp2 +
+                    abs(NLuma - CenterL) * NegLog2InvSigR);
                 BAcc += Nr * W;
                 BW   += W;
             }
