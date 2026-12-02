@@ -1,0 +1,876 @@
+From 40a7d81c4a4afd9ff7a54625578cdb32b38ae6bd Mon Sep 17 00:00:00 2001
+From: Frontier Fixes <fixes@local>
+Date: Wed, 2 Dec 2026 21:38:33 +0000
+Subject: [PATCH] MatCap shadow/cavity, High-End and level-switch stability
+ fixes
+
+---
+ .../Compute/ComputeDispatchEncoder.cpp        | 125 ++++++++++-
+ .../Compute/ComputeDispatchEncoder.h          |  11 +
+ .../VulkanWorldRenderSequence.cpp             | 115 +++++++++-
+ .../VulkanWorldRenderSequence.h               |   8 +
+ .../SurfelGi/SurfelGiRenderPass.cpp           |  31 +++
+ .../SurfelGi/SurfelGiRenderPass.h             |   5 +
+ Engine/GeometricRaster/VulkanInterchange.cpp  |  61 ++++++
+ Engine/GeometricRaster/VulkanInterchange.h    |  18 ++
+ Engine/Lifecycle/EditorLifecycle.cpp          |   9 +
+ .../WorldViewportRadiometricCompute.slang     | 207 +++++++++++++++---
+ 10 files changed, 539 insertions(+), 51 deletions(-)
+
+diff --git a/Engine/GeometricRaster/Compute/ComputeDispatchEncoder.cpp b/Engine/GeometricRaster/Compute/ComputeDispatchEncoder.cpp
+index 6fdb70f..f8c441b 100644
+--- a/Engine/GeometricRaster/Compute/ComputeDispatchEncoder.cpp
++++ b/Engine/GeometricRaster/Compute/ComputeDispatchEncoder.cpp
+@@ -110,10 +110,83 @@ void ComputeDispatchEncoder::TeardownEncoder() noexcept
+             RingVec.clear();
+         }
+         ActiveDescriptorRingSlot = 0u;
++
++        if (!DeviceInterchange->QueryDeviceLost())
++        {
++            if (SlotPlaceholderSampler != VK_NULL_HANDLE)
++            {
++                vkDestroySampler(DeviceHandle, SlotPlaceholderSampler, nullptr);
++                SlotPlaceholderSampler = VK_NULL_HANDLE;
++            }
++            DeviceInterchange->ReleaseImage2D(SlotPlaceholderImage);
++            DeviceInterchange->ReleaseBuffer(SlotPlaceholderBuffer);
++        }
++        SlotPlaceholderImage  = DeviceImageResource {};
++        SlotPlaceholderBuffer = DeviceBufferResource {};
+     }
+     DeviceInterchange = nullptr;
+ }
+ 
++void ComputeDispatchEncoder::EnsureSlotPlaceholders() const noexcept
++{
++    if (DeviceInterchange == nullptr || !DeviceInterchange->Ready())
++    {
++        return;
++    }
++
++    if (SlotPlaceholderBuffer.BufferHandle == VK_NULL_HANDLE)
++    {
++        SlotPlaceholderBuffer = AllocateDeviceLocalBuffer(
++            256ull,
++            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
++                VK_BUFFER_USAGE_TRANSFER_DST_BIT);
++    }
++
++    if (SlotPlaceholderImage.ImageHandle == VK_NULL_HANDLE)
++    {
++        SlotPlaceholderImage = DeviceInterchange->AllocateImage2D(
++            1u,
++            1u,
++            VK_FORMAT_R8G8B8A8_UNORM,
++            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
++            VK_IMAGE_ASPECT_COLOR_BIT,
++            1u);
++        if (SlotPlaceholderImage.ImageHandle != VK_NULL_HANDLE && SlotPlaceholderImage.ViewHandle == VK_NULL_HANDLE)
++        {
++            SlotPlaceholderImage.ViewHandle = DeviceInterchange->CreateImageView2DMip(
++                SlotPlaceholderImage.ImageHandle,
++                SlotPlaceholderImage.ImageFormat,
++                0u,
++                1u,
++                VK_IMAGE_ASPECT_COLOR_BIT);
++        }
++    }
++
++    if (SlotPlaceholderSampler == VK_NULL_HANDLE && DeviceInterchange->AccessDevice() != VK_NULL_HANDLE)
++    {
++        VkSamplerCreateInfo SamplerSpec {};
++        SamplerSpec.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
++        SamplerSpec.magFilter    = VK_FILTER_NEAREST;
++        SamplerSpec.minFilter    = VK_FILTER_NEAREST;
++        SamplerSpec.mipmapMode   = VK_SAMPLER_MIPMAP_MODE_NEAREST;
++        SamplerSpec.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
++        SamplerSpec.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
++        SamplerSpec.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
++        SamplerSpec.maxLod       = 0.0f;
++        (void)vkCreateSampler(DeviceInterchange->AccessDevice(), &SamplerSpec, nullptr, &SlotPlaceholderSampler);
++    }
++}
++
++VkBuffer ComputeDispatchEncoder::ResolveSlotBuffer(const ComputeSlotDescriptor& Slot) const noexcept
++{
++    if (Slot.BufferHandle != VK_NULL_HANDLE)
++    {
++        return Slot.BufferHandle;
++    }
++    EnsureSlotPlaceholders();
++    return SlotPlaceholderBuffer.BufferHandle;
++}
++
+ //------------------------------------------------------------------------------------------------------------------------
+ //                                           PROGRAM REGISTRATION & DISPATCH
+ //------------------------------------------------------------------------------------------------------------------------
+@@ -346,16 +419,30 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
+                  Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+                  Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
+         {
+-            ImgSpecs[Idx].sampler     = Slots[Idx].SamplerHandle;
+-            ImgSpecs[Idx].imageView   = Slots[Idx].ImageViewHandle;
+-            ImgSpecs[Idx].imageLayout = Slots[Idx].ImageLayout;
++            if (Slots[Idx].ImageViewHandle == VK_NULL_HANDLE)
++            {
++                EnsureSlotPlaceholders();
++            }
++            ImgSpecs[Idx].sampler     = (Slots[Idx].SamplerHandle != VK_NULL_HANDLE)
++                                            ? Slots[Idx].SamplerHandle
++                                            : SlotPlaceholderSampler;
++            ImgSpecs[Idx].imageView   = (Slots[Idx].ImageViewHandle != VK_NULL_HANDLE)
++                                            ? Slots[Idx].ImageViewHandle
++                                            : SlotPlaceholderImage.ViewHandle;
++            // A substituted placeholder always advertises GENERAL, which is legal to read from both
++            // sampled and storage descriptors and therefore never trips a layout mismatch.
++            ImgSpecs[Idx].imageLayout = (Slots[Idx].ImageViewHandle != VK_NULL_HANDLE)
++                                            ? Slots[Idx].ImageLayout
++                                            : VK_IMAGE_LAYOUT_GENERAL;
+             Writes[Idx].pImageInfo    = &ImgSpecs[Idx];
+         }
+         else
+         {
+-            BufSpecs[Idx].buffer    = Slots[Idx].BufferHandle;
+-            BufSpecs[Idx].offset    = Slots[Idx].OffsetBytes;
+-            BufSpecs[Idx].range     = Slots[Idx].ByteRange;
++            const VkBuffer SlotBuffer = ResolveSlotBuffer(Slots[Idx]);
++            const bool     Substituted = (SlotBuffer != Slots[Idx].BufferHandle);
++            BufSpecs[Idx].buffer    = SlotBuffer;
++            BufSpecs[Idx].offset    = Substituted ? 0ull : Slots[Idx].OffsetBytes;
++            BufSpecs[Idx].range     = Substituted ? VK_WHOLE_SIZE : Slots[Idx].ByteRange;
+             Writes[Idx].pBufferInfo = &BufSpecs[Idx];
+         }
+     }
+@@ -522,16 +609,30 @@ bool ComputeDispatchEncoder::EncodeComputeDispatchIndirect(
+                  Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+                  Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
+         {
+-            ImgSpecs[Idx].sampler     = Slots[Idx].SamplerHandle;
+-            ImgSpecs[Idx].imageView   = Slots[Idx].ImageViewHandle;
+-            ImgSpecs[Idx].imageLayout = Slots[Idx].ImageLayout;
++            if (Slots[Idx].ImageViewHandle == VK_NULL_HANDLE)
++            {
++                EnsureSlotPlaceholders();
++            }
++            ImgSpecs[Idx].sampler     = (Slots[Idx].SamplerHandle != VK_NULL_HANDLE)
++                                            ? Slots[Idx].SamplerHandle
++                                            : SlotPlaceholderSampler;
++            ImgSpecs[Idx].imageView   = (Slots[Idx].ImageViewHandle != VK_NULL_HANDLE)
++                                            ? Slots[Idx].ImageViewHandle
++                                            : SlotPlaceholderImage.ViewHandle;
++            // A substituted placeholder always advertises GENERAL, which is legal to read from both
++            // sampled and storage descriptors and therefore never trips a layout mismatch.
++            ImgSpecs[Idx].imageLayout = (Slots[Idx].ImageViewHandle != VK_NULL_HANDLE)
++                                            ? Slots[Idx].ImageLayout
++                                            : VK_IMAGE_LAYOUT_GENERAL;
+             Writes[Idx].pImageInfo    = &ImgSpecs[Idx];
+         }
+         else
+         {
+-            BufSpecs[Idx].buffer    = Slots[Idx].BufferHandle;
+-            BufSpecs[Idx].offset    = Slots[Idx].OffsetBytes;
+-            BufSpecs[Idx].range     = Slots[Idx].ByteRange;
++            const VkBuffer SlotBuffer = ResolveSlotBuffer(Slots[Idx]);
++            const bool     Substituted = (SlotBuffer != Slots[Idx].BufferHandle);
++            BufSpecs[Idx].buffer    = SlotBuffer;
++            BufSpecs[Idx].offset    = Substituted ? 0ull : Slots[Idx].OffsetBytes;
++            BufSpecs[Idx].range     = Substituted ? VK_WHOLE_SIZE : Slots[Idx].ByteRange;
+             Writes[Idx].pBufferInfo = &BufSpecs[Idx];
+         }
+     }
+diff --git a/Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h b/Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h
+index fe21978..62d3112 100644
+--- a/Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h
++++ b/Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h
+@@ -115,12 +115,23 @@ public:
+     }
+ 
+ private:
++    // Descriptor holes must never reach vkUpdateDescriptorSets. An engine switch, a level load or a
++    // deferred target can leave a slot without an allocation, and binding VK_NULL_HANDLE makes the GPU
++    // read address 0 - which is reported as VK_ERROR_DEVICE_LOST at the next present. Every unbound
++    // buffer slot is redirected to this small always-allocated storage buffer (and unbound images to a
++    // 1x1 placeholder) so a half-populated frame degrades instead of faulting the device.
++    void       EnsureSlotPlaceholders() const noexcept;
++    [[nodiscard]] VkBuffer ResolveSlotBuffer(const ComputeSlotDescriptor& Slot) const noexcept;
++
+     static constexpr uint32_t           kDescriptorRingSlots     = 4u;
+     VulkanInterchange*                  DeviceInterchange        = nullptr;        // [-] - Non-owning Vulkan device interchange
+     std::array<std::vector<VkDescriptorPool>, kDescriptorRingSlots> DescriptorRingAllocators {}; // [-] - Isolated descriptor rings for async timeline slots
+     uint32_t                            ActiveDescriptorRingSlot = 0u;             // [idx] - Active descriptor ring slot
+     uint32_t                            MaxDispatchesPerAllocator = 128u;          // [-] - Capacity of each retained allocator
+     std::vector<RegisteredComputeProgram> Programs               {};               // [-] - Registered .slang compute pipelines
++    mutable DeviceBufferResource        SlotPlaceholderBuffer    {};               // [-] - 256 B storage stand-in for unbound buffer slots
++    mutable DeviceImageResource         SlotPlaceholderImage     {};               // [-] - 1x1 image stand-in for unbound image slots
++    mutable VkSampler                   SlotPlaceholderSampler   = VK_NULL_HANDLE; // [-] - Clamp sampler for placeholder image slots
+ };
+ 
+ } // namespace Frontier::GeometricRaster
+diff --git a/Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.cpp b/Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.cpp
+index 1ca6806..85ac572 100644
+--- a/Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.cpp
++++ b/Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.cpp
+@@ -1236,6 +1236,8 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
+         {
+             FlushAllAsyncDispatches();
+             vkDeviceWaitIdle(BoundDevice->AccessDevice());
++            // The device is idle, so anything still parked by a mid-frame growth path is provably unused.
++            BoundDevice->ReclaimRetiredBuffers(true);
+         }
+         ReapRetiredDisplayImages(true);
+         ReapRetiredPrimaryVisTargets(true);
+@@ -1532,7 +1534,10 @@ void VulkanWorldRenderSequence::EnsureBufferCapacity(
+     {
+         FlushAllAsyncDispatches();
+     }
+-    BoundDevice->ReleaseBuffer(TargetBuffer);
++    // Park, never destroy: this growth path can run while the current frame's command buffer is still
++    // being recorded (engine switch, level load, resize), and freeing the old VkBuffer here is what
++    // latched VK_ERROR_DEVICE_LOST at present time on 4 GiB cards.
++    BoundDevice->RetireBuffer(TargetBuffer);
+     const uint64_t PaddedBytes = std::max<uint64_t>(SafeBytes, (SafeBytes * 5ull) / 4ull);
+     TargetBuffer               = DispatchEncoder.AllocateHostWritableBuffer(PaddedBytes, UsageMask);
+ }
+@@ -1555,7 +1560,10 @@ void VulkanWorldRenderSequence::EnsureDeviceBufferCapacity(
+     {
+         FlushAllAsyncDispatches();
+     }
+-    BoundDevice->ReleaseBuffer(TargetBuffer);
++    // Park, never destroy: this growth path can run while the current frame's command buffer is still
++    // being recorded (engine switch, level load, resize), and freeing the old VkBuffer here is what
++    // latched VK_ERROR_DEVICE_LOST at present time on 4 GiB cards.
++    BoundDevice->RetireBuffer(TargetBuffer);
+     const uint64_t PaddedBytes = std::max<uint64_t>(SafeBytes, (SafeBytes * 5ull) / 4ull);
+     TargetBuffer               = DispatchEncoder.AllocateDeviceLocalBuffer(
+         PaddedBytes, UsageMask | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+@@ -1578,7 +1586,10 @@ void VulkanWorldRenderSequence::EnsureReadbackBufferCapacity(
+     {
+         FlushAllAsyncDispatches();
+     }
+-    BoundDevice->ReleaseBuffer(TargetBuffer);
++    // Park, never destroy: this growth path can run while the current frame's command buffer is still
++    // being recorded (engine switch, level load, resize), and freeing the old VkBuffer here is what
++    // latched VK_ERROR_DEVICE_LOST at present time on 4 GiB cards.
++    BoundDevice->RetireBuffer(TargetBuffer);
+     const uint64_t PaddedBytes = std::max<uint64_t>(SafeBytes, (SafeBytes * 5ull) / 4ull);
+     TargetBuffer               = DispatchEncoder.AllocateReadbackStagingBuffer(PaddedBytes);
+ }
+@@ -1726,6 +1737,12 @@ void VulkanWorldRenderSequence::FlushAllAsyncDispatches() noexcept
+     }
+     RetirePendingPrecompute(true);
+     RetirePendingTransform(true);
++    if (BoundDevice != nullptr && BoundDevice->Ready())
++    {
++        // Every submission has been drained above, so any buffer parked by a growth path that ran
++        // mid-frame can now be destroyed for real.
++        BoundDevice->ReclaimRetiredBuffers(false);
++    }
+ }
+ 
+ void VulkanWorldRenderSequence::ReleaseScreenIntermediateBuffers() noexcept
+@@ -1756,6 +1773,81 @@ void VulkanWorldRenderSequence::ReleaseScreenIntermediateBuffers() noexcept
+     HasValidRadiometricPickGBuf = false;
+ }
+ 
++void VulkanWorldRenderSequence::ReleaseSceneReferences() noexcept
++{
++    // 1) Drain every in-flight submission. This runs from the editor's level-switch handler, never from
++    //    inside frame recording, so a wait here is legal and keeps the ShowcaseWorldSceneBundle teardown
++    //    from pulling memory out from under a live GPU frame.
++    FlushAllAsyncDispatches();
++    if (BoundDevice != nullptr && BoundDevice->Ready() && !BoundDevice->QueryDeviceLost())
++    {
++        (void)vkDeviceWaitIdle(BoundDevice->AccessDevice());
++        BoundDevice->ReclaimRetiredBuffers(true);
++    }
++
++    // 2) Caches keyed by raw ClusterPyramid pointers owned by the outgoing scene. Hashing or sizing from
++    //    these after the bundle is destroyed is the ProjectBrowser level-switch crash.
++    AssetClusterTreeCache.clear();
++    ResidentClusterInstances.clear();
++    CwbvhBlasCache.clear();
++    ActiveCwbvhBlasTable.clear();
++    ActiveCwbvhNodeBases.clear();
++    ActiveCwbvhTriBasesFloat4.clear();
++    ActiveCwbvhShadingBases.clear();
++
++    // 3) Scene-derived upload/state signatures: force a full rebuild for the incoming level.
++    CachedClusterPoolAssetSig       = 0ull;
++    CachedClusterInstanceSig        = 0ull;
++    CachedCwbvhBlasTableSig         = 0ull;
++    CachedCwbvhTlasTransformSig     = 0ull;
++    CachedResidentTransformSig      = 0u;
++    CachedResidentTopologySig       = 0u;
++    CachedSurfelGeometrySignature   = 0ull;
++    CachedDynamicMoveSignature      = 0ull;
++    CachedPhotometricSignature      = 0ull;
++    CachedEmissiveBufferSignature   = 0ull;
++    CachedPortalBufferSignature     = 0ull;
++    CachedClipBufferSignature       = 0ull;
++    CachedSurfelLightSignature      = 0ull;
++    CachedMaterialEntriesSignature  = 0ull;
++    CachedNaniteCutSignature        = 0u;
++    UploadedBvhCount                = 0u;
++    UploadedTriangleCount           = 0u;
++    UploadedMaterialCount           = 0u;
++    UploadedCwbvhTlasNodeCount      = 0u;
++    UploadedSurfelCount             = 0u;
++    UploadedPhotometricProfiles     = 0u;
++    UploadedPhotometricLamps        = 0u;
++    UploadedClipRangeCount          = 0u;
++    ResidentClusterBvhActive        = false;
++
++    // 4) Cascade tables: the incoming level re-bakes them; a stale resolution over the 64 B placeholder
++    //    would be an out-of-range shader read.
++    CachedFineSunCascade.ResolutionTexels  = 0u;
++    CachedFineSunCascade.HalfSpanMeters    = 0.0f;
++    CachedFineSunCascade.DepthExtentMeters = 0.0f;
++    CachedSunCascade.ResolutionTexels      = 0u;
++    CachedSunCascade.HalfSpanMeters        = 0.0f;
++    CachedSunCascade.DepthExtentMeters     = 0.0f;
++    CoarseShadowOffsetTexels               = 0u;
++    CascadeFocusInitialized                = false;
++    ActiveClipFocusInitialized             = false;
++
++    // 5) Temporal history belongs to the old camera/scene pair.
++    TemporalHistoryValid        = false;
++    PrevHiZValid                = false;
++    HasValidRadiometricPickGBuf = false;
++    ProgressiveSampleCount      = 0u;
++    HighEndSvgfSettleFramesRemaining = 0u;
++    SceneUploadedOnce           = false;
++    LastRenderedUsedSurfelGi    = false;
++
++    if (SurfelGiPass)
++    {
++        SurfelGiPass->ReleaseSceneReferences();
++    }
++}
++
+ void VulkanWorldRenderSequence::ReapRetiredDisplayImages(bool ForceDrainAll) noexcept
+ {
+     if (BoundDevice == nullptr || !BoundDevice->Ready())
+@@ -6397,6 +6489,19 @@ void VulkanWorldRenderSequence::UploadSolarCascadeDepth(const WorldSceneSpecific
+     else
+     {
+         CoarseShadowOffsetTexels = 0u;
++
++        // CRITICAL: the cascade table has just been replaced by its 64 B placeholder, so every
++        // resolution/half-span the shaders use to index it must be invalidated in the SAME step.
++        // Leaving a previous level's (or previous engine's) resolutions in place made the shaders
++        // compute texel indices against a 16-float buffer, which is an out-of-bounds device read and
++        // surfaces as VK_ERROR_DEVICE_LOST at present time when switching engines or levels.
++        CachedFineSunCascade.ResolutionTexels = 0u;
++        CachedFineSunCascade.HalfSpanMeters   = 0.0f;
++        CachedFineSunCascade.DepthExtentMeters = 0.0f;
++        CachedSunCascade.ResolutionTexels     = 0u;
++        CachedSunCascade.HalfSpanMeters       = 0.0f;
++        CachedSunCascade.DepthExtentMeters    = 0.0f;
++
+         const float FallbackDepth[4]{ 60.0f, 60.0f, 60.0f, 60.0f };
+         UploadToDeviceBuffer(SolarShadowDepthBuffer, FallbackDepth, sizeof(FallbackDepth), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+     }
+@@ -8964,6 +9069,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
+     ReapRetiredPrimaryVisTargets(false);
+     RetirePendingPrecompute(false);
+     RetirePendingTransform(false);
++    // Release buffers parked by earlier growth paths whose timeline has completed. Doing it here — at a
++    // frame boundary, never mid-recording — is what keeps engine switches and level loads from freeing
++    // memory that a recorded-but-unsubmitted command buffer still points at.
++    BoundDevice->ReclaimRetiredBuffers(false);
+     LastViewportTiming = {};
+ 
+     if (!EnsureSamplerResources())
+diff --git a/Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h b/Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h
+index 899b149..e110a04 100644
+--- a/Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h
++++ b/Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h
+@@ -127,6 +127,14 @@ public:
+         bool                           RebuildShadows          = true,
+         bool                           DeferDynamicForSurfelGi = false);
+ 
++    // Must be called BEFORE the outgoing WorldSceneSpecification (and the ShowcaseWorldSceneBundle that
++    // owns its ClusterPyramid assets) is destroyed - i.e. on every ProjectBrowser level switch.
++    // Drains in-flight GPU work and drops every CPU cache keyed by a raw scene-owned pointer, plus the
++    // cascade/upload metadata, so the next level starts from a clean, internally consistent state
++    // instead of hashing freed pointers (level-switch crash) or indexing a stale shadow table (device
++    // lost). Idempotent and safe to call outside of frame recording.
++    void ReleaseSceneReferences() noexcept;
++
+     void QueryLastRenderedPickDimensions(uint32_t& OutWidthPx, uint32_t& OutHeightPx) const noexcept
+     {
+         OutWidthPx  = LastRenderedPickWidthPx;
+diff --git a/Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.cpp b/Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.cpp
+index 070a028..278bb23 100644
+--- a/Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.cpp
++++ b/Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.cpp
+@@ -906,6 +906,37 @@ void SurfelGiRenderPass::ReleaseTransientViewportTargets() noexcept
+     LastCallerFrameIndex = UINT32_MAX;
+ }
+ 
++void SurfelGiRenderPass::ReleaseSceneReferences() noexcept
++{
++    if (BoundDevice != nullptr)
++    {
++        const uint64_t CurTick = BoundDevice->QueryCurrentTimelineTick();
++        RetireViewportImagesDeferred(CurTick);
++        RetireLightingAtlasImagesDeferred(CurTick, true, true);
++        ReapRetiredResources(true);
++    }
++
++    // Everything below is keyed by (or sized from) ClusterPyramid pointers owned by the outgoing scene.
++    PyramidForestCache.clear();
++    PyramidMaterialSummaries.clear();
++
++    CachedSceneTopologySig = 0ull;
++    CachedMaterialSig      = 0ull;
++    CachedLuminaireSig     = 0ull;
++    CachedSunSig           = 0ull;
++    CachedLumTopologySig   = 0ull;
++    CachedTotalLumFlux     = -1.0f;
++
++    UploadedLumCount          = 0u;
++    UploadedPodCount          = 0u;
++    HasPrevFrameHistory       = false;
++    LastCallerFrameIndex      = UINT32_MAX;
++    StaticClipmapActive       = false;
++    LastFrameRadiosityFrozen  = false;
++    LightBurstFramesRemaining  = 0u;
++    ShadowSettleFramesRemaining = 0u;
++}
++
+ void SurfelGiRenderPass::Teardown() noexcept
+ {
+     if (BoundDevice != nullptr)
+diff --git a/Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h b/Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h
+index 6ac3f2c..eab2dc3 100644
+--- a/Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h
++++ b/Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h
+@@ -159,6 +159,11 @@ public:
+     void NotifySubmittedTick(uint64_t SubmittedTimelineTick) noexcept;
+     void ReleaseTransientViewportTargets() noexcept;
+ 
++    // Drops every cache that is keyed by a raw ClusterPyramid pointer owned by the outgoing scene.
++    // A ProjectBrowser level switch frees the ShowcaseWorldSceneBundle, so keeping these entries alive
++    // would compare/hash dangling pointers on the next scene sync (the level-switch crash).
++    void ReleaseSceneReferences() noexcept;
++
+     void PopulateTimingFromTimestamps(
+         const uint64_t*          Timestamps,
+         uint32_t                 SlotCount,
+diff --git a/Engine/GeometricRaster/VulkanInterchange.cpp b/Engine/GeometricRaster/VulkanInterchange.cpp
+index f5e49cd..2a41881 100644
+--- a/Engine/GeometricRaster/VulkanInterchange.cpp
++++ b/Engine/GeometricRaster/VulkanInterchange.cpp
+@@ -1522,6 +1522,67 @@ void VulkanInterchange::FreeCommandBuffer(VkCommandBuffer CmdBuffer) const noexc
+     }
+ }
+ 
++void VulkanInterchange::RetireBuffer(DeviceBufferResource& Resource) const noexcept
++{
++    if (Resource.BufferHandle == VK_NULL_HANDLE && Resource.MemoryHandle == VK_NULL_HANDLE)
++    {
++        Resource = DeviceBufferResource {};
++        return;
++    }
++
++    // The buffer may already be bound into the command buffer that is STILL BEING RECORDED, so the
++    // earliest safe free point is completion of the NEXT submit (NextTimelineTick is exactly the value
++    // that submit will signal). Waiting one submit longer than strictly necessary is always safe and
++    // costs no stall because reclamation is polled, never blocking.
++    RetiredBufferRecord Record {};
++    Record.Resource      = Resource;
++    Record.AwaitTimeline = NextTimelineTick;
++    RetiredBuffers.push_back(Record);
++
++    // Caller drops its handle immediately: the queue keeps the resource alive until it is reclaimed.
++    Resource = DeviceBufferResource {};
++
++    // Bound the queue so a pathological reallocation storm on a 4 GiB card cannot pin VRAM forever.
++    // Once the queue is deep the oldest submission is drained (this is an engine/level-switch path, so
++    // a single bounded wait is acceptable) and everything that finished is released.
++    if (RetiredBuffers.size() > 48u)
++    {
++        // Drain to the last submitted tick (bounded), then release everything that provably finished.
++        (void)AwaitTimelineTick(QueryCurrentTimelineTick(), 2000000000ull);
++        ReclaimRetiredBuffers(false);
++    }
++}
++
++void VulkanInterchange::ReclaimRetiredBuffers(bool ForceAll) const noexcept
++{
++    if (RetiredBuffers.empty())
++    {
++        return;
++    }
++
++    if (LogicalDevice == VK_NULL_HANDLE || DeviceLostObserved.load(std::memory_order_relaxed))
++    {
++        // The device is gone: nothing can be destroyed through it any more and Vulkan frees the
++        // allocations with the device, so drop the records without touching the driver.
++        RetiredBuffers.clear();
++        return;
++    }
++
++    for (auto It = RetiredBuffers.begin(); It != RetiredBuffers.end();)
++    {
++        const bool Finished = ForceAll || It->AwaitTimeline == 0ull || QueryTimelineReached(It->AwaitTimeline);
++        if (!Finished)
++        {
++            ++It;
++            continue;
++        }
++
++        DeviceBufferResource Resource = It->Resource;
++        ReleaseBuffer(Resource);
++        It = RetiredBuffers.erase(It);
++    }
++}
++
+ uint64_t VulkanInterchange::DispatchCommandBufferAsync(VkCommandBuffer CmdBuffer)
+ {
+     if (LogicalDevice == VK_NULL_HANDLE || PrimaryQueue == VK_NULL_HANDLE || CmdBuffer == VK_NULL_HANDLE ||
+diff --git a/Engine/GeometricRaster/VulkanInterchange.h b/Engine/GeometricRaster/VulkanInterchange.h
+index 0a2a668..f1b5752 100644
+--- a/Engine/GeometricRaster/VulkanInterchange.h
++++ b/Engine/GeometricRaster/VulkanInterchange.h
+@@ -134,6 +134,14 @@ public:
+ 
+     void ReleaseBuffer(DeviceBufferResource& Resource) const noexcept;
+ 
++    // Frame-safe buffer recycling. A growth path that runs while a command buffer is still being
++    // recorded (engine switch, window resize, level load) cannot destroy the old VkBuffer immediately:
++    // the in-flight recording still references it and the submit then latches VK_ERROR_DEVICE_LOST.
++    // RetireBuffer parks the resource until the submit that could still reference it has completed on
++    // the timeline, and ReclaimRetiredBuffers frees whatever has provably finished.
++    void RetireBuffer(DeviceBufferResource& Resource) const noexcept;
++    void ReclaimRetiredBuffers(bool ForceAll = false) const noexcept;
++
+     [[nodiscard]] DeviceImageResource AllocateImage2D(
+         uint32_t              WidthPx,
+         uint32_t              HeightPx,
+@@ -225,6 +233,16 @@ private:
+     bool             MultiDrawIndirectEnabled       = false;          // [-]     - True when VkPhysicalDeviceFeatures::multiDrawIndirect is enabled
+     bool             DrawIndirectCountEnabled       = false;          // [-]     - True when Vulkan 1.2 drawIndirectCount / VK_KHR_draw_indirect_count is enabled
+     bool             GeometryShaderEnabled          = false;          // [-]     - True when geometryShader (fragment SV_PrimitiveID) is enabled
++
++    struct RetiredBufferRecord
++    {
++        DeviceBufferResource Resource      {};      // [-]     - Buffer kept alive past the current submit
++        uint64_t             AwaitTimeline = 0ull;   // [count] - Timeline value that must complete before free
++    };
++
++    // Mutable because BufferRetired* is touched from const growth paths (Ensure*Capacity).
++    mutable std::vector<RetiredBufferRecord> RetiredBuffers {}; // [-] - Frames-in-flight safe recycle queue
++
+     std::string      AdapterName                    { "Uninitialized" }; // [-]  - Physical device name
+ };
+ 
+diff --git a/Engine/Lifecycle/EditorLifecycle.cpp b/Engine/Lifecycle/EditorLifecycle.cpp
+index 1692edb..f97ab59 100644
+--- a/Engine/Lifecycle/EditorLifecycle.cpp
++++ b/Engine/Lifecycle/EditorLifecycle.cpp
+@@ -423,6 +423,15 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
+     }
+     LastGizmoSlot = {};
+ 
++    // Drain the GPU and purge every cache the renderer keyed by pointers into the OUTGOING scene before
++    // the bundle (and its ClusterPyramid assets) is destroyed below. Without this a ProjectBrowser level
++    // switch hashes freed pointers and can index a stale sun-cascade table, which is the level-switch
++    // crash / VK_ERROR_DEVICE_LOST.
++    if (GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady())
++    {
++        GpuWorldRenderer->ReleaseSceneReferences();
++    }
++
+     // Destroy prior scene's RAII handles, Outliner/Inspector bindings & stale per-entry state before loading the new scene!
+     EnvironmentRegistry.Reset();
+     EnvironmentRegistry.BindWorldRegister(nullptr);
+diff --git a/Engine/Shaders/GeometricRaster/WorldViewportRadiometricCompute.slang b/Engine/Shaders/GeometricRaster/WorldViewportRadiometricCompute.slang
+index df060c9..71e3656 100644
+--- a/Engine/Shaders/GeometricRaster/WorldViewportRadiometricCompute.slang
++++ b/Engine/Shaders/GeometricRaster/WorldViewportRadiometricCompute.slang
+@@ -1894,6 +1894,15 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
+     Res.SeamDistMeters  = 1.0e9;
+     Res.SurfaceUv       = float2(0.0, 0.0);
+ 
++    // An engine switch, a level load or an all-hidden scene can leave the software CWBVH8 TLAS
++    // EMPTY while the dispatch still runs (only a 64 B placeholder is bound). Reading the root node
++    // in that state is an out-of-bounds device read that latches VK_ERROR_DEVICE_LOST at present time,
++    // so an empty TLAS must always fail soft as "no hit" instead of touching the node buffer.
++    if (TlasNodeCount == 0u || MaxT <= MinT)
++    {
++        return Res;
++    }
++
+     float3 SafeDir = select(abs(Dir) > float3(1.0e-8), Dir, float3(1.0e-8));
+     float3 InvDir  = 1.0 / SafeDir;
+ 
+@@ -2073,6 +2082,13 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
+ [noinline]
+ bool TraceSceneAnyHitCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, uint TlasNodeCount)
+ {
++    // Same empty-TLAS contract as TraceSceneClosestCwbvh8: never index CwbvhTlasNodes[0] when the
++    // scene has not (yet) uploaded a TLAS — otherwise an engine/level switch faults the device.
++    if (TlasNodeCount == 0u || MaxT <= MinT)
++    {
++        return false;
++    }
++
+     float3 SafeDir = select(abs(Dir) > float3(1.0e-8), Dir, float3(1.0e-8));
+     float3 InvDir  = 1.0 / SafeDir;
+ 
+@@ -2917,6 +2933,16 @@ float3 EvaluatePhotometricLampGpu(
+ //                      SHADOW LAB ALGORITHMS (depth32float Sun Cascades + BVH4 Ray Queries)
+ //------------------------------------------------------------------------------------------------------------------------
+ 
++// Upper bound for one sun-cascade level (1024 x 1024 depth texels). The cascade table is a *strided*
++// flat buffer whose fine/coarse resolutions travel in WorldUniforms; when an engine switch, a level
++// load or a failed cascade bake leaves those uniforms stale while the GPU buffer has shrunk back to
++// its 64 B placeholder, Res * Res runs past the allocation and the read faults the device
++// (VK_ERROR_DEVICE_LOST at present). Every cascade access is therefore both range-checked against
++// this ceiling and clamped to the table that was actually uploaded.
++static const uint kMaxSunCascadeRes        = 1024u;
++static const uint kMaxSunCascadeTexels     = kMaxSunCascadeRes * kMaxSunCascadeRes;
++static const uint kMaxSunCascadeTableTexels = 2u * kMaxSunCascadeTexels; // fine level + coarse level
++
+ bool ProjectCascadeLevel(
+     float3     WorldPos,
+     float3     CenterWorld,
+@@ -2933,7 +2959,7 @@ bool ProjectCascadeLevel(
+     OutTexelXY = float2(0.0);
+     OutRecD    = 0.0;
+     OutTexelM  = 0.015;
+-    if (Res < 4u || HalfSpan <= 1.0e-4) return false;
++    if (Res < 4u || Res > kMaxSunCascadeRes || HalfSpan <= 1.0e-4) return false;
+ 
+     float3 Rel    = WorldPos - CenterWorld;
+     float  LocalU = dot(Rel, RightAxis);
+@@ -2984,6 +3010,24 @@ bool ProjectBestSunCascade(
+ 
+     OutRes          = uint(WorldUniforms.SunCascadeRightRes.w + 0.5);
+     OutBufferOffset = CoarseOffs;
++
++    // The coarse level is only readable when the cascade bake actually uploaded both levels:
++    // a non-zero coarse base offset that sits past the fine level, and the coarse texture plus the
++    // coarse offset inside the same bounded table. When the buffer was reset to its 64 B placeholder
++    // (engine switch / failed bake / level load) this rejects the projection instead of indexing
++    // past the allocation.
++    const bool CoarseUploaded =
++        (OutRes >= 4u && OutRes <= kMaxSunCascadeRes) &&
++        (CoarseOffs >= 4u) &&
++        (CoarseOffs <= kMaxSunCascadeTableTexels) &&
++        (OutRes * OutRes <= kMaxSunCascadeTableTexels - CoarseOffs);
++    if (!CoarseUploaded)
++    {
++        OutRes          = 0u;
++        OutBufferOffset = 0u;
++        return false;
++    }
++
+     return ProjectCascadeLevel(
+         WorldPos,
+         WorldUniforms.SunCascadeCenterSpan.xyz,
+@@ -3000,6 +3044,14 @@ bool ProjectBestSunCascade(
+ 
+ float SampleShadowVisBilinear(float2 TexelXY, float RecD, float Bias, uint Res, uint BufferOffset)
+ {
++    // No cascade level selected / truncated table: treat the sample as fully lit so a half-built
++    // cascade can never turn into an out-of-bounds device read.
++    if (Res < 2u || Res > kMaxSunCascadeRes || BufferOffset > kMaxSunCascadeTableTexels ||
++        Res * Res > kMaxSunCascadeTableTexels - BufferOffset)
++    {
++        return 1.0;
++    }
++
+     int   MaxIdx = int(Res) - 1;
+     float FX     = TexelXY.x - 0.5;
+     float FY     = TexelXY.y - 0.5;
+@@ -3061,6 +3113,14 @@ float SampleCascadedSunShadowFast(float3 WorldPos, float3 GeomN, float3 N, float
+ 
+ bool QueryCascadeCardinalOpen(float2 CenterTXY, float RadiusPx, float RecD, float Bias, uint Res, uint BufOffs)
+ {
++    if (Res < 2u || Res > kMaxSunCascadeRes || BufOffs > kMaxSunCascadeTableTexels ||
++        Res * Res > kMaxSunCascadeTableTexels - BufOffs)
++    {
++        // No readable cascade level: report "no open corridor" so the caller keeps marching rays
++        // instead of indexing an empty shadow table.
++        return false;
++    }
++
+     int MaxIdx = int(Res) - 1;
+     int CX     = clamp(int(floor(CenterTXY.x)), 0, MaxIdx);
+     int CY     = clamp(int(floor(CenterTXY.y)), 0, MaxIdx);
+@@ -3387,8 +3447,21 @@ float3 ShadeSecondaryBounce(float3 RayOrigin, float3 RayDir)
+     return ShadeSecondaryHitNoTrace(Hit, RayDir);
+ }
+ 
+-// Live GPU BVH dynamic shadow ray + optional soft 4-tap cone for MatCap (Engine 0):
+-// Ensures dynamic moving objects (gizmo drags, vehicles, physics bodies) cast crisp real-time shadows!
++// Stable, temporally coherent per-location hash. The MatCap taps are rotated by this instead of the
++// screen-space IGN so orbiting the camera never re-rolls the noise pattern (no crawling shadows).
++float EvaluateMatCapStablePhase(float3 WorldPos)
++{
++    float H = frac(sin(dot(WorldPos, float3(12.9898, 78.233, 37.719))) * 43758.5453);
++    return H * FrontierTau;
++}
++
++// Live GPU BVH dynamic shadow ray + occluder-aware soft cone for MatCap (Engine 0).
++//
++// The previous implementation pushed four taps at a FIXED 0.022 rad spread out to 250 m. On a vehicle
++// that fan of offsets makes each tap hit a *different* blocker (fender, floor, hangar wall, tree), so a
++// single silhouette printed four offset copies — the "many shadows" artefact. The cone is now sized
++// from the sun's angular radius and every tap is evaluated against the SAME blocker depth found by the
++// centre probe, which yields one physically-scaled penumbra instead of stacked shadow copies.
+ float SampleMatCapCheapShadow(float3 WorldPos, float3 GeomN, float3 ShadingN, float3 FallbackStudioKeyWorld)
+ {
+     uint MatCapPacked = WorldUniforms.GiControlParams.x;
+@@ -3399,49 +3472,111 @@ float SampleMatCapCheapShadow(float3 WorldPos, float3 GeomN, float3 ShadingN, fl
+     }
+     bool   HasSun    = max(WorldUniforms.SolarIrradiancePad.x, max(WorldUniforms.SolarIrradiancePad.y, WorldUniforms.SolarIrradiancePad.z)) > 1.0e-4;
+     float3 ShadowDir = HasSun ? normalize(WorldUniforms.SunDirConeTan.xyz) : FallbackStudioKeyWorld;
+-    if (dot(ShadingN, ShadowDir) <= -0.04)
++
++    float TermFade = EvaluateSmoothTerminatorFade(GeomN, ShadingN, ShadowDir);
++    if (TermFade <= 1.0e-4)
+     {
+         return 0.0;
+     }
+-    float3 RayOrigin = WorldPos + GeomN * 0.006;
++
++    float3 RayOrigin = ComputeSmoothSurfaceRayOrigin(WorldPos, GeomN, ShadingN, 0.006);
++
++    // 1) Centre probe. Lit pixels (the overwhelming majority) stop here: one cheap closest-hit query.
++    RayHitReading KeyHit = TraceSceneClosest(RayOrigin, ShadowDir, 0.004, 250.0);
++    if (!KeyHit.Hit)
++    {
++        return TermFade;
++    }
+     if (ShadowMode == 1u)
+     {
+-        return TraceSceneAnyHit(RayOrigin, ShadowDir, 0.004, 250.0) ? 0.0 : 1.0;
++        return 0.0;
++    }
++
++    // 2) Occluder-aware penumbra: clamp the tap rays to the blocker distance so all taps agree on the
++    //    same occluder, and size the disc from the real solar/key angular radius.
++    const float MaxOccDist = 250.0;
++    float OccDist    = clamp(KeyHit.Distance, 0.05, MaxOccDist);
++    float SunTan     = HasSun ? clamp(WorldUniforms.SunDirConeTan.w, 0.0015, 0.06) : 0.0060;
++    float ConeHalf   = clamp(SunTan * 1.25, 0.0018, 0.035);
++    float TapMaxDist = min(MaxOccDist, OccDist * 1.04 + 0.02);
++
++    float3 T, B;
++    ConstructOrthonormalBasis(ShadowDir, T, B);
++    float RotPhi = EvaluateMatCapStablePhase(WorldPos * 41.0);
++
++    float Vis = 0.0;
++    [unroll]
++    for (uint Tap = 0u; Tap < 6u; ++Tap)
++    {
++        float TapR   = sqrt((float(Tap) + 0.5) * (1.0 / 6.0)) * ConeHalf;
++        float TapAng = float(Tap) * 2.39996323 + RotPhi;
++        float3 TapDir = normalize(ShadowDir + (T * cos(TapAng) + B * sin(TapAng)) * TapR);
++        Vis += TraceSceneAnyHit(RayOrigin, TapDir, 0.004, TapMaxDist) ? 0.0 : (1.0 / 6.0);
+     }
+-    // Soft 4-tap deterministic cone shadow
+-    float3 UpRef = (abs(ShadowDir.z) < 0.99) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+-    float3 T     = normalize(cross(UpRef, ShadowDir));
+-    float3 B     = cross(ShadowDir, T);
+-    float  ConeR = 0.022;
+-    float  Vis   = 0.0;
+-    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + ( T + B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
+-    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + (-T + B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
+-    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + ( T - B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
+-    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + (-T - B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
+-    return Vis;
++    return Vis * TermFade;
+ }
+ 
++// MatCap cavity: a two-ring, short-range (16 mm / 55 mm) crease + contact occlusion estimate.
++//
++// The old formulation traced 550 mm rays that reached the chassis floor and neighbouring panels and
++// then multiplied the whole studio shading, so it produced broad AO blobs that read as extra shadows
++// instead of cavity definition. Cavity is now derived only from hits inside the crease range, split into
++// a tight shutline ring and a medium crease ring, with a ridge (convex bevel) accent from the geometric
++// versus smooth normal. Because both rings are far shorter than vehicle underbody clearance, an elevated
++// chassis can never project a ghost onto the studio floor.
+ float EvaluateMatCapCavityFactor(RayHitReading Hit, float CavityStrength)
+ {
+-    float3 N      = Hit.ShadingNormal;
+-    float3 UpRef  = (abs(N.z) < 0.99) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+-    float3 T      = normalize(cross(UpRef, N));
+-    float3 B      = cross(N, T);
+-    float3 Origin = Hit.Position + Hit.GeomNormal * 0.005;
+-
+-    // 4 short-range crevice rays + 1 tight contact ray capture seams, panel gaps, wheel wells & floor contact
+-    const float C45 = 0.70710678;
+-    float Unoccluded = 0.0;
+-    Unoccluded += TraceSceneAnyHit(Origin, N * C45 + T * C45, 0.004, 0.55) ? 0.0 : 1.0;
+-    Unoccluded += TraceSceneAnyHit(Origin, N * C45 - T * C45, 0.004, 0.55) ? 0.0 : 1.0;
+-    Unoccluded += TraceSceneAnyHit(Origin, N * C45 + B * C45, 0.004, 0.55) ? 0.0 : 1.0;
+-    Unoccluded += TraceSceneAnyHit(Origin, N * C45 - B * C45, 0.004, 0.55) ? 0.0 : 1.0;
+-    float TightContact = TraceSceneAnyHit(Origin, N, 0.004, 0.18) ? 0.35 : 1.0;
+-    float CreviceVis   = (Unoccluded * 0.25) * TightContact;
+-
+-    // Analytical ridge accent from geometric-vs-smooth normal bevel curvature
+-    float Ridge = saturate(1.0 - dot(Hit.GeomNormal, N));
+-    return clamp(lerp(1.0, CreviceVis, saturate(0.68 * CavityStrength)) + Ridge * (0.16 * CavityStrength), 0.15, 1.30);
++    float3 N = Hit.ShadingNormal;
++    float3 G = Hit.GeomNormal;
++
++    const float RingRadius0  = 0.016;  // [m]  - shutline / contact ring
++    const float RingRadius1  = 0.055;  // [m]  - crease ring
++    const float RingWeight0  = 0.62;   // [-]  - tight gaps dominate the cavity response
++    const float RingWeight1  = 0.38;   // [-]
++    const float RingBias0    = 0.0016; // [m]  - own-surface lift, scales with the ring radius
++    const float RingBias1    = 0.0030; // [m]
++
++    float3 T, B;
++    ConstructOrthonormalBasis(N, T, B);
++    float Phase = EvaluateMatCapStablePhase(Hit.Position * 97.0);
++
++    const float CosElev = 0.57357644; // cos(55 deg)
++    const float SinElev = 0.81915204; // sin(55 deg)
++
++    float Occluded = 0.0;
++    float WeightSum = 0.0;
++    [unroll]
++    for (uint Ring = 0u; Ring < 2u; ++Ring)
++    {
++        const bool  IsOuterRing = (Ring == 1u);
++        const float Radius      = IsOuterRing ? RingRadius1 : RingRadius0;
++        const float RingW       = IsOuterRing ? RingWeight1 : RingWeight0;
++        const float Bias        = IsOuterRing ? RingBias1 : RingBias0;
++        const float3 Origin     = Hit.Position + G * Bias + N * Bias;
++        [unroll]
++        for (uint K = 0u; K < 4u; ++K)
++        {
++            const float Ang = Phase + float(K) * (0.25 * FrontierTau) + (IsOuterRing ? 0.52359878 : 0.0);
++            const float3 Dir = normalize(N * CosElev + (T * cos(Ang) + B * sin(Ang)) * SinElev);
++            WeightSum += RingW;
++            if (dot(Dir, G) <= 0.05)
++            {
++                continue;
++            }
++            if (TraceSceneAnyHit(Origin, Dir, 0.0012, Radius))
++            {
++                Occluded += RingW;
++            }
++        }
++    }
++
++    float Occlusion  = saturate(Occluded / max(1.0e-4, WeightSum));
++    float CreviceVis = saturate(1.0 - Occlusion * 1.15);
++
++    // Convex bevels get a small lift so chamfered CAD edges keep their highlight instead of flattening.
++    float Ridge = saturate(1.0 - dot(G, N));
++    float Gain  = saturate(CavityStrength);
++    return clamp(lerp(1.0, CreviceVis, 0.92 * Gain) + Ridge * (0.22 * Gain), 0.34, 1.24);
+ }
+ 
+ float3 EvaluateMatCapSurface(RayHitReading Hit)
+-- 
+2.39.5
+
