@@ -384,7 +384,9 @@
     </div>
     <div class="top-actions">
       <div class="inspector-switch" aria-label="Inspector Switcher">
-        <button class="active" data-insp="atmosphere">Atmosphere · 6 Tabs</button>
+        <button class="active" data-insp="stars">Stars · 4 Tabs</button>
+        <button data-insp="moon">Moon · 3 Tabs</button>
+        <button data-insp="atmosphere">Atmosphere · 6 Tabs</button>
         <button data-insp="rainbow">Rainbow · 3 Tabs</button>
         <button data-insp="sun">Sun · 5 Tabs</button>
         <button data-insp="godrays">God Rays · 2 Tabs</button>
@@ -495,6 +497,53 @@
 
   <script>
     const INSPECTORS = {
+      stars: {
+        title: "Frontier UI Parity Studio — Stars Inspector (4 Tabs)",
+        cppLabel: "Native C++ · StarfieldInspector.cpp",
+        outlinerLabel: "Stars",
+        shots: [
+          { id: "st1",  idx: "1",  label: "Overview (Full)",       html: "/Exhibits/Images/StarsInspectorParity/captures/html/tab-1-overview-full.png",      cpp: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-1-overview-full.png" },
+          { id: "st2",  idx: "2",  label: "Motion (Full)",         html: "/Exhibits/Images/StarsInspectorParity/captures/html/tab-2-motion-full.png",        cpp: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-2-motion-full.png" },
+          { id: "st3",  idx: "3",  label: "Renderer (Full)",       html: "/Exhibits/Images/StarsInspectorParity/captures/html/tab-3-renderer-full.png",      cpp: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-3-renderer-full.png" },
+          { id: "st4a", idx: "4a", label: "Baking · Unbaked",      html: "/Exhibits/Images/StarsInspectorParity/captures/html/tab-4-baking-full.png",        cpp: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-4-baking-full.png" },
+          { id: "st4b", idx: "4b", label: "Baking · 2×2 Settings", html: "/Exhibits/Images/StarsInspectorParity/captures/html/tab-4-baking-settings.png",    cpp: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-4-baking-settings.png" },
+          { id: "st4c", idx: "4c", label: "Baking · Baked Map",    html: "/Exhibits/Images/StarsInspectorParity/captures/html/tab-4-baking-confirmed.png",   cpp: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-4-baking-confirmed.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-1-overview-viewport.png" },
+          { label: "Motion",   img: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-2-motion-viewport.png" },
+          { label: "Renderer", img: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-3-renderer-viewport.png" },
+          { label: "Baking",   img: "/Exhibits/Images/StarsInspectorParity/captures/cpp/tab-4-baking-confirmed.png" },
+        ],
+        boards: [
+          { h: "0. Scene Workspace Context (World Folder · Stars Selected)", p: "Full Project Zero Scene Workspace reference showing Stars selected under World.", src: "/Exhibits/Images/StarsInspectorParity/captures/html/00-scene-workspace-stars.png" },
+          { h: "1. Tabs 1–3 Full-Scroll Side-by-Side (Overview | Motion | Renderer)", p: "Naked-eye & full-turn KPI duo, interactive Milky Way + dark-sky preview, 4-stat rail, inline controls, 5 Quick Controls, Twinkle diffraction star + live trace, Celestial rotation constellation dial, Renderer scale, and synced Zodiacal light.", src: "/Exhibits/Images/StarsInspectorParity/01-stars-tabs-1-to-3-comparison.png" },
+          { h: "2. Tab 4 — Baking: All 3 Interactive States (Unbaked | 2×2 Settings | Baked RA×Dec Map)", p: "Zero-upload unbaked card, 2×2 preset selector (512×256..4096×2048) + RGBA8 metadata table, and equirectangular Right Ascension 0..24h × Declination +90°..-90° celestial map.", src: "/Exhibits/Images/StarsInspectorParity/02-stars-baking-states-comparison.png" },
+          { h: "3. Native C++ PageCarousel — Mid-Slide Frame (Overview → Motion)", p: "Rendered directly by C++ ConstructCarouselPages via ConfigureSimulatedSlide.", src: "/Exhibits/Images/StarsInspectorParity/03-stars-carousel-slide.png" },
+        ],
+      },
+      moon: {
+        title: "Frontier UI Parity Studio — Moon Inspector (3 Tabs · 6 Slots)",
+        cppLabel: "Native C++ · LunarInspector.cpp",
+        outlinerLabel: "Moon",
+        shots: [
+          { id: "m1",  idx: "1",  label: "Overview (Full)",          html: "/Exhibits/Images/MoonInspectorParity/captures/html/tab-1-overview-full.png",   cpp: "/Exhibits/Images/MoonInspectorParity/captures/cpp/tab-1-overview-full.png" },
+          { id: "m2",  idx: "2",  label: "Appearance (Full)",        html: "/Exhibits/Images/MoonInspectorParity/captures/html/tab-2-appearance-full.png", cpp: "/Exhibits/Images/MoonInspectorParity/captures/cpp/tab-2-appearance-full.png" },
+          { id: "m2b", idx: "2b", label: "Slot 2 · Ember + Atmo",    html: "/Exhibits/Images/MoonInspectorParity/captures/html/tab-2-appearance-full.png", cpp: "/Exhibits/Images/MoonInspectorParity/captures/cpp/tab-2-appearance-slot2-ember-atmosphere.png" },
+          { id: "m3",  idx: "3",  label: "Position (Full)",          html: "/Exhibits/Images/MoonInspectorParity/captures/html/tab-3-position-full.png",   cpp: "/Exhibits/Images/MoonInspectorParity/captures/cpp/tab-3-position-full.png" },
+        ],
+        carousel: [
+          { label: "Overview",   img: "/Exhibits/Images/MoonInspectorParity/captures/cpp/tab-1-overview-viewport.png" },
+          { label: "Appearance", img: "/Exhibits/Images/MoonInspectorParity/captures/cpp/tab-2-appearance-viewport.png" },
+          { label: "Position",   img: "/Exhibits/Images/MoonInspectorParity/captures/cpp/tab-3-position-viewport.png" },
+        ],
+        boards: [
+          { h: "0. Scene Workspace Context (World Folder · Moon Selected)", p: "Full Project Zero Scene Workspace reference showing Moon selected under World.", src: "/Exhibits/Images/MoonInspectorParity/captures/html/00-scene-workspace-moon.png" },
+          { h: "1. Tab 1 — Overview Full-Scroll Side-by-Side (HTML Reference vs Native C++)", p: "6-slot Moon selector, Above horizon & Moonlight KPI duo, Selenographic Atlas (Grid/Labels/Terminator), 24h Sky track, 4-stat rail, Synodic Illumination curve, All-sky Position & UV-sphere Orientation cards, 3D LunarSurfaceAtlas PhaseGlobe, Quick Controls, Tags, and Notes.", src: "/Exhibits/Images/MoonInspectorParity/01-moon-overview-comparison.png" },
+          { h: "2. Tabs 2 & 3 — Appearance, Position & Slot 2 Ember + Atmosphere", p: "Horizontal scrolling 6-preset Moon catalogue (Luna, Ember, Ice,Rust, Chalk, Shard), starry night-sky MoonGlobe with atmospheric limb scatter, 3D spherical Lunar position dial, and 3D (Roll, Pitch) Moon rotation globe.", src: "/Exhibits/Images/MoonInspectorParity/02-moon-appearance-position-comparison.png" },
+          { h: "3. Native C++ PageCarousel — Mid-Slide Frame (Overview → Appearance)", p: "Rendered directly by C++ ConstructCarouselPages via ConfigureSimulatedSlide.", src: "/Exhibits/Images/MoonInspectorParity/03-moon-carousel-slide.png" },
+        ],
+      },
       atmosphere: {
         title: "Frontier UI Parity Studio — Atmosphere Inspector (6 Tabs)",
         cppLabel: "Native C++ · AtmosphereInspector.cpp",
@@ -785,7 +834,7 @@
       .then((txt) => { document.getElementById("plan-content").textContent = txt; })
       .catch(() => {});
 
-    renderInspector("atmosphere");
+    renderInspector("stars");
   </script>
 </body>
 </html>

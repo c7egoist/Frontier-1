@@ -147,7 +147,24 @@ LunarInstanceData& InspectorInstanceRegister::AccessLunar(
     auto [It, Inserted] = Moons.try_emplace(Token.Identifier);
     if (Inserted)
     {
-        It->second.Moon = Scene.Atmosphere.Moons[std::min<uint32_t>(SeedSlot, 5u)];
+        for (uint32_t S = 0u; S < 6u; ++S)
+        {
+            auto Cfg = Scene.Atmosphere.Moons[S];
+            Cfg.SurfacePreset = static_cast<GeometricRaster::LunarSurfacePreset>(S);
+            if (std::fabs(Cfg.AtmosphereIntensity - 0.85f) < 1.0e-3f &&
+                std::fabs(Cfg.AtmosphereThicknessScale - 0.22f) < 1.0e-3f)
+            {
+                // Project Zero Moon atmosphere defaults: Intensity 1x, Thickness scale 1x, Tint #9FC4FF
+                Cfg.AtmosphereIntensity      = 1.0f;
+                Cfg.AtmosphereThicknessScale = 1.0f;
+                Cfg.AtmosphereTint           = { 0.3467f, 0.5520f, 1.0000f };
+            }
+            if (S == 0u) Cfg.Visible = true;
+            It->second.Slots[S] = Cfg;
+        }
+        It->second.ActiveSlotIndex  = std::min<uint32_t>(SeedSlot, 5u);
+        It->second.Moon             = It->second.Slots[It->second.ActiveSlotIndex];
+        It->second.SlotsInitialized = true;
     }
     return It->second;
 }
@@ -223,7 +240,17 @@ StarfieldInstanceData& InspectorInstanceRegister::AccessStarfield(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = Starfields.try_emplace(Token.Identifier);
-    if (Inserted) It->second.Stars = Scene.Atmosphere.Stars;
+    if (Inserted)
+    {
+        It->second.Stars = Scene.Atmosphere.Stars;
+        if (std::fabs(It->second.Stars.LimitingMagnitude - 5.5f) < 1.0e-3f &&
+            std::fabs(It->second.Stars.ZodiacalRadianceScale - 1.0f) < 1.0e-3f &&
+            std::fabs(It->second.Stars.CelestialRotationDegrees) < 1.0e-3f)
+        {
+            // Project Zero Stars baseline: Zodiacal light starts OFF until toggled
+            It->second.Stars.ZodiacalLightEnabled = false;
+        }
+    }
     return It->second;
 }
 
@@ -706,9 +733,29 @@ void InspectorInstanceRegister::CombineIntoScene(
                 if (const auto It = Moons.find(Key); It != Moons.end())
                 {
                     Scene.Atmosphere.Moons[ActiveMoonCount] = It->second.Moon;
+                    Scene.Atmosphere.Moons[ActiveMoonCount].Visible = true;
+                    ++ActiveMoonCount;
+
+                    // When authoring multiple visible moon slots within a single Project Zero Moon inspector entry, emit secondary visible slots
+                    if (It->second.SlotsInitialized)
+                    {
+                        for (uint32_t S = 0u; S < 6u && ActiveMoonCount < 6u; ++S)
+                        {
+                            if (S == It->second.ActiveSlotIndex) continue;
+                            if (It->second.Slots[S].Visible)
+                            {
+                                Scene.Atmosphere.Moons[ActiveMoonCount] = It->second.Slots[S];
+                                Scene.Atmosphere.Moons[ActiveMoonCount].Visible = true;
+                                ++ActiveMoonCount;
+                            }
+                        }
+                    }
                 }
-                Scene.Atmosphere.Moons[ActiveMoonCount].Visible = true;
-                ++ActiveMoonCount;
+                else
+                {
+                    Scene.Atmosphere.Moons[ActiveMoonCount].Visible = true;
+                    ++ActiveMoonCount;
+                }
             }
         }
         else if (Tag == "env:stars")

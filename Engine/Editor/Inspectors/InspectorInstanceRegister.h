@@ -75,12 +75,25 @@ struct LocalCloudInstanceData
 
 struct LunarInstanceData
 {
-    GeometricRaster::LunarBodyConfiguration Moon {};
+    GeometricRaster::LunarBodyConfiguration                 Moon                {};
+    std::array<GeometricRaster::LunarBodyConfiguration, 6u> Slots               {};
+    uint32_t                                                ActiveSlotIndex     = 0u;
+    bool                                                    SlotsInitialized    = false;
+    bool                                                    AtlasShowGrid       = true;
+    bool                                                    AtlasShowLabels     = true;
+    bool                                                    AtlasShowTerminator = true;
+    float                                                   SkyTrackHour        = 21.0f;
+    float                                                   CatalogueScrollX    = 0.0f;
+    std::vector<std::string>                                Tags                { "environment", "sky", "night" };
+    std::vector<InspectorNoteCardItem>                      NoteCards           { InspectorNoteCardItem{} };
 };
 
 struct StarfieldInstanceData
 {
-    GeometricRaster::StarfieldConfiguration Stars {};
+    GeometricRaster::StarfieldConfiguration Stars         {};
+    std::vector<std::string>                Tags          { "environment", "sky", "night" };
+    std::vector<InspectorNoteCardItem>      NoteCards     { InspectorNoteCardItem{} };
+    SunBakeSlotState                        StarMapBake   { false, false, true, 1u, 0u };
 };
 
 struct WindInstanceData

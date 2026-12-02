@@ -923,6 +923,121 @@ title = "Overview"
             RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzGodRaysTok, 340, 870, GodRaysParityDir / "carousel-slide-0-to-1-p45.png");
         GodRaysUi.ConfigureSimulatedSlide(0u, 0u, +1, 1.0f);
         AllOk &= VerifyRequirement(GrSlideOk, "God Rays PageCarousel dual-page horizontal slide rendered");
+
+        // 13. Project Zero 1:1 Stars (Starfield) Inspector parity suite (4 tabs: Overview, Motion, Renderer, Baking + Carousel)
+        const auto StarsParityDir = RepoRoot / "_ClaudeScratch/cpp-stars-parity";
+        std::filesystem::create_directories(StarsParityDir, DirEc);
+
+        const OutlinerSlotToken PzStarsTok = AppendEntry(Outliner, "Stars", "Catalogue field", "env:stars", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        auto& PzStars = Reg.AccessStarfield(PzStarsTok, Bundle.Scene);
+        PzStars.Stars = GeometricRaster::StarfieldConfiguration{};
+        PzStars.Stars.ZodiacalLightEnabled = false;
+
+        auto& StarsUi = Inspectors.QueryStarfield();
+        StarsUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870,  StarsParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 1701, StarsParityDir / "tab-1-overview-full.png"),
+            "Stars parity Tab 1 (Overview) viewport + full-scroll rendered");
+        const uint32_t StarChartUploadsAfterOverview = StarsUi.QueryStarChartUploads();
+        (void)RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870, StarsParityDir / "tab-1-overview-viewport.png");
+        AllOk &= VerifyRequirement(
+            StarChartUploadsAfterOverview > 0u && StarsUi.QueryStarChartUploads() == StarChartUploadsAfterOverview,
+            "Stars Overview hero sky preview performs zero redundant uploads across static frames");
+
+        StarsUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870,  StarsParityDir / "tab-2-motion-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 1244, StarsParityDir / "tab-2-motion-full.png"),
+            "Stars parity Tab 2 (Motion) viewport + full-scroll rendered");
+
+        StarsUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870, StarsParityDir / "tab-3-renderer-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 894, StarsParityDir / "tab-3-renderer-full.png"),
+            "Stars parity Tab 3 (Renderer) viewport + full-scroll rendered");
+
+        StarsUi.SetActivePage(3u);
+        const uint32_t SheetUploadsBeforeBake = StarsUi.QueryStarSheetUploads();
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870, StarsParityDir / "tab-4-baking-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870, StarsParityDir / "tab-4-baking-full.png") &&
+            StarsUi.QueryStarSheetUploads() == SheetUploadsBeforeBake,
+            "Stars parity Tab 4 (Baking Unbaked - 0 uploads) rendered");
+
+        PzStars.StarMapBake.SettingsOpen = true;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870, StarsParityDir / "tab-4-baking-settings.png") &&
+            StarsUi.QueryStarSheetUploads() == SheetUploadsBeforeBake,
+            "Stars parity Tab 4 (Bake settings - 0 uploads) rendered");
+
+        PzStars.StarMapBake.SettingsOpen = false;
+        PzStars.StarMapBake.Baked        = true;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870, StarsParityDir / "tab-4-baking-confirmed.png") &&
+            StarsUi.QueryStarSheetUploads() == SheetUploadsBeforeBake + 1u,
+            "Stars parity Tab 4 (Baked equirectangular RA/Dec celestial map) rendered with 1 upload");
+        PzStars.StarMapBake.Baked = false;
+
+        StarsUi.AccessCarousel().ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool StarsSlideOk = StarsUi.QueryCarousel().QuerySliding() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStarsTok, 340, 870, StarsParityDir / "carousel-slide-0-to-1-p45.png");
+        StarsUi.AccessCarousel().ClearSimulation();
+        StarsUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(StarsSlideOk, "Stars PageCarousel dual-page horizontal slide rendered");
+
+        // 14. Project Zero 1:1 Moon (Lunar) Inspector parity suite (3 tabs: Overview, Appearance, Position across 6 slots + Carousel)
+        const auto MoonsParityDir = RepoRoot / "_ClaudeScratch/cpp-moons-parity";
+        std::filesystem::create_directories(MoonsParityDir, DirEc);
+
+        const OutlinerSlotToken PzMoonTok = AppendEntry(Outliner, "Moon", "Lunar bodies", "env:moon", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        auto& PzMoon = Reg.AccessLunar(PzMoonTok, Bundle.Scene, 0u);
+        PzMoon.ActiveSlotIndex = 0u;
+        PzMoon.Moon            = PzMoon.Slots[0];
+
+        auto& MoonUi = Inspectors.QueryLunar();
+        MoonUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 870,  MoonsParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 3421, MoonsParityDir / "tab-1-overview-full.png"),
+            "Moon parity Tab 1 (Overview) viewport + full-scroll rendered");
+
+        MoonUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 870,  MoonsParityDir / "tab-2-appearance-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 1472, MoonsParityDir / "tab-2-appearance-full.png"),
+            "Moon parity Tab 2 (Appearance) viewport + full-scroll rendered");
+        const uint32_t NightUploadsAfterAppearance = MoonUi.QueryNightPreviewUploads();
+        (void)RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 870, MoonsParityDir / "tab-2-appearance-viewport.png");
+        AllOk &= VerifyRequirement(
+            NightUploadsAfterAppearance > 0u && MoonUi.QueryNightPreviewUploads() == NightUploadsAfterAppearance,
+            "Moon Appearance night-sky preview performs zero redundant uploads across static frames");
+
+        // Verify Has atmosphere ON + Ember preset rendering & 6-slot switching
+        PzMoon.Slots[1].HasAtmosphere  = true;
+        PzMoon.Slots[1].Visible        = true;
+        PzMoon.ActiveSlotIndex         = 1u;
+        PzMoon.Moon                    = PzMoon.Slots[1];
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 1472, MoonsParityDir / "tab-2-appearance-slot2-ember-atmosphere.png"),
+            "Moon parity Tab 2 (Slot 2 Ember + Has atmosphere ON) rendered");
+        PzMoon.Slots[1].HasAtmosphere = false;
+        PzMoon.Slots[1].Visible       = false;
+        PzMoon.ActiveSlotIndex        = 0u;
+        PzMoon.Moon                   = PzMoon.Slots[0];
+
+        MoonUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 870,  MoonsParityDir / "tab-3-position-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 1297, MoonsParityDir / "tab-3-position-full.png"),
+            "Moon parity Tab 3 (Position) viewport + full-scroll rendered");
+
+        MoonUi.AccessCarousel().ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool MoonSlideOk = MoonUi.QueryCarousel().QuerySliding() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMoonTok, 340, 870, MoonsParityDir / "carousel-slide-0-to-1-p45.png");
+        MoonUi.AccessCarousel().ClearSimulation();
+        MoonUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(MoonSlideOk, "Moon PageCarousel dual-page horizontal slide rendered");
     }
 
     AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");

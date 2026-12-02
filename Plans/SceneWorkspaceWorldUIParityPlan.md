@@ -48,7 +48,7 @@ Reference commit: `https://github.com/eosclient0005-crypto/Frontier-/commit/0730
 
 ---
 
-## Phase 3 — World Folder Celestial & Sky Inspectors [IN PROGRESS]
+## Phase 3 — World Folder Celestial & Sky Inspectors [COMPLETED & VERIFIED]
 Following the Scene Workspace `World` Outliner hierarchy (`00-scene-workspace-sun.png`), apply the identical HTML capture -> C++ `ConstructCarouselPages` + `BakedMapCards` -> side-by-side PNG verification loop to:
 1. **`Atmosphere` (`AtmosphereInspector.{h,cpp}`)** — **[COMPLETED & VERIFIED]** (`Exhibits/Images/AtmosphereInspectorParity/01..07-*.png`):
    - **Tab 1 — `Overview`**: `.mp-duo` (`Visibility 3.1 km` with `< 5 km` red alert / `>= 5 km` green eye badge + `Sky light 1.00 ×` synced with Tab 4), interactive `.sk-hero` Sky Study (`Turbidity` × `Rayleigh` 2D drag, illustrated Sun at `14°`, `.mp-cap` clarity caption), 4-pill `.mp-rail`, interactive `Planet & Atmosphere` schematic (`6371 km R`, `60 km top` quadratic Bézier limb + shell drag synced across Tab 3 & Tab 6), 3-cell `.world-quick-presence` (`Visible`, `Line at civil only`, `Orbital view`), `Tags` (`environment`, `sky`), and `Notes`.
@@ -65,8 +65,16 @@ Following the Scene Workspace `World` Outliner hierarchy (`00-scene-workspace-su
    - **Header**: 2-line wrapped `.eyebrow` subtitle (`"Sun component · volumetric light shafts that clouds and fog occlude"`).
    - **Tab 1 — `Overview`**: 3-cell `.world-quick-presence` (`Enabled`, `Cloud interaction`, `Fog interaction`), interactive `Tags` (`environment`, `light`), and `Notes`.
    - **Tab 2 — `Settings`**: `Shafts` (`Intensity 1 ×`, `Anisotropy 0.76 g`, `Decay 0.95`, `Density 1 ×`), `March` (`Maximum distance 400 m`, `Steps 24`), and `Interaction` (`Shaft tint #FFF1D6`).
-4. **`Moons` (`LunarInspector.{h,cpp}`)** — 6-slot lunar body selector (`MoonPresets` / `MoonPresetSizes`), synodic phase gizmo, orbital inclination/direction, and appearance tabs with `ConstructCarouselPages` (queued next).
-5. **`Stars` (`StarfieldInspector.{h,cpp}`)** — magnitude distribution, Milky Way band, scintillation, and 3-state `Star field bake` (`1024 × 512`, 0 uploads until explicit Bake).
+4. **`Moons` (`LunarInspector.{h,cpp}`)** — **[COMPLETED & VERIFIED]** (`Exhibits/Images/MoonInspectorParity/01..03-*.png`):
+   - **6-Slot Multi-Moon Bank (`InspectorInstanceRegister`)**: Independent 6-slot `Luna` / `Ember` / `Ice` / `Rust` / `Chalk` / `Shard` lunar presets per Outliner instance with multi-slot `CombineIntoScene` emission (`MaximumLunarBodySlots`).
+   - **Tab 1 — `Overview`**: `Moon slot` selector (`Moon 1`..`Moon 6`), `.mp-duo` (`Above horizon 28°`, `Moonlight 0.30 lx`), Selenographic `Atlas` (`SUB-EARTH` / `SUB-SOLAR` + interactive `GRID` / `LABELS` / `TERMINATOR` pills), 24h `Sky track` (`+28.0°`, `BEARING` stepper, `RISE 18:00` / `TRANSIT 00:00` / `SET 06:00`, scrubber), 4-stat `.mp-rail`, synodic `Illumination` (`86.4 %`), `<MoonReferenceCards>` (`Position` all-sky zenith chart with live Sun separation + `Texture (UV sphere)` wireframe orientation synced with `Roll` & `Pitch`), `Lunar phase` (`18.3 days`, 3D `LunarSurfaceAtlas` `PhaseGlobe`, `Phase`), 3-cell `.world-quick-presence` (`Visible`, `Follow Sky`, `Has atmosphere`), `Tags`, and `Notes`.
+   - **Tab 2 — `Appearance`**: Horizontal scrolling 6-preset `Moon catalogue` (`Luna`..`Shard` rendered via `LunarSurfaceAtlas`), `Moonlight, size and atmosphere` (`1.60×` / `0.52°` / `None` or `1.00×`, starry night `MoonGlobe` with dashed `0.52°` reference ring & atmospheric limb scatter, `Bright`, `Glow`, `Size`, `"Natural size · 0.52°"`, `Has atmosphere`, `Atmosphere intensity`, `Thickness scale`, `Atmosphere tint #9FC4FF`).
+   - **Tab 3 — `Position`**: `Lunar position` (interactive 3D spherical sky dial + `Azimuth` & `Elevation`, disabled when `Follow Sky` is active) and `Moon rotation` (`168×168` 3D `(Roll, Pitch)` `TurnGlobe` + `Roll`, `Pitch`, and `"Reset orientation"`).
+5. **`Stars` (`StarfieldInspector.{h,cpp}`)** — **[COMPLETED & VERIFIED]** (`Exhibits/Images/StarsInspectorParity/01..03-*.png`):
+   - **Tab 1 — `Overview`**: `.mp-duo` (`Naked eye 1,682`, `Full turn in 20 min`), interactive `.st-hero` dark-sky preview (`4,004 stars · 1.00 px · twinkle 0.45`, `MAG 6.4`, tilted Milky Way + dust lanes, pointer-drag `CelestialRotationDegrees`), 4-stat `.mp-rail`, 14px-inset `.inspector-inline-controls` (`Limiting magnitude`, `Brightness`, `Point Size`, `Celestial rotation`), 5-cell `.world-quick-presence` (`Star field`, `Twinkle`, `Bright star catalogue`, `Milky Way`, `Zodiacal light` OFF by default), `Tags`, and `Notes`.
+   - **Tab 2 — `Motion`**: `Twinkle` (`30 %`, diffraction star + instantaneous `%`, `-4s / -2s / now` scintillation waveform, `Twinkle depth`, `Twinkle rate`) and `Celestial rotation` (`0°`, interactive `0° / 90° / 180° / 270°` circumpolar constellation dial + `Celestial rotation`).
+   - **Tab 3 — `Renderer`**: `Renderer scale` (`Brightness`, `Point Size`, `Loaded —`, `Sidereal Time —` with spec-note icon) and `Zodiacal light` (synced `Zodiacal light` toggle + conditional `Zodiacal radiance`).
+   - **Tab 4 — `Baking`**: `BAKING` / `Browser bake · the 3D viewport uses this` + 3-state `Star field bake` (`Star map`: Unbaked `0` GPU uploads; `2×2` `512×256`..`4096×2048` Bake settings with vector arrows; Baked equirectangular RA `0h..24h` × Dec `+90°..-90°` celestial map).
 
 ## Phase 4 — World Folder Weather, Wind, Clouds & Fog Inspectors
 5. **`Wind` (`WindInspector.{h,cpp}`)** — compass vector gizmo, gust envelope plot, and multi-source vector sum.

@@ -361,7 +361,7 @@ bool InspectorRegistry::ConstructActiveInspector(
         case ResolvedInspectorTarget::Lunar:
         {
             const uint32_t Ord = ComputeMoonDisplayOrdinal(Outliner, Entry->Token);
-            CursorY = Lunar.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessLunar(Entry->Token, Scene, Ord), Ord, Input, LocalMutated, PageSwitched);
+            CursorY = Lunar.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessLunar(Entry->Token, Scene, Ord), Scene.Atmosphere.Solar, Ord, Input, LocalMutated, PageSwitched);
             break;
         }
         case ResolvedInspectorTarget::Starfield:
