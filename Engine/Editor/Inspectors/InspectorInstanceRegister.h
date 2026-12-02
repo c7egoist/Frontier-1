@@ -98,22 +98,31 @@ struct StarfieldInstanceData
 
 struct WindInstanceData
 {
-    GeometricRaster::AtmosphericWindParameters Wind {};
+    GeometricRaster::AtmosphericWindParameters Wind      {};
+    std::vector<std::string>                   Tags      { "environment", "air" };
+    std::vector<InspectorNoteCardItem>         NoteCards { InspectorNoteCardItem{} };
 };
 
 struct HeightFogInstanceData
 {
     GeometricRaster::HeightFogConfiguration HeightFog {};
+    std::vector<std::string>                Tags      { "environment", "fog" };
+    std::vector<InspectorNoteCardItem>      NoteCards { InspectorNoteCardItem{} };
 };
 
 struct AtmosphericFogInstanceData
 {
     GeometricRaster::AerialFogConfiguration AerialFog {};
+    std::vector<std::string>                Tags      { "environment", "fog" };
+    std::vector<InspectorNoteCardItem>      NoteCards { InspectorNoteCardItem{} };
 };
 
 struct LocalFogInstanceData
 {
-    GeometricRaster::LocalFogVolume LocalFog {};
+    GeometricRaster::LocalFogVolume    LocalFog         {};
+    uint32_t                           ShapeChoiceIndex = 0u; // 0=Box, 1=Sphere, 2=Ellipsoid, 3=Diamond, 4=Cylinder, 5=Cone, 6=Prism, 7=Custom
+    std::vector<std::string>           Tags             { "environment", "fog" };
+    std::vector<InspectorNoteCardItem> NoteCards        { InspectorNoteCardItem{} };
 };
 
 struct GodRaysInstanceData

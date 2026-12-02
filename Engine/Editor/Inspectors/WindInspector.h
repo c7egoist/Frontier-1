@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                              WINDINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Wind Inspector (Anemometer Overview + Air Atmospheric Modifiers)
+// 🧩 1:1 Project Zero parity port of Wind Inspector (Overview: Duo + Streaming Flow Hero + Anemometer + Rail + Quick + Tags + Notes; Air)
 
 #pragma once
 
@@ -22,12 +22,29 @@ public:
         OutlinerRecordEntry& Entry, WindInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex, bool Animate = false) noexcept
+    {
+        Carousel.SelectPage(PageIndex, 2u, Animate);
+    }
+
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress) noexcept
+    {
+        Carousel.ConfigureSimulatedSlide(FromPage, ToPage, Direction, Progress);
+    }
+
+    void ClearSimulation() noexcept { Carousel.ClearSimulation(); }
+
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
+    [[nodiscard]] uint32_t QueryHeroFieldUploads() const noexcept { return HeroFieldPreview.QueryUploadCount(); }
 
 private:
-    uint32_t ActivePage   = 0u;
-    uint32_t ActiveDragId = 0u;
-    bool     TallTrace    = false;
+    void UpdateHeroFieldSurface(const WindInstanceData& Instance);
+
+    InspectorPageCarouselState Carousel         {};
+    uint32_t                   ActiveDragId     = 0u;
+    bool                       TallTrace        = false;
+    InspectorPreviewSurface    HeroFieldPreview {};
 };
 
 } // namespace Frontier

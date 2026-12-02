@@ -270,7 +270,14 @@ HeightFogInstanceData& InspectorInstanceRegister::AccessHeightFog(
     {
         It->second.HeightFog = Scene.Atmosphere.Fog.HeightFog;
         It->second.HeightFog.Enabled = true;
-        if (It->second.HeightFog.Density < 1.0e-4f) It->second.HeightFog.Density = 0.018f;
+        if (It->second.HeightFog.Density < 1.0e-4f) It->second.HeightFog.Density = 0.020f;
+        if (std::fabs(It->second.HeightFog.HeightColour.R - 0.84f) < 1.0e-3f &&
+            std::fabs(It->second.HeightFog.HeightColour.G - 0.90f) < 1.0e-3f &&
+            std::fabs(It->second.HeightFog.HeightColour.B - 0.96f) < 1.0e-3f)
+        {
+            // Project Zero Height Fog default Colour: #FFFFFF
+            It->second.HeightFog.HeightColour = { 1.0f, 1.0f, 1.0f };
+        }
     }
     return It->second;
 }
@@ -284,6 +291,11 @@ AtmosphericFogInstanceData& InspectorInstanceRegister::AccessAtmosphericFog(
         It->second.AerialFog = Scene.Atmosphere.Fog.AerialFog;
         It->second.AerialFog.Enabled = true;
         if (It->second.AerialFog.DensityMultiplier < 0.05f) It->second.AerialFog.DensityMultiplier = 1.0f;
+        if (std::fabs(It->second.AerialFog.MieBlend - 0.35f) < 1.0e-3f)
+        {
+            // Project Zero Atmospheric Fog default Mie Blend: 0.40 (40% aerosol)
+            It->second.AerialFog.MieBlend = 0.40f;
+        }
     }
     return It->second;
 }
@@ -298,8 +310,30 @@ LocalFogInstanceData& InspectorInstanceRegister::AccessLocalFog(
         {
             It->second.LocalFog = Scene.Atmosphere.Fog.LocalFogs.front();
         }
+        else
+        {
+            // Project Zero Local Fog defaults: Box, Centre [0,0,0], Half Size [100,100,100], Density 1, Coverage 0.55, Scale 100 m, Anisotropy 0.6
+            It->second.LocalFog.Shape              = GeometricRaster::AtmosphericVolumeShape::Box;
+            It->second.LocalFog.VolumeCenterMeters = { 0.0f, 0.0f, 0.0f };
+            It->second.LocalFog.HalfExtentMeters   = { 100.0f, 100.0f, 100.0f };
+            It->second.LocalFog.Density            = 1.00f;
+            It->second.LocalFog.Coverage           = 0.55f;
+            It->second.LocalFog.FeatureScaleMeters = 100.0f;
+            It->second.LocalFog.AnisotropyG        = 0.60f;
+        }
         It->second.LocalFog.Enabled = true;
         if (It->second.LocalFog.Density < 1.0e-4f) It->second.LocalFog.Density = 0.065f;
+        switch (It->second.LocalFog.Shape)
+        {
+            case GeometricRaster::AtmosphericVolumeShape::Box:       It->second.ShapeChoiceIndex = 0u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Sphere:    It->second.ShapeChoiceIndex = 1u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Ellipsoid: It->second.ShapeChoiceIndex = 2u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Diamond:   It->second.ShapeChoiceIndex = 3u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Cylinder:  It->second.ShapeChoiceIndex = 4u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Cone:      It->second.ShapeChoiceIndex = 5u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Prism:     It->second.ShapeChoiceIndex = 6u; break;
+            default:                                                 It->second.ShapeChoiceIndex = 0u; break;
+        }
     }
     return It->second;
 }

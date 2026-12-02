@@ -1195,6 +1195,174 @@ title = "Overview"
         ExposureUi.AccessCarousel().ClearSimulation();
         ExposureUi.SetActivePage(0u);
         AllOk &= VerifyRequirement(ExpSlideOk, "Exposure PageCarousel dual-page horizontal slide rendered");
+
+        // 19. Project Zero 1:1 Wind Inspector parity suite (?inspect=wind, 2 tabs: Overview + Air)
+        const auto WindParityDir = RepoRoot / "_ClaudeScratch/cpp-wind-parity";
+        std::filesystem::create_directories(WindParityDir, DirEc);
+
+        const OutlinerSlotToken PzWindTok = AppendEntry(Outliner, "Wind", "Advection field", "env:wind", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        auto& PzWind = Reg.AccessWind(PzWindTok, Bundle.Scene);
+        PzWind = WindInstanceData{};
+
+        auto& WindUi = Inspectors.QueryWind();
+        WindUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzWindTok, 340, 980,  WindParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzWindTok, 340, 1671, WindParityDir / "tab-1-overview-full.png"),
+            "Wind parity Tab 1 (Overview: Duo + Streaming Flow Hero + Anemometer + Rail + Quick + Tags + Notes) rendered");
+
+        const uint32_t WindHeroUploads = WindUi.QueryHeroFieldUploads();
+        (void)RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzWindTok, 340, 980, WindParityDir / "tab-1-overview-viewport.png");
+        AllOk &= VerifyRequirement(
+            WindHeroUploads >= 1u && WindUi.QueryHeroFieldUploads() == WindHeroUploads,
+            "Wind streaming hero preview performs zero redundant uploads across static frames");
+
+        WindUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzWindTok, 340, 913, WindParityDir / "tab-2-air-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzWindTok, 340, 913, WindParityDir / "tab-2-air-full.png"),
+            "Wind parity Tab 2 (Air: Atmospheric modifiers) rendered");
+
+        WindUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool WindSlideOk = WindUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzWindTok, 340, 913, WindParityDir / "carousel-slide-0-to-1-p45.png");
+        WindUi.ClearSimulation();
+        WindUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(WindSlideOk, "Wind PageCarousel dual-page horizontal slide rendered");
+
+        // Verify interactive Wind hero drag updates BearingDegrees & SpeedMetersPerSecond live
+        {
+            PaneInputReading DragIn {};
+            DragIn.PrimaryPointer.Enabled = true;
+            DragIn.PrimaryPointer.X       = 215.0f;
+            DragIn.PrimaryPointer.Y       = 335.0f;
+            DragIn.PrimaryPointer.Pressed = true;
+            DragIn.PrimaryPointer.Down    = true;
+            (void)RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzWindTok, 340, 980, WindParityDir / "tab-1-overview-dragged.png", DragIn);
+            DragIn.PrimaryPointer.Pressed = false;
+            DragIn.PrimaryPointer.Down    = false;
+            (void)RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzWindTok, 340, 980, WindParityDir / "tab-1-overview-dragged.png", DragIn);
+            AllOk &= VerifyRequirement(
+                std::fabs(PzWind.Wind.BearingDegrees - 250.0f) > 1.0f &&
+                std::fabs(PzWind.Wind.SpeedMetersPerSecond - 7.0f) > 0.2f,
+                "Wind Overview hero drag interactively updates shared BearingDegrees & SpeedMetersPerSecond");
+            PzWind = WindInstanceData{};
+        }
+
+        // 20. Project Zero 1:1 Height Fog Inspector parity suite (?inspect=height-fog, 3 tabs: Overview + Density + Light)
+        const auto HeightFogParityDir = RepoRoot / "_ClaudeScratch/cpp-heightfog-parity";
+        std::filesystem::create_directories(HeightFogParityDir, DirEc);
+
+        const OutlinerSlotToken PzHeightFogTok = AppendEntry(Outliner, "Height Fog", "Height fog", "env:height-fog", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        if (auto* HfEntry = Outliner.AccessEntry(PzHeightFogTok)) HfEntry->VisibilityEnabled = false;
+        auto& PzHeightFog = Reg.AccessHeightFog(PzHeightFogTok, Bundle.Scene);
+        PzHeightFog = HeightFogInstanceData{};
+        PzHeightFog.HeightFog.Enabled             = false;
+        PzHeightFog.HeightFog.Density             = 0.020f;
+        PzHeightFog.HeightFog.FalloffHeightMeters = 400.0f;
+        PzHeightFog.HeightFog.SunScatterIntensity = 0.60f;
+        PzHeightFog.HeightFog.HeightColour        = { 1.0f, 1.0f, 1.0f };
+
+        auto& HeightFogUi = Inspectors.QueryHeightFog();
+        HeightFogUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzHeightFogTok, 340, 980,  HeightFogParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzHeightFogTok, 340, 1460, HeightFogParityDir / "tab-1-overview-full.png"),
+            "Height Fog parity Tab 1 (Overview: Contrast/WMO duo + Visibility curve + Rail + Inline controls + Quick + Tags + Notes) rendered");
+
+        HeightFogUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzHeightFogTok, 340, 927, HeightFogParityDir / "tab-2-density-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzHeightFogTok, 340, 927, HeightFogParityDir / "tab-2-density-full.png"),
+            "Height Fog parity Tab 2 (Density by altitude) rendered");
+
+        HeightFogUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzHeightFogTok, 340, 913, HeightFogParityDir / "tab-3-light-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzHeightFogTok, 340, 913, HeightFogParityDir / "tab-3-light-full.png"),
+            "Height Fog parity Tab 3 (Light in the fog) rendered");
+
+        HeightFogUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool HfSlideOk = HeightFogUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzHeightFogTok, 340, 927, HeightFogParityDir / "carousel-slide-0-to-1-p45.png");
+        HeightFogUi.ClearSimulation();
+        HeightFogUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(HfSlideOk, "Height Fog PageCarousel dual-page horizontal slide rendered");
+
+        // 21. Project Zero 1:1 Atmospheric Fog Inspector parity suite (?inspect=aerial-fog, 2 tabs: Overview + Spectrum)
+        const auto AerialFogParityDir = RepoRoot / "_ClaudeScratch/cpp-aerialfog-parity";
+        std::filesystem::create_directories(AerialFogParityDir, DirEc);
+
+        const OutlinerSlotToken PzAerialFogTok = AppendEntry(Outliner, "Atmospheric Fog", "Aerial perspective", "env:aerial-fog", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        if (auto* AfEntry = Outliner.AccessEntry(PzAerialFogTok)) AfEntry->VisibilityEnabled = false;
+        auto& PzAerialFog = Reg.AccessAtmosphericFog(PzAerialFogTok, Bundle.Scene);
+        PzAerialFog = AtmosphericFogInstanceData{};
+        PzAerialFog.AerialFog.Enabled             = false;
+        PzAerialFog.AerialFog.DensityMultiplier   = 1.00f;
+        PzAerialFog.AerialFog.StartDistanceMeters = 50.0f;
+        PzAerialFog.AerialFog.MieBlend            = 0.40f;
+
+        auto& AerialFogUi = Inspectors.QueryAtmosphericFog();
+        AerialFogUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAerialFogTok, 340, 980,  AerialFogParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAerialFogTok, 340, 1484, AerialFogParityDir / "tab-1-overview-full.png"),
+            "Atmospheric Fog parity Tab 1 (Overview: FogOverviewStats + Aerial perspective + Quick + Tags + Notes) rendered");
+
+        AerialFogUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAerialFogTok, 340, 928, AerialFogParityDir / "tab-2-spectrum-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAerialFogTok, 340, 928, AerialFogParityDir / "tab-2-spectrum-full.png"),
+            "Atmospheric Fog parity Tab 2 (Spectrum: Spectral transmission + Mie Blend) rendered");
+
+        AerialFogUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool AfSlideOk = AerialFogUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzAerialFogTok, 340, 928, AerialFogParityDir / "carousel-slide-0-to-1-p45.png");
+        AerialFogUi.ClearSimulation();
+        AerialFogUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(AfSlideOk, "Atmospheric Fog PageCarousel dual-page horizontal slide rendered");
+
+        // 22. Project Zero 1:1 Local Fog Inspector parity suite (?inspect=local-fog, 3 tabs: Overview + Medium + Shape)
+        const auto LocalFogParityDir = RepoRoot / "_ClaudeScratch/cpp-localfog-parity";
+        std::filesystem::create_directories(LocalFogParityDir, DirEc);
+
+        const OutlinerSlotToken PzLocalFogTok = AppendEntry(Outliner, "Local Fog", "Local volumetric fog", "env:local-fog", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        auto& PzLocalFog = Reg.AccessLocalFog(PzLocalFogTok, Bundle.Scene);
+        PzLocalFog.LocalFog.Enabled            = true;
+        PzLocalFog.LocalFog.Shape              = GeometricRaster::AtmosphericVolumeShape::Box;
+        PzLocalFog.LocalFog.VolumeCenterMeters = { 0.0f, 0.0f, 0.0f };
+        PzLocalFog.LocalFog.HalfExtentMeters   = { 100.0f, 100.0f, 100.0f };
+        PzLocalFog.LocalFog.Density            = 1.00f;
+        PzLocalFog.LocalFog.Coverage           = 0.55f;
+        PzLocalFog.LocalFog.FeatureScaleMeters = 100.0f;
+        PzLocalFog.LocalFog.AnisotropyG        = 0.60f;
+        PzLocalFog.ShapeChoiceIndex            = 0u;
+
+        auto& LocalFogUi = Inspectors.QueryLocalFog();
+        LocalFogUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalFogTok, 340, 980,  LocalFogParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalFogTok, 340, 1578, LocalFogParityDir / "tab-1-overview-full.png"),
+            "Local Fog parity Tab 1 (Overview: FogOverviewStats + Visibility through fog + Quick + Tags + Notes) rendered");
+
+        LocalFogUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalFogTok, 340, 913, LocalFogParityDir / "tab-2-medium-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalFogTok, 340, 913, LocalFogParityDir / "tab-2-medium-full.png"),
+            "Local Fog parity Tab 2 (Medium + Beam Chamber) rendered");
+
+        LocalFogUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalFogTok, 340, 980,  LocalFogParityDir / "tab-3-shape-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalFogTok, 340, 1370, LocalFogParityDir / "tab-3-shape-full.png"),
+            "Local Fog parity Tab 3 (Fog volume shape + Transform + Calculated world bounds) rendered");
+
+        LocalFogUi.ConfigureSimulatedSlide(1u, 2u, +1, 0.45f);
+        const bool LfSlideOk = LocalFogUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalFogTok, 340, 980, LocalFogParityDir / "carousel-slide-1-to-2-p45.png");
+        LocalFogUi.ClearSimulation();
+        LocalFogUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(LfSlideOk, "Local Fog PageCarousel dual-page horizontal slide rendered");
     }
 
     AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");

@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                            LOCALFOGINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Local Fog Inspector (FogGraph Overview + FogBeamChamber Medium + FogShapePanel Shape)
+// 🧩 1:1 Project Zero parity port of Local Fog Inspector (FogOverviewStats + FogGraph + FogBeamChamber + complete 8-shape FogShapePanel)
 
 #pragma once
 
@@ -22,15 +22,29 @@ public:
         OutlinerRecordEntry& Entry, LocalFogInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex, bool Animate = false) noexcept
+    {
+        Carousel.SelectPage(PageIndex, 3u, Animate);
+    }
+
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress) noexcept
+    {
+        Carousel.ConfigureSimulatedSlide(FromPage, ToPage, Direction, Progress);
+    }
+
+    void ClearSimulation() noexcept { Carousel.ClearSimulation(); }
+
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
+    [[nodiscard]] float    QueryProbeDistanceMeters() const noexcept { return ProbeDistanceMeters; }
 
 private:
     void UpdateShapeGlowSurface(const LocalFogInstanceData& Instance);
 
-    uint32_t                ActivePage          = 0u;
-    uint32_t                ActiveDragId        = 0u;
-    float                   ProbeDistanceMeters = 200.0f;
-    InspectorPreviewSurface ShapeGlowPreview    {};
+    InspectorPageCarouselState Carousel            {};
+    uint32_t                   ActiveDragId        = 0u;
+    float                      ProbeDistanceMeters = 200.0f;
+    InspectorPreviewSurface    ShapeGlowPreview    {};
 };
 
 } // namespace Frontier

@@ -97,8 +97,26 @@ Following the Scene Workspace `World` Outliner hierarchy (`00-scene-workspace-su
 
 ---
 
-## Phase 5 — World Folder Weather, Wind, Clouds & Fog Inspectors
-5. **`Wind` (`WindInspector.{h,cpp}`)** — compass vector gizmo, gust envelope plot, and multi-source vector sum.
-6. **`Height Fog`, `Atmospheric Fog`, `Local Fog` (`HeightFogInspector`, `AtmosphericFogInspector`, `LocalFogInspector`)** — density falloff plots, inscattering tint, and `.world-quick-presence` toggles.
-7. **`Clouds`, `Precipitation`, `Local Cloud` (`CloudInspector`, `PrecipitationInspector`, `LocalCloudInspector`)** — cloud deck altitude/coverage diagram, rain/snow rate & streak optics, and bounded volume controls.
-8. **`World` Collection Folder (`FolderInspector.{h,cpp}`)** — collection summary, `Visible` / `Hidden` tiles, composition bar, tags, and notes.
+## Phase 5 — World Folder Wind & Volumetric Fog Inspectors [COMPLETED & VERIFIED]
+- **Files**: `Engine/Editor/Inspectors/{WindInspector,HeightFogInspector,AtmosphericFogInspector,LocalFogInspector,InspectorInstanceRegister}.{h,cpp}`, `Exhibits/StandaloneInspectorsValidation.cpp`
+- **Side-by-Side Comparison Artifacts**: `Exhibits/Images/WindAndFogInspectorParity/`
+1. **`Wind` (`WindInspector.{h,cpp}`, `?inspect=wind`, 2 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - **Tab 1 — `Overview`**: `.mp-duo` (`Gusting to` / `Lulling to` with `#89e0c4` wind-wave badge), interactive `560×336` `.wf-hero` advection preview (grid + 165 mint-teal curl-noise streaks + `N/E/S/W` compass ring + incoming rim bearing + live drag updating `BearingDegrees` & `SpeedMetersPerSecond` + Beaufort `FORCE 4` caption), `.wf-trace` `Anemometer` (`LAST 60 SECONDS`, `240`-sample trace, 2×3 `MEAN / GUST / LULL / FROM / FORCE / GUST FACTOR` grid), 4-pill `.mp-rail`, 2-cell `.world-quick-presence` (`Enabled`, `Air shear`), `Tags` (`environment`, `air`), and `Notes`.
+   - **Tab 2 — `Air`**: `Atmospheric modifiers · native draft` (`Shear /km`, `Veer d/km`, `Turbulence`, `Steadiness`, `Force —` vector dash, and native mirror note).
+2. **`Height Fog` (`HeightFogInspector.{h,cpp}`, `?inspect=height-fog`, 3 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - **Tab 1 — `Overview`**: `.mp-duo` (`Contrast at 50 m 37 %` + `WMO character Thick fog`), interactive `.fg-vis` `Visibility · CONTRAST TRANSMISSION · 0–400 M` (`98.9 m`, exp-squared curve + `2%` red threshold line + pointer drag updating `Density`), 4-pill `.mp-rail`, uncarded `.inspector-inline-controls` (`Density 1/m`, `Falloff Height m`), `Quick controls` (`Enabled`), `Tags` (`environment`, `fog`), and `Notes`.
+   - **Tab 2 — `Density`**: `Density by altitude` (`0.0200 m⁻¹ datum density`, interactive `0–3 km` exponential falloff profile point updating shared `Density` & `Falloff Height`, `AT FALLOFF HEIGHT` / `AT 2× FALLOFF` tiles, `196 m` / `532 m` / `0.034 % of the light` readouts).
+   - **Tab 3 — `Light`**: `Light in the fog` (`0.60 ×`, `TOWARDS THE SUN` / `AWAY FROM THE SUN` forward-glow horizon swatches, `Sun Scatter`, `Colour #FFFFFF`).
+3. **`Atmospheric Fog` (`AtmosphericFogInspector.{h,cpp}`, `?inspect=aerial-fog`, 2 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - **Tab 1 — `Overview`**: `FogOverviewStats` (`Visibility 4.0 km` with coral vector `△` + `Start 50 m` with cyan vector `◉` + estimate caption), `Aerial perspective` (`4.0 km`, 5-ridge atmospheric perspective preview + interactive `0..4,000 m` probe slider, `Density x`, `Start m`, vector `σ = 0.001 × density / m` note), `Quick controls` (`Enabled`), `Tags` (`environment`, `fog`), and `Notes`.
+   - **Tab 2 — `Spectrum`**: `Spectral transmission` (`40 % aerosol`, interactive `380..780 nm` Rayleigh + Mie transmission plot `81.873 %` at `550 nm`, `Mie Blend`).
+4. **`Local Fog` (`LocalFogInspector.{h,cpp}`, `?inspect=local-fog`, 3 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - **Tab 1 — `Overview`**: `FogOverviewStats` (`Visibility 711 m` + `Coverage 55%`), `Visibility through fog` (`LIVE AUTHORING PROBE` / `MEDIUM DISABLED`, `33.29 %`, interactive `0..2,000 m` `FogGraph` + `Distance · m` drag input + vector `σ = 0.01 × density × coverage / m` note), `Quick controls` (`Enabled`), `Tags` (`environment`, `fog`), and `Notes`.
+   - **Tab 2 — `Medium`**: `Density x`, `Coverage`, `Feature Scale m`, `Anisotropy`, and live Henyey-Greenstein `.fog-beam-chamber` (`BEAM CHAMBER · LIVE`, `ANISOTROPY · 0.60`, `2% · 711 m`, `11% PHYSICAL AT 400 m`).
+   - **Tab 3 — `Shape`**: `Fog volume shape` supporting all 8 `FogShapes` (`Box`, `Sphere`, `Ellipsoid`, `Diamond`, `Cylinder`, `Cone`, `Prism`, `Custom`) with exact isometric wireframes, interactive dimensions (`Width`, `Depth`, `Height`, `Radius`, `Sides`), `Transform · WORLD SPACE` (`Centre X/Y/Z` drag boxes + vector `↺ Centre` reset), and `Calculated world bounds` (`Min / Max / Size` table).
+
+---
+
+## Phase 6 — Remaining World Folder Weather & Collection Inspectors
+1. **`Clouds`, `Precipitation`, `Local Cloud` (`CloudInspector`, `PrecipitationInspector`, `LocalCloudInspector`)** — cloud deck altitude/coverage diagram, rain/snow rate & streak optics, and bounded volume controls.
+2. **`World` Collection Folder (`FolderInspector.{h,cpp}`)** — collection summary, `Visible` / `Hidden` tiles, composition bar, tags, and notes.

@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                           HEIGHTFOGINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Standalone Height Fog Inspector (1:1 HTML parity port of FogCards.jsx + HeightFogVisual.jsx + Inspectors.jsx)
+// 🧩 1:1 Project Zero parity port of Height Fog Inspector (Overview ReferenceCards + Inline Controls + Density + Light)
 
 #pragma once
 
@@ -22,17 +22,29 @@ public:
         OutlinerRecordEntry& Entry, HeightFogInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex, bool Animate = false) noexcept
+    {
+        Carousel.SelectPage(PageIndex, 3u, Animate);
+    }
+
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress) noexcept
+    {
+        Carousel.ConfigureSimulatedSlide(FromPage, ToPage, Direction, Progress);
+    }
+
+    void ClearSimulation() noexcept { Carousel.ClearSimulation(); }
+
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
 
 private:
-    void UpdateLayerSurface(const HeightFogInstanceData& Instance, bool Enabled);
     void UpdateLightStudySurfaces(const HeightFogInstanceData& Instance);
 
-    uint32_t                ActivePage         = 0u;
-    uint32_t                ActiveDragId       = 0u;
-    InspectorPreviewSurface LayerPreview       {};
-    InspectorPreviewSurface TowardsSunPreview  {};
-    InspectorPreviewSurface AwayFromSunPreview {};
+    InspectorPageCarouselState Carousel           {};
+    uint32_t                   ActiveDragId       = 0u;
+    bool                       TallVis            = false;
+    InspectorPreviewSurface    TowardsSunPreview  {};
+    InspectorPreviewSurface    AwayFromSunPreview {};
 };
 
 } // namespace Frontier

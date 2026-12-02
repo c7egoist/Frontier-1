@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                         ATMOSPHERICFOGINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Atmospheric Fog Inspector (AerialRidges Overview + FogSpectrum Spectrum)
+// 🧩 1:1 Project Zero parity port of Atmospheric Fog Inspector (FogOverviewStats + AerialRidges Overview + FogSpectrum Spectrum)
 
 #pragma once
 
@@ -22,16 +22,30 @@ public:
         OutlinerRecordEntry& Entry, AtmosphericFogInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex, bool Animate = false) noexcept
+    {
+        Carousel.SelectPage(PageIndex, 2u, Animate);
+    }
+
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress) noexcept
+    {
+        Carousel.ConfigureSimulatedSlide(FromPage, ToPage, Direction, Progress);
+    }
+
+    void ClearSimulation() noexcept { Carousel.ClearSimulation(); }
+
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
+    [[nodiscard]] float    QueryProbeDistanceMeters() const noexcept { return ProbeDistanceMeters; }
 
 private:
     void UpdateRidgesSurface(const AtmosphericFogInstanceData& Instance);
 
-    uint32_t                ActivePage           = 0u;
-    uint32_t                ActiveDragId         = 0u;
-    float                   ProbeDistanceMeters  = 200.0f;
-    float                   SampleWavelengthNm   = 550.0f;
-    InspectorPreviewSurface RidgePreview         {};
+    InspectorPageCarouselState Carousel            {};
+    uint32_t                   ActiveDragId        = 0u;
+    float                      ProbeDistanceMeters = 200.0f;
+    float                      SampleWavelengthNm  = 550.0f;
+    InspectorPreviewSurface    RidgePreview        {};
 };
 
 } // namespace Frontier

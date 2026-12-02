@@ -384,7 +384,11 @@
     </div>
     <div class="top-actions">
       <div class="inspector-switch" aria-label="Inspector Switcher">
-        <button class="active" data-insp="lensflare">Lens Flare · 4 Tabs</button>
+        <button class="active" data-insp="wind">Wind · 2 Tabs</button>
+        <button data-insp="heightfog">Height Fog · 3 Tabs</button>
+        <button data-insp="aerialfog">Atmospheric Fog · 2 Tabs</button>
+        <button data-insp="localfog">Local Fog · 3 Tabs</button>
+        <button data-insp="lensflare">Lens Flare · 4 Tabs</button>
         <button data-insp="post">Post Process · 1 Tab</button>
         <button data-insp="motionblur">Motion Blur · 2 Tabs</button>
         <button data-insp="exposure">Exposure · 2 Tabs</button>
@@ -501,6 +505,81 @@
 
   <script>
     const INSPECTORS = {
+      wind: {
+        title: "Frontier UI Parity Studio — Wind Inspector (2 Tabs)",
+        cppLabel: "Native C++ · WindInspector.cpp",
+        outlinerLabel: "Wind",
+        shots: [
+          { id: "wd1", idx: "1", label: "Overview (Full)", html: "/Exhibits/Images/WindAndFogInspectorParity/wind-html-1.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/wind-cpp-1.png" },
+          { id: "wd2", idx: "2", label: "Air (Modifiers)", html: "/Exhibits/Images/WindAndFogInspectorParity/wind-html-2.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/wind-cpp-2.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/WindAndFogInspectorParity/wind-cpp-1.png" },
+          { label: "Air",      img: "/Exhibits/Images/WindAndFogInspectorParity/wind-cpp-2.png" },
+        ],
+        boards: [
+          { h: "1. Tab 1 — Overview (HTML Reference vs Native C++)", p: "Gusting/Lulling KPI duo, interactive 560×336 mint-teal advection hero + compass dial, 60-second 240-sample Anemometer trace + 6-tile grid, 4-pill rail, Quick controls, Tags, and Notes.", src: "/Exhibits/Images/WindAndFogInspectorParity/wind-sbs-1.png" },
+          { h: "2. Tab 2 — Air (HTML Reference vs Native C++)", p: "Atmospheric modifiers · native draft (Shear /km, Veer d/km, Turbulence, Steadiness, Force readout).", src: "/Exhibits/Images/WindAndFogInspectorParity/wind-sbs-2.png" },
+        ],
+      },
+      heightfog: {
+        title: "Frontier UI Parity Studio — Height Fog Inspector (3 Tabs)",
+        cppLabel: "Native C++ · HeightFogInspector.cpp",
+        outlinerLabel: "Height Fog",
+        shots: [
+          { id: "hf1", idx: "1", label: "Overview (Full)",     html: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-html-1.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-cpp-1.png" },
+          { id: "hf2", idx: "2", label: "Density by altitude", html: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-html-2.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-cpp-2.png" },
+          { id: "hf3", idx: "3", label: "Light in the fog",    html: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-html-3.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-cpp-3.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-cpp-1.png" },
+          { label: "Density",  img: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-cpp-2.png" },
+          { label: "Light",    img: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-cpp-3.png" },
+        ],
+        boards: [
+          { h: "1. Tab 1 — Overview (HTML Reference vs Native C++)", p: "Contrast at 50 m & WMO character duo, interactive 0–400 m exp-squared Visibility curve, 4-pill rail, uncarded inline Density & Falloff Height sliders, Quick controls, Tags, and Notes.", src: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-sbs-1.png" },
+          { h: "2. Tab 2 — Density by Altitude (HTML Reference vs Native C++)", p: "Interactive 0–3 km exponential falloff profile point updating shared Density & Falloff Height, plus 0 m / 400 m / zenith light survival readouts.", src: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-sbs-2.png" },
+          { h: "3. Tab 3 — Light in the Fog (HTML Reference vs Native C++)", p: "Towards/Away from the sun forward-glow horizon swatches, Sun Scatter, and Colour (#FFFFFF).", src: "/Exhibits/Images/WindAndFogInspectorParity/heightfog-sbs-3.png" },
+        ],
+      },
+      aerialfog: {
+        title: "Frontier UI Parity Studio — Atmospheric Fog Inspector (2 Tabs)",
+        cppLabel: "Native C++ · AtmosphericFogInspector.cpp",
+        outlinerLabel: "Atmospheric Fog",
+        shots: [
+          { id: "af1", idx: "1", label: "Overview (Full)",       html: "/Exhibits/Images/WindAndFogInspectorParity/aerialfog-html-1.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/aerialfog-cpp-1.png" },
+          { id: "af2", idx: "2", label: "Spectral transmission", html: "/Exhibits/Images/WindAndFogInspectorParity/aerialfog-html-2.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/aerialfog-cpp-2.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/WindAndFogInspectorParity/aerialfog-cpp-1.png" },
+          { label: "Spectrum", img: "/Exhibits/Images/WindAndFogInspectorParity/aerialfog-cpp-2.png" },
+        ],
+        boards: [
+          { h: "1. Tab 1 — Overview (HTML Reference vs Native C++)", p: "FogOverviewStats (4.0 km Visibility + 50 m Start), 5-ridge Aerial perspective preview + interactive probe slider, Density, Start, Quick controls, Tags, and Notes.", src: "/Exhibits/Images/WindAndFogInspectorParity/aerialfog-sbs-1.png" },
+          { h: "2. Tab 2 — Spectrum (HTML Reference vs Native C++)", p: "Interactive 380–780 nm Rayleigh + Mie spectral transmission curve and Mie Blend.", src: "/Exhibits/Images/WindAndFogInspectorParity/aerialfog-sbs-2.png" },
+        ],
+      },
+      localfog: {
+        title: "Frontier UI Parity Studio — Local Fog Inspector (3 Tabs)",
+        cppLabel: "Native C++ · LocalFogInspector.cpp",
+        outlinerLabel: "Local Fog",
+        shots: [
+          { id: "lfv1", idx: "1", label: "Overview (Full)",  html: "/Exhibits/Images/WindAndFogInspectorParity/localfog-html-1.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/localfog-cpp-1.png" },
+          { id: "lfv2", idx: "2", label: "Medium + Chamber", html: "/Exhibits/Images/WindAndFogInspectorParity/localfog-html-2.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/localfog-cpp-2.png" },
+          { id: "lfv3", idx: "3", label: "Shape (8 Forms)",  html: "/Exhibits/Images/WindAndFogInspectorParity/localfog-html-3.png", cpp: "/Exhibits/Images/WindAndFogInspectorParity/localfog-cpp-3.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/WindAndFogInspectorParity/localfog-cpp-1.png" },
+          { label: "Medium",   img: "/Exhibits/Images/WindAndFogInspectorParity/localfog-cpp-2.png" },
+          { label: "Shape",    img: "/Exhibits/Images/WindAndFogInspectorParity/localfog-cpp-3.png" },
+        ],
+        boards: [
+          { h: "1. Tab 1 — Overview (HTML Reference vs Native C++)", p: "FogOverviewStats (711 m Visibility + 55% Coverage), interactive 0–2,000 m Visibility through fog probe + Distance drag input, Quick controls, Tags, and Notes.", src: "/Exhibits/Images/WindAndFogInspectorParity/localfog-sbs-1.png" },
+          { h: "2. Tab 2 — Medium (HTML Reference vs Native C++)", p: "Density, Coverage, Feature Scale, Anisotropy, and live Henyey-Greenstein Beam Chamber diagram.", src: "/Exhibits/Images/WindAndFogInspectorParity/localfog-sbs-2.png" },
+          { h: "3. Tab 3 — Shape (HTML Reference vs Native C++)", p: "8 isometric FogShapes (Box, Sphere, Ellipsoid, Diamond, Cylinder, Cone, Prism, Custom), interactive dimensions, World Space Centre X/Y/Z + reset, and Calculated world bounds.", src: "/Exhibits/Images/WindAndFogInspectorParity/localfog-sbs-3.png" },
+          { h: "4. Native C++ PageCarousel — Mid-Slide Frame (Medium → Shape)", p: "Rendered directly by C++ ConstructCarouselPages via ConfigureSimulatedSlide.", src: "/Exhibits/Images/WindAndFogInspectorParity/localfog-slide.png" },
+        ],
+      },
       lensflare: {
         title: "Frontier UI Parity Studio — Lens Flare Inspector (4 Tabs)",
         cppLabel: "Native C++ · LensFlareInspector.cpp",
@@ -912,7 +991,7 @@
       .then((txt) => { document.getElementById("plan-content").textContent = txt; })
       .catch(() => {});
 
-    renderInspector("lensflare");
+    renderInspector("wind");
   </script>
 </body>
 </html>
