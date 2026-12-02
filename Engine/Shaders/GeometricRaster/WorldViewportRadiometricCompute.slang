@@ -218,7 +218,11 @@ struct GpuPhotometricLamp64
 [[vk::binding(34, 0)]] RWStructuredBuffer<float4>                    PingDirectDiffuse;
 [[vk::binding(35, 0)]] RWStructuredBuffer<float4>                    PongDirectDiffuse;
 [[vk::binding(36, 0)]] Sampler2D<float>                              PrimaryVisDepthTex2D;
+#ifdef FRONTIER_USE_HW_RAY_QUERY
+[[vk::binding(37, 0)]] RaytracingAccelerationStructure               SceneHardwareTlas;
+#else
 [[vk::binding(37, 0)]] StructuredBuffer<float4>                      CwbvhNodes;
+#endif
 [[vk::binding(38, 0)]] StructuredBuffer<float4>                      CwbvhTris;
 [[vk::binding(39, 0)]] StructuredBuffer<GpuCwbvhTriShading64>        CwbvhTriShading;
 [[vk::binding(40, 0)]] StructuredBuffer<GpuCwbvhTlasNode32>          CwbvhTlasNodes;
@@ -1705,6 +1709,169 @@ float IntersectTlasAabbMinT(float3 Origin, float3 InvDir, float3 BoxMin, float3 
     return (NearT <= FarT) ? NearT : 1.0e30;
 }
 
+#ifdef FRONTIER_USE_HW_RAY_QUERY
+float3 UnpackCwbvhLocalOctNormal32(uint Packed)
+{
+    if (Packed == 0u)
+    {
+        return float3(0.0, 0.0, 1.0);
+    }
+    float Ox = float(Packed & 0xFFFFu) * (2.0 / 65535.0) - 1.0;
+    float Oy = float((Packed >> 16u) & 0xFFFFu) * (2.0 / 65535.0) - 1.0;
+    float3 N = float3(Ox, Oy, 1.0 - abs(Ox) - abs(Oy));
+    if (N.z < 0.0)
+    {
+        float2 Folded = (1.0 - abs(N.yx)) * select(N.xy >= float2(0.0), float2(1.0), float2(-1.0));
+        N.x = Folded.x;
+        N.y = Folded.y;
+    }
+    return normalize(N);
+}
+
+[noinline]
+RayHitReading TraceSceneClosestHwRayQuery(float3 Origin, float3 Dir, float MinT, float MaxT, uint InstanceMask)
+{
+    RayHitReading Res;
+    Res.Hit             = false;
+    Res.Distance        = MaxT;
+    Res.Position        = Origin;
+    Res.ShadingNormal   = float3(0.0, 0.0, 1.0);
+    Res.GeomNormal      = float3(0.0, 0.0, 1.0);
+    Res.MaterialSlot    = 0u;
+    Res.LodLevel        = 0u;
+    Res.MaxLodLevel     = 0u;
+    Res.ClusterOrdinal  = 0u;
+    Res.InstanceIndex   = 0xFFFFFFFFu;
+    Res.GroupOrdinal    = 0u;
+    Res.TriangleOrdinal = 0u;
+    Res.SeamEdgeMask    = 0u;
+    Res.SelfErrorMeters = 0.0;
+    Res.EdgeDistMeters  = 1.0e9;
+    Res.SeamDistMeters  = 1.0e9;
+    Res.SurfaceUv       = float2(0.0, 0.0);
+
+    if (WorldUniforms.SurfelStepControl.w == 0u || MaxT <= MinT)
+    {
+        return Res;
+    }
+
+    RayDesc Desc;
+    Desc.Origin    = Origin;
+    Desc.Direction = Dir;
+    Desc.TMin      = MinT;
+    Desc.TMax      = MaxT;
+
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> Query;
+    Query.TraceRayInline(SceneHardwareTlas, RAY_FLAG_FORCE_OPAQUE, InstanceMask, Desc);
+    while (Query.Proceed())
+    {
+    }
+
+    if (Query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+    {
+        return Res;
+    }
+
+    float  BestT        = Query.CommittedRayT();
+    float2 BestUV       = Query.CommittedTriangleBarycentrics();
+    uint   BestInstIdx  = Query.CommittedInstanceID();
+    uint   BestLocalTri = Query.CommittedPrimitiveIndex();
+
+    GpuCwbvhTlasInstance128 WinInst = CwbvhTlasInstances[BestInstIdx];
+    GpuCwbvhTriShading64    Sh      = CwbvhTriShading[WinInst.BlasOffsets.z + BestLocalTri];
+    float3 BestLocalGeomN           = UnpackCwbvhLocalOctNormal32(Sh.MaterialClusterPack.z);
+
+    float  W0 = max(0.0, 1.0 - BestUV.x - BestUV.y);
+    float3 LocalSmoothN = Sh.Normal0AndMeta.xyz * W0 + Sh.Normal1AndUvA.xyz * BestUV.x + Sh.Normal2AndUvB.xyz * BestUV.y;
+
+    float3 WorldGeomRaw = float3(
+        WinInst.WorldToLocalRow0.x * BestLocalGeomN.x + WinInst.WorldToLocalRow1.x * BestLocalGeomN.y + WinInst.WorldToLocalRow2.x * BestLocalGeomN.z,
+        WinInst.WorldToLocalRow0.y * BestLocalGeomN.x + WinInst.WorldToLocalRow1.y * BestLocalGeomN.y + WinInst.WorldToLocalRow2.y * BestLocalGeomN.z,
+        WinInst.WorldToLocalRow0.z * BestLocalGeomN.x + WinInst.WorldToLocalRow1.z * BestLocalGeomN.y + WinInst.WorldToLocalRow2.z * BestLocalGeomN.z);
+    float3 WorldSmoothRaw = float3(
+        WinInst.WorldToLocalRow0.x * LocalSmoothN.x + WinInst.WorldToLocalRow1.x * LocalSmoothN.y + WinInst.WorldToLocalRow2.x * LocalSmoothN.z,
+        WinInst.WorldToLocalRow0.y * LocalSmoothN.x + WinInst.WorldToLocalRow1.y * LocalSmoothN.y + WinInst.WorldToLocalRow2.y * LocalSmoothN.z,
+        WinInst.WorldToLocalRow0.z * LocalSmoothN.x + WinInst.WorldToLocalRow1.z * LocalSmoothN.y + WinInst.WorldToLocalRow2.z * LocalSmoothN.z);
+
+    float  GeomLen   = length(WorldGeomRaw);
+    float3 RawGeom   = (GeomLen > 1.0e-10) ? (WorldGeomRaw / GeomLen) : float3(0.0, 0.0, 1.0);
+    float  SmoothLen = length(WorldSmoothRaw);
+    float3 SmoothN   = (SmoothLen > 1.0e-10) ? (WorldSmoothRaw / SmoothLen) : RawGeom;
+
+    if (dot(RawGeom, Dir) > 0.0)
+    {
+        RawGeom = -RawGeom;
+        SmoothN = -SmoothN;
+    }
+    if (dot(SmoothN, -Dir) < 0.0)
+    {
+        SmoothN = normalize(SmoothN - Dir * (dot(SmoothN, -Dir) - 0.02));
+    }
+
+    uint   MetaWord = asuint(Sh.Normal0AndMeta.w) & 0x3FFFFFFFu;
+    uint   UvWordA  = asuint(Sh.Normal1AndUvA.w)  & 0x3FFFFFFFu;
+    uint   UvWordB  = asuint(Sh.Normal2AndUvB.w)  & 0x3FFFFFFFu;
+    float2 Uv0      = float2(float(UvWordA & 0x3FFu), float((UvWordA >> 10u) & 0x3FFu)) * (4.0 / 1023.0);
+    float2 Uv1      = float2(float((UvWordA >> 20u) & 0x3FFu), float(UvWordB & 0x3FFu)) * (4.0 / 1023.0);
+    float2 Uv2      = float2(float((UvWordB >> 10u) & 0x3FFu), float((UvWordB >> 20u) & 0x3FFu)) * (4.0 / 1023.0);
+
+    Res.Hit             = true;
+    Res.Distance        = BestT;
+    Res.Position        = Origin + Dir * BestT;
+    Res.GeomNormal      = RawGeom;
+    Res.ShadingNormal   = SmoothN;
+    uint LocalTriMat    = Sh.MaterialClusterPack.x & 0xFFFFu;
+    Res.MaterialSlot    = (((WinInst.InstanceFlags.x & kCwbvhInstanceFlagOverrideMaterial) != 0u) || (LocalTriMat == 0u))
+                            ? WinInst.InstanceFlags.y
+                            : LocalTriMat;
+    Res.LodLevel        = MetaWord & 0xFu;
+    Res.MaxLodLevel     = (MetaWord >> 4u) & 0xFu;
+    Res.SeamEdgeMask    = (MetaWord >> 8u) & 0x7u;
+    Res.GroupOrdinal    = (MetaWord >> 11u) & 0x7FFFFu;
+    Res.ClusterOrdinal  = WinInst.BlasOffsets.w + Sh.MaterialClusterPack.y;
+    Res.InstanceIndex   = WinInst.InstanceFlags.z;
+    Res.TriangleOrdinal = WinInst.BlasOffsets.z + BestLocalTri;
+    Res.SelfErrorMeters = max(0.0, asfloat(Sh.MaterialClusterPack.w));
+    Res.SurfaceUv       = Uv0 * W0 + Uv1 * BestUV.x + Uv2 * BestUV.y;
+    return Res;
+}
+
+[noinline]
+bool TraceSceneAnyHitHwRayQuery(float3 Origin, float3 Dir, float MinT, float MaxT)
+{
+    if (WorldUniforms.SurfelStepControl.w == 0u || MaxT <= MinT)
+    {
+        return false;
+    }
+
+    RayDesc Desc;
+    Desc.Origin    = Origin;
+    Desc.Direction = Dir;
+    Desc.TMin      = MinT;
+    Desc.TMax      = MaxT;
+
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> Query;
+    Query.TraceRayInline(SceneHardwareTlas, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, 0x02u, Desc);
+    while (Query.Proceed())
+    {
+        if (Query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+        {
+            uint CandInst = Query.CandidateInstanceID();
+            uint CandPrim = Query.CandidatePrimitiveIndex();
+            GpuCwbvhTlasInstance128 Inst = CwbvhTlasInstances[CandInst];
+            if ((Inst.InstanceFlags.x & kCwbvhInstanceThinGlassShadowBit) == 0u)
+            {
+                GpuCwbvhTriShading64 Sh = CwbvhTriShading[Inst.BlasOffsets.z + CandPrim];
+                if ((Sh.MaterialClusterPack.x & (1u << 16u)) != 0u)
+                {
+                    Query.CommitNonOpaqueTriangleHit();
+                }
+            }
+        }
+    }
+    return (Query.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+}
+#else
 [noinline]
 RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, uint TlasNodeCount)
 {
@@ -2010,12 +2177,15 @@ bool TraceSceneAnyHitCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, u
     }
     return false;
 }
+#endif // FRONTIER_USE_HW_RAY_QUERY
 
 [noinline]
 RayHitReading TraceSceneClosest(float3 Origin, float3 Dir, float MinT, float MaxT)
 {
     uint CwbvhTlasCount = WorldUniforms.SurfelStepControl.w;
-#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+#ifdef FRONTIER_USE_HW_RAY_QUERY
+    return TraceSceneClosestHwRayQuery(Origin, Dir, MinT, MaxT, 0x01u);
+#elif defined(FRONTIER_HIGHEND_CWBVH_ONLY)
     return TraceSceneClosestCwbvh8(Origin, Dir, MinT, MaxT, CwbvhTlasCount);
 #else
     uint ActiveClips    = (WorldUniforms.GiPortalCounts.w >> 8u) & 0xFFu;
@@ -2162,7 +2332,9 @@ RayHitReading TraceSceneClosest(float3 Origin, float3 Dir, float MinT, float Max
 bool TraceSceneAnyHit(float3 Origin, float3 Dir, float MinT, float MaxT)
 {
     uint CwbvhTlasCount = WorldUniforms.SurfelStepControl.w;
-#ifdef FRONTIER_HIGHEND_CWBVH_ONLY
+#ifdef FRONTIER_USE_HW_RAY_QUERY
+    return TraceSceneAnyHitHwRayQuery(Origin, Dir, MinT, MaxT);
+#elif defined(FRONTIER_HIGHEND_CWBVH_ONLY)
     return TraceSceneAnyHitCwbvh8(Origin, Dir, MinT, MaxT, CwbvhTlasCount);
 #else
     uint ActiveClips    = (WorldUniforms.GiPortalCounts.w >> 8u) & 0xFFu;
@@ -6584,12 +6756,26 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     bool TemporalSvgfStep     = (WorldUniforms.DenoiseStepParams.y & DenoiseTemporalSvgfBit) != 0u;
     bool InitialMultiStepPass = (WorldUniforms.DenoiseStepParams.y & 32u) != 0u;
 
-    float4 CenterPos    = GBufPosMask[PixelIdx];
+    float4 CenterPos = GBufPosMask[PixelIdx];
+    if (!FinalToneStackStep && CenterPos.w <= 0.0)
+    {
+        // Fast early-out for sky/background pixels on intermediate À-Trous & temporal passes
+        PongShadowAo[PixelIdx]           = float4(1.0, 1.0, 0.0, 1.0);
+        PongIndirectIrradiance[PixelIdx] = float4(0.0);
+        PongDirectDiffuse[PixelIdx]      = float4(0.0);
+        if (TemporalSvgfStep)
+        {
+            CurrTemporalIndirect[PixelIdx] = float4(0.0);
+            CurrTemporalMoments[PixelIdx]  = float4(0.0);
+        }
+        return;
+    }
+
     float4 CenterNorm   = GBufNormAo[PixelIdx];
     float4 InShadAo     = PingShadowAo[PixelIdx];
     float4 InIndir      = (CenterPos.w > 0.0 && !UpsampleHalfResNow) ? PingIndirectIrradiance[PixelIdx] : float4(0.0);
     float4 InDirectDiff = (CenterPos.w > 0.0) ? PingDirectDiffuse[PixelIdx] : float4(0.0);
-    float4 CenterAlb    = GBufAlbedo[PixelIdx];
+    float4 CenterAlb    = FinalToneStackStep ? GBufAlbedo[PixelIdx] : float4(0.0);
 
     float  OutSunVis     = InShadAo.x;
     float  OutDiffAo     = InShadAo.y;
@@ -6868,12 +7054,14 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         float  SumWDir    = 0.0;
         float  MaxBlock   = OutBlocker;
 
-        [loop]
+        [unroll]
         for (int KY = -1; KY <= 1; ++KY)
         {
-            [loop]
+            float Wy = (KY == 0) ? 1.0 : 0.5;
+            [unroll]
             for (int KX = -1; KX <= 1; ++KX)
             {
+                float WKernel = Wy * ((KX == 0) ? 1.0 : 0.5);
                 int2 SCoord = clamp(int2(DispatchThreadID.xy) + int2(KX, KY) * StridePx,
                                     int2(0, 0),
                                     int2(int(Width) - 1, int(Height) - 1));
@@ -6887,7 +7075,8 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                 float  DistSq    = float((KX * StridePx) * (KX * StridePx) + (KY * StridePx) * (KY * StridePx));
                 float3 WorldDiff = NPos.xyz - CenterPos.xyz;
                 float  PlaneDist = abs(dot(CenterN, WorldDiff));
-                float  WPlane    = exp(-PlaneDist * 65.0);
+                // Use fast hardware MUFU.EX2 (1.44269504 = 1/ln(2)) instead of 5 transcendental exp() calls per tap!
+                float  WPlane    = exp2(-PlaneDist * (65.0 * 1.44269504));
                 float  NrmCos    = saturate(dot(CenterN, NNrm));
                 float  NrmCos2   = NrmCos * NrmCos;
                 float  NrmCos4   = NrmCos2 * NrmCos2;
@@ -6899,7 +7088,7 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
                 if (SpatialSunDenoise)
                 {
-                    float WVis = exp(-DistSq * Inv2SigS) * WGeom;
+                    float WVis = exp2(-DistSq * (Inv2SigS * 1.44269504)) * WGeom;
                     SumVis  += NShAo.x * WVis;
                     SumWVis += WVis;
                     if (PlaneDist < 0.03 && WNrm > 0.5)
@@ -6910,8 +7099,8 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
                 if (SpatialAoDenoise)
                 {
-                    float WDistAo = exp(-dot(WorldDiff, WorldDiff) * InvWorldAo);
-                    float WAo     = exp(-DistSq * Inv2SigA) * WPlane * NrmCos16 * WDistAo;
+                    float WDistAo = rcp(1.0 + dot(WorldDiff, WorldDiff) * InvWorldAo);
+                    float WAo     = WKernel * WPlane * NrmCos16 * WDistAo;
                     SumAo  += NShAo.y * WAo;
                     SumWAo += WAo;
                 }
@@ -6919,11 +7108,11 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                 if (FilterGi)
                 {
                     float4 NGi  = PingIndirectIrradiance[SIdx];
-                    float  WGi  = exp(-DistSq * Inv2SigGi) * exp(-PlaneDist * DenoiseGiPlaneDecay) * NrmCos12;
+                    float  WGi  = WKernel * exp2(-PlaneDist * (DenoiseGiPlaneDecay * 1.44269504)) * NrmCos12;
                     if (UseVarGuide)
                     {
                         float NLum = dot(NGi.xyz, float3(0.2126, 0.7152, 0.0722));
-                        WGi *= exp(-abs(CenterGiLum - NLum) * InvPhiLum);
+                        WGi *= exp2(-abs(CenterGiLum - NLum) * (InvPhiLum * 1.44269504));
                     }
                     SumGi    += NGi.xyz * WGi;
                     SumWGi   += WGi;
@@ -6937,7 +7126,7 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
                     float  NVis = CenterSelf ? OutAreaEmVis : NShAo.w;
                     if (NDir.w > 0.5)
                     {
-                        float WDir = exp(-DistSq * Inv2SigDir) * WGeom;
+                        float WDir = WKernel * WGeom;
                         SumDir     += NDir.xyz * WDir;
                         SumAreaVis += NVis     * WDir;
                         SumWDir    += WDir;
@@ -7167,6 +7356,14 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 float TraceSceneShadowDepthClosest(float3 Origin, float3 Dir, float MinT, float MaxT)
 {
     uint CwbvhTlasCount = WorldUniforms.SurfelStepControl.w;
+#ifdef FRONTIER_USE_HW_RAY_QUERY
+    if (CwbvhTlasCount > 0u)
+    {
+        RayHitReading HwHit = TraceSceneClosestHwRayQuery(Origin, Dir, MinT, MaxT, 0x02u);
+        return HwHit.Hit ? HwHit.Distance : 1.0e6;
+    }
+    return 1.0e6;
+#else
     uint ActiveClips    = (WorldUniforms.GiPortalCounts.w >> 8u) & 0xFFu;
     if (CwbvhTlasCount > 0u && ActiveClips == 0u)
     {
@@ -7228,6 +7425,7 @@ float TraceSceneShadowDepthClosest(float3 Origin, float3 Dir, float MinT, float 
         }
     }
     return AnyHit ? BestT : 1.0e6;
+#endif
 }
 
 [shader("compute")]

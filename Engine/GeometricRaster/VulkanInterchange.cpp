@@ -150,24 +150,55 @@ bool VulkanInterchange::InitializeInterchange(
     std::vector<VkPhysicalDevice> Adapters(AdapterCount);
     vkEnumeratePhysicalDevices(InstanceHandle, &AdapterCount, Adapters.data());
 
-    // Prefer discrete or integrated hardware GPU when present; otherwise select SwiftShader / CPU adapter
-    PhysicalAdapter = Adapters.front();
+    // Score all enumerated physical devices so Discrete RTX/GTX GPUs ALWAYS win over laptop/desktop CPU iGPUs
+    PhysicalAdapter     = Adapters.front();
+    HardwareAccelerated = false;
+    DiscreteGpu         = false;
+    uint64_t BestScore  = 0ull;
     for (VkPhysicalDevice Candidate : Adapters)
     {
         VkPhysicalDeviceProperties Props {};
         vkGetPhysicalDeviceProperties(Candidate, &Props);
-        if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-            Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+        VkPhysicalDeviceMemoryProperties CandMem {};
+        vkGetPhysicalDeviceMemoryProperties(Candidate, &CandMem);
+        uint64_t CandVramMiB = 0ull;
+        for (uint32_t H = 0u; H < CandMem.memoryHeapCount; ++H)
         {
-            PhysicalAdapter     = Candidate;
-            HardwareAccelerated = true;
-            break;
+            if ((CandMem.memoryHeaps[H].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
+            {
+                CandVramMiB += static_cast<uint64_t>(CandMem.memoryHeaps[H].size) >> 20u;
+            }
+        }
+
+        uint64_t Score = CandVramMiB;
+        if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+        {
+            Score += (1ull << 40u);
+        }
+        else if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU)
+        {
+            Score += (1ull << 36u);
+        }
+        else if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+        {
+            Score += (1ull << 32u);
+        }
+        if (Score > BestScore)
+        {
+            BestScore       = Score;
+            PhysicalAdapter = Candidate;
         }
     }
 
     VkPhysicalDeviceProperties SelectedProps {};
     vkGetPhysicalDeviceProperties(PhysicalAdapter, &SelectedProps);
-    AdapterName       = SelectedProps.deviceName;
+    AdapterName         = SelectedProps.deviceName;
+    VendorId            = SelectedProps.vendorID;
+    DeviceId            = SelectedProps.deviceID;
+    DiscreteGpu         = (SelectedProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
+    HardwareAccelerated = DiscreteGpu ||
+                          (SelectedProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ||
+                          (SelectedProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU);
     TimestampPeriodNs = (SelectedProps.limits.timestampPeriod > 0.0f) ? SelectedProps.limits.timestampPeriod : 1.0f;
 
     uint32_t QueueGroupCount = 0u;
@@ -503,8 +534,9 @@ bool VulkanInterchange::InitializeInterchange(
         return false;
     }
 
-    NextTimelineTick     = 1ull;
-    DeviceLocalVramBytes = 0ull;
+    NextTimelineTick          = 1ull;
+    DeviceLocalVramBytes      = 0ull;
+    RebarHostVisibleVramBytes = 0ull;
     if (PhysicalAdapter != VK_NULL_HANDLE)
     {
         VkPhysicalDeviceMemoryProperties MemProps {};
@@ -514,6 +546,18 @@ bool VulkanInterchange::InitializeInterchange(
             if ((MemProps.memoryHeaps[HeapIdx].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
             {
                 DeviceLocalVramBytes += static_cast<uint64_t>(MemProps.memoryHeaps[HeapIdx].size);
+            }
+        }
+        for (uint32_t TypeIdx = 0u; TypeIdx < MemProps.memoryTypeCount; ++TypeIdx)
+        {
+            const VkMemoryPropertyFlags Flags = MemProps.memoryTypes[TypeIdx].propertyFlags;
+            constexpr VkMemoryPropertyFlags RebarMask =
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+            if ((Flags & RebarMask) == RebarMask && MemProps.memoryTypes[TypeIdx].heapIndex < MemProps.memoryHeapCount)
+            {
+                RebarHostVisibleVramBytes = std::max<uint64_t>(
+                    RebarHostVisibleVramBytes,
+                    static_cast<uint64_t>(MemProps.memoryHeaps[MemProps.memoryTypes[TypeIdx].heapIndex].size));
             }
         }
     }
@@ -695,7 +739,11 @@ void VulkanInterchange::TeardownInterchange() noexcept
         vkDestroyDevice(LogicalDevice, nullptr);
         LogicalDevice = VK_NULL_HANDLE;
     }
-    DeviceLocalVramBytes = 0ull;
+    DeviceLocalVramBytes      = 0ull;
+    RebarHostVisibleVramBytes = 0ull;
+    VendorId                  = 0u;
+    DeviceId                  = 0u;
+    DiscreteGpu               = false;
     DeviceLostObserved.store(false, std::memory_order_relaxed);
     LastSubmitResult.store(VK_SUCCESS, std::memory_order_relaxed);
 

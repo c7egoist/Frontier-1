@@ -92,8 +92,12 @@ public:
     [[nodiscard]] VkCommandPool    AccessCommandAllocator() const noexcept    { return PrimaryCommandAllocator; }
     [[nodiscard]] VkSemaphore      AccessTimelineSemaphore() const noexcept { return TimelineSyncHandle; }
     [[nodiscard]] std::string_view QueryAdapterName() const noexcept     { return AdapterName; }
+    [[nodiscard]] uint32_t         QueryVendorId() const noexcept        { return VendorId; }
+    [[nodiscard]] uint32_t         QueryDeviceId() const noexcept        { return DeviceId; }
     [[nodiscard]] bool             QueryHardwareAccelerated() const noexcept { return HardwareAccelerated; }
+    [[nodiscard]] bool             QueryIsDiscreteGpu() const noexcept   { return DiscreteGpu; }
     [[nodiscard]] uint64_t         QueryDeviceLocalVramBytes() const noexcept { return DeviceLocalVramBytes; }
+    [[nodiscard]] uint64_t         QueryRebarHostVisibleVramBytes() const noexcept { return RebarHostVisibleVramBytes; }
     [[nodiscard]] bool             QueryHardwareRayQuerySupported() const noexcept { return HardwareRayQuerySupported; }
     [[nodiscard]] bool             QueryUsesKhrDynamicRendering() const noexcept { return DynamicRenderingEnabled; }
     [[nodiscard]] bool             QueryUsesKhrSynchronization2() const noexcept { return Synchronization2Enabled; }
@@ -199,6 +203,9 @@ private:
     std::filesystem::path SharedPipelineCachePath   {};               // [-]     - Driver-UUID validated cache path in OS temp directory
     uint64_t         NextTimelineTick               = 1ull;           // [count] - Next timeline signal counter
     uint64_t         DeviceLocalVramBytes           = 0ull;           // [B]     - Sum of VK_MEMORY_HEAP_DEVICE_LOCAL_BIT heaps
+    uint64_t         RebarHostVisibleVramBytes      = 0ull;           // [B]     - Largest DEVICE_LOCAL | HOST_VISIBLE BAR heap (ReBAR)
+    uint32_t         VendorId                       = 0u;             // [-]     - PCI vendor ID
+    uint32_t         DeviceId                       = 0u;             // [-]     - PCI device ID
     mutable std::atomic<bool>     DeviceLostObserved { false };       // [-]     - Latched true on VK_ERROR_DEVICE_LOST
     mutable std::atomic<VkResult> LastSubmitResult   { VK_SUCCESS };  // [-]     - Most recent vkQueueSubmit VkResult
     uint32_t         QueueOrdinal                   = 0u;             // [idx]   - Selected queue family index
@@ -207,6 +214,7 @@ private:
     uint32_t         TimestampValidBits             = 0u;             // [bits]  - Queue timestamp valid bit width
     bool             UseKhrTimelineEntry            = false;          // [-]     - True when KHR extension entry points are active
     bool             HardwareAccelerated            = false;          // [-]     - True when discrete/integrated GPU is active
+    bool             DiscreteGpu                    = false;          // [-]     - True when VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
     bool             HardwareRayQuerySupported      = false;          // [-]     - True when VK_KHR_acceleration_structure + VK_KHR_ray_query active
     bool             DynamicRenderingEnabled        = false;          // [-]     - True when VK_KHR_dynamic_rendering is active
     bool             Synchronization2Enabled        = false;          // [-]     - True when VK_KHR_synchronization2 is active

@@ -807,6 +807,10 @@ int LaunchDesktopWorkspace(
                 [&]()
                 {
                     EnsureProjectBrowserReady();
+                    if (HostProjectBrowserPtr)
+                    {
+                        HostProjectBrowserPtr->RefreshEntryThumbnailsFromDisk();
+                    }
                     DesktopWindow.ApplyTitle(InitialOptions.WindowTitle);
                     CurrentSurface = ActiveHostSurface::ProjectBrowserSurface;
                 });
@@ -1930,8 +1934,16 @@ int LaunchDesktopWorkspace(
 
                 if (CapsuleButton::Construct(TopOverlay, { PillX, 3.0f, 76.0f, 23.0f }, ButtonDescriptor{ "Projects", ButtonTone::Secondary, 10.2f, 11.5f }, Ptr).Pressed)
                 {
+                    if (EditorLoopPtr && EditorStackReady)
+                    {
+                        (void)EditorLoopPtr->CaptureAndSaveActiveLevelScreenshot();
+                    }
                     EnsureProjectBrowserReady();
                     BindProjectBrowserLaunchCallback();
+                    if (HostProjectBrowserPtr)
+                    {
+                        HostProjectBrowserPtr->RefreshEntryThumbnailsFromDisk();
+                    }
                     CurrentSurface = ActiveHostSurface::ProjectBrowserSurface;
                 }
             }

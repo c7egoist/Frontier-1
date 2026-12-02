@@ -4,6 +4,7 @@
 // Modular Native Vulkan 3D Surfel GI Render Pass (4-Tier Deterministic Direct Lighting + 3-Step Joint SVGF + Hi-Z GTAO).
 
 #include "Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h"
+#include "Engine/Configuration/SystemHardwareProfile.h"
 #include "Engine/Constants/MathConstants.h"
 #include "Engine/GeometricRaster/SurfelGi/SurfelBlueNoiseData.h"
 #include "Engine/GeometricRaster/SurfelGi/SurfelLatticeSampler.h"
@@ -13,12 +14,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <mutex>
+#include <thread>
 
 namespace Frontier::GeometricRaster
 {
@@ -106,6 +111,140 @@ void TransitionImagesToGeneral(VkCommandBuffer Cmd, std::span<const VkImage> Ima
     return Enabled;
 }
 
+// Process-wide shared Surfel LOD Forest cache (keyed by deterministic 64-bit ContentHash)
+// so preview renderers, level switches, and duplicate mesh instances NEVER re-bake or re-load the same asset!
+std::mutex& AccessGlobalSurfelForestMutex()
+{
+    static std::mutex Mtx {};
+    return Mtx;
+}
+
+std::unordered_map<uint64_t, std::shared_ptr<const SurfelLodForest>>& AccessGlobalSurfelForestCache()
+{
+    static std::unordered_map<uint64_t, std::shared_ptr<const SurfelLodForest>> Map {};
+    return Map;
+}
+
+constexpr uint32_t kSurfelPackFileMagic = 0x504C5346u; // "FSLP"
+constexpr uint32_t kSurfelPackFileVer   = 1u;
+
+void TryLoadSurfelPackIntoGlobalCache(const std::filesystem::path& PackPath)
+{
+    std::ifstream In(PackPath, std::ios::binary);
+    if (!In)
+    {
+        return;
+    }
+    uint32_t Magic = 0u, Ver = 0u, EntryCount = 0u;
+    if (!In.read(reinterpret_cast<char*>(&Magic), sizeof(Magic)) ||
+        !In.read(reinterpret_cast<char*>(&Ver), sizeof(Ver)) ||
+        !In.read(reinterpret_cast<char*>(&EntryCount), sizeof(EntryCount)) ||
+        Magic != kSurfelPackFileMagic ||
+        Ver != kSurfelPackFileVer ||
+        EntryCount > 4096u)
+    {
+        return;
+    }
+
+    std::vector<uint8_t> Blob;
+    for (uint32_t I = 0u; I < EntryCount; ++I)
+    {
+        uint64_t Hash = 0ull;
+        uint32_t ByteLen = 0u;
+        if (!In.read(reinterpret_cast<char*>(&Hash), sizeof(Hash)) ||
+            !In.read(reinterpret_cast<char*>(&ByteLen), sizeof(ByteLen)) ||
+            ByteLen == 0u ||
+            ByteLen > 128u * 1024u * 1024u)
+        {
+            break;
+        }
+        Blob.resize(ByteLen);
+        if (!In.read(reinterpret_cast<char*>(Blob.data()), static_cast<std::streamsize>(ByteLen)))
+        {
+            break;
+        }
+        {
+            std::lock_guard<std::mutex> Lock(AccessGlobalSurfelForestMutex());
+            if (AccessGlobalSurfelForestCache().find(Hash) != AccessGlobalSurfelForestCache().end())
+            {
+                continue;
+            }
+        }
+        SurfelLodForest Decoded {};
+        if (DeserializeSurfelLodForest(Blob.data(), Blob.size(), Hash, Decoded) && Decoded.NodeCount > 0u)
+        {
+            std::lock_guard<std::mutex> Lock(AccessGlobalSurfelForestMutex());
+            AccessGlobalSurfelForestCache()[Hash] = std::make_shared<SurfelLodForest>(std::move(Decoded));
+        }
+    }
+}
+
+void SaveSurfelPackFromHashes(
+    const std::filesystem::path& PackPath,
+    const std::vector<uint64_t>& UniqueHashes)
+{
+    std::error_code Ec {};
+    if (PackPath.has_parent_path())
+    {
+        std::filesystem::create_directories(PackPath.parent_path(), Ec);
+    }
+    std::ofstream Out(PackPath, std::ios::binary | std::ios::trunc);
+    if (!Out)
+    {
+        return;
+    }
+    std::vector<std::pair<uint64_t, std::shared_ptr<const SurfelLodForest>>> Snapshot;
+    Snapshot.reserve(UniqueHashes.size());
+    {
+        std::lock_guard<std::mutex> Lock(AccessGlobalSurfelForestMutex());
+        const auto& GlobalMap = AccessGlobalSurfelForestCache();
+        for (uint64_t H : UniqueHashes)
+        {
+            auto It = GlobalMap.find(H);
+            if (It != GlobalMap.end() && It->second && It->second->NodeCount > 0u)
+            {
+                Snapshot.emplace_back(H, It->second);
+            }
+        }
+    }
+    const uint32_t Magic = kSurfelPackFileMagic;
+    const uint32_t Ver   = kSurfelPackFileVer;
+    const uint32_t Count = static_cast<uint32_t>(Snapshot.size());
+    Out.write(reinterpret_cast<const char*>(&Magic), sizeof(Magic));
+    Out.write(reinterpret_cast<const char*>(&Ver),   sizeof(Ver));
+    Out.write(reinterpret_cast<const char*>(&Count), sizeof(Count));
+
+    std::vector<uint8_t> Bytes;
+    for (const auto& [Hash, ForestPtr] : Snapshot)
+    {
+        Bytes.clear();
+        if (!SerializeSurfelLodForest(*ForestPtr, Hash, Bytes) || Bytes.empty())
+        {
+            continue;
+        }
+        const uint32_t ByteLen = static_cast<uint32_t>(Bytes.size());
+        Out.write(reinterpret_cast<const char*>(&Hash),    sizeof(Hash));
+        Out.write(reinterpret_cast<const char*>(&ByteLen), sizeof(ByteLen));
+        Out.write(reinterpret_cast<const char*>(Bytes.data()), static_cast<std::streamsize>(ByteLen));
+    }
+}
+
+[[nodiscard]] inline ComputeSlotDescriptor MakeSurfelAccelSlot1(
+    bool                       UseHardwareRt,
+    VkAccelerationStructureKHR HardwareRtTopLevel,
+    VkBuffer                   FallbackCwbvhNodes) noexcept
+{
+    if (UseHardwareRt)
+    {
+        ComputeSlotDescriptor Slot {};
+        Slot.SlotIndex                   = 1u;
+        Slot.SlotCategory                = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        Slot.AccelerationStructureHandle = HardwareRtTopLevel;
+        return Slot;
+    }
+    return { 1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, FallbackCwbvhNodes, VK_WHOLE_SIZE };
+}
+
 } // namespace
 
 SurfelGiRenderPass::~SurfelGiRenderPass()
@@ -123,11 +262,12 @@ bool SurfelGiRenderPass::Initialize(
     {
         return false;
     }
+    EventPump = std::move(EventPumpCallback);
     auto PumpEvents = [&]()
     {
-        if (EventPumpCallback)
+        if (EventPump)
         {
-            EventPumpCallback();
+            EventPump();
         }
     };
     BoundDevice = Device;
@@ -433,6 +573,41 @@ bool SurfelGiRenderPass::Initialize(
     }};
     ProgSpecularResolve = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGiSpecularResolve.comp.spv", ResolveBindings, "ComputeEntry", 8u);
     PumpEvents();
+
+    // Register Hardware RTX (VK_KHR_ray_query) variants when dedicated RT hardware is active
+    HardwareRtPipelinesReady = false;
+    if (Configuration::QueryActiveSystemHardwareProfile(Device).TrueHardwareRtCores)
+    {
+        auto VisRtxBindings = VisBindings;
+        VisRtxBindings[1]   = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        auto RadRtxBindings = RadBindings;
+        RadRtxBindings[1]   = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        auto DirRtxBindings = DirectLightingBindings;
+        DirRtxBindings[1]   = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        auto ReflRtxBindings = GlossyReflBindings;
+        ReflRtxBindings[1]   = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        auto ResRtxBindings  = ResolveBindings;
+        ResRtxBindings[1]    = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+
+        ProgVisibilityGBufferRtx  = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelVisibilityGBuffer_RTX.comp.spv",  VisRtxBindings,  "ComputeEntry", 0u);
+        PumpEvents();
+        ProgRadiosityIntegrateRtx = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelRadiosityIntegrate_RTX.comp.spv", RadRtxBindings,  "ComputeEntry", 8u);
+        PumpEvents();
+        ProgDirectLightingRtx     = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelDirectLighting_RTX.comp.spv",     DirRtxBindings,  "ComputeEntry", 0u);
+        PumpEvents();
+        ProgGlossyReflectionsRtx  = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGlossyReflections_RTX.comp.spv",  ReflRtxBindings, "ComputeEntry", 8u);
+        PumpEvents();
+        ProgSpecularResolveRtx    = ComputeEncoder.RegisterProgram(ShaderDir / "SurfelGiSpecularResolve_RTX.comp.spv",  ResRtxBindings,  "ComputeEntry", 8u);
+        PumpEvents();
+
+        HardwareRtPipelinesReady =
+            (ProgVisibilityGBufferRtx  != UINT32_MAX) &&
+            (ProgRadiosityIntegrateRtx != UINT32_MAX) &&
+            (ProgDirectLightingRtx     != UINT32_MAX) &&
+            (ProgGlossyReflectionsRtx  != UINT32_MAX) &&
+            (ProgSpecularResolveRtx    != UINT32_MAX);
+    }
+
     ComputeEncoder.PersistProgramCache();
 
     if (ProgVisibilityGBuffer  == UINT32_MAX ||
@@ -782,6 +957,12 @@ void SurfelGiRenderPass::Teardown() noexcept
     UploadedPodCount                  = 0u;
     BoundDevice                       = nullptr;
     Initialized                       = false;
+    HardwareRtPipelinesReady          = false;
+    ProgVisibilityGBufferRtx          = UINT32_MAX;
+    ProgRadiosityIntegrateRtx         = UINT32_MAX;
+    ProgDirectLightingRtx             = UINT32_MAX;
+    ProgGlossyReflectionsRtx          = UINT32_MAX;
+    ProgSpecularResolveRtx            = UINT32_MAX;
     BlueNoiseUploaded                 = false;
     NeedsInitialPersistentBufferClear = true;
     NeedsWarmup                       = true;
@@ -1383,71 +1564,250 @@ void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
     CachedBaseSpacingM     = BaseSpacingM;
     OutRebuilt             = true;
 
-    std::vector<SurfelForestEntry> Entries {};
-    Entries.reserve(Scene.ClusterInstances.size());
+    const auto& HwProfile = Configuration::QueryActiveSystemHardwareProfile(BoundDevice);
+    const std::filesystem::path CacheRootDir =
+        Configuration::ResolvePersistentRenderCacheDirectory() / "SurfelLodBaked";
+
+    struct InstanceForestRef
+    {
+        uint32_t InstIdx     = 0u;
+        uint64_t ContentHash = 0ull;
+        float    Sx          = 1.0f;
+        float    Sy          = 1.0f;
+        float    Sz          = 1.0f;
+    };
+
+    struct UniqueForestBakeJob
+    {
+        const SpatialAcceleration::ClusterPyramid* Pyramid      = nullptr;
+        uint64_t                                   ContentHash  = 0ull;
+        uint32_t                                   FirstInst    = 0u;
+        uint32_t                                   DefaultMat   = 0u;
+        float                                      LocalSpacing = 0.24f;
+        float                                      RadiusRatio  = 2.26f;
+        uint32_t                                   MaxPerVoxel  = 3u;
+        float                                      MaxSpacingM  = 16.0f;
+        std::size_t                                TriCount     = 0u;
+    };
+
+    std::vector<InstanceForestRef>   InstanceRefs {};
+    InstanceRefs.reserve(Scene.ClusterInstances.size());
+    std::vector<UniqueForestBakeJob> UniqueJobs {};
+    std::vector<uint64_t>            SceneUniqueHashes {};
+    std::unordered_map<uint64_t, std::size_t> SeenHashes {};
 
     for (uint32_t Idx = 0u; Idx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++Idx)
     {
         const auto& Inst = Scene.ClusterInstances[Idx];
-        if (Inst.PyramidAsset == nullptr || Inst.TransparentGlass) continue;
-
+        if (Inst.PyramidAsset == nullptr || Inst.TransparentGlass)
+        {
+            continue;
+        }
         const float Sx = Inst.UniformScale * Inst.NonUniformScale.X;
         const float Sy = Inst.UniformScale * Inst.NonUniformScale.Y;
         const float Sz = Inst.UniformScale * Inst.NonUniformScale.Z;
         const float MaxS = std::max({ std::abs(Sx), std::abs(Sy), std::abs(Sz), 1.0e-4f });
         const SurfelLatticeParams Params = SelectAdaptiveLatticeParamsForBounds(*Inst.PyramidAsset, MaxS, BaseSpacingM);
         const float LocalSpacing = std::max(0.02f, Params.FinestSpacingM / MaxS);
+        const float MaxSpacingM  = 16.0f / MaxS;
 
-        std::shared_ptr<const SurfelLodForest> ForestPtr {};
-        auto It = PyramidForestCache.find(Inst.PyramidAsset);
-        if (It != PyramidForestCache.end() &&
-            std::abs(It->second.SpacingM - LocalSpacing) < 1.0e-3f &&
-            It->second.DefaultMat == Inst.MaterialSlot)
+        bool UsesDefaultMat = false;
+        for (const auto& Tri : Inst.PyramidAsset->Triangles)
         {
-            ForestPtr = It->second.Forest;
+            if (Tri.MaterialOrdinal == 0u)
+            {
+                UsesDefaultMat = true;
+                break;
+            }
         }
-        else
-        {
-            const float    MaxSpacingM = 16.0f / MaxS;
-            const uint64_t ContentHash = ComputeSurfelLodContentHash(
-                *Inst.PyramidAsset, Inst.MaterialSlot, LocalSpacing, Params.RadiusRatio, Params.MaxPerVoxel, MaxSpacingM);
-            char CacheName[40] {};
-            std::snprintf(CacheName, sizeof(CacheName), "%016llx.fslh", static_cast<unsigned long long>(ContentHash));
-            const std::filesystem::path BakedPath = std::filesystem::path(".cache") / "SurfelLodBaked" / CacheName;
+        const uint32_t EffectiveMatForBake = UsesDefaultMat ? Inst.MaterialSlot : 0u;
+        const uint64_t ContentHash = ComputeSurfelLodContentHash(
+            *Inst.PyramidAsset, EffectiveMatForBake, LocalSpacing, Params.RadiusRatio, Params.MaxPerVoxel, MaxSpacingM);
 
-            std::shared_ptr<SurfelLodForest> Built {};
-            SurfelLodForest LoadedForest {};
-            if (LoadSurfelLodForestFromFile(BakedPath, ContentHash, LoadedForest) && LoadedForest.NodeCount > 0u)
+        InstanceRefs.push_back(InstanceForestRef { Idx, ContentHash, Sx, Sy, Sz });
+        if (SeenHashes.emplace(ContentHash, UniqueJobs.size()).second)
+        {
+            SceneUniqueHashes.push_back(ContentHash);
+            UniqueJobs.push_back(UniqueForestBakeJob {
+                Inst.PyramidAsset,
+                ContentHash,
+                Idx,
+                EffectiveMatForBake,
+                LocalSpacing,
+                Params.RadiusRatio,
+                Params.MaxPerVoxel,
+                MaxSpacingM,
+                Inst.PyramidAsset->Triangles.size(),
+            });
+        }
+    }
+
+    char PackFileName[48] {};
+    std::snprintf(PackFileName, sizeof(PackFileName), "scene_%016llx.fslhpack", static_cast<unsigned long long>(TopoSig));
+    const std::filesystem::path ScenePackPath = CacheRootDir / PackFileName;
+    if (HwProfile.PreferSequentialBakePack)
+    {
+        TryLoadSurfelPackIntoGlobalCache(ScenePackPath);
+    }
+
+    std::vector<UniqueForestBakeJob> MissingJobs {};
+    {
+        std::lock_guard<std::mutex> Lock(AccessGlobalSurfelForestMutex());
+        const auto& GlobalMap = AccessGlobalSurfelForestCache();
+        for (const UniqueForestBakeJob& Job : UniqueJobs)
+        {
+            if (GlobalMap.find(Job.ContentHash) != GlobalMap.end())
             {
                 ++BakedLodCacheHits;
-                Built = std::make_shared<SurfelLodForest>(std::move(LoadedForest));
             }
             else
             {
-                ++BakedLodCacheMisses;
-                auto Leaves = GenerateLatticeSurfelsForPyramid(
-                    *Inst.PyramidAsset, Scene.MaterialRegister, Inst.MaterialSlot, LocalSpacing, Params.MaxPerVoxel);
-                if (!Leaves.empty())
+                MissingJobs.push_back(Job);
+            }
+        }
+    }
+
+    bool BakedNewColdAssets = false;
+    if (!MissingJobs.empty())
+    {
+        std::sort(MissingJobs.begin(), MissingJobs.end(), [](const UniqueForestBakeJob& A, const UniqueForestBakeJob& B)
+        {
+            return A.TriCount > B.TriCount;
+        });
+
+        const uint32_t WorkerCount = std::min<uint32_t>(
+            std::max(1u, HwProfile.RecommendedBakeWorkerThreads),
+            static_cast<uint32_t>(MissingJobs.size()));
+        std::atomic<std::size_t> NextJobIdx      { 0u };
+        std::atomic<uint32_t>    DiskHitCounter  { 0u };
+        std::atomic<uint32_t>    ColdMissCounter { 0u };
+        std::atomic<uint32_t>    FinishedWorkers { 0u };
+        std::mutex               SerialDiskIoMtx {};
+
+        auto WorkerFn = [&]()
+        {
+            for (;;)
+            {
+                const std::size_t J = NextJobIdx.fetch_add(1u, std::memory_order_relaxed);
+                if (J >= MissingJobs.size())
                 {
-                    std::vector<SurfelLodBuildObject> BuildObjs {};
-                    BuildObjs.push_back(SurfelLodBuildObject {
-                        static_cast<uint16_t>(Idx & 0xFFFFu),
-                        std::move(Leaves),
-                        LocalSpacing,
-                        Params.RadiusRatio,
-                        Params.MaxPerVoxel,
-                    });
-                    Built = std::make_shared<SurfelLodForest>(BuildSurfelLodForest(BuildObjs, MaxSpacingM));
-                    (void)SaveSurfelLodForestToFile(BakedPath, *Built, ContentHash);
+                    break;
+                }
+                const UniqueForestBakeJob& Job = MissingJobs[J];
+
+                char CacheName[40] {};
+                std::snprintf(CacheName, sizeof(CacheName), "%016llx.fslh", static_cast<unsigned long long>(Job.ContentHash));
+                const std::filesystem::path BakedPath = CacheRootDir / CacheName;
+
+                std::shared_ptr<SurfelLodForest> Built {};
+                SurfelLodForest LoadedForest {};
+                bool LoadedFromDisk = false;
+                if (HwProfile.PreferSequentialBakePack)
+                {
+                    std::lock_guard<std::mutex> IoLock(SerialDiskIoMtx);
+                    LoadedFromDisk = LoadSurfelLodForestFromFile(BakedPath, Job.ContentHash, LoadedForest) && LoadedForest.NodeCount > 0u;
+                }
+                else
+                {
+                    LoadedFromDisk = LoadSurfelLodForestFromFile(BakedPath, Job.ContentHash, LoadedForest) && LoadedForest.NodeCount > 0u;
+                }
+
+                if (LoadedFromDisk)
+                {
+                    DiskHitCounter.fetch_add(1u, std::memory_order_relaxed);
+                    Built = std::make_shared<SurfelLodForest>(std::move(LoadedForest));
+                }
+                else
+                {
+                    ColdMissCounter.fetch_add(1u, std::memory_order_relaxed);
+                    auto Leaves = GenerateLatticeSurfelsForPyramid(
+                        *Job.Pyramid, Scene.MaterialRegister, Job.DefaultMat, Job.LocalSpacing, Job.MaxPerVoxel);
+                    if (!Leaves.empty())
+                    {
+                        std::vector<SurfelLodBuildObject> BuildObjs {};
+                        BuildObjs.push_back(SurfelLodBuildObject {
+                            static_cast<uint16_t>(Job.FirstInst & 0xFFFFu),
+                            std::move(Leaves),
+                            Job.LocalSpacing,
+                            Job.RadiusRatio,
+                            Job.MaxPerVoxel,
+                        });
+                        Built = std::make_shared<SurfelLodForest>(BuildSurfelLodForest(BuildObjs, Job.MaxSpacingM));
+                        if (!HwProfile.PreferSequentialBakePack)
+                        {
+                            (void)SaveSurfelLodForestToFile(BakedPath, *Built, Job.ContentHash);
+                        }
+                    }
+                }
+
+                if (Built && Built->NodeCount > 0u)
+                {
+                    std::lock_guard<std::mutex> Lock(AccessGlobalSurfelForestMutex());
+                    AccessGlobalSurfelForestCache()[Job.ContentHash] = std::move(Built);
                 }
             }
+            FinishedWorkers.fetch_add(1u, std::memory_order_release);
+        };
 
-            if (Built && Built->NodeCount > 0u)
+        if (WorkerCount <= 1u)
+        {
+            WorkerFn();
+            if (EventPump) EventPump();
+        }
+        else
+        {
+            std::vector<std::thread> Threads;
+            Threads.reserve(WorkerCount);
+            for (uint32_t T = 0u; T < WorkerCount; ++T)
             {
-                CachedPyramidForest EntryCache {};
-                EntryCache.SpacingM   = LocalSpacing;
-                EntryCache.DefaultMat = Inst.MaterialSlot;
-                EntryCache.Forest     = Built;
+                Threads.emplace_back(WorkerFn);
+            }
+            while (FinishedWorkers.load(std::memory_order_acquire) < WorkerCount)
+            {
+                if (EventPump)
+                {
+                    EventPump();
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(4));
+            }
+            for (std::thread& Th : Threads)
+            {
+                if (Th.joinable())
+                {
+                    Th.join();
+                }
+            }
+        }
+
+        BakedLodCacheHits   += DiskHitCounter.load(std::memory_order_relaxed);
+        BakedLodCacheMisses += ColdMissCounter.load(std::memory_order_relaxed);
+        BakedNewColdAssets   = (ColdMissCounter.load(std::memory_order_relaxed) > 0u);
+    }
+
+    if (HwProfile.PreferSequentialBakePack && (BakedNewColdAssets || !std::filesystem::exists(ScenePackPath)))
+    {
+        SaveSurfelPackFromHashes(ScenePackPath, SceneUniqueHashes);
+    }
+
+    std::vector<SurfelForestEntry> Entries {};
+    Entries.reserve(InstanceRefs.size());
+    {
+        std::lock_guard<std::mutex> Lock(AccessGlobalSurfelForestMutex());
+        const auto& GlobalMap = AccessGlobalSurfelForestCache();
+        for (const InstanceForestRef& Ref : InstanceRefs)
+        {
+            auto It = GlobalMap.find(Ref.ContentHash);
+            if (It == GlobalMap.end() || !It->second || It->second->NodeCount == 0u)
+            {
+                continue;
+            }
+            const auto& Inst = Scene.ClusterInstances[Ref.InstIdx];
+            if (Inst.PyramidAsset != nullptr && PyramidForestCache.find(Inst.PyramidAsset) == PyramidForestCache.end())
+            {
+                CachedPyramidForest BoundsEntry {};
+                BoundsEntry.SpacingM   = 0.24f;
+                BoundsEntry.DefaultMat = Inst.MaterialSlot;
+                BoundsEntry.Forest     = It->second;
                 if (!Inst.PyramidAsset->Positions.empty())
                 {
                     float Mn[3] = {  1.0e30f,  1.0e30f,  1.0e30f };
@@ -1457,35 +1817,32 @@ void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
                         Mn[0] = std::min(Mn[0], V.X); Mn[1] = std::min(Mn[1], V.Y); Mn[2] = std::min(Mn[2], V.Z);
                         Mx[0] = std::max(Mx[0], V.X); Mx[1] = std::max(Mx[1], V.Y); Mx[2] = std::max(Mx[2], V.Z);
                     }
-                    std::memcpy(EntryCache.LocalMin, Mn, sizeof(Mn));
-                    std::memcpy(EntryCache.LocalMax, Mx, sizeof(Mx));
+                    std::memcpy(BoundsEntry.LocalMin, Mn, sizeof(Mn));
+                    std::memcpy(BoundsEntry.LocalMax, Mx, sizeof(Mx));
                 }
                 else
                 {
-                    EntryCache.LocalMin[0] = -Inst.LocalHalfExtents.X; EntryCache.LocalMin[1] = -Inst.LocalHalfExtents.Y; EntryCache.LocalMin[2] = -Inst.LocalHalfExtents.Z;
-                    EntryCache.LocalMax[0] =  Inst.LocalHalfExtents.X; EntryCache.LocalMax[1] =  Inst.LocalHalfExtents.Y; EntryCache.LocalMax[2] =  Inst.LocalHalfExtents.Z;
+                    BoundsEntry.LocalMin[0] = -Inst.LocalHalfExtents.X; BoundsEntry.LocalMin[1] = -Inst.LocalHalfExtents.Y; BoundsEntry.LocalMin[2] = -Inst.LocalHalfExtents.Z;
+                    BoundsEntry.LocalMax[0] =  Inst.LocalHalfExtents.X; BoundsEntry.LocalMax[1] =  Inst.LocalHalfExtents.Y; BoundsEntry.LocalMax[2] =  Inst.LocalHalfExtents.Z;
                 }
-                PyramidForestCache[Inst.PyramidAsset] = std::move(EntryCache);
-                ForestPtr = std::move(Built);
+                PyramidForestCache.emplace(Inst.PyramidAsset, std::move(BoundsEntry));
             }
+
+            SurfelForestEntry Entry {};
+            Entry.Forest = It->second;
+            Entry.Pose   = SurfelInstancePose {
+                Ref.InstIdx,
+                Inst.WorldTranslation,
+                { Ref.Sx, Ref.Sy, Ref.Sz },
+                Inst.RotationZDegrees * Constants::DegToRadFloat,
+                { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees },
+                Inst.MaterialSlot,
+                Inst.VisibilityEnabled,
+            };
+            Entry.ErrorScale = 1.0f;
+            Entry.IsDynamic  = (Ref.InstIdx == 0u) || (Inst.AnalyticalShapeCode == 2u);
+            Entries.push_back(std::move(Entry));
         }
-
-        if (!ForestPtr || ForestPtr->NodeCount == 0u) continue;
-
-        SurfelForestEntry Entry {};
-        Entry.Forest = std::move(ForestPtr);
-        Entry.Pose   = SurfelInstancePose {
-            Idx,
-            Inst.WorldTranslation,
-            { Sx, Sy, Sz },
-            Inst.RotationZDegrees * Constants::DegToRadFloat,
-            { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees },
-            Inst.MaterialSlot,
-            Inst.VisibilityEnabled,
-        };
-        Entry.ErrorScale = 1.0f;
-        Entry.IsDynamic  = (Idx == 0u) || (Inst.AnalyticalShapeCode == 2u);
-        Entries.push_back(std::move(Entry));
     }
 
     Field.Initialize(std::move(Entries), Scene.MaterialRegister, kSurfelPoolCapacity);
@@ -2559,14 +2916,17 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
         ? ((ScreenHistPing == 0u) ? HistReflB.ViewHandle : HistReflA.ViewHandle)
         : DummyReflView;
 
+    const bool UseHwRt = HardwareRtPipelinesReady && (Ext.HardwareRtTopLevel != VK_NULL_HANDLE);
+
     //--------------------------------------------------------------------------------------------------------------------
-    // PASS 1: Primary Visibility & G-Buffer Synthesis (CWBVH8 / Phase7A / LegacyFlat)
+    // PASS 1: Primary Visibility & G-Buffer Synthesis (Hardware RT / CWBVH8 / Phase7A / LegacyFlat)
     //--------------------------------------------------------------------------------------------------------------------
     {
+        const uint32_t ActiveVisProg = UseHwRt ? ProgVisibilityGBufferRtx : ProgVisibilityGBuffer;
         const VkImageView VisImgView = (Ext.PrimaryVisImageView != VK_NULL_HANDLE) ? Ext.PrimaryVisImageView : DummyVisUint.ViewHandle;
         const std::array<ComputeSlotDescriptor, 19u> Slots = {{
             { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
-            { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
+            MakeSurfelAccelSlot1(UseHwRt, Ext.HardwareRtTopLevel, BufOrDummy(Ext.CwbvhNodes)),
             { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
             { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTriShading),         VK_WHOLE_SIZE },
             { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),          VK_WHOLE_SIZE },
@@ -2585,7 +2945,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 17u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, CurrNormDepView,         VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
             { 18u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, GBufGeomNorm.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
-        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ProgVisibilityGBuffer, Slots, Gx8, Gy8, 1u, nullptr, 0u, false)) return false;
+        if (!ComputeEncoder.EncodeComputeDispatch(Cmd, ActiveVisProg, Slots, Gx8, Gy8, 1u, nullptr, 0u, false)) return false;
         RecordComputeToComputeBarrier(Cmd);
     }
     if (TimestampPool != VK_NULL_HANDLE)
@@ -3015,10 +3375,11 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
     // PASS 5 + 6b (Complex Indirect): Full Specular/Glass/Contact/Debug Resolve on Disjoint Complex 8x8 Tiles!
     //--------------------------------------------------------------------------------------------------------------------
     {
+        const uint32_t ActiveSpecResolveProg = UseHwRt ? ProgSpecularResolveRtx : ProgSpecularResolve;
         const struct { uint32_t TileListOffset; uint32_t Pad0; } ComplexPush { MaxFullTiles, 0u };
         const std::array<ComputeSlotDescriptor, 27u> Slots = {{
             { 0u,  VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, UboBuf, sizeof(GpuSurfelGiFrameUniforms), MainUboOff },
-            { 1u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhNodes),              VK_WHOLE_SIZE },
+            MakeSurfelAccelSlot1(UseHwRt, Ext.HardwareRtTopLevel, BufOrDummy(Ext.CwbvhNodes)),
             { 2u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTris),               VK_WHOLE_SIZE },
             { 3u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTriShading),         VK_WHOLE_SIZE },
             { 4u,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BufOrDummy(Ext.CwbvhTlasNodes),          VK_WHOLE_SIZE },
@@ -3046,7 +3407,7 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             { 26u, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, SunVisRaw.ViewHandle,    VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
         }};
         if (!ComputeEncoder.EncodeComputeDispatchIndirect(
-                Cmd, ProgSpecularResolve, Slots, TileIndirectArgsBuffer.BufferHandle, 12ull, &ComplexPush, sizeof(ComplexPush), false))
+                Cmd, ActiveSpecResolveProg, Slots, TileIndirectArgsBuffer.BufferHandle, 12ull, &ComplexPush, sizeof(ComplexPush), false))
         {
             return false;
         }

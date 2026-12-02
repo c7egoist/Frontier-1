@@ -13,7 +13,9 @@
 
 #include "Engine/Components/Controls/CapsuleButton.h"
 #include "Engine/Components/Controls/DropdownSelector.h"
+#include "Engine/Configuration/SystemHardwareProfile.h"
 #include "Engine/Editor/Inspectors/InspectorGpuBaker.h"
+#include "Engine/GeometricRaster/ComponentEditor/ComponentViewportRenderer.h"
 #include "Engine/SimulationSpace/PhysicsSpace/PhysicsDebugLog.h"
 #include "Engine/Constants/MathConstants.h"
 #include "Engine/Constants/EngineConstants.h"
@@ -406,6 +408,12 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
         return;
     }
 
+    // Save outgoing level's runtime screenshot before tearing down its scene!
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u && !ActiveLevelScreenshotPath.empty())
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+    }
+
     // Stop any live Play/Simulate 120 Hz Jolt physics thread BEFORE tearing down ShowcaseBundle & Outliner!
     SimulationAdapter.StopActiveSession(WorldSimulation, nullptr, nullptr, false);
     Panes->Viewport.ConfigureExecutionMode(ViewportExecutionMode::Edit, false);
@@ -436,6 +444,8 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
     ActiveSceneLightingMode          = GeometricRaster::UnifiedLightingMode::UnifiedAll3;
     ActiveSceneSkipStaticClipmapBake = false;
     ActiveProjectVariantTitle.clear();
+    ActiveProjectSceneAdapter        = nullptr;
+    ActiveProjectSceneVariant        = StartupConfig.ProjectSceneVariantIndex;
     ProjectEditorSceneResult AdapterSceneResult {};
     bool                     AdapterSceneLoaded = false;
 
@@ -1155,6 +1165,21 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
 
     SynchronizeShowcaseGizmoAnchor();
     RefreshShowcaseViewportRaster();
+
+    ActiveLevelScreenshotPath = ResolveActiveLevelScreenshotPath();
+    ActiveLevelRenderedFrames = 1u;
+    std::error_code ShotExistEc {};
+    PendingInitialLevelScreenshot =
+        !ActiveLevelScreenshotPath.empty() &&
+        !std::filesystem::exists(ActiveLevelScreenshotPath, ShotExistEc);
+    if (PendingInitialLevelScreenshot &&
+        !(GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady() && GpuWorldRenderer->QueryNeedsTemporalSettleFrame()))
+    {
+        if (CaptureAndSaveActiveLevelScreenshot())
+        {
+            PendingInitialLevelScreenshot = false;
+        }
+    }
 }
 
 void EditorLifecycle::SynchronizeShowcaseGizmoAnchor() noexcept
@@ -4283,10 +4308,21 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             const bool TemporalSettlePending =
                 GpuReady && GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryNeedsTemporalSettleFrame();
             if (InteractionWorldRefresh || SceneMutated || WorldSimStepped || DisplayChanged ||
-                SelectionOutlineChanged || ProgressiveOrder3Active || DiagnosticsLiveActive || TemporalSettlePending)
+                SelectionOutlineChanged || ProgressiveOrder3Active || DiagnosticsLiveActive ||
+                TemporalSettlePending || PendingInitialLevelScreenshot)
             {
                 FRONTIER_THOUGHT_SCOPE("Editor.ViewportRaster");
                 RefreshShowcaseViewportRaster();
+                ++ActiveLevelRenderedFrames;
+                if (PendingInitialLevelScreenshot &&
+                    ActiveLevelRenderedFrames >= 2u &&
+                    !(GpuReady && GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryNeedsTemporalSettleFrame()))
+                {
+                    if (CaptureAndSaveActiveLevelScreenshot())
+                    {
+                        PendingInitialLevelScreenshot = false;
+                    }
+                }
                 if (PathTracerEngineActive && GpuWorldRenderer != nullptr)
                 {
                     char PtReadout[96] {};
@@ -4323,7 +4359,8 @@ bool EditorLifecycle::QueryRequiresContinuousRefresh() noexcept
         return false;
     }
     if (CameraInteractiveDrag || CameraLagSettling || RightMouseFlyActive ||
-        PendingInteractionWorldRefresh || PendingInteractionGizmoRefresh || PendingInteractionSceneSync)
+        PendingInteractionWorldRefresh || PendingInteractionGizmoRefresh ||
+        PendingInteractionSceneSync || PendingInitialLevelScreenshot)
     {
         return true;
     }
@@ -4675,10 +4712,168 @@ void EditorLifecycle::PresentPrimaryEditorImGui(double Δt)
             Desc.PaddingX = 12.0f;
             if (CapsuleButton::Construct(TopOverlay, BtnBounds, Desc, Ptr).Pressed)
             {
+                if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u)
+                {
+                    (void)CaptureAndSaveActiveLevelScreenshot();
+                }
                 ReturnToBrowserCallback();
             }
         }
     }
+}
+
+std::filesystem::path EditorLifecycle::ResolveActiveLevelScreenshotPath() const
+{
+    if (!StartupConfig.ProjectSpacePath.empty())
+    {
+        return StartupConfig.ProjectSpacePath.parent_path() / "Saved" / "Screenshots" /
+               ("Level_" + std::to_string(ActiveProjectSceneVariant) + ".png");
+    }
+    std::string SafeName = ActiveProjectTitle.empty()
+        ? (ApocalypticCitySessionActive
+               ? "ApocalypticCity"
+               : (BlankPlaneSkySessionActive ? "BlankPlaneSky" : "DefaultShowcase"))
+        : ActiveProjectTitle;
+    for (char& Ch : SafeName)
+    {
+        if (!((Ch >= 'A' && Ch <= 'Z') || (Ch >= 'a' && Ch <= 'z') || (Ch >= '0' && Ch <= '9') || Ch == '_'))
+        {
+            Ch = '_';
+        }
+    }
+    return Configuration::ResolvePersistentRenderCacheDirectory() / "Screenshots" /
+           (SafeName + "_Level_" + std::to_string(ActiveProjectSceneVariant) + ".png");
+}
+
+bool EditorLifecycle::CaptureAndSaveActiveLevelScreenshot()
+{
+    if (ShowcaseBundle == nullptr)
+    {
+        return false;
+    }
+    const std::filesystem::path TargetPath = ActiveLevelScreenshotPath.empty()
+        ? ResolveActiveLevelScreenshotPath()
+        : ActiveLevelScreenshotPath;
+    if (TargetPath.empty())
+    {
+        return false;
+    }
+
+    WorkspaceSessionPanes* Panes = Workspaces.AccessActivePanes();
+    const bool GpuReady = (GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady());
+
+    std::vector<uint8_t> RawRgba {};
+    uint32_t RawW = 0u;
+    uint32_t RawH = 0u;
+
+    if (GpuReady && Panes != nullptr)
+    {
+        const auto& DisplayCfg = Panes->Viewport.QueryDisplaySettings();
+        GeometricRaster::PerspectiveCameraBasis ShotCam = ShowcaseBundle->EditorCamera;
+        // Reuse the active viewport dimensions so zero GPU render-target reallocations or temporal resets occur!
+        ShotCam.ViewportWidthPx  = (LastTargetWidthPx >= 64u) ? LastTargetWidthPx : 560u;
+        ShotCam.ViewportHeightPx = (LastTargetHeightPx >= 64u) ? LastTargetHeightPx : 352u;
+
+        GeometricRaster::WorldRenderConfiguration RenderConfig {};
+        RenderConfig.Engine          = static_cast<GeometricRaster::WorldRenderEngine>(std::min(5u, DisplayCfg.RenderEngineIndex));
+        RenderConfig.ShadowAlgorithm = (RenderConfig.Engine == GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd)
+            ? GeometricRaster::SolarShadowAlgorithm::WideTreeRayQuery
+            : static_cast<GeometricRaster::SolarShadowAlgorithm>(std::min(4u, DisplayCfg.ShadowAlgorithmIndex));
+        RenderConfig.SurfelGiTier    = static_cast<GeometricRaster::SurfelGiQualityTier>(std::min(2u, DisplayCfg.SurfelGiTierIndex));
+        RenderConfig.ReflectionSource = (DisplayCfg.ReflectionsEnabled && DisplayCfg.RaytracingEnabled && DisplayCfg.ReflectionSourceIndex == 0u)
+            ? GeometricRaster::SpecularReflectionSource::WideTreeRaytrace
+            : GeometricRaster::SpecularReflectionSource::SkyEnvironment;
+        RenderConfig.SurfelReflectionMethod =
+            static_cast<GeometricRaster::SurfelReflectionMode>(DisplayCfg.SurfelReflectionMethodIndex % 3u);
+        RenderConfig.SurfelDirectLighting =
+            static_cast<GeometricRaster::SurfelDirectLightingMode>(DisplayCfg.SurfelDirectLightingIndex % 3u);
+        RenderConfig.DebugChannel = 0u;
+        RenderConfig.QualityTier  = std::min(4u, DisplayCfg.QualityTier);
+        RenderConfig.ExposureGain = DisplayCfg.ExposureGain;
+        RenderConfig.LightingMode = ActiveSceneLightingMode;
+
+        if (GpuWorldRenderer->RenderWorldViewportWithEngine(
+                RenderConfig,
+                static_cast<uint32_t>(TimingFrameCounter & 0xFFFFFFFFull),
+                ShotCam,
+                ShowcaseBundle->Scene,
+                RawRgba))
+        {
+            RawW = ShotCam.ViewportWidthPx;
+            RawH = ShotCam.ViewportHeightPx;
+        }
+    }
+
+    if ((RawW == 0u || RawH == 0u || RawRgba.empty()) &&
+        CachedWorldWidthPx >= 16u && CachedWorldHeightPx >= 16u &&
+        CachedWorldRgba8.size() >= static_cast<std::size_t>(CachedWorldWidthPx) * CachedWorldHeightPx * 4u)
+    {
+        RawW    = CachedWorldWidthPx;
+        RawH    = CachedWorldHeightPx;
+        RawRgba = CachedWorldRgba8;
+    }
+
+    if ((RawW == 0u || RawH == 0u || RawRgba.empty()) && ShowcaseRenderer != nullptr)
+    {
+        GeometricRaster::PerspectiveCameraBasis CpuCam = ShowcaseBundle->EditorCamera;
+        CpuCam.ViewportWidthPx  = 320u;
+        CpuCam.ViewportHeightPx = 200u;
+        auto CpuOut = ShowcaseRenderer->RenderWorldFrame(
+            GeometricRaster::WorldRenderTier::Tier1GtxCalibrated,
+            CpuCam,
+            CpuCam,
+            ShowcaseBundle->Scene);
+        RawW    = CpuOut.WidthPx;
+        RawH    = CpuOut.HeightPx;
+        RawRgba = std::move(CpuOut.DisplayRgba8);
+    }
+
+    if (RawW == 0u || RawH == 0u || RawRgba.size() < static_cast<std::size_t>(RawW) * RawH * 4u)
+    {
+        return false;
+    }
+
+    constexpr uint32_t kMaxThumbWidth = 560u;
+    if (RawW <= kMaxThumbWidth)
+    {
+        return GeometricRaster::ComponentEditor::ComponentViewportRenderer::WritePngFile(TargetPath, RawW, RawH, RawRgba);
+    }
+
+    const uint32_t OutW = kMaxThumbWidth;
+    const uint32_t OutH = std::max(32u, static_cast<uint32_t>(std::lround(static_cast<double>(RawH) * OutW / RawW)));
+    std::vector<uint8_t> Downsampled(static_cast<std::size_t>(OutW) * OutH * 4u);
+    const float ScaleX = static_cast<float>(RawW) / static_cast<float>(OutW);
+    const float ScaleY = static_cast<float>(RawH) / static_cast<float>(OutH);
+
+    for (uint32_t Y = 0u; Y < OutH; ++Y)
+    {
+        const uint32_t SrcY0 = std::min(RawH - 1u, static_cast<uint32_t>(Y * ScaleY));
+        const uint32_t SrcY1 = std::min(RawH, std::max(SrcY0 + 1u, static_cast<uint32_t>((Y + 1u) * ScaleY)));
+        for (uint32_t X = 0u; X < OutW; ++X)
+        {
+            const uint32_t SrcX0 = std::min(RawW - 1u, static_cast<uint32_t>(X * ScaleX));
+            const uint32_t SrcX1 = std::min(RawW, std::max(SrcX0 + 1u, static_cast<uint32_t>((X + 1u) * ScaleX)));
+            uint32_t SumR = 0u, SumG = 0u, SumB = 0u, Count = 0u;
+            for (uint32_t Sy = SrcY0; Sy < SrcY1; ++Sy)
+            {
+                const uint8_t* SrcRow = RawRgba.data() + static_cast<std::size_t>(Sy) * RawW * 4u;
+                for (uint32_t Sx = SrcX0; Sx < SrcX1; ++Sx)
+                {
+                    SumR += SrcRow[Sx * 4u + 0u];
+                    SumG += SrcRow[Sx * 4u + 1u];
+                    SumB += SrcRow[Sx * 4u + 2u];
+                    ++Count;
+                }
+            }
+            Count = std::max(1u, Count);
+            uint8_t* DstPx = Downsampled.data() + (static_cast<std::size_t>(Y) * OutW + X) * 4u;
+            DstPx[0] = static_cast<uint8_t>((SumR + Count / 2u) / Count);
+            DstPx[1] = static_cast<uint8_t>((SumG + Count / 2u) / Count);
+            DstPx[2] = static_cast<uint8_t>((SumB + Count / 2u) / Count);
+            DstPx[3] = 255u;
+        }
+    }
+    return GeometricRaster::ComponentEditor::ComponentViewportRenderer::WritePngFile(TargetPath, OutW, OutH, Downsampled);
 }
 
 bool EditorLifecycle::Suspend() noexcept
@@ -4723,6 +4918,15 @@ void EditorLifecycle::Finalize() noexcept
         EditorSequence.Finalize();
         return;
     }
+
+    // Save active level's latest screenshot before tearing down GPU & scene resources!
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u && !ActiveLevelScreenshotPath.empty())
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+    }
+    ActiveLevelScreenshotPath.clear();
+    PendingInitialLevelScreenshot = false;
+    ActiveLevelRenderedFrames     = 0u;
 
     // 🔴 CRITICAL: Flush RAM-buffered viewport timing telemetry to disk on editor exit before tearing down subsystems.
     ReleaseTimingLogOnExit();

@@ -10,9 +10,11 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/Components/Diagnostics/ViewportTimingTelemetry.h"
+#include "Engine/Configuration/SystemHardwareProfile.h"
 #include "Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h"
 #include "Engine/GeometricRaster/DirectLighting/UnifiedLightHierarchy.h"
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
+#include "Engine/GeometricRaster/GlobalIllumination/WorldHardwareRtAccelerator.h"
 #include "Engine/SpatialAcceleration/CompressedBvh8Accelerator.h"
 
 #include <array>
@@ -62,6 +64,7 @@ public:
                (SequenceInitialized && std::filesystem::exists(CachedCompiledShaderDir / "WorldViewportShadowCascadeCompute.comp.spv"));
     }
     [[nodiscard]] std::string_view           QueryAdapterTitle() const noexcept;
+    [[nodiscard]] bool                       QueryHardwareRayTracingActive() const noexcept { return HardwareRayTracingActive; }
     [[nodiscard]] float                      QueryLastDispatchMilliseconds() const noexcept { return LastDispatchMilliseconds; }
     [[nodiscard]] float                      QueryLastSceneSyncMilliseconds() const noexcept { return LastSceneSyncMilliseconds; }
     [[nodiscard]] uint32_t                   QueryProgressiveSampleCount() const noexcept { return ProgressiveSampleCount; }
@@ -384,11 +387,21 @@ private:
     uint32_t               HighEndBvhProgramHandle             = UINT32_MAX;
     uint32_t               HighEndFastCwbvhProgramHandle       = UINT32_MAX;
     uint32_t               ViewportPathTraceProgramHandle      = UINT32_MAX;
+    uint32_t               RadiometricRtxProgramHandle         = UINT32_MAX;
+    uint32_t               HalfResIndirectRtxProgramHandle     = UINT32_MAX;
+    uint32_t               HalfResHighEndGiRtxProgramHandle    = UINT32_MAX;
+    uint32_t               ShadowCascadeRtxProgramHandle       = UINT32_MAX;
+    uint32_t               HighEndBvhRtxProgramHandle          = UINT32_MAX;
+    uint32_t               HighEndFastCwbvhRtxProgramHandle    = UINT32_MAX;
+    uint32_t               ViewportPathTraceRtxProgramHandle   = UINT32_MAX;
     uint32_t               InstanceTransformBvhProgramHandle   = UINT32_MAX;
     uint32_t               InstanceTransformTriProgramHandle   = UINT32_MAX;
     bool                   EnsureShadowCascadeProgram();
     bool                   EnsureInstanceTransformPrograms();
     VkQueryPool            TimestampQueryPool                  = VK_NULL_HANDLE;
+    Configuration::SystemHardwareProfile ActiveHardwareProfile {};
+    WorldHardwareRtAccelerator           HardwareRtAccel       {};
+    bool                                 HardwareRayTracingActive = false;
 
     DeviceBufferResource   UniformBuffer                       {};
     DeviceBufferResource   PrecomputeUniformBuffer             {};
@@ -460,9 +473,9 @@ private:
     uint64_t               CachedCwbvhTlasTransformSig     = 0ull;
     struct CachedCwbvhBlasEntry
     {
-        uint64_t                                          OpaqueSig = 0ull;
-        uint32_t                                          TriCount  = 0u;
-        SpatialAcceleration::CompressedBvh8Blas           Blas      {};
+        uint64_t                                                            OpaqueSig = 0ull;
+        uint32_t                                                            TriCount  = 0u;
+        std::shared_ptr<const SpatialAcceleration::CompressedBvh8Blas>      BlasPtr   {};
     };
     std::unordered_map<const SpatialAcceleration::ClusterPyramid*, std::unique_ptr<CachedCwbvhBlasEntry>> CwbvhBlasCache {};
     std::vector<const SpatialAcceleration::CompressedBvh8Blas*> ActiveCwbvhBlasTable {};
