@@ -314,9 +314,26 @@ float PostProcessInspector::Construct(
                 Surface.StrokeLine({ Chev.X - 2.2f, Chev.Y - 3.6f }, { Chev.X + 1.8f, Chev.Y }, InspectorMetrics::MutedInk, 1.3f);
                 Surface.StrokeLine({ Chev.X + 1.8f, Chev.Y }, { Chev.X - 2.2f, Chev.Y + 3.6f }, InspectorMetrics::MutedInk, 1.3f);
 
-                if (Hovered && PageInput.PrimaryPointer.Pressed && MatchedToken.Valid())
+                if (Hovered && PageInput.PrimaryPointer.Pressed)
                 {
-                    Outliner.SelectSingle(MatchedToken);
+                    if (MatchedToken.Valid())
+                    {
+                        Outliner.SelectSingle(MatchedToken);
+                    }
+                    else
+                    {
+                        OutlinerRecordEntry ChildRecord {};
+                        ChildRecord.Title             = Spec.Name;
+                        ChildRecord.Subtitle          = Spec.Description;
+                        ChildRecord.Category          = ConstructSlotCategory::LayerGroup;
+                        ChildRecord.EnclosingToken    = Entry.Token;
+                        ChildRecord.VisibilityEnabled = true;
+                        ChildRecord.Expanded          = true;
+                        ChildRecord.DomainTag         = Spec.DomainNeedle;
+                        const OutlinerSlotToken Spawned = Outliner.ConstructDirectEntry(std::move(ChildRecord));
+                        Outliner.SelectSingle(Spawned);
+                        OutMutated = true;
+                    }
                 }
 
                 RowY += LinkH + LinkGap;

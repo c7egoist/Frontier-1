@@ -1461,6 +1461,13 @@ if(FRONTIER_PROFILE STREQUAL "Editor")
         Engine/Editor/Inspectors/EnvironmentLightInspector.cpp
         Engine/Editor/Inspectors/PostProcessInspector.cpp
         Engine/Editor/Inspectors/ExposureInspector.cpp
+        Engine/Editor/Inspectors/HeatShimmerInspector.cpp
+        Engine/Editor/Inspectors/GlitchInspector.cpp
+        Engine/Editor/Inspectors/ChromaticAberrationInspector.cpp
+        Engine/Editor/Inspectors/FilmGrainInspector.cpp
+        Engine/Editor/Inspectors/LensDistortionInspector.cpp
+        Engine/Editor/Inspectors/ScanlinesInspector.cpp
+        Engine/Editor/Inspectors/SharpenInspector.cpp
         Engine/Editor/Inspectors/AnalyticPrimitiveInspector.cpp
         Engine/Editor/Inspectors/NativeGeometryInspector.cpp
         Engine/Editor/Inspectors/ImportedGeometryInspector.cpp

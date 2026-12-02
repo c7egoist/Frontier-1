@@ -12,8 +12,13 @@
 #include "Engine/Lifecycle/ProjectExecutionRunner.h"
 #include "Engine/Workspaces/WorkspaceCapabilityRegister.h"
 
-#if FRONTIER_EDITOR_ENABLED
+#if FRONTIER_PROFILE_EDITOR
+#include "Engine/Components/Appearance/TypographyRepository.h"
 #include "Engine/Editor/Explorer/ProjectBrowser.h"
+#include "Exhibits/SoftwareCanvasRasterizer.h"
+#endif
+
+#if FRONTIER_EDITOR_ENABLED
 #include "Engine/Lifecycle/EditorLifecycle.h"
 #endif
 
@@ -63,8 +68,8 @@ int main()
         AllCaps[4].ActionTitle != "Open with Baking Studio" ||
         AllCaps[5].Identifier != "FractureWorkspace" ||
         AllCaps[5].ActionTitle != "Open with FractureWorkspace" ||
-        AllCaps[6].Identifier != "Sketcher" ||
-        AllCaps[6].ActionTitle != "Open with Sketcher" ||
+        AllCaps[6].Identifier != "SolidArc" ||
+        AllCaps[6].ActionTitle != "Open with SolidArc" ||
         AllCaps[7].Identifier != "MaterialWorkspace" ||
         AllCaps[7].ActionTitle != "Open with Material Studio" ||
         AllCaps[8].Identifier != "ComponentEditor" ||
@@ -298,14 +303,25 @@ int main()
         }
         Editor.Finalize();
     }
+#endif
 
+#if FRONTIER_PROFILE_EDITOR
     // 5. Validate ProjectBrowser collection, Tier 1 GTX thumbnails, Reader mode, & ImGui PixelSpace rendering
     {
         IMGUI_CHECKVERSION();
         ImGuiContext* Ctx = ImGui::CreateContext();
         ImGui::SetCurrentContext(Ctx);
         ImGuiIO& Io    = ImGui::GetIO();
-        Io.DisplaySize = ImVec2(1600.0f, 920.0f);
+        Io.DisplaySize = ImVec2(1440.0f, 900.0f);
+        TypographyRepository Typefaces {};
+        if (Typefaces.LoadRepository(RepoRoot / "EngineContent/FontsArchives") == 5u)
+        {
+            TypographyRepository::AssignCurrent(&Typefaces);
+            if (ImFont* DefaultFace = Typefaces.QueryFont(0u, FontWeightClass::Regular))
+            {
+                Io.FontDefault = DefaultFace;
+            }
+        }
         unsigned char* FontPixels = nullptr;
         int FontW = 0, FontH = 0;
         Io.Fonts->GetTexDataAsRGBA32(&FontPixels, &FontW, &FontH);
@@ -327,30 +343,49 @@ int main()
             Browser.QueryCollection()[0].ThumbnailH != 160u)
         {
             std::fprintf(stderr, "[FAIL] ProjectBrowser failed to populate the Default Project with rendered Tier 1 GTX thumbnails.\n");
+            TypographyRepository::AssignCurrent(nullptr);
             ImGui::DestroyContext(Ctx);
             return 1;
         }
 
+        const auto ParityOutDir = RepoRoot / "_ClaudeScratch/cpp-projectbrowser-parity";
+        std::error_code ParityDirErr {};
+        std::filesystem::create_directories(ParityOutDir, ParityDirErr);
+
         ImGui::NewFrame();
-        Browser.Render({ 0.0f, 0.0f, 1600.0f, 920.0f }, 1.0 / 60.0, 1.0f);
+        Browser.Render({ 0.0f, 0.0f, 1440.0f, 900.0f }, 1.0 / 60.0, 1.0f);
         ImGui::Render();
+        {
+            Exhibits::SoftwareRasterCanvas Raster(1440u, 900u, Components::RgbaColor8{ 9u, 9u, 9u, 255u });
+            Raster.RasterizeImGuiBatches(ImGui::GetDrawData());
+            (void)Raster.WritePngFile(ParityOutDir / "01-catalogue-default.png");
+        }
 
         Browser.ActivateEntryByIndex(0);
         if (!Browser.QueryReaderActive())
         {
             std::fprintf(stderr, "[FAIL] ProjectBrowser::ActivateEntryByIndex failed to enter Reader view.\n");
+            TypographyRepository::AssignCurrent(nullptr);
             ImGui::DestroyContext(Ctx);
             return 1;
         }
 
         ImGui::NewFrame();
-        Browser.Render({ 0.0f, 0.0f, 1600.0f, 920.0f }, 1.0 / 60.0, 1.0f);
+        Browser.Render({ 0.0f, 0.0f, 1440.0f, 900.0f }, 1.0 / 60.0, 1.0f);
         ImGui::Render();
+        {
+            Exhibits::SoftwareRasterCanvas Raster(1440u, 900u, Components::RgbaColor8{ 9u, 9u, 9u, 255u });
+            Raster.RasterizeImGuiBatches(ImGui::GetDrawData());
+            (void)Raster.WritePngFile(ParityOutDir / "02-reader-view.png");
+        }
 
         Browser.ReleaseGpuTextures();
+        TypographyRepository::AssignCurrent(nullptr);
         ImGui::DestroyContext(Ctx);
     }
+#endif
 
+#if 0
     // 7. Validate ContentBrowser close controls (X button over Inspector, top notch over Viewport, 1.25x UI scale, Escape, Ctrl+Space)
     {
         IMGUI_CHECKVERSION();

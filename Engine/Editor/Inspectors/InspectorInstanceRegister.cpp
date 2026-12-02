@@ -44,6 +44,13 @@ void InspectorInstanceRegister::Clear() noexcept
     LensFlares.clear();
     MotionBlurs.clear();
     Exposures.clear();
+    HeatShimmers.clear();
+    Glitches.clear();
+    ChromaticAberrations.clear();
+    FilmGrains.clear();
+    LensDistortions.clear();
+    ScanlinesEntries.clear();
+    Sharpens.clear();
     PointLights.clear();
     SpotLights.clear();
     IesLights.clear();
@@ -80,6 +87,13 @@ void InspectorInstanceRegister::EraseEntry(OutlinerSlotToken Token) noexcept
     LensFlares.erase(Key);
     MotionBlurs.erase(Key);
     Exposures.erase(Key);
+    HeatShimmers.erase(Key);
+    Glitches.erase(Key);
+    ChromaticAberrations.erase(Key);
+    FilmGrains.erase(Key);
+    LensDistortions.erase(Key);
+    ScanlinesEntries.erase(Key);
+    Sharpens.erase(Key);
     PointLights.erase(Key);
     SpotLights.erase(Key);
     IesLights.erase(Key);
@@ -257,6 +271,13 @@ uint32_t InspectorInstanceRegister::PruneOrphanedEntries(const OutlinerPanel& Ou
     PruneMap(LensFlares);
     PruneMap(MotionBlurs);
     PruneMap(Exposures);
+    PruneMap(HeatShimmers);
+    PruneMap(Glitches);
+    PruneMap(ChromaticAberrations);
+    PruneMap(FilmGrains);
+    PruneMap(LensDistortions);
+    PruneMap(ScanlinesEntries);
+    PruneMap(Sharpens);
     PruneMap(PointLights);
     PruneMap(SpotLights);
     PruneMap(IesLights);
@@ -280,7 +301,9 @@ uint32_t InspectorInstanceRegister::QueryTrackedEntryCount() const noexcept
         Starfields.size() + Winds.size() + HeightFogs.size() + AtmosphericFogs.size() +
         LocalFogs.size() + GodRays.size() + Precipitations.size() + Rainbows.size() +
         Cameras.size() + CameraSettingsEntries.size() + LensFlares.size() + MotionBlurs.size() +
-        Exposures.size() + PointLights.size() + SpotLights.size() + IesLights.size() +
+        Exposures.size() + HeatShimmers.size() + Glitches.size() + ChromaticAberrations.size() +
+        FilmGrains.size() + LensDistortions.size() + ScanlinesEntries.size() + Sharpens.size() +
+        PointLights.size() + SpotLights.size() + IesLights.size() +
         AreaLights.size() + TubeLights.size() + LedLights.size() + LedStrips.size() +
         EnvironmentLights.size() + PostProcesses.size() + AnalyticPrimitives.size() +
         NativeGeometries.size() + ImportedGeometries.size() + ProceduralGeometries.size());
@@ -488,6 +511,83 @@ const PostProcessInstanceData* InspectorInstanceRegister::FindPostProcess(Outlin
 {
     const auto It = PostProcesses.find(Token.Identifier);
     return (It != PostProcesses.end()) ? &It->second : nullptr;
+}
+
+HeatShimmerInstanceData& InspectorInstanceRegister::AccessHeatShimmer(OutlinerSlotToken Token)
+{
+    return HeatShimmers[Token.Identifier];
+}
+
+GlitchInstanceData& InspectorInstanceRegister::AccessGlitch(OutlinerSlotToken Token)
+{
+    return Glitches[Token.Identifier];
+}
+
+ChromaticAberrationInstanceData& InspectorInstanceRegister::AccessChromaticAberration(OutlinerSlotToken Token)
+{
+    return ChromaticAberrations[Token.Identifier];
+}
+
+FilmGrainInstanceData& InspectorInstanceRegister::AccessFilmGrain(OutlinerSlotToken Token)
+{
+    return FilmGrains[Token.Identifier];
+}
+
+LensDistortionInstanceData& InspectorInstanceRegister::AccessLensDistortion(OutlinerSlotToken Token)
+{
+    return LensDistortions[Token.Identifier];
+}
+
+ScanlinesInstanceData& InspectorInstanceRegister::AccessScanlines(OutlinerSlotToken Token)
+{
+    return ScanlinesEntries[Token.Identifier];
+}
+
+SharpenInstanceData& InspectorInstanceRegister::AccessSharpen(OutlinerSlotToken Token)
+{
+    return Sharpens[Token.Identifier];
+}
+
+const HeatShimmerInstanceData* InspectorInstanceRegister::FindHeatShimmer(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = HeatShimmers.find(Token.Identifier);
+    return (It != HeatShimmers.end()) ? &It->second : nullptr;
+}
+
+const GlitchInstanceData* InspectorInstanceRegister::FindGlitch(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = Glitches.find(Token.Identifier);
+    return (It != Glitches.end()) ? &It->second : nullptr;
+}
+
+const ChromaticAberrationInstanceData* InspectorInstanceRegister::FindChromaticAberration(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = ChromaticAberrations.find(Token.Identifier);
+    return (It != ChromaticAberrations.end()) ? &It->second : nullptr;
+}
+
+const FilmGrainInstanceData* InspectorInstanceRegister::FindFilmGrain(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = FilmGrains.find(Token.Identifier);
+    return (It != FilmGrains.end()) ? &It->second : nullptr;
+}
+
+const LensDistortionInstanceData* InspectorInstanceRegister::FindLensDistortion(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = LensDistortions.find(Token.Identifier);
+    return (It != LensDistortions.end()) ? &It->second : nullptr;
+}
+
+const ScanlinesInstanceData* InspectorInstanceRegister::FindScanlines(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = ScanlinesEntries.find(Token.Identifier);
+    return (It != ScanlinesEntries.end()) ? &It->second : nullptr;
+}
+
+const SharpenInstanceData* InspectorInstanceRegister::FindSharpen(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = Sharpens.find(Token.Identifier);
+    return (It != Sharpens.end()) ? &It->second : nullptr;
 }
 
 namespace

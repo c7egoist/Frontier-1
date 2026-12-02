@@ -364,6 +364,87 @@ struct ExposureInstanceData
     std::vector<InspectorNoteCardItem> NoteCards        { InspectorNoteCardItem{} };
 };
 
+struct HeatShimmerInstanceData
+{
+    bool                               Enabled             = true;
+    float                              Strength            = 0.45f; // [0-1] - Refraction distortion strength [0..1]
+    float                              Scale               = 1.0f;  // [x]   - Convection cell frequency scale [0.25..4]
+    float                              Speed               = 1.0f;  // [x]   - Rising air advection speed [0..4]
+    float                              StartDistanceMeters = 40.0f; // [m]   - Distance from lens to shimmer onset [0..400]
+    float                              HeightFalloff       = 0.55f; // [0-1] - Vertical decay above hot ground [0..1]
+    bool                               ShowMask            = false; // [-]   - Show refraction mask preview
+    std::vector<std::string>           Tags                { "post process", "effect" };
+    std::vector<InspectorNoteCardItem> NoteCards           { InspectorNoteCardItem{} };
+};
+
+struct GlitchInstanceData
+{
+    bool                               Enabled        = true;
+    float                              Intensity      = 0.45f; // [0-1] - Signal break-up intensity [0..1]
+    float                              FrequencyHz    = 3.0f;  // [Hz]  - Glitch burst frequency [0..10]
+    float                              BlockSizePx    = 14.0f; // [px]  - Displaced row band height [2..64]
+    float                              RgbSplitPx     = 5.0f;  // [px]  - Channel separation during burst [0..24]
+    float                              ScanlineJitter = 0.30f; // [0-1] - Baseline horizontal scanline jitter [0..1]
+    bool                               ColourDrift    = true;  // [-]   - Chromatic tint drift on hit bands
+    std::vector<std::string>           Tags           { "post process", "effect" };
+    std::vector<InspectorNoteCardItem> NoteCards      { InspectorNoteCardItem{} };
+};
+
+struct ChromaticAberrationInstanceData
+{
+    bool                               Enabled    = true;
+    float                              StrengthPx = 4.0f; // [px]  - Corner colour separation [0..12]
+    float                              Falloff    = 2.0f; // [-]   - Centre-to-corner power exponent [0.5..4]
+    uint32_t                           ModeIndex  = 0u;   // [idx] - 0=Radial, 1=Lateral
+    std::vector<std::string>           Tags       { "post process", "effect" };
+    std::vector<InspectorNoteCardItem> NoteCards  { InspectorNoteCardItem{} };
+};
+
+struct FilmGrainInstanceData
+{
+    bool                               Enabled           = true;
+    float                              Amount            = 0.30f; // [0-1] - Overall photographic grain strength [0..1]
+    float                              SizePx            = 1.4f;  // [px]  - Grain particle diameter [1..4]
+    float                              LuminanceResponse = 0.70f; // [0-1] - Shadow/highlight suppression weighting [0..1]
+    bool                               Coloured          = false; // [-]   - RGB colour dye grain vs monochrome silver
+    bool                               Animated          = true;  // [-]   - Advance random grain seed every frame
+    std::vector<std::string>           Tags              { "post process", "effect" };
+    std::vector<InspectorNoteCardItem> NoteCards         { InspectorNoteCardItem{} };
+};
+
+struct LensDistortionInstanceData
+{
+    bool                               Enabled    = true;
+    float                              Distortion = -0.15f; // [-1..1]   - Barrel (<0) / pincushion (>0) radial warp
+    float                              Scale      = 1.0f;   // [0.5..1.5]- Post-warp overscan zoom multiplier
+    float                              CentreX    = 0.0f;   // [-0.5..0.5]- Optical distortion centre X offset
+    float                              CentreY    = 0.0f;   // [-0.5..0.5]- Optical distortion centre Y offset
+    std::vector<std::string>           Tags       { "post process", "effect" };
+    std::vector<InspectorNoteCardItem> NoteCards  { InspectorNoteCardItem{} };
+};
+
+struct ScanlinesInstanceData
+{
+    bool                               Enabled      = true;
+    float                              LineCount    = 90.0f; // [lines] - CRT horizontal scanline count [32..144]
+    float                              Intensity    = 0.45f; // [0-1]   - Scanline gap darkening [0..1]
+    float                              Curvature    = 0.12f; // [0-0.4] - Tube glass barrel curvature [0..0.4]
+    float                              Flicker      = 0.15f; // [0-1]   - Refresh cadence luminance flicker [0..1]
+    bool                               PhosphorMask = true;  // [-]     - Subpixel RGB aperture grille triad mask
+    std::vector<std::string>           Tags         { "post process", "effect" };
+    std::vector<InspectorNoteCardItem> NoteCards    { InspectorNoteCardItem{} };
+};
+
+struct SharpenInstanceData
+{
+    bool                               Enabled   = true;
+    float                              Amount    = 0.90f; // [x]   - Unsharp-mask edge contrast boost [0..3]
+    float                              RadiusPx  = 1.0f;  // [px]  - Gaussian blur kernel radius [1..3]
+    float                              Threshold = 0.02f; // [0-0.2]- Minimum local contrast delta boosted [0..0.2]
+    std::vector<std::string>           Tags      { "post process", "effect" };
+    std::vector<InspectorNoteCardItem> NoteCards { InspectorNoteCardItem{} };
+};
+
 // Luminaire 1: Omnidirectional Point Light
 struct PointLightData
 {
@@ -588,10 +669,24 @@ public:
     LensFlareInstanceData&        AccessLensFlare(OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene);
     MotionBlurInstanceData&       AccessMotionBlur(OutlinerSlotToken Token);
     ExposureInstanceData&         AccessExposure(OutlinerSlotToken Token);
+    HeatShimmerInstanceData&      AccessHeatShimmer(OutlinerSlotToken Token);
+    GlitchInstanceData&           AccessGlitch(OutlinerSlotToken Token);
+    ChromaticAberrationInstanceData& AccessChromaticAberration(OutlinerSlotToken Token);
+    FilmGrainInstanceData&        AccessFilmGrain(OutlinerSlotToken Token);
+    LensDistortionInstanceData&   AccessLensDistortion(OutlinerSlotToken Token);
+    ScanlinesInstanceData&        AccessScanlines(OutlinerSlotToken Token);
+    SharpenInstanceData&          AccessSharpen(OutlinerSlotToken Token);
     [[nodiscard]] const LensFlareInstanceData*  FindLensFlare(OutlinerSlotToken Token) const noexcept;
     [[nodiscard]] const MotionBlurInstanceData* FindMotionBlur(OutlinerSlotToken Token) const noexcept;
     [[nodiscard]] const ExposureInstanceData*   FindExposure(OutlinerSlotToken Token) const noexcept;
     [[nodiscard]] const PostProcessInstanceData* FindPostProcess(OutlinerSlotToken Token) const noexcept;
+    [[nodiscard]] const HeatShimmerInstanceData* FindHeatShimmer(OutlinerSlotToken Token) const noexcept;
+    [[nodiscard]] const GlitchInstanceData*      FindGlitch(OutlinerSlotToken Token) const noexcept;
+    [[nodiscard]] const ChromaticAberrationInstanceData* FindChromaticAberration(OutlinerSlotToken Token) const noexcept;
+    [[nodiscard]] const FilmGrainInstanceData*   FindFilmGrain(OutlinerSlotToken Token) const noexcept;
+    [[nodiscard]] const LensDistortionInstanceData* FindLensDistortion(OutlinerSlotToken Token) const noexcept;
+    [[nodiscard]] const ScanlinesInstanceData*   FindScanlines(OutlinerSlotToken Token) const noexcept;
+    [[nodiscard]] const SharpenInstanceData*     FindSharpen(OutlinerSlotToken Token) const noexcept;
     PointLightData&               AccessPointLight(OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene);
     SpotLightData&                AccessSpotLight(OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene);
     IesLightData&                 AccessIesLight(OutlinerSlotToken Token, const OutlinerRecordEntry& Entry);
@@ -647,6 +742,13 @@ private:
     std::unordered_map<uint64_t, LensFlareInstanceData>        LensFlares        {};
     std::unordered_map<uint64_t, MotionBlurInstanceData>       MotionBlurs       {};
     std::unordered_map<uint64_t, ExposureInstanceData>         Exposures         {};
+    std::unordered_map<uint64_t, HeatShimmerInstanceData>      HeatShimmers      {};
+    std::unordered_map<uint64_t, GlitchInstanceData>           Glitches          {};
+    std::unordered_map<uint64_t, ChromaticAberrationInstanceData> ChromaticAberrations {};
+    std::unordered_map<uint64_t, FilmGrainInstanceData>        FilmGrains        {};
+    std::unordered_map<uint64_t, LensDistortionInstanceData>   LensDistortions   {};
+    std::unordered_map<uint64_t, ScanlinesInstanceData>        ScanlinesEntries  {};
+    std::unordered_map<uint64_t, SharpenInstanceData>          Sharpens          {};
     std::unordered_map<uint64_t, PointLightData>               PointLights       {};
     std::unordered_map<uint64_t, SpotLightData>                SpotLights        {};
     std::unordered_map<uint64_t, IesLightData>                 IesLights         {};

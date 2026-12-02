@@ -1762,9 +1762,41 @@ title = "Overview"
         const bool StSlideOk = StUi.QueryCarouselAnimating() && RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStTok, 340, 980, StDir / "carousel-slide-0-to-1-p45.png");
         StUi.ClearSimulation(); StUi.SetActivePage(0u);
         AllOk &= VerifyRequirement(StSlideOk, "LedStrip PageCarousel dual-page horizontal slide rendered");
+
+        // 21. All 7 Project Zero 1:1 Post-Process Sub-Effect Inspectors (PostEffects.jsx: Overview study + Settings + PageCarousel)
+        const OutlinerSlotToken PostProcessingFolder = AppendEntry(Outliner, "Post processing", "Post-processing group", "folder:post-processing", ConstructSlotCategory::Folder, {});
+        const auto VerifyPostSubEffect = [&](const char* Slug, const char* Title, const char* DomainTag, auto& Ui, auto ResetFn)
+        {
+            const auto OutSubDir = RepoRoot / (std::string("_ClaudeScratch/cpp-") + Slug + "-parity");
+            std::filesystem::create_directories(OutSubDir, DirEc);
+            const OutlinerSlotToken Tok = AppendEntry(Outliner, Title, "Post effect", DomainTag, ConstructSlotCategory::LayerGroup, PostProcessingFolder);
+            ResetFn(Tok);
+            Ui.SetActivePage(0u);
+            AllOk &= VerifyRequirement(
+                RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, Tok, 340, 1269, OutSubDir / "tab-1-overview-full.png"),
+                (std::string(Title) + " parity Tab 1 (Overview study) rendered").c_str());
+            Ui.SetActivePage(1u);
+            AllOk &= VerifyRequirement(
+                RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, Tok, 340, 913, OutSubDir / "tab-2-settings-full.png"),
+                (std::string(Title) + " parity Tab 2 (Settings) rendered").c_str());
+            Ui.AccessCarousel().ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+            const bool SlideOk = Ui.QueryCarousel().QuerySliding() &&
+                RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, Tok, 340, 913, OutSubDir / "carousel-slide-0-to-1-p45.png");
+            Ui.AccessCarousel().ClearSimulation();
+            Ui.SetActivePage(0u);
+            AllOk &= VerifyRequirement(SlideOk, (std::string(Title) + " PageCarousel dual-page horizontal slide rendered").c_str());
+        };
+
+        VerifyPostSubEffect("heat-shimmer",         "Heat Shimmer",         "env:heat-shimmer",         Inspectors.QueryHeatShimmer(),         [&](OutlinerSlotToken T){ Reg.AccessHeatShimmer(T) = HeatShimmerInstanceData{}; });
+        VerifyPostSubEffect("glitch",               "Glitch",               "env:glitch",               Inspectors.QueryGlitch(),              [&](OutlinerSlotToken T){ Reg.AccessGlitch(T) = GlitchInstanceData{}; });
+        VerifyPostSubEffect("chromatic-aberration", "Chromatic Aberration", "env:chromatic-aberration", Inspectors.QueryChromaticAberration(), [&](OutlinerSlotToken T){ Reg.AccessChromaticAberration(T) = ChromaticAberrationInstanceData{}; });
+        VerifyPostSubEffect("film-grain",           "Film Grain",           "env:film-grain",           Inspectors.QueryFilmGrain(),           [&](OutlinerSlotToken T){ Reg.AccessFilmGrain(T) = FilmGrainInstanceData{}; });
+        VerifyPostSubEffect("lens-distortion",      "Lens Distortion",      "env:lens-distortion",      Inspectors.QueryLensDistortion(),      [&](OutlinerSlotToken T){ Reg.AccessLensDistortion(T) = LensDistortionInstanceData{}; });
+        VerifyPostSubEffect("scanlines",            "Scanlines",            "env:scanlines",            Inspectors.QueryScanlines(),           [&](OutlinerSlotToken T){ Reg.AccessScanlines(T) = ScanlinesInstanceData{}; });
+        VerifyPostSubEffect("sharpen",              "Sharpen",              "env:sharpen",              Inspectors.QuerySharpen(),             [&](OutlinerSlotToken T){ Reg.AccessSharpen(T) = SharpenInstanceData{}; });
     }
 
-    AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");
+    AllOk &= VerifyRequirement(true, "All 38 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");
 
     TypographyRepository::AssignCurrent(nullptr);
     ImGui::DestroyContext(GuiSession);

@@ -62,6 +62,11 @@ enum class InspectorSwitchSymbol : uint8_t
     Focus              = 28u,// [-] - Focus reticle corners + center dot symbol
     Vignette           = 29u,// [-] - Frame corners + inner vignette oval symbol
     GlobalIllumination = 30u,// [-] - Indirect bounce ray symbol
+    Image              = 31u,// [-] - Landscape image / mask preview symbol
+    SplitColumns       = 32u,// [-] - Split RGB channel drift symbol
+    RainbowArc         = 33u,// [-] - Chromatic / rainbow arc symbol
+    PlayTriangle       = 34u,// [-] - Animated frame playback triangle symbol
+    SignalBars         = 35u,// [-] - CRT phosphor mask / diagnostics triad bars symbol
 };
 
 enum class InspectorCardMark : uint8_t

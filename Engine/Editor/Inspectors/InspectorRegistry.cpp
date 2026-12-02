@@ -52,6 +52,13 @@ enum class ResolvedInspectorTarget : uint8_t
     NativeGeometry     = 29u,
     ImportedGeometry   = 30u,
     ProceduralGeometry = 31u,
+    HeatShimmer        = 32u,
+    Glitch             = 33u,
+    ChromaticAberration = 34u,
+    FilmGrain          = 35u,
+    LensDistortion     = 36u,
+    Scanlines          = 37u,
+    Sharpen            = 38u,
 };
 
 [[nodiscard]] bool ContainsCaseFold(std::string_view Haystack, std::string_view Needle) noexcept
@@ -167,6 +174,13 @@ enum class ResolvedInspectorTarget : uint8_t
     if (Tag == "env:environment-light") return ResolvedInspectorTarget::EnvironmentLight;
     if (Tag == "env:post-process")      return ResolvedInspectorTarget::PostProcess;
     if (Tag == "env:exposure")          return ResolvedInspectorTarget::Exposure;
+    if (Tag == "env:heat-shimmer")      return ResolvedInspectorTarget::HeatShimmer;
+    if (Tag == "env:glitch")            return ResolvedInspectorTarget::Glitch;
+    if (Tag == "env:chromatic-aberration") return ResolvedInspectorTarget::ChromaticAberration;
+    if (Tag == "env:film-grain")        return ResolvedInspectorTarget::FilmGrain;
+    if (Tag == "env:lens-distortion")   return ResolvedInspectorTarget::LensDistortion;
+    if (Tag == "env:scanlines")         return ResolvedInspectorTarget::Scanlines;
+    if (Tag == "env:sharpen")           return ResolvedInspectorTarget::Sharpen;
     if (Tag == "camera:perspective")    return ResolvedInspectorTarget::Camera;
     if (Tag.rfind("light:", 0u) == 0u)  return ClassifyLuminaireEntry(Entry);
     if (Tag.rfind("geom:", 0u) == 0u)   return ClassifyGeometryEntry(Entry);
@@ -180,6 +194,13 @@ enum class ResolvedInspectorTarget : uint8_t
     if (MatchAny("atmosphere"))                                   return ResolvedInspectorTarget::Atmosphere;
     if (MatchAny("lens flare"))                                   return ResolvedInspectorTarget::LensFlare;
     if (MatchAny("motion blur"))                                  return ResolvedInspectorTarget::MotionBlur;
+    if (MatchAny("heat shimmer"))                                 return ResolvedInspectorTarget::HeatShimmer;
+    if (MatchAny("glitch"))                                       return ResolvedInspectorTarget::Glitch;
+    if (MatchAny("chromatic aberration"))                         return ResolvedInspectorTarget::ChromaticAberration;
+    if (MatchAny("film grain"))                                   return ResolvedInspectorTarget::FilmGrain;
+    if (MatchAny("lens distortion"))                              return ResolvedInspectorTarget::LensDistortion;
+    if (MatchAny("scanline"))                                     return ResolvedInspectorTarget::Scanlines;
+    if (MatchAny("sharpen"))                                      return ResolvedInspectorTarget::Sharpen;
     if (MatchAny("exposure"))                                     return ResolvedInspectorTarget::Exposure;
     if (MatchAny("post process"))                                 return ResolvedInspectorTarget::PostProcess;
     if (MatchAny("environment light") || MatchAny("sky dome"))    return ResolvedInspectorTarget::EnvironmentLight;
@@ -236,6 +257,13 @@ enum class ResolvedInspectorTarget : uint8_t
         case ResolvedInspectorTarget::EnvironmentLight:   return EnvironmentLightInspector::QuerySubtitle();
         case ResolvedInspectorTarget::PostProcess:        return PostProcessInspector::QuerySubtitle();
         case ResolvedInspectorTarget::Exposure:           return ExposureInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::HeatShimmer:        return HeatShimmerInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::Glitch:             return GlitchInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::ChromaticAberration:return ChromaticAberrationInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::FilmGrain:          return FilmGrainInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::LensDistortion:     return LensDistortionInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::Scanlines:          return ScanlinesInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::Sharpen:            return SharpenInspector::QuerySubtitle();
         case ResolvedInspectorTarget::AnalyticPrimitive:  return AnalyticPrimitiveInspector::QuerySubtitle();
         case ResolvedInspectorTarget::ImportedGeometry:   return ImportedGeometryInspector::QuerySubtitle();
         case ResolvedInspectorTarget::ProceduralGeometry: return ProceduralGeometryInspector::QuerySubtitle();
@@ -320,16 +348,23 @@ bool InspectorRegistry::ConstructActiveInspector(
         !UseProjectBlueprint && (Target == ResolvedInspectorTarget::Folder);
     const bool IsGenericPostLayout =
         !UseProjectBlueprint &&
-        (Target == ResolvedInspectorTarget::PostProcess      ||
-         Target == ResolvedInspectorTarget::MotionBlur       ||
-         Target == ResolvedInspectorTarget::Exposure         ||
-         Target == ResolvedInspectorTarget::EnvironmentLight ||
-         Target == ResolvedInspectorTarget::PointLight       ||
-         Target == ResolvedInspectorTarget::SpotLight        ||
-         Target == ResolvedInspectorTarget::IesLight         ||
-         Target == ResolvedInspectorTarget::AreaLight        ||
-         Target == ResolvedInspectorTarget::TubeLight        ||
-         Target == ResolvedInspectorTarget::LedLight         ||
+        (Target == ResolvedInspectorTarget::PostProcess         ||
+         Target == ResolvedInspectorTarget::MotionBlur          ||
+         Target == ResolvedInspectorTarget::Exposure            ||
+         Target == ResolvedInspectorTarget::HeatShimmer         ||
+         Target == ResolvedInspectorTarget::Glitch              ||
+         Target == ResolvedInspectorTarget::ChromaticAberration ||
+         Target == ResolvedInspectorTarget::FilmGrain           ||
+         Target == ResolvedInspectorTarget::LensDistortion      ||
+         Target == ResolvedInspectorTarget::Scanlines           ||
+         Target == ResolvedInspectorTarget::Sharpen             ||
+         Target == ResolvedInspectorTarget::EnvironmentLight    ||
+         Target == ResolvedInspectorTarget::PointLight          ||
+         Target == ResolvedInspectorTarget::SpotLight           ||
+         Target == ResolvedInspectorTarget::IesLight            ||
+         Target == ResolvedInspectorTarget::AreaLight           ||
+         Target == ResolvedInspectorTarget::TubeLight           ||
+         Target == ResolvedInspectorTarget::LedLight            ||
          Target == ResolvedInspectorTarget::LedStrip);
 
     const float TargetInsetX = IsFolderLayout ? 22.0f : (IsGenericPostLayout ? 14.0f : InspectorMetrics::PaneInsetX);
@@ -450,6 +485,27 @@ bool InspectorRegistry::ConstructActiveInspector(
             break;
         case ResolvedInspectorTarget::Exposure:
             CursorY = Exposure.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessExposure(Entry->Token), DisplaySettings, Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::HeatShimmer:
+            CursorY = HeatShimmer.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessHeatShimmer(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::Glitch:
+            CursorY = Glitch.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessGlitch(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::ChromaticAberration:
+            CursorY = ChromaticAberration.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessChromaticAberration(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::FilmGrain:
+            CursorY = FilmGrain.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessFilmGrain(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::LensDistortion:
+            CursorY = LensDistortion.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessLensDistortion(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::Scanlines:
+            CursorY = Scanlines.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessScanlines(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::Sharpen:
+            CursorY = Sharpen.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessSharpen(Entry->Token), Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::AnalyticPrimitive:
             CursorY = AnalyticPrimitive.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessAnalyticPrimitive(Entry->Token, *Entry, Scene), Scene, Input, LocalMutated, PageSwitched);

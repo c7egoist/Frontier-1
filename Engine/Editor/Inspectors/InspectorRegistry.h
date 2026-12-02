@@ -38,6 +38,13 @@
 #include "Engine/Editor/Inspectors/PointLightInspector.h"
 #include "Engine/Editor/Inspectors/PostProcessInspector.h"
 #include "Engine/Editor/Inspectors/ExposureInspector.h"
+#include "Engine/Editor/Inspectors/HeatShimmerInspector.h"
+#include "Engine/Editor/Inspectors/GlitchInspector.h"
+#include "Engine/Editor/Inspectors/ChromaticAberrationInspector.h"
+#include "Engine/Editor/Inspectors/FilmGrainInspector.h"
+#include "Engine/Editor/Inspectors/LensDistortionInspector.h"
+#include "Engine/Editor/Inspectors/ScanlinesInspector.h"
+#include "Engine/Editor/Inspectors/SharpenInspector.h"
 #include "Engine/Editor/Inspectors/PrecipitationInspector.h"
 #include "Engine/Editor/Inspectors/ProceduralGeometryInspector.h"
 #include "Engine/Editor/Inspectors/ProjectInspectorFoundation.h"
@@ -116,6 +123,13 @@ public:
     [[nodiscard]] EnvironmentLightInspector&   QueryEnvironmentLight() noexcept { return EnvironmentLight; }
     [[nodiscard]] PostProcessInspector&        QueryPostProcess() noexcept { return PostProcess; }
     [[nodiscard]] ExposureInspector&           QueryExposure() noexcept { return Exposure; }
+    [[nodiscard]] HeatShimmerInspector&        QueryHeatShimmer() noexcept { return HeatShimmer; }
+    [[nodiscard]] GlitchInspector&             QueryGlitch() noexcept { return Glitch; }
+    [[nodiscard]] ChromaticAberrationInspector& QueryChromaticAberration() noexcept { return ChromaticAberration; }
+    [[nodiscard]] FilmGrainInspector&          QueryFilmGrain() noexcept { return FilmGrain; }
+    [[nodiscard]] LensDistortionInspector&     QueryLensDistortion() noexcept { return LensDistortion; }
+    [[nodiscard]] ScanlinesInspector&          QueryScanlines() noexcept { return Scanlines; }
+    [[nodiscard]] SharpenInspector&            QuerySharpen() noexcept { return Sharpen; }
     [[nodiscard]] AnalyticPrimitiveInspector&  QueryAnalyticPrimitive() noexcept { return AnalyticPrimitive; }
     [[nodiscard]] NativeGeometryInspector&     QueryNativeGeometry() noexcept { return NativeGeometry; }
     [[nodiscard]] ImportedGeometryInspector&   QueryImportedGeometry() noexcept { return ImportedGeometry; }
@@ -152,6 +166,13 @@ private:
     EnvironmentLightInspector   EnvironmentLight   {};
     PostProcessInspector        PostProcess        {};
     ExposureInspector           Exposure           {};
+    HeatShimmerInspector        HeatShimmer        {};
+    GlitchInspector             Glitch             {};
+    ChromaticAberrationInspector ChromaticAberration {};
+    FilmGrainInspector          FilmGrain          {};
+    LensDistortionInspector     LensDistortion     {};
+    ScanlinesInspector          Scanlines          {};
+    SharpenInspector            Sharpen            {};
     AnalyticPrimitiveInspector  AnalyticPrimitive  {};
     NativeGeometryInspector     NativeGeometry     {};
     ImportedGeometryInspector   ImportedGeometry   {};

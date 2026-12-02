@@ -711,6 +711,50 @@ void ConstructSwitchSymbol(
             Surface.StrokeLine({ Center.X + R * 0.26f, Center.Y - R * 0.38f }, { Center.X + R * 0.56f, Center.Y - R * 0.42f }, Ink, 1.35f);
             Surface.StrokeLine({ Center.X + R * 0.52f, Center.Y - R * 0.12f }, { Center.X + R * 0.56f, Center.Y - R * 0.42f }, Ink, 1.35f);
             break;
+        case InspectorSwitchSymbol::Image:
+            Surface.StrokeRectangle({ Center.X - R * 0.72f, Center.Y - R * 0.56f, R * 1.44f, R * 1.12f }, Ink, 2.2f, 1.3f);
+            Surface.FillCircle({ Center.X - R * 0.32f, Center.Y - R * 0.18f }, R * 0.16f, Ink);
+            Surface.StrokeLine({ Center.X - R * 0.60f, Center.Y + R * 0.44f }, { Center.X - R * 0.10f, Center.Y - R * 0.04f }, Ink, 1.3f);
+            Surface.StrokeLine({ Center.X - R * 0.10f, Center.Y - R * 0.04f }, { Center.X + R * 0.24f, Center.Y + R * 0.26f }, Ink, 1.3f);
+            Surface.StrokeLine({ Center.X + R * 0.24f, Center.Y + R * 0.26f }, { Center.X + R * 0.60f, Center.Y - R * 0.02f }, Ink, 1.3f);
+            break;
+        case InspectorSwitchSymbol::SplitColumns:
+            Surface.StrokeRectangle({ Center.X - R * 0.72f, Center.Y - R * 0.58f, R * 0.62f, R * 1.04f }, Ink, 1.8f, 1.3f);
+            Surface.StrokeRectangle({ Center.X + R * 0.10f, Center.Y - R * 0.42f, R * 0.62f, R * 1.04f }, Ink, 1.8f, 1.3f);
+            break;
+        case InspectorSwitchSymbol::RainbowArc:
+            for (int Band = 0; Band < 3; ++Band)
+            {
+                const float ArcR = R * (0.78f - static_cast<float>(Band) * 0.22f);
+                for (int Seg = 0; Seg < 10; ++Seg)
+                {
+                    const float A0 = -Constants::PiFloat + (static_cast<float>(Seg) / 10.0f) * Constants::PiFloat;
+                    const float A1 = -Constants::PiFloat + (static_cast<float>(Seg + 1) / 10.0f) * Constants::PiFloat;
+                    Surface.StrokeLine(
+                        { Center.X + std::cos(A0) * ArcR, Center.Y + R * 0.38f + std::sin(A0) * ArcR },
+                        { Center.X + std::cos(A1) * ArcR, Center.Y + R * 0.38f + std::sin(A1) * ArcR },
+                        Ink, 1.25f);
+                }
+            }
+            break;
+        case InspectorSwitchSymbol::PlayTriangle:
+        {
+            const std::array<Point2D, 3u> Tri {{
+                { Center.X - R * 0.42f, Center.Y - R * 0.60f },
+                { Center.X + R * 0.62f, Center.Y },
+                { Center.X - R * 0.42f, Center.Y + R * 0.60f },
+            }};
+            Surface.StrokeLine(Tri[0], Tri[1], Ink, 1.4f);
+            Surface.StrokeLine(Tri[1], Tri[2], Ink, 1.4f);
+            Surface.StrokeLine(Tri[2], Tri[0], Ink, 1.4f);
+            break;
+        }
+        case InspectorSwitchSymbol::SignalBars:
+            Surface.StrokeRectangle({ Center.X - R * 0.72f, Center.Y - R * 0.56f, R * 1.44f, R * 1.12f }, Ink, 2.2f, 1.25f);
+            Surface.StrokeLine({ Center.X - R * 0.26f, Center.Y - R * 0.32f }, { Center.X - R * 0.26f, Center.Y + R * 0.32f }, Ink, 1.45f);
+            Surface.StrokeLine({ Center.X,             Center.Y - R * 0.32f }, { Center.X,             Center.Y + R * 0.32f }, Ink, 1.45f);
+            Surface.StrokeLine({ Center.X + R * 0.26f, Center.Y - R * 0.32f }, { Center.X + R * 0.26f, Center.Y + R * 0.32f }, Ink, 1.45f);
+            break;
     }
 }
 

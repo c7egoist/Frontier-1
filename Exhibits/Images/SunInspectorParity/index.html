@@ -384,7 +384,16 @@
     </div>
     <div class="top-actions">
       <div class="inspector-switch" aria-label="Inspector Switcher">
-        <button class="active" data-insp="wind">Wind · 2 Tabs</button>
+        <button class="active" data-insp="projectbrowser">Project Browser</button>
+        <button data-insp="contentbrowser">ContentBrowser</button>
+        <button data-insp="heatshimmer">Heat Shimmer · 2 Tabs</button>
+        <button data-insp="glitch">Glitch · 2 Tabs</button>
+        <button data-insp="chromatic">Chromatic Aberration · 2 Tabs</button>
+        <button data-insp="filmgrain">Film Grain · 2 Tabs</button>
+        <button data-insp="lensdistortion">Lens Distortion · 2 Tabs</button>
+        <button data-insp="scanlines">Scanlines · 2 Tabs</button>
+        <button data-insp="sharpen">Sharpen · 2 Tabs</button>
+        <button data-insp="wind">Wind · 2 Tabs</button>
         <button data-insp="heightfog">Height Fog · 3 Tabs</button>
         <button data-insp="aerialfog">Atmospheric Fog · 2 Tabs</button>
         <button data-insp="localfog">Local Fog · 3 Tabs</button>
@@ -505,6 +514,133 @@
 
   <script>
     const INSPECTORS = {
+      projectbrowser: {
+        title: "Frontier UI Parity Studio — Startup Project Browser (Catalogue & Reader)",
+        cppLabel: "Native C++ · ProjectBrowser.cpp",
+        outlinerLabel: "Project Browser",
+        shots: [
+          { id: "pb1", idx: "1", label: "Catalogue (OLED)", html: "/_ClaudeScratch/html-projectbrowser-ref/01-catalogue-default.png", cpp: "/_ClaudeScratch/cpp-projectbrowser-parity/01-catalogue-default.png" },
+          { id: "pb2", idx: "2", label: "Reader View",      html: "/_ClaudeScratch/html-projectbrowser-ref/02-reader-view.png",       cpp: "/_ClaudeScratch/cpp-projectbrowser-parity/02-reader-view.png" },
+        ],
+        carousel: [
+          { label: "Catalogue", img: "/_ClaudeScratch/cpp-projectbrowser-parity/01-catalogue-default.png" },
+          { label: "Reader",    img: "/_ClaudeScratch/cpp-projectbrowser-parity/02-reader-view.png" },
+        ],
+        boards: [],
+      },
+      contentbrowser: {
+        title: "Frontier UI Parity Studio — Bottom ContentBrowser Drawer",
+        cppLabel: "Native C++ · ContentBrowserPanel.cpp",
+        outlinerLabel: "ContentBrowser",
+        shots: [
+          { id: "cb1", idx: "1", label: "Closed Notch",     html: "/_ClaudeScratch/html-assetbrowser-ref/01-drawer-closed-bottom-strip.png", cpp: "/_ClaudeScratch/cpp-contentbrowser-parity/01-ClosedBottomNotch.png" },
+          { id: "cb2", idx: "2", label: "Colours Swatches", html: "/_ClaudeScratch/html-assetbrowser-ref/03-asset-drawer-colours.png",       cpp: "/_ClaudeScratch/cpp-contentbrowser-parity/02-ColoursGridFigPurple.png" },
+          { id: "cb3", idx: "3", label: "Catalogue Grid",   html: "/_ClaudeScratch/html-assetbrowser-ref/02-asset-drawer-materials-grid.png", cpp: "/_ClaudeScratch/cpp-contentbrowser-parity/07-SceneWorkspacePrebakedThumbnailSheet.png" },
+        ],
+        carousel: [
+          { label: "Colours",   img: "/_ClaudeScratch/cpp-contentbrowser-parity/02-ColoursGridFigPurple.png" },
+          { label: "Catalogue", img: "/_ClaudeScratch/cpp-contentbrowser-parity/07-SceneWorkspacePrebakedThumbnailSheet.png" },
+        ],
+        boards: [],
+      },
+      heatshimmer: {
+        title: "Frontier UI Parity Studio — Heat Shimmer Inspector (2 Tabs)",
+        cppLabel: "Native C++ · HeatShimmerInspector.cpp",
+        outlinerLabel: "Heat Shimmer",
+        shots: [
+          { id: "hs1", idx: "1", label: "Overview Study", html: "/_ClaudeScratch/html-heat-shimmer-ref/tab-1-overview-full.png", cpp: "/_ClaudeScratch/cpp-heat-shimmer-parity/tab-1-overview-full.png" },
+          { id: "hs2", idx: "2", label: "Settings",       html: "/_ClaudeScratch/html-heat-shimmer-ref/tab-2-settings-full.png", cpp: "/_ClaudeScratch/cpp-heat-shimmer-parity/tab-2-settings-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/_ClaudeScratch/cpp-heat-shimmer-parity/tab-1-overview-full.png" },
+          { label: "Settings", img: "/_ClaudeScratch/cpp-heat-shimmer-parity/tab-2-settings-full.png" },
+        ],
+        boards: [],
+      },
+      glitch: {
+        title: "Frontier UI Parity Studio — Glitch Inspector (2 Tabs)",
+        cppLabel: "Native C++ · GlitchInspector.cpp",
+        outlinerLabel: "Glitch",
+        shots: [
+          { id: "gl1", idx: "1", label: "Overview Study", html: "/_ClaudeScratch/html-glitch-ref/tab-1-overview-full.png", cpp: "/_ClaudeScratch/cpp-glitch-parity/tab-1-overview-full.png" },
+          { id: "gl2", idx: "2", label: "Settings",       html: "/_ClaudeScratch/html-glitch-ref/tab-2-settings-full.png", cpp: "/_ClaudeScratch/cpp-glitch-parity/tab-2-settings-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/_ClaudeScratch/cpp-glitch-parity/tab-1-overview-full.png" },
+          { label: "Settings", img: "/_ClaudeScratch/cpp-glitch-parity/tab-2-settings-full.png" },
+        ],
+        boards: [],
+      },
+      chromatic: {
+        title: "Frontier UI Parity Studio — Chromatic Aberration Inspector (2 Tabs)",
+        cppLabel: "Native C++ · ChromaticAberrationInspector.cpp",
+        outlinerLabel: "Chromatic Aberration",
+        shots: [
+          { id: "ca1", idx: "1", label: "Overview Study", html: "/_ClaudeScratch/html-chromatic-aberration-ref/tab-1-overview-full.png", cpp: "/_ClaudeScratch/cpp-chromatic-aberration-parity/tab-1-overview-full.png" },
+          { id: "ca2", idx: "2", label: "Settings",       html: "/_ClaudeScratch/html-chromatic-aberration-ref/tab-2-settings-full.png", cpp: "/_ClaudeScratch/cpp-chromatic-aberration-parity/tab-2-settings-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/_ClaudeScratch/cpp-chromatic-aberration-parity/tab-1-overview-full.png" },
+          { label: "Settings", img: "/_ClaudeScratch/cpp-chromatic-aberration-parity/tab-2-settings-full.png" },
+        ],
+        boards: [],
+      },
+      filmgrain: {
+        title: "Frontier UI Parity Studio — Film Grain Inspector (2 Tabs)",
+        cppLabel: "Native C++ · FilmGrainInspector.cpp",
+        outlinerLabel: "Film Grain",
+        shots: [
+          { id: "fg1", idx: "1", label: "Overview Study", html: "/_ClaudeScratch/html-film-grain-ref/tab-1-overview-full.png", cpp: "/_ClaudeScratch/cpp-film-grain-parity/tab-1-overview-full.png" },
+          { id: "fg2", idx: "2", label: "Settings",       html: "/_ClaudeScratch/html-film-grain-ref/tab-2-settings-full.png", cpp: "/_ClaudeScratch/cpp-film-grain-parity/tab-2-settings-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/_ClaudeScratch/cpp-film-grain-parity/tab-1-overview-full.png" },
+          { label: "Settings", img: "/_ClaudeScratch/cpp-film-grain-parity/tab-2-settings-full.png" },
+        ],
+        boards: [],
+      },
+      lensdistortion: {
+        title: "Frontier UI Parity Studio — Lens Distortion Inspector (2 Tabs)",
+        cppLabel: "Native C++ · LensDistortionInspector.cpp",
+        outlinerLabel: "Lens Distortion",
+        shots: [
+          { id: "ld1", idx: "1", label: "Overview Study", html: "/_ClaudeScratch/html-lens-distortion-ref/tab-1-overview-full.png", cpp: "/_ClaudeScratch/cpp-lens-distortion-parity/tab-1-overview-full.png" },
+          { id: "ld2", idx: "2", label: "Settings",       html: "/_ClaudeScratch/html-lens-distortion-ref/tab-2-settings-full.png", cpp: "/_ClaudeScratch/cpp-lens-distortion-parity/tab-2-settings-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/_ClaudeScratch/cpp-lens-distortion-parity/tab-1-overview-full.png" },
+          { label: "Settings", img: "/_ClaudeScratch/cpp-lens-distortion-parity/tab-2-settings-full.png" },
+        ],
+        boards: [],
+      },
+      scanlines: {
+        title: "Frontier UI Parity Studio — Scanlines Inspector (2 Tabs)",
+        cppLabel: "Native C++ · ScanlinesInspector.cpp",
+        outlinerLabel: "Scanlines",
+        shots: [
+          { id: "sc1", idx: "1", label: "Overview Study", html: "/_ClaudeScratch/html-scanlines-ref/tab-1-overview-full.png", cpp: "/_ClaudeScratch/cpp-scanlines-parity/tab-1-overview-full.png" },
+          { id: "sc2", idx: "2", label: "Settings",       html: "/_ClaudeScratch/html-scanlines-ref/tab-2-settings-full.png", cpp: "/_ClaudeScratch/cpp-scanlines-parity/tab-2-settings-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/_ClaudeScratch/cpp-scanlines-parity/tab-1-overview-full.png" },
+          { label: "Settings", img: "/_ClaudeScratch/cpp-scanlines-parity/tab-2-settings-full.png" },
+        ],
+        boards: [],
+      },
+      sharpen: {
+        title: "Frontier UI Parity Studio — Sharpen Inspector (2 Tabs)",
+        cppLabel: "Native C++ · SharpenInspector.cpp",
+        outlinerLabel: "Sharpen",
+        shots: [
+          { id: "sh1", idx: "1", label: "Overview Study", html: "/_ClaudeScratch/html-sharpen-ref/tab-1-overview-full.png", cpp: "/_ClaudeScratch/cpp-sharpen-parity/tab-1-overview-full.png" },
+          { id: "sh2", idx: "2", label: "Settings",       html: "/_ClaudeScratch/html-sharpen-ref/tab-2-settings-full.png", cpp: "/_ClaudeScratch/cpp-sharpen-parity/tab-2-settings-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/_ClaudeScratch/cpp-sharpen-parity/tab-1-overview-full.png" },
+          { label: "Settings", img: "/_ClaudeScratch/cpp-sharpen-parity/tab-2-settings-full.png" },
+        ],
+        boards: [],
+      },
       wind: {
         title: "Frontier UI Parity Studio — Wind Inspector (2 Tabs)",
         cppLabel: "Native C++ · WindInspector.cpp",
@@ -991,7 +1127,7 @@
       .then((txt) => { document.getElementById("plan-content").textContent = txt; })
       .catch(() => {});
 
-    renderInspector("wind");
+    renderInspector("projectbrowser");
   </script>
 </body>
 </html>
