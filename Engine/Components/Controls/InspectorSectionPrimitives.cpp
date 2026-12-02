@@ -665,6 +665,52 @@ void ConstructSwitchSymbol(
             Surface.FillPolygon(Tri, Ink);
             break;
         }
+        case InspectorSwitchSymbol::Rain:
+            Surface.StrokeLine({ Center.X - R * 0.36f, Center.Y - R * 0.56f }, { Center.X - R * 0.64f, Center.Y + R * 0.56f }, Ink, 1.45f);
+            Surface.StrokeLine({ Center.X + R * 0.14f, Center.Y - R * 0.62f }, { Center.X - R * 0.14f, Center.Y + R * 0.58f }, Ink, 1.45f);
+            Surface.StrokeLine({ Center.X + R * 0.64f, Center.Y - R * 0.52f }, { Center.X + R * 0.36f, Center.Y + R * 0.54f }, Ink, 1.45f);
+            break;
+        case InspectorSwitchSymbol::CloudSpawn:
+            Surface.StrokeCircle({ Center.X - R * 0.24f, Center.Y - R * 0.14f }, R * 0.34f, Ink, 1.25f);
+            Surface.StrokeCircle({ Center.X + R * 0.20f, Center.Y - R * 0.28f }, R * 0.42f, Ink, 1.25f);
+            Surface.StrokeLine({ Center.X, Center.Y + R * 0.12f }, { Center.X, Center.Y + R * 0.72f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X - R * 0.24f, Center.Y + R * 0.48f }, { Center.X, Center.Y + R * 0.72f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X + R * 0.24f, Center.Y + R * 0.48f }, { Center.X, Center.Y + R * 0.72f }, Ink, 1.35f);
+            break;
+        case InspectorSwitchSymbol::Collision:
+            Surface.StrokeLine({ Center.X - R * 0.78f, Center.Y + R * 0.54f }, { Center.X + R * 0.78f, Center.Y + R * 0.54f }, Ink, 1.45f);
+            Surface.StrokeLine({ Center.X, Center.Y - R * 0.62f }, { Center.X, Center.Y + R * 0.36f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X - R * 0.46f, Center.Y + R * 0.16f }, { Center.X - R * 0.22f, Center.Y + R * 0.42f }, Ink, 1.25f);
+            Surface.StrokeLine({ Center.X + R * 0.46f, Center.Y + R * 0.16f }, { Center.X + R * 0.22f, Center.Y + R * 0.42f }, Ink, 1.25f);
+            break;
+        case InspectorSwitchSymbol::Tripod:
+            Surface.StrokeRectangle({ Center.X - R * 0.42f, Center.Y - R * 0.66f, R * 0.84f, R * 0.44f }, Ink, 1.8f, 1.3f);
+            Surface.StrokeLine({ Center.X, Center.Y - R * 0.22f }, { Center.X, Center.Y + R * 0.72f }, Ink, 1.3f);
+            Surface.StrokeLine({ Center.X, Center.Y - R * 0.14f }, { Center.X - R * 0.62f, Center.Y + R * 0.72f }, Ink, 1.3f);
+            Surface.StrokeLine({ Center.X, Center.Y - R * 0.14f }, { Center.X + R * 0.62f, Center.Y + R * 0.72f }, Ink, 1.3f);
+            break;
+        case InspectorSwitchSymbol::Focus:
+            Surface.StrokeLine({ Center.X - R * 0.68f, Center.Y - R * 0.34f }, { Center.X - R * 0.68f, Center.Y - R * 0.68f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X - R * 0.68f, Center.Y - R * 0.68f }, { Center.X - R * 0.34f, Center.Y - R * 0.68f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X + R * 0.34f, Center.Y - R * 0.68f }, { Center.X + R * 0.68f, Center.Y - R * 0.68f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X + R * 0.68f, Center.Y - R * 0.68f }, { Center.X + R * 0.68f, Center.Y - R * 0.34f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X - R * 0.68f, Center.Y + R * 0.34f }, { Center.X - R * 0.68f, Center.Y + R * 0.68f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X - R * 0.68f, Center.Y + R * 0.68f }, { Center.X - R * 0.34f, Center.Y + R * 0.68f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X + R * 0.34f, Center.Y + R * 0.68f }, { Center.X + R * 0.68f, Center.Y + R * 0.68f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X + R * 0.68f, Center.Y + R * 0.68f }, { Center.X + R * 0.68f, Center.Y + R * 0.34f }, Ink, 1.35f);
+            Surface.FillCircle(Center, R * 0.20f, Ink);
+            break;
+        case InspectorSwitchSymbol::Vignette:
+            Surface.StrokeRectangle({ Center.X - R * 0.76f, Center.Y - R * 0.56f, R * 1.52f, R * 1.12f }, Ink, 2.2f, 1.3f);
+            Surface.StrokeCircle(Center, R * 0.34f, Ink, 1.25f);
+            break;
+        case InspectorSwitchSymbol::GlobalIllumination:
+            Surface.StrokeLine({ Center.X - R * 0.74f, Center.Y + R * 0.54f }, { Center.X + R * 0.74f, Center.Y + R * 0.54f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X - R * 0.56f, Center.Y - R * 0.44f }, { Center.X - R * 0.04f, Center.Y + R * 0.50f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X - R * 0.04f, Center.Y + R * 0.50f }, { Center.X + R * 0.56f, Center.Y - R * 0.42f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X + R * 0.26f, Center.Y - R * 0.38f }, { Center.X + R * 0.56f, Center.Y - R * 0.42f }, Ink, 1.35f);
+            Surface.StrokeLine({ Center.X + R * 0.52f, Center.Y - R * 0.12f }, { Center.X + R * 0.56f, Center.Y - R * 0.42f }, Ink, 1.35f);
+            break;
     }
 }
 

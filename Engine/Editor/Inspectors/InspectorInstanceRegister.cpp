@@ -129,7 +129,33 @@ CloudInstanceData& InspectorInstanceRegister::AccessCloud(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = Clouds.try_emplace(Token.Identifier);
-    if (Inserted) It->second.Clouds = Scene.Atmosphere.Clouds;
+    if (Inserted)
+    {
+        It->second.Clouds = Scene.Atmosphere.Clouds;
+        if (std::fabs(It->second.Clouds.CloudFraction - 0.45f) < 1.0e-4f &&
+            std::fabs(It->second.Clouds.ExtinctionMultiplier - 1.00f) < 1.0e-4f &&
+            std::fabs(It->second.Clouds.CloudFloorMeters - 1500.0f) < 1.0f)
+        {
+            auto& C = It->second.Clouds;
+            C.Category                 = GeometricRaster::CloudCategoryType::Stratus;
+            C.CloudFraction            = 0.34f;
+            C.ExtinctionMultiplier     = 2.40f;
+            C.FeatureScaleMultiplier   = 0.35f;
+            C.CloudFloorMeters         = 1400.0f;
+            C.LayerThicknessMeters     = 1100.0f;
+            C.DeckCeilingMeters        = 14000.0f;
+            C.AnvilTopSpread           = 0.50f;
+            C.ForwardScatterAnisotropy = 0.45f;
+            C.WindSpeedMetersPerSecond = 8.0f;
+            C.WindBearingDegrees       = 270.0f;
+            C.WindShearPerKilometer    = 2.0f;
+            C.WindVeerDegreesPerKm     = 0.0f;
+            C.WindTurbulence           = 0.30f;
+            C.CloudMarchSteps          = 64u;
+            C.CloudRenderScale         = 0.50f;
+            C.CloudShadow.ShadowCategory = GeometricRaster::CloudCategoryType::Stratus;
+        }
+    }
     return It->second;
 }
 
@@ -137,7 +163,31 @@ LocalCloudInstanceData& InspectorInstanceRegister::AccessLocalCloud(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = LocalClouds.try_emplace(Token.Identifier);
-    if (Inserted) It->second.Volume = Scene.Atmosphere.LocalCloud;
+    if (Inserted)
+    {
+        It->second.Volume = Scene.Atmosphere.LocalCloud;
+        if (std::fabs(It->second.Volume.CloudFraction - 0.60f) < 1.0e-4f &&
+            std::fabs(It->second.Volume.ExtinctionMultiplier - 1.20f) < 1.0e-4f)
+        {
+            auto& V = It->second.Volume;
+            V.LocalEnabled             = false;
+            V.Shape                    = GeometricRaster::AtmosphericVolumeShape::Box;
+            V.PrismSides               = 6u;
+            V.VolumeCenterMeters       = { -100.0f, 260.0f, 130.0f };
+            V.HalfExtentMeters         = { 100.0f, 100.0f, 50.0f };
+            V.YawDegrees               = 0.0f;
+            V.EdgeSoftness             = 0.25f;
+            V.ExtinctionMultiplier     = 2.50f;
+            V.CloudFraction            = 0.80f;
+            V.FeatureScaleMeters       = 40.0f;
+            V.ForwardScatterAnisotropy = 0.45f;
+            It->second.ShapeChoiceIndex = 0u;
+        }
+        else
+        {
+            It->second.ShapeChoiceIndex = (It->second.Volume.Shape == GeometricRaster::AtmosphericVolumeShape::Prism) ? 1u : 0u;
+        }
+    }
     return It->second;
 }
 

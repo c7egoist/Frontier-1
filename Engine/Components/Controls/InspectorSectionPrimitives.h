@@ -52,9 +52,16 @@ enum class InspectorSwitchSymbol : uint8_t
     Physics      = 18u,// [-] - Dynamic physics motion symbol
     PostFx       = 19u,// [-] - Optical post-effect aperture symbol
     Starburst    = 20u,// [-] - 8-point diffraction starburst symbol
-    Anamorphic   = 21u,// [-] - Horizontal anamorphic streak + central oval symbol
-    Streaks      = 22u,// [-] - Fanned horizontal flare rays symbol
-    MotionTrack  = 23u,// [-] - Motion-blur speed lines + forward play triangle symbol
+    Anamorphic         = 21u,// [-] - Horizontal anamorphic streak + central oval symbol
+    Streaks            = 22u,// [-] - Fanned horizontal flare rays symbol
+    MotionTrack        = 23u,// [-] - Motion-blur speed lines + forward play triangle symbol
+    Rain               = 24u,// [-] - Slanted rain streaks symbol
+    CloudSpawn         = 25u,// [-] - Cloud with downward spawn arrow symbol
+    Collision          = 26u,// [-] - Ground plane + splash bounce symbol
+    Tripod             = 27u,// [-] - Camera tripod legs + mount head symbol
+    Focus              = 28u,// [-] - Focus reticle corners + center dot symbol
+    Vignette           = 29u,// [-] - Frame corners + inner vignette oval symbol
+    GlobalIllumination = 30u,// [-] - Indirect bounce ray symbol
 };
 
 enum class InspectorCardMark : uint8_t

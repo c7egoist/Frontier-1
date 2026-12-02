@@ -65,12 +65,21 @@ struct SolarInstanceData
 
 struct CloudInstanceData
 {
-    GeometricRaster::CloudDeckConfiguration Clouds {};
+    GeometricRaster::CloudDeckConfiguration Clouds           {};
+    float                                   ShadowCeilMeters = 4000.0f;
+    float                                   ShadowTimeSec    = 1.0f;
+    float                                   ShadowWindMps    = 1.0f;
+    float                                   ShadowDirDeg     = 1.0f;
+    std::vector<std::string>                Tags             { "environment", "weather" };
+    std::vector<InspectorNoteCardItem>      NoteCards        { InspectorNoteCardItem{} };
 };
 
 struct LocalCloudInstanceData
 {
-    GeometricRaster::BoundedCloudVolume Volume {};
+    GeometricRaster::BoundedCloudVolume Volume           {};
+    uint32_t                            ShapeChoiceIndex = 0u; // 0 = Box, 1 = Prism
+    std::vector<std::string>            Tags             { "environment", "weather" };
+    std::vector<InspectorNoteCardItem>  NoteCards        { InspectorNoteCardItem{} };
 };
 
 struct LunarInstanceData
@@ -134,11 +143,21 @@ struct GodRaysInstanceData
 
 struct PrecipitationInstanceData
 {
-    bool     Enabled          = true;
-    uint32_t ModeIndex        = 0u;    // [0..2] - Rain, Snow, Hail
-    float    RateMultiplier   = 0.45f; // [0..2] - Fall rate density
-    float    DropSizeMm       = 1.8f;  // [mm]   - Hydrometeor diameter
-    float    WindSlantScale   = 0.65f; // [0..2] - Advection deflection
+    bool                               Enabled            = false;
+    uint32_t                           ModeIndex          = 0u;    // [0..4] - Rain, Drizzle, Hail, Snow, Sleet
+    bool                               FollowWind         = true;
+    bool                               SpawnFromClouds    = true;
+    bool                               GroundCollision    = true;
+    float                              IntensityMmPerHour = 12.0f;
+    float                              DensityScale       = 1.5f;
+    float                              ParticleSizeScale  = 1.0f;
+    float                              WindDrift          = 0.35f;
+    float                              Accumulation       = 0.4f;
+    float                              RateMultiplier     = 1.5f;  // [0..5] - Fall rate density
+    float                              DropSizeMm         = 3.0f;  // [mm]   - Hydrometeor diameter
+    float                              WindSlantScale     = 0.35f; // [0..1] - Advection deflection
+    std::vector<std::string>           Tags               { "environment", "weather" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 struct RainbowInstanceData

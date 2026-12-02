@@ -316,14 +316,16 @@ bool InspectorRegistry::ConstructActiveInspector(
         ScrollView.Advance(ScrollClip, -1.0f, Input.PrimaryPointer, Input.WheelDeltaY, 42.0f);
     const float ScrollOffsetY = ScrollRes.DisplayOffsetY;
 
+    const bool IsFolderLayout =
+        !UseProjectBlueprint && (Target == ResolvedInspectorTarget::Folder);
     const bool IsGenericPostLayout =
         !UseProjectBlueprint &&
         (Target == ResolvedInspectorTarget::PostProcess ||
          Target == ResolvedInspectorTarget::MotionBlur  ||
          Target == ResolvedInspectorTarget::Exposure);
 
-    const float TargetInsetX = IsGenericPostLayout ? 14.0f : InspectorMetrics::PaneInsetX;
-    const float TopInsetY    = IsGenericPostLayout ? 16.0f : 32.0f;
+    const float TargetInsetX = IsFolderLayout ? 22.0f : (IsGenericPostLayout ? 14.0f : InspectorMetrics::PaneInsetX);
+    const float TopInsetY    = IsFolderLayout ? 24.0f : (IsGenericPostLayout ? 16.0f : 32.0f);
     const float PadX         = (PaneBounds.Width >= 336.0f)
         ? TargetInsetX
         : std::clamp(PaneBounds.Width * (IsGenericPostLayout ? 0.042f : 0.088f), 10.0f, TargetInsetX);
@@ -333,11 +335,14 @@ bool InspectorRegistry::ConstructActiveInspector(
     Surface.PushClip(ScrollClip);
     float CursorY = PaneBounds.Y + TopInsetY - ScrollOffsetY;
 
-    // Dynamic breadcrumb from actual enclosing Outliner hierarchy (zero hardcoded folder names!)
-    const std::string Breadcrumb = InspectorInstanceRegister::ResolveEnclosingBreadcrumb(Outliner, Entry->Token);
-    CursorY = InspectorPrimitives::ConstructInspectorHeader(
-        Surface, InnerLeft, CursorY, InnerWidth,
-        Breadcrumb.c_str(), Entry->Title.c_str(), ActiveSubtitle);
+    // Dynamic breadcrumb from actual enclosing Outliner hierarchy (FolderInspector renders .collection-heading directly)
+    if (!IsFolderLayout)
+    {
+        const std::string Breadcrumb = InspectorInstanceRegister::ResolveEnclosingBreadcrumb(Outliner, Entry->Token);
+        CursorY = InspectorPrimitives::ConstructInspectorHeader(
+            Surface, InnerLeft, CursorY, InnerWidth,
+            Breadcrumb.c_str(), Entry->Title.c_str(), ActiveSubtitle);
+    }
 
     bool LocalMutated = false;
     bool PageSwitched = false;

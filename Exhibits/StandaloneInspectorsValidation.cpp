@@ -1363,6 +1363,181 @@ title = "Overview"
         LocalFogUi.ClearSimulation();
         LocalFogUi.SetActivePage(0u);
         AllOk &= VerifyRequirement(LfSlideOk, "Local Fog PageCarousel dual-page horizontal slide rendered");
+
+        // 23. Project Zero 1:1 Global Clouds Inspector parity suite (?inspect=clouds, 6 tabs)
+        const auto CloudsParityDir = RepoRoot / "_ClaudeScratch/cpp-clouds-parity";
+        std::filesystem::create_directories(CloudsParityDir, DirEc);
+        const OutlinerSlotToken PzCloudsTok = AppendEntry(Outliner, "Clouds", "Global cloud layer", "env:clouds", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        auto& PzClouds = Reg.AccessCloud(PzCloudsTok, Bundle.Scene);
+        PzClouds.Clouds.Category                 = GeometricRaster::CloudCategoryType::Stratus;
+        PzClouds.Clouds.CloudFraction            = 0.34f;
+        PzClouds.Clouds.ExtinctionMultiplier     = 2.40f;
+        PzClouds.Clouds.FeatureScaleMultiplier   = 0.35f;
+        PzClouds.Clouds.CloudFloorMeters         = 1400.0f;
+        PzClouds.Clouds.LayerThicknessMeters     = 1100.0f;
+        PzClouds.Clouds.DeckCeilingMeters        = 14000.0f;
+        PzClouds.Clouds.AnvilTopSpread           = 0.50f;
+        PzClouds.Clouds.ForwardScatterAnisotropy = 0.45f;
+        PzClouds.Clouds.WindSpeedMetersPerSecond = 8.0f;
+        PzClouds.Clouds.WindBearingDegrees       = 270.0f;
+        PzClouds.Clouds.WindShearPerKilometer    = 2.0f;
+        PzClouds.Clouds.WindVeerDegreesPerKm     = 0.0f;
+        PzClouds.Clouds.WindTurbulence           = 0.30f;
+        PzClouds.Clouds.CloudMarchSteps          = 64u;
+        PzClouds.Clouds.CloudRenderScale         = 0.50f;
+
+        auto& CloudsUi = Inspectors.QueryCloud();
+        CloudsUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 980,  CloudsParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 1480, CloudsParityDir / "tab-1-overview-full.png"),
+            "Clouds parity Tab 1 (Overview: Duo + 12 km Swath + Rail + Quick + Tags + Notes) rendered");
+        const uint32_t CloudUploads0 = CloudsUi.QuerySwathUploads();
+        (void)RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 980, CloudsParityDir / "tab-1-overview-viewport.png");
+        AllOk &= VerifyRequirement(CloudsUi.QuerySwathUploads() == CloudUploads0, "Clouds Overview swath preview performs zero redundant uploads across static frames");
+
+        CloudsUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 720, CloudsParityDir / "tab-2-coverage-full.png"),
+            "Clouds parity Tab 2 (Coverage histogram + Coverage %) rendered");
+
+        CloudsUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 1290, CloudsParityDir / "tab-3-layer-full.png"),
+            "Clouds parity Tab 3 (Cloud base + Layer thickness sin^2 plot) rendered");
+
+        CloudsUi.SetActivePage(3u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 820, CloudsParityDir / "tab-4-body-full.png"),
+            "Clouds parity Tab 4 (Cloud body) rendered");
+
+        CloudsUi.SetActivePage(4u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 760, CloudsParityDir / "tab-5-wind-full.png"),
+            "Clouds parity Tab 5 (Cloud wind) rendered");
+
+        CloudsUi.SetActivePage(5u);
+        CloudsUi.SetShadowsExpanded(false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 720, CloudsParityDir / "tab-6-quality-full.png"),
+            "Clouds parity Tab 6 (Quality + collapsed GPU cloud shadows) rendered");
+        CloudsUi.SetShadowsExpanded(true);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 1480, CloudsParityDir / "tab-6-quality-shadows-open.png"),
+            "Clouds parity Tab 6 (GPU cloud shadows expanded) rendered");
+        CloudsUi.SetShadowsExpanded(false);
+
+        CloudsUi.ConfigureSimulatedSlide(1u, 2u, +1, 0.45f);
+        const bool ClSlideOk = CloudsUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCloudsTok, 340, 980, CloudsParityDir / "carousel-slide-1-to-2-p45.png");
+        CloudsUi.ClearSimulation();
+        CloudsUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(ClSlideOk, "Clouds PageCarousel dual-page horizontal slide rendered");
+
+        // 24. Project Zero 1:1 Local Cloud Inspector parity suite (?inspect=local-cloud, 4 tabs)
+        const auto LocalCloudParityDir = RepoRoot / "_ClaudeScratch/cpp-localcloud-parity";
+        std::filesystem::create_directories(LocalCloudParityDir, DirEc);
+        const OutlinerSlotToken PzLocalCloudTok = AppendEntry(Outliner, "Local Cloud", "Bounded volumetric clouds", "env:local-cloud", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        if (OutlinerRecordEntry* LcEntry = Outliner.AccessEntry(PzLocalCloudTok)) LcEntry->VisibilityEnabled = false;
+        auto& PzLocalCloud = Reg.AccessLocalCloud(PzLocalCloudTok, Bundle.Scene);
+        PzLocalCloud.Volume.LocalEnabled             = false;
+        PzLocalCloud.Volume.Shape                    = GeometricRaster::AtmosphericVolumeShape::Box;
+        PzLocalCloud.Volume.PrismSides               = 6u;
+        PzLocalCloud.Volume.VolumeCenterMeters       = { -100.0f, 260.0f, 130.0f };
+        PzLocalCloud.Volume.HalfExtentMeters         = { 100.0f, 100.0f, 50.0f };
+        PzLocalCloud.Volume.YawDegrees               = 0.0f;
+        PzLocalCloud.Volume.EdgeSoftness             = 0.25f;
+        PzLocalCloud.Volume.ExtinctionMultiplier     = 2.50f;
+        PzLocalCloud.Volume.CloudFraction            = 0.80f;
+        PzLocalCloud.Volume.FeatureScaleMeters       = 40.0f;
+        PzLocalCloud.Volume.ForwardScatterAnisotropy = 0.45f;
+        PzLocalCloud.ShapeChoiceIndex                = 0u;
+
+        auto& LocalCloudUi = Inspectors.QueryLocalCloud();
+        LocalCloudUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalCloudTok, 340, 980,  LocalCloudParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalCloudTok, 340, 1480, LocalCloudParityDir / "tab-1-overview-full.png"),
+            "Local Cloud parity Tab 1 (Overview: LOCAL VOLUME SCHEMATIC + Enabled OFF) rendered");
+
+        LocalCloudUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalCloudTok, 340, 720, LocalCloudParityDir / "tab-2-coverage-full.png"),
+            "Local Cloud parity Tab 2 (Coverage 80% + 0..1 slider) rendered");
+
+        LocalCloudUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalCloudTok, 340, 2180, LocalCloudParityDir / "tab-3-layer-full.png"),
+            "Local Cloud parity Tab 3 (Cloud base + Layer thickness + Local bounds 3D wireframe + Shape) rendered");
+
+        LocalCloudUi.SetActivePage(3u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalCloudTok, 340, 660, LocalCloudParityDir / "tab-4-body-full.png"),
+            "Local Cloud parity Tab 4 (Cloud body) rendered");
+
+        LocalCloudUi.ConfigureSimulatedSlide(1u, 2u, +1, 0.45f);
+        const bool LcSlideOk = LocalCloudUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLocalCloudTok, 340, 980, LocalCloudParityDir / "carousel-slide-1-to-2-p45.png");
+        LocalCloudUi.ClearSimulation();
+        LocalCloudUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(LcSlideOk, "Local Cloud PageCarousel dual-page horizontal slide rendered");
+
+        // 25. Project Zero 1:1 Precipitation Inspector parity suite (?inspect=precipitation, 3 tabs)
+        const auto PrecipParityDir = RepoRoot / "_ClaudeScratch/cpp-precip-parity";
+        std::filesystem::create_directories(PrecipParityDir, DirEc);
+        const OutlinerSlotToken PzPrecipTok = AppendEntry(Outliner, "Precipitation", "Weather particles", "env:precipitation", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        if (OutlinerRecordEntry* PrEntry = Outliner.AccessEntry(PzPrecipTok)) PrEntry->VisibilityEnabled = false;
+        auto& PrecipUi = Inspectors.QueryPrecipitation();
+        PrecipUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPrecipTok, 340, 980,  PrecipParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPrecipTok, 340, 1460, PrecipParityDir / "tab-1-overview-full.png"),
+            "Precipitation parity Tab 1 (5-mode Precipitation type + 4 Quick controls + Tags + Notes) rendered");
+
+        PrecipUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPrecipTok, 340, 1040, PrecipParityDir / "tab-2-particles-full.png"),
+            "Precipitation parity Tab 2 (Fall + density + Particle scale 3.00 mm magnified glyph) rendered");
+
+        PrecipUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPrecipTok, 340, 620, PrecipParityDir / "tab-3-simulation-full.png"),
+            "Precipitation parity Tab 3 (Simulation + settling) rendered");
+
+        PrecipUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool PrSlideOk = PrecipUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPrecipTok, 340, 980, PrecipParityDir / "carousel-slide-0-to-1-p45.png");
+        PrecipUi.ClearSimulation();
+        PrecipUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(PrSlideOk, "Precipitation PageCarousel dual-page horizontal slide rendered");
+
+        // 26. Project Zero 1:1 Folder / Collection Inspector parity suite (?inspect=world, 13 entries)
+        const auto FolderParityDir = RepoRoot / "_ClaudeScratch/cpp-folder-parity";
+        std::filesystem::create_directories(FolderParityDir, DirEc);
+        const OutlinerSlotToken WorldFolderTok = AppendEntry(Outliner, "World", "Atmospheric, celestial and weather layers", "env:folder", ConstructSlotCategory::Folder, OutlinerSlotToken{});
+        const OutlinerSlotToken WCloudsTok = AppendEntry(Outliner, "Clouds", "Global cloud layer", "env:clouds", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        const OutlinerSlotToken WLocalClTok = AppendEntry(Outliner, "Local Cloud", "Bounded volumetric clouds", "env:local-cloud", ConstructSlotCategory::LayerGroup, WCloudsTok);
+        if (OutlinerRecordEntry* E = Outliner.AccessEntry(WLocalClTok)) E->VisibilityEnabled = false;
+        (void)AppendEntry(Outliner, "Wind", "Scene wind field", "env:wind", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        (void)AppendEntry(Outliner, "Atmosphere", "Sky scattering", "env:atmosphere", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        (void)AppendEntry(Outliner, "Sun", "Solar ephemeris", "env:sun", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        (void)AppendEntry(Outliner, "Moon", "Lunar ephemeris", "env:moon", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        (void)AppendEntry(Outliner, "Stars", "Celestial sphere", "env:stars", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        const OutlinerSlotToken WFogTok = AppendEntry(Outliner, "Height Fog", "Exponential fog", "env:height-fog", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        const OutlinerSlotToken WAerialTok = AppendEntry(Outliner, "Atmospheric Fog", "Aerial perspective", "env:aerial-fog", ConstructSlotCategory::LayerGroup, WFogTok);
+        if (OutlinerRecordEntry* E = Outliner.AccessEntry(WAerialTok)) E->VisibilityEnabled = false;
+        const OutlinerSlotToken WLocalFogTok = AppendEntry(Outliner, "Local Fog", "Bounded fog", "env:local-fog", ConstructSlotCategory::LayerGroup, WFogTok);
+        if (OutlinerRecordEntry* E = Outliner.AccessEntry(WLocalFogTok)) E->VisibilityEnabled = false;
+        const OutlinerSlotToken WRainbowTok = AppendEntry(Outliner, "Rainbow", "Optical bow", "env:rainbow", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        if (OutlinerRecordEntry* E = Outliner.AccessEntry(WRainbowTok)) E->VisibilityEnabled = false;
+        (void)AppendEntry(Outliner, "God Rays", "Crepuscular shafts", "env:godrays", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        const OutlinerSlotToken WPrecipTok = AppendEntry(Outliner, "Precipitation", "Weather particles", "env:precipitation", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        if (OutlinerRecordEntry* E = Outliner.AccessEntry(WPrecipTok)) E->VisibilityEnabled = false;
+
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, WorldFolderTok, 340, 980,  FolderParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, WorldFolderTok, 340, 2320, FolderParityDir / "tab-1-overview-full.png"),
+            "Folder parity (World collection: 13 entries, 8 Visible / 5 Hidden, Composition, Browse contents, Collection notes) rendered");
     }
 
     AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");
