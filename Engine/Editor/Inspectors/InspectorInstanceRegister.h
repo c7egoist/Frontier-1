@@ -367,94 +367,110 @@ struct ExposureInstanceData
 // Luminaire 1: Omnidirectional Point Light
 struct PointLightData
 {
-    float                  IntensityCandela   = 22.0f;    // [cd]  - Authored luminous intensity
-    float                  KelvinTemperature  = 5600.0f;  // [K]   - Blackbody colour temperature
-    Mathematics::LinearRGB RadiantTint       { 1.00f, 0.96f, 0.90f };
-    float                  ReachMeters        = 26.0f;    // [m]   - Smooth attenuation reach
-    float                  DecayExponent      = 2.00f;    // [-]   - Distance falloff exponent (2.0 = inverse square)
-    float                  SourceRadiusMeters = 0.08f;    // [m]   - Emitter sphere radius
-    bool                   ShowGlow           = true;     // [-]   - Show emitter glow helper in viewport
+    float                              IntensityCandela   = 22.0f;    // [cd]  - Authored luminous intensity
+    float                              KelvinTemperature  = 5600.0f;  // [K]   - Blackbody colour temperature
+    Mathematics::LinearRGB             RadiantTint        { 0.1499f, 0.1845f, 1.0000f }; // #6C77FF
+    float                              ReachMeters        = 30.0f;    // [m]   - Smooth attenuation reach
+    float                              DecayExponent      = 2.00f;    // [-]   - Distance falloff exponent (2.0 = inverse square)
+    float                              SourceRadiusMeters = 0.08f;    // [m]   - Emitter sphere radius
+    bool                               ShowGlow           = true;     // [-]   - Show emitter glow helper in viewport
+    std::vector<std::string>           Tags               { "lighting" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 // Luminaire 2: Conical Spot Light
 struct SpotLightData
 {
-    float                  IntensityCandela   = 90.0f;    // [cd]  - Authored axial luminous intensity
-    float                  KelvinTemperature  = 5400.0f;  // [K]   - Blackbody colour temperature
-    Mathematics::LinearRGB RadiantTint       { 1.00f, 0.97f, 0.92f };
-    float                  FullConeDegrees    = 26.0f;    // [deg] - Outer full beam cone angle
-    float                  Penumbra           = 0.40f;    // [0-1] - Soft outer edge transition ratio
-    float                  ReachMeters        = 35.0f;    // [m]   - Smooth attenuation cutoff distance
-    float                  SourceRadiusMeters = 0.14f;    // [m]   - Lens aperture radius
-    bool                   ShowCone           = true;     // [-]   - Show beam cone helper in viewport
+    float                              IntensityCandela   = 90.0f;    // [cd]  - Authored axial luminous intensity
+    float                              KelvinTemperature  = 5400.0f;  // [K]   - Blackbody colour temperature
+    Mathematics::LinearRGB             RadiantTint        { 1.0000f, 0.8879f, 0.7231f }; // #FFF2DD
+    float                              FullConeDegrees    = 22.0f;    // [deg] - Outer full beam cone angle
+    float                              Penumbra           = 0.42f;    // [0-1] - Soft outer edge transition ratio
+    float                              ReachMeters        = 35.0f;    // [m]   - Smooth attenuation cutoff distance
+    float                              SourceRadiusMeters = 0.14f;    // [m]   - Lens aperture radius
+    bool                               CastShadows        = true;     // [-]   - Cast viewport shadows
+    bool                               ShowCone           = true;     // [-]   - Show beam cone helper in viewport
+    std::vector<std::string>           Tags               { "lighting" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 // Luminaire 3: IES Photometric Distribution Light (LM-63 / PhotometricPointRadiator)
 struct IesLightData
 {
-    float                  LuminousFlux       = 1600.0f;  // [lm]  - Profile source luminous flux
-    float                  ProfileMultiplier  = 1.00f;    // [x]   - Output scale multiplier
-    float                  KelvinTemperature  = 4000.0f;  // [K]   - Blackbody colour temperature
-    Mathematics::LinearRGB RadiantTint       { 1.00f, 0.98f, 0.94f };
-    uint32_t               ProfilePresetIndex = 0u;       // [0..7]- Downlight, Wall wash, Batwing, ECE Low, SAE Low, High Beam, Fog, Parking
-    float                  FieldAngleDegrees  = 60.0f;    // [deg] - Photometric field beam angle
-    float                  CutoffPitchDegrees = 0.0f;     // [deg] - Cut-off pitch tilt [-5..+5 deg]
-    float                  RangeMeters        = 30.0f;    // [m]   - Photometric range cutoff
-    bool                   ShowDistribution   = true;     // [-]   - Show polar distribution wire in viewport
+    float                              LuminousFlux       = 1600.0f;  // [lm]  - Profile source luminous flux
+    float                              ProfileMultiplier  = 1.00f;    // [x]   - Output scale multiplier
+    float                              KelvinTemperature  = 4000.0f;  // [K]   - Blackbody colour temperature
+    Mathematics::LinearRGB             RadiantTint        { 1.0000f, 0.8879f, 0.6240f }; // #FFF2CF
+    uint32_t                           ProfilePresetIndex = 0u;       // [0..7]- Downlight, Wall wash, Batwing, ECE Low, SAE Low, High Beam, Fog, Parking
+    float                              FieldAngleDegrees  = 60.0f;    // [deg] - Photometric field beam angle
+    float                              CutoffPitchDegrees = 0.0f;     // [deg] - Cut-off pitch tilt [-5..+5 deg]
+    float                              RangeMeters        = 30.0f;    // [m]   - Photometric range cutoff
+    bool                               CastShadows        = true;     // [-]   - Cast viewport shadows
+    bool                               ShowDistribution   = true;     // [-]   - Show polar distribution wire in viewport
+    std::vector<std::string>           Tags               { "lighting" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 // Luminaire 4: Polygonal Area / Softbox Light (Heitz LTC PolygonalAreaQuadLight)
 struct AreaLightData
 {
-    float                  LuminousFlux       = 2400.0f;  // [lm]  - Authored luminous flux
-    float                  KelvinTemperature  = 5600.0f;  // [K]   - Blackbody colour temperature
-    Mathematics::LinearRGB RadiantTint       { 1.00f, 0.98f, 0.95f };
-    uint32_t               ApertureFormIndex  = 0u;       // [idx] - 0=Rectangle, 1=Disk
-    float                  WidthMeters        = 2.00f;    // [m]   - Aperture horizontal width
-    float                  HeightMeters       = 1.00f;    // [m]   - Aperture vertical height
-    float                  SpreadDegrees      = 120.0f;   // [deg] - Beam spread angle
-    bool                   TwoSidedRadiator   = false;    // [-]   - Emit from both front & back faces
-    bool                   ShowFixture        = true;     // [-]   - Show glowing aperture face in viewport
+    float                              LuminousFlux       = 2400.0f;  // [lm]  - Authored luminous flux
+    float                              KelvinTemperature  = 5600.0f;  // [K]   - Blackbody colour temperature
+    Mathematics::LinearRGB             RadiantTint        { 1.0000f, 0.8796f, 0.6724f }; // #FFF1D6
+    uint32_t                           ApertureFormIndex  = 0u;       // [idx] - 0=Rectangle, 1=Disk
+    float                              WidthMeters        = 2.00f;    // [m]   - Aperture horizontal width
+    float                              HeightMeters       = 1.00f;    // [m]   - Aperture vertical height
+    float                              SpreadDegrees      = 120.0f;   // [deg] - Beam spread angle
+    bool                               TwoSidedRadiator   = false;    // [-]   - Emit from both front & back faces
+    bool                               ShowFixture        = true;     // [-]   - Show glowing aperture face in viewport
+    std::vector<std::string>           Tags               { "lighting" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 // Luminaire 5: Linear Tube Light
 struct TubeLightData
 {
-    float                  LuminousFlux       = 1800.0f;  // [lm]  - Total linear luminous flux
-    float                  KelvinTemperature  = 4600.0f;  // [K]   - Blackbody colour temperature
-    Mathematics::LinearRGB RadiantTint       { 0.96f, 0.99f, 1.00f };
-    float                  LengthMeters       = 1.50f;    // [m]   - Linear emitter length
-    float                  TubeRadiusMeters   = 0.04f;    // [m]   - Cylindrical glass radius
-    float                  ReachMeters        = 24.0f;    // [m]   - Smooth attenuation cutoff distance
-    bool                   ShowFixture        = true;     // [-]   - Show glowing tube body in viewport
+    float                              LuminousFlux       = 1800.0f;  // [lm]  - Total linear luminous flux
+    float                              KelvinTemperature  = 5600.0f;  // [K]   - Blackbody colour temperature
+    Mathematics::LinearRGB             RadiantTint        { 0.8069f, 0.8879f, 1.0000f }; // #E8F2FF
+    float                              LengthMeters       = 1.50f;    // [m]   - Linear emitter length
+    float                              TubeRadiusMeters   = 0.04f;    // [m]   - Cylindrical glass radius
+    float                              ReachMeters        = 24.0f;    // [m]   - Smooth attenuation cutoff distance
+    bool                               ShowFixture        = true;     // [-]   - Show glowing tube body in viewport
+    std::vector<std::string>           Tags               { "lighting" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 // Luminaire 6: Solid-State LED Emitter (COB / Star Board)
 struct LedLightData
 {
-    float                  DriverWatts        = 10.0f;    // [W]   - Electrical driver input power
-    float                  EfficacyLmPerW     = 110.0f;   // [lm/W]- Luminous efficacy target
-    float                  Dimmer             = 1.00f;    // [0-1] - Dimmer output level
-    float                  KelvinTemperature  = 4000.0f;  // [K]   - Phosphor colour temperature
-    Mathematics::LinearRGB RadiantTint       { 1.00f, 1.00f, 1.00f };
-    float                  PackageDiameterMm  = 40.0f;    // [mm]  - Emitter package diameter
-    float                  OpticAngleDeg   = 120.0f;   // [deg] - Primary lens optic angle
-    bool                   ShowFixture        = true;     // [-]   - Show emitter fixture in viewport
+    float                              DriverWatts        = 10.0f;    // [W]   - Electrical driver input power
+    float                              EfficacyLmPerW     = 110.0f;   // [lm/W]- Luminous efficacy target
+    float                              Dimmer             = 1.00f;    // [0-1] - Dimmer output level
+    float                              KelvinTemperature  = 4000.0f;  // [K]   - Phosphor colour temperature
+    Mathematics::LinearRGB             RadiantTint        { 1.0000f, 1.0000f, 1.0000f }; // #FFFFFF
+    float                              PackageDiameterMm  = 40.0f;    // [mm]  - Emitter package diameter
+    float                              OpticAngleDeg      = 120.0f;   // [deg] - Primary lens optic angle
+    bool                               ShowFixture        = true;     // [-]   - Show emitter fixture in viewport
+    std::vector<std::string>           Tags               { "lighting" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 // Luminaire 7: Linear LED Strip / Ribbon
 struct LedStripData
 {
-    float                  LumensPerMetre     = 1000.0f;  // [lm/m]- Luminous flux per metre
-    float                  WattsPerMetre      = 14.4f;    // [W/m] - Electrical load per metre
-    float                  Dimmer             = 1.00f;    // [0-1] - Dimmer output level
-    float                  KelvinTemperature  = 3000.0f;  // [K]   - Warm/cool phosphor temperature
-    Mathematics::LinearRGB RadiantTint       { 1.00f, 0.98f, 0.94f };
-    float                  LengthMeters       = 2.40f;    // [m]   - Continuous ribbon run length
-    float                  DiodesPerMetre   = 60.0f;    // [/m]  - SMD LED density per metre
-    float                  SupplyVolts        = 24.0f;    // [V]   - DC bus supply voltage
-    bool                   OpalDiffuser       = false;    // [-]   - Opal polycarbonate diffuser channel
-    bool                   ShowFixture        = true;     // [-]   - Show lit channel in viewport
+    float                              LumensPerMetre     = 1000.0f;  // [lm/m]- Luminous flux per metre
+    float                              WattsPerMetre      = 14.4f;    // [W/m] - Electrical load per metre
+    float                              Dimmer             = 1.00f;    // [0-1] - Dimmer output level
+    float                              KelvinTemperature  = 3000.0f;  // [K]   - Warm/cool phosphor temperature
+    Mathematics::LinearRGB             RadiantTint        { 1.0000f, 1.0000f, 1.0000f }; // #FFFFFF
+    float                              LengthMeters       = 2.40f;    // [m]   - Continuous ribbon run length
+    float                              DiodesPerMetre     = 60.0f;    // [/m]  - SMD LED density per metre
+    float                              SupplyVolts        = 24.0f;    // [V]   - DC bus supply voltage
+    bool                               OpalDiffuser       = false;    // [-]   - Opal polycarbonate diffuser channel
+    bool                               ShowFixture        = true;     // [-]   - Show lit channel in viewport
+    std::vector<std::string>           Tags               { "lighting" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 // Luminaire 8: Environment Sky / HDRI Light

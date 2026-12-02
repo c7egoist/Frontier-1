@@ -1640,6 +1640,128 @@ title = "Overview"
         CsUi.ClearSimulation();
         CsUi.SetActivePage(0u);
         AllOk &= VerifyRequirement(CsSlideOk, "Camera Settings PageCarousel dual-page horizontal slide rendered");
+
+        // 20. Project Zero 1:1 Wave C Direct Luminaires (Point, Spot, IES, Area/Softbox, Tube, LED Emitter, LED Strip: 2 tabs + Carousel)
+        const OutlinerSlotToken LightsFolderTok = AppendEntry(Outliner, "Lights", "Folder", "scene:folder", ConstructSlotCategory::LayerGroup, {});
+        const auto AppendPosedLight = [&](const char* Title, const char* Sub, const char* Tag, float PX, float PY, float PZ, float RX, float RY, float RZ)
+        {
+            OutlinerRecordEntry Rec{};
+            Rec.Title             = Title;
+            Rec.Subtitle          = Sub;
+            Rec.DomainTag         = Tag;
+            Rec.Category          = ConstructSlotCategory::PointLuminaire;
+            Rec.EnclosingToken    = LightsFolderTok;
+            Rec.VisibilityEnabled = true;
+            Rec.Expanded          = true;
+            Rec.PositionX = PX; Rec.PositionY = PY; Rec.PositionZ = PZ;
+            Rec.RotationX = RX; Rec.RotationY = RY; Rec.RotationZ = RZ;
+            return Outliner.ConstructDirectEntry(std::move(Rec));
+        };
+
+        // 20a. Point Light ("Rim Point")
+        const auto PtDir = RepoRoot / "_ClaudeScratch/cpp-pointlight-parity";
+        std::filesystem::create_directories(PtDir, DirEc);
+        const OutlinerSlotToken PzPtTok = AppendPosedLight("Rim Point", "Point Light", "light:point", -6.0f, 4.2f, -5.5f, 0.0f, 0.0f, 0.0f);
+        Reg.AccessPointLight(PzPtTok, Bundle.Scene) = PointLightData{};
+        auto& PtUi = Inspectors.QueryPointLight();
+        PtUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPtTok, 340, 1660, PtDir / "tab-1-overview-full.png"), "PointLight parity Tab 1 (Overview) rendered");
+        PtUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPtTok, 340, 1145, PtDir / "tab-2-source-full.png"), "PointLight parity Tab 2 (Source) rendered");
+        PtUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool PtSlideOk = PtUi.QueryCarouselAnimating() && RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPtTok, 340, 980, PtDir / "carousel-slide-0-to-1-p45.png");
+        PtUi.ClearSimulation(); PtUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(PtSlideOk, "PointLight PageCarousel dual-page horizontal slide rendered");
+
+        // 20b. Spot Light ("Key Spot")
+        const auto SpDir = RepoRoot / "_ClaudeScratch/cpp-spotlight-parity";
+        std::filesystem::create_directories(SpDir, DirEc);
+        const OutlinerSlotToken PzSpTok = AppendPosedLight("Key Spot", "Spot Light", "light:spot", 5.5f, 6.2f, 4.5f, -38.0f, 36.0f, 0.0f);
+        Reg.AccessSpotLight(PzSpTok, Bundle.Scene) = SpotLightData{};
+        auto& SpUi = Inspectors.QuerySpotLight();
+        SpUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSpTok, 340, 1700, SpDir / "tab-1-overview-full.png"), "SpotLight parity Tab 1 (Overview) rendered");
+        SpUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSpTok, 340, 940, SpDir / "tab-2-source-full.png"), "SpotLight parity Tab 2 (Source) rendered");
+        SpUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool SpSlideOk = SpUi.QueryCarouselAnimating() && RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzSpTok, 340, 900, SpDir / "carousel-slide-0-to-1-p45.png");
+        SpUi.ClearSimulation(); SpUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(SpSlideOk, "SpotLight PageCarousel dual-page horizontal slide rendered");
+
+        // 20c. IES Photometric Light ("ECE Low Beam")
+        const auto IesDir = RepoRoot / "_ClaudeScratch/cpp-ieslight-parity";
+        std::filesystem::create_directories(IesDir, DirEc);
+        const OutlinerSlotToken PzIesTok = AppendPosedLight("ECE Low Beam", "IES Photometric", "light:ies", -2.5f, 0.85f, 6.5f, -1.0f, 180.0f, 0.0f);
+        (void)Reg.AccessIesLight(PzIesTok, *Outliner.FindEntry(PzIesTok));
+        auto& IesUi = Inspectors.QueryIesLight();
+        IesUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzIesTok, 340, 1760, IesDir / "tab-1-overview-full.png"), "IesLight parity Tab 1 (Overview) rendered");
+        IesUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzIesTok, 340, 1616, IesDir / "tab-2-source-full.png"), "IesLight parity Tab 2 (Source + 8 presets + Output shaping + Transform) rendered");
+        IesUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool IesSlideOk = IesUi.QueryCarouselAnimating() && RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzIesTok, 340, 980, IesDir / "carousel-slide-0-to-1-p45.png");
+        IesUi.ClearSimulation(); IesUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(IesSlideOk, "IesLight PageCarousel dual-page horizontal slide rendered");
+
+        // 20d. Area / Softbox Light ("Softbox")
+        const auto ArDir = RepoRoot / "_ClaudeScratch/cpp-arealight-parity";
+        std::filesystem::create_directories(ArDir, DirEc);
+        const OutlinerSlotToken PzArTok = AppendPosedLight("Softbox", "Area Light", "light:area", 3.8f, 3.4f, 3.8f, -26.0f, 42.0f, 0.0f);
+        Reg.AccessAreaLight(PzArTok, Bundle.Scene) = AreaLightData{};
+        auto& ArUi = Inspectors.QueryAreaLight();
+        ArUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzArTok, 340, 1665, ArDir / "tab-1-overview-full.png"), "AreaLight parity Tab 1 (Overview) rendered");
+        ArUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzArTok, 340, 1090, ArDir / "tab-2-source-full.png"), "AreaLight parity Tab 2 (Source) rendered");
+        ArUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool ArSlideOk = ArUi.QueryCarouselAnimating() && RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzArTok, 340, 980, ArDir / "carousel-slide-0-to-1-p45.png");
+        ArUi.ClearSimulation(); ArUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(ArSlideOk, "AreaLight PageCarousel dual-page horizontal slide rendered");
+
+        // 20e. Tube Light ("Studio Tube")
+        const auto TbDir = RepoRoot / "_ClaudeScratch/cpp-tubelight-parity";
+        std::filesystem::create_directories(TbDir, DirEc);
+        const OutlinerSlotToken PzTbTok = AppendPosedLight("Studio Tube", "Tube Light", "light:tube", -3.6f, 2.2f, 2.6f, 0.0f, -32.0f, 90.0f);
+        Reg.AccessTubeLight(PzTbTok) = TubeLightData{};
+        auto& TbUi = Inspectors.QueryTubeLight();
+        TbUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzTbTok, 340, 1730, TbDir / "tab-1-overview-full.png"), "TubeLight parity Tab 1 (Overview) rendered");
+        TbUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzTbTok, 340, 1005, TbDir / "tab-2-source-full.png"), "TubeLight parity Tab 2 (Source) rendered");
+        TbUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool TbSlideOk = TbUi.QueryCarouselAnimating() && RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzTbTok, 340, 960, TbDir / "carousel-slide-0-to-1-p45.png");
+        TbUi.ClearSimulation(); TbUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(TbSlideOk, "TubeLight PageCarousel dual-page horizontal slide rendered");
+
+        // 20f. LED Emitter ("LED Emitter")
+        const auto LedDir = RepoRoot / "_ClaudeScratch/cpp-ledlight-parity";
+        std::filesystem::create_directories(LedDir, DirEc);
+        const OutlinerSlotToken PzLedTok = AppendPosedLight("LED Emitter", "LED Emitter", "light:led", 0.0f, 3.0f, 0.0f, -90.0f, 0.0f, 0.0f);
+        Reg.AccessLedLight(PzLedTok) = LedLightData{};
+        auto& LedUi = Inspectors.QueryLedLight();
+        LedUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLedTok, 340, 1850, LedDir / "tab-1-overview-full.png"), "LedLight parity Tab 1 (Overview) rendered");
+        LedUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLedTok, 340, 955, LedDir / "tab-2-source-full.png"), "LedLight parity Tab 2 (Source) rendered");
+        LedUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool LedSlideOk = LedUi.QueryCarouselAnimating() && RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzLedTok, 340, 920, LedDir / "carousel-slide-0-to-1-p45.png");
+        LedUi.ClearSimulation(); LedUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(LedSlideOk, "LedLight PageCarousel dual-page horizontal slide rendered");
+
+        // 20g. LED Strip ("LED Strip")
+        const auto StDir = RepoRoot / "_ClaudeScratch/cpp-ledstrip-parity";
+        std::filesystem::create_directories(StDir, DirEc);
+        const OutlinerSlotToken PzStTok = AppendPosedLight("LED Strip", "LED Strip", "light:led-strip", 0.0f, 2.8f, -3.2f, -90.0f, 0.0f, 0.0f);
+        Reg.AccessLedStrip(PzStTok) = LedStripData{};
+        auto& StUi = Inspectors.QueryLedStrip();
+        StUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStTok, 340, 1850, StDir / "tab-1-overview-full.png"), "LedStrip parity Tab 1 (Overview) rendered");
+        StUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStTok, 340, 1070, StDir / "tab-2-source-full.png"), "LedStrip parity Tab 2 (Source) rendered");
+        StUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool StSlideOk = StUi.QueryCarouselAnimating() && RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzStTok, 340, 980, StDir / "carousel-slide-0-to-1-p45.png");
+        StUi.ClearSimulation(); StUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(StSlideOk, "LedStrip PageCarousel dual-page horizontal slide rendered");
     }
 
     AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");

@@ -556,7 +556,7 @@ IesLightData& InspectorInstanceRegister::AccessIesLight(
         const std::string Combined = Entry.Title + " " + Entry.Subtitle + " " + Entry.DomainTag;
         if (ContainsLower(Combined, "wall"))        It->second.ProfilePresetIndex = 1u;
         else if (ContainsLower(Combined, "batwing"))It->second.ProfilePresetIndex = 2u;
-        else if (ContainsLower(Combined, "ece"))    { It->second.ProfilePresetIndex = 3u; It->second.FieldAngleDegrees = 58.0f; It->second.RangeMeters = 120.0f; }
+        else if (ContainsLower(Combined, "ece"))    { It->second.ProfilePresetIndex = 3u; It->second.LuminousFlux = 1650.0f; It->second.KelvinTemperature = 4300.0f; It->second.FieldAngleDegrees = 58.0f; It->second.CutoffPitchDegrees = -1.0f; It->second.RangeMeters = 120.0f; }
         else if (ContainsLower(Combined, "sae"))    { It->second.ProfilePresetIndex = 4u; It->second.FieldAngleDegrees = 54.0f; It->second.RangeMeters = 110.0f; }
         else if (ContainsLower(Combined, "high"))   { It->second.ProfilePresetIndex = 5u; It->second.FieldAngleDegrees = 36.0f; It->second.RangeMeters = 180.0f; }
         else if (ContainsLower(Combined, "fog"))    { It->second.ProfilePresetIndex = 6u; It->second.FieldAngleDegrees = 82.0f; }

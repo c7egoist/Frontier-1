@@ -1,18 +1,20 @@
 /*============================================================================================================================================
                                                         LIGHTINSPECTORSHARED.H
 ============================================================================================================================================*/
-// 🧩 Shared 1:1 HTML parity visual building blocks for the 7 Direct Light Inspectors (x=14, w=312 dark luminaire cards)
+// 🧩 Shared 1:1 Project Zero visual building blocks for the 7 Direct Light Inspectors (x=14, w=312 dark luminaire cards)
 
 #pragma once
 
 #include "Engine/Components/Controls/InspectorSectionPrimitives.h"
 #include "Engine/Components/Panes/WorkspaceAppearance.h"
+#include "Engine/Constants/MathConstants.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace Frontier::LightUi
 {
@@ -70,83 +72,137 @@ inline float ComputeOverviewPreviewHeight(float BodyW) noexcept
     return std::clamp(std::round(BodyW * (320.0f / 444.0f)), 176.0f, 218.0f);
 }
 
-inline float ComputeOverviewCardHeight(float ImgHeight) noexcept
+inline float ComputeOverviewCardHeight(float ImgHeight, uint32_t InlineScalarCount) noexcept
 {
-    // 196px header/metric/summary + ImgHeight + 24px gap + 156px study tiles & finished footer
-    return 196.0f + ImgHeight + 24.0f + 156.0f;
+    // 196 header/metric/summary + ImgHeight + 24 gap + 132 study tiles/divider + 28 group title + N*64 scalars + 46 tint row + 18 bottom pad
+    return 196.0f + ImgHeight + 24.0f + 132.0f + 28.0f + static_cast<float>(InlineScalarCount) * 64.0f + 64.0f;
 }
 
-// Clean Source study 2-tile KPI row + finished single-row footer bar inside the Overview hero card
-inline void ConstructStudyTilesAndFooter(
+// Source study 2-tile KPI row + divider + group subheading inside the Overview hero card
+inline float ConstructStudyTilesAndGroupHeading(
     PixelSpace& Surface, float BodyX, float Y, float BodyW,
     const char* StudyCaption,
-    const char* LeftLabel,  const char* LeftValue,  const char* LeftValueLine2,
-    const char* RightLabel, const char* RightValue, const char* RightValueLine2,
-    const char* FooterHeading, const char* FooterField) noexcept
+    const char* LeftLabel,  const char* LeftValue,
+    const char* RightLabel, const char* RightValue,
+    const char* GroupHeading) noexcept
 {
     WorkspaceAppearance::ConstructTruncatedText(
-        Surface, FontWeightClass::Regular, { BodyX, Y }, BodyW, 10.6f, InspectorMetrics::DimInk, StudyCaption);
+        Surface, FontWeightClass::Regular, { BodyX, Y }, BodyW, 10.2f, InspectorMetrics::DimInk, StudyCaption);
     const float TileY = Y + 18.0f;
     const float Gap   = 8.0f;
     const float TileW = std::floor((BodyW - Gap) * 0.5f);
     const float TileH = 82.0f;
-    const float Val1Px = (TileW < 128.0f) ? 17.5f : 20.0f;
-    const float Val2Px = (TileW < 128.0f) ? 15.5f : 17.5f;
+    const float ValPx = (TileW < 128.0f) ? 18.0f : 20.5f;
 
-    const auto DrawTile = [&](float TX, const char* Lbl, const char* V1, const char* V2)
+    const auto DrawTile = [&](float TX, const char* Lbl, const char* Val)
     {
         const Rectangle2D T { TX, TileY, TileW, TileH };
         Surface.FillRectangle(T, TileFill, InspectorMetrics::QuickTileRadius);
         Surface.StrokeRectangle(T, TileBorder, InspectorMetrics::QuickTileRadius, 1.0f);
         WorkspaceAppearance::ConstructTruncatedText(
             Surface, FontWeightClass::Regular, { T.X + 12.0f, T.Y + 11.0f }, T.Width - 22.0f, 10.2f, InspectorMetrics::DimInk, Lbl);
-        if (V2 && V2[0] != '\0')
-        {
-            WorkspaceAppearance::ConstructTruncatedText(
-                Surface, FontWeightClass::Regular, { T.X + 12.0f, T.Y + 33.0f }, T.Width - 22.0f, Val2Px, ColorRgba{ 244u, 244u, 244u, 255u }, V1);
-            WorkspaceAppearance::ConstructTruncatedText(
-                Surface, FontWeightClass::Regular, { T.X + 12.0f, T.Y + 54.0f }, T.Width - 22.0f, Val2Px, ColorRgba{ 244u, 244u, 244u, 255u }, V2);
-        }
-        else
-        {
-            WorkspaceAppearance::ConstructTruncatedText(
-                Surface, FontWeightClass::Regular, { T.X + 12.0f, T.Y + 42.0f }, T.Width - 22.0f, Val1Px, ColorRgba{ 244u, 244u, 244u, 255u }, V1);
-        }
+        WorkspaceAppearance::ConstructTruncatedText(
+            Surface, FontWeightClass::Regular, { T.X + 12.0f, T.Y + 42.0f }, T.Width - 22.0f, ValPx, ColorRgba{ 244u, 244u, 244u, 255u }, Val);
     };
-    DrawTile(BodyX, LeftLabel, LeftValue, LeftValueLine2);
-    DrawTile(BodyX + TileW + Gap, RightLabel, RightValue, RightValueLine2);
+    DrawTile(BodyX, LeftLabel, LeftValue);
+    DrawTile(BodyX + TileW + Gap, RightLabel, RightValue);
 
-    const float FootY = TileY + TileH + 16.0f;
-    Surface.StrokeLine({ BodyX, FootY }, { BodyX + BodyW, FootY }, DividerInk, 1.0f);
-    const float FieldW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.6f, FooterField);
-    const float HeadMaxW = std::max(40.0f, BodyW - FieldW - 12.0f);
-    WorkspaceAppearance::ConstructTruncatedText(
-        Surface, FontWeightClass::Regular, { BodyX, FootY + 13.0f }, HeadMaxW, 11.4f, InspectorMetrics::MutedInk, FooterHeading);
+    const float DivY = TileY + TileH + 16.0f;
+    Surface.StrokeLine({ BodyX, DivY }, { BodyX + BodyW, DivY }, DividerInk, 1.0f);
     WorkspaceAppearance::ConstructWeightedText(
-        Surface, FontWeightClass::Regular, { BodyX + BodyW - FieldW, FootY + 14.0f }, 10.6f, InspectorMetrics::DimInk, FooterField);
+        Surface, FontWeightClass::Regular, { BodyX, DivY + 14.0f }, 11.6f, InspectorMetrics::MutedInk, GroupHeading);
+    return DivY + 42.0f;
 }
 
-// 1:1 HTML Tab 2 "Transform / WORLD SPACE" card matching Spot/Area/Tube/LED/Strip
-inline float ConstructTransformCard(
+// Tab 1 bottom 4 Project Zero cards: Scene participation (FLAGS) + Quick controls (Visible) + Tags + Notes
+inline float ConstructOverviewBottomCards(
     PixelSpace& Surface, float WideX, float CursorY, float WideW,
-    const OutlinerRecordEntry& Entry) noexcept
+    OutlinerRecordEntry& Entry,
+    bool* OptionalCastShadows,
+    bool& InOutHelperFlag, const char* HelperLabel,
+    std::vector<std::string>& Tags,
+    std::vector<InspectorNoteCardItem>& NoteCards,
+    const PaneInputReading& Input, bool& OutMutated) noexcept
 {
-    const Rectangle2D Card { WideX, CursorY, WideW, 214.0f };
-    ConstructDarkLuminaireCard(Surface, Card);
     const float PadX  = std::clamp(WideW * 0.065f, 14.0f, 22.0f);
     const float BodyX = WideX + PadX;
     const float BodyW = std::max(100.0f, WideW - PadX * 2.0f);
 
-    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, Card.Y + 24.0f }, 16.4f, InspectorMetrics::HeadingInk, "Transform");
-    const char* Tag = "WORLD SPACE";
-    const float TagW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 9.6f, Tag);
-    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX + BodyW - TagW, Card.Y + 28.0f }, 9.6f, InspectorMetrics::DimInk, Tag);
+    const float PartH = (OptionalCastShadows != nullptr) ? 132.0f : 94.0f;
+    const Rectangle2D PartCard { WideX, CursorY, WideW, PartH };
+    ConstructDarkLuminaireCard(Surface, PartCard);
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, PartCard.Y + 22.0f }, 14.8f, InspectorMetrics::HeadingInk, "Scene participation");
+    const float FW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 9.2f, "FLAGS");
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX + BodyW - FW, PartCard.Y + 26.0f }, 9.2f, InspectorMetrics::DimInk, "FLAGS");
 
-    const float HeaderY = Card.Y + 64.0f;
-    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, HeaderY }, 10.4f, InspectorMetrics::DimInk, "Component");
-    const float Col0X = BodyX + 76.0f;
+    float PY = PartCard.Y + 56.0f;
+    if (OptionalCastShadows != nullptr)
+    {
+        PY = InspectorPrimitives::ConstructToggleFieldRow(Surface, BodyX, PY, BodyW, "Cast shadows", *OptionalCastShadows, Input, OutMutated);
+    }
+    (void)InspectorPrimitives::ConstructToggleFieldRow(Surface, BodyX, PY, BodyW, HelperLabel, InOutHelperFlag, Input, OutMutated);
+    CursorY = PartCard.Bottom() + InspectorMetrics::SectionGap;
+
+    const std::array<InspectorQuickSwitchSpec, 1u> Quick = {{
+        { "Visible", InspectorSwitchSymbol::Eye, Entry.VisibilityEnabled, false },
+    }};
+    int32_t Clicked = -1;
+    CursorY = InspectorPrimitives::ConstructQuickSwitchSection(Surface, WideX, CursorY, WideW, Quick, Input, Clicked);
+    if (Clicked == 0)
+    {
+        Entry.VisibilityEnabled = !Entry.VisibilityEnabled;
+        OutMutated              = true;
+    }
+
+    CursorY = InspectorPrimitives::ConstructInteractiveTagsCard(
+        Surface, WideX, CursorY, WideW, Tags, Input, OutMutated);
+    CursorY = InspectorPrimitives::ConstructInteractiveNotesCard(
+        Surface, WideX, CursorY, WideW, NoteCards, Entry.AuthorNotes, Input, OutMutated);
+    return CursorY;
+}
+
+inline void ConstructLightResetGlyph(PixelSpace& Surface, Point2D Center, ColorRgba Ink) noexcept
+{
+    constexpr int Segs = 12;
+    const float R = 3.8f;
+    for (int I = 0; I < Segs; ++I)
+    {
+        const float A0 = (-0.55f + static_cast<float>(I) / static_cast<float>(Segs) * 1.65f) * Frontier::Constants::PiFloat;
+        const float A1 = (-0.55f + static_cast<float>(I + 1) / static_cast<float>(Segs) * 1.65f) * Frontier::Constants::PiFloat;
+        Surface.StrokeLine(
+            { Center.X + std::cos(A0) * R, Center.Y + std::sin(A0) * R },
+            { Center.X + std::cos(A1) * R, Center.Y + std::sin(A1) * R },
+            Ink, 1.25f);
+    }
+    const float TipA = -0.55f * Frontier::Constants::PiFloat;
+    const Point2D Tip { Center.X + std::cos(TipA) * R, Center.Y + std::sin(TipA) * R };
+    Surface.StrokeLine(Tip, { Tip.X + 2.5f, Tip.Y + 0.3f }, Ink, 1.25f);
+    Surface.StrokeLine(Tip, { Tip.X + 0.4f, Tip.Y + 2.5f }, Ink, 1.25f);
+}
+
+// 1:1 Project Zero Tab 2 interactive "Transform / WORLD SPACE" card with reset buttons + footer
+inline float ConstructTransformCard(
+    PixelSpace& Surface, float WideX, float CursorY, float WideW,
+    OutlinerRecordEntry& Entry, uint32_t& ActiveDragId,
+    const PaneInputReading& Input, bool& OutMutated) noexcept
+{
+    const Rectangle2D Card { WideX, CursorY, WideW, 294.0f };
+    ConstructDarkLuminaireCard(Surface, Card);
+    const float PadX  = std::clamp(WideW * 0.065f, 14.0f, 22.0f);
+    const float BodyX = WideX + PadX;
+    const float BodyW = std::max(100.0f, WideW - PadX * 2.0f);
+    const Point2D Cursor { Input.PrimaryPointer.X, Input.PrimaryPointer.Y };
+
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, Card.Y + 24.0f }, 16.0f, InspectorMetrics::HeadingInk, "Transform");
+    const char* Tag = "WORLD SPACE";
+    const float TagW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 9.2f, Tag);
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX + BodyW - TagW, Card.Y + 28.0f }, 9.2f, InspectorMetrics::DimInk, Tag);
+
+    const float HeaderY = Card.Y + 62.0f;
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, HeaderY }, 10.0f, InspectorMetrics::DimInk, "Component");
+    const float Col0X = BodyX + 72.0f;
     const float ColGap = 6.0f;
-    const float ColW = std::floor((BodyW - 76.0f - ColGap * 2.0f) / 3.0f);
+    const float ColW = std::floor((BodyW - 72.0f - ColGap * 2.0f) / 3.0f);
     const std::array<std::pair<const char*, ColorRgba>, 3u> Axes = {{
         { "X", ColorRgba{ 216u, 118u, 114u, 255u } },
         { "Y", ColorRgba{ 126u, 186u, 132u, 255u } },
@@ -155,30 +211,81 @@ inline float ConstructTransformCard(
     for (uint32_t I = 0u; I < 3u; ++I)
     {
         const float CX = Col0X + static_cast<float>(I) * (ColW + ColGap) + ColW * 0.5f - 3.0f;
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { CX, HeaderY }, 10.4f, Axes[I].second, Axes[I].first);
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { CX, HeaderY }, 10.2f, Axes[I].second, Axes[I].first);
     }
 
-    const std::array<std::tuple<const char*, const char*, float, float, float>, 3u> Rows = {{
-        { "Position", "m",   Entry.PositionX, Entry.PositionY, Entry.PositionZ },
-        { "Rotation", "deg", Entry.RotationX, Entry.RotationY, Entry.RotationZ },
-        { "Scale",    "\xC3\x97", Entry.ScaleX, Entry.ScaleY, Entry.ScaleZ },
+    float* const RowPtrs[3][3] = {
+        { &Entry.PositionX, &Entry.PositionY, &Entry.PositionZ },
+        { &Entry.RotationX, &Entry.RotationY, &Entry.RotationZ },
+        { &Entry.ScaleX,    &Entry.ScaleY,    &Entry.ScaleZ    },
+    };
+    static constexpr std::array<std::pair<const char*, const char*>, 3u> RowMeta = {{
+        { "Position", "m"   },
+        { "Rotation", "deg" },
+        { "Scale",    "x"   },
     }};
+    static constexpr std::array<float, 3u> RowSteps = {{ 0.1f, 1.0f, 0.05f }};
+
     for (uint32_t R = 0u; R < 3u; ++R)
     {
-        const float RY = HeaderY + 24.0f + static_cast<float>(R) * 40.0f;
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, RY + 2.0f }, 11.4f, InspectorMetrics::HeadingInk, std::get<0>(Rows[R]));
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, RY + 16.0f }, 9.2f, InspectorMetrics::DimInk, std::get<1>(Rows[R]));
-        const std::array<float, 3u> Vals = {{ std::get<2>(Rows[R]), std::get<3>(Rows[R]), std::get<4>(Rows[R]) }};
+        const float RY = HeaderY + 22.0f + static_cast<float>(R) * 38.0f;
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, RY + 2.0f }, 11.2f, InspectorMetrics::HeadingInk, RowMeta[R].first);
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, RY + 16.0f }, 9.0f, InspectorMetrics::DimInk, RowMeta[R].second);
         for (uint32_t C = 0u; C < 3u; ++C)
         {
+            const uint32_t DragId = 8690u + R * 3u + C;
             const Rectangle2D Box { Col0X + static_cast<float>(C) * (ColW + ColGap), RY, ColW, 30.0f };
+            if (Box.Contains(Cursor) && Input.PrimaryPointer.Pressed) ActiveDragId = DragId;
+            if (ActiveDragId == DragId)
+            {
+                if (Input.PrimaryPointer.Down)
+                {
+                    if (std::fabs(Input.PointerDeltaX) > 0.01f)
+                    {
+                        *RowPtrs[R][C] = std::round((*RowPtrs[R][C] + Input.PointerDeltaX * RowSteps[R]) * 100.0f) * 0.01f;
+                        OutMutated     = true;
+                    }
+                }
+                else
+                {
+                    ActiveDragId = 0u;
+                }
+            }
             Surface.FillRectangle(Box, ColorRgba{ 14u, 14u, 15u, 255u }, 8.0f);
+            Surface.StrokeRectangle(Box, (ActiveDragId == DragId) ? ColorRgba{ 144u, 182u, 218u, 180u } : ColorRgba{ 255u, 255u, 255u, 14u }, 8.0f, 1.0f);
             char Num[24]{};
-            std::snprintf(Num, sizeof(Num), "%.4g", Vals[C]);
-            const float NW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 12.2f, Num);
-            WorkspaceAppearance::ConstructTruncatedText(Surface, FontWeightClass::Regular, { Box.X + std::max(4.0f, (Box.Width - NW) * 0.5f), Box.Y + 8.0f }, Box.Width - 8.0f, 12.2f, InspectorMetrics::HeadingInk, Num);
+            std::snprintf(Num, sizeof(Num), "%.4g", *RowPtrs[R][C]);
+            const float NW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 11.8f, Num);
+            WorkspaceAppearance::ConstructTruncatedText(Surface, FontWeightClass::Regular, { Box.X + std::max(4.0f, (Box.Width - NW) * 0.5f), Box.Y + 8.0f }, Box.Width - 8.0f, 11.8f, InspectorMetrics::HeadingInk, Num);
         }
     }
+
+    // 3 reset buttons: [↺ Position] [↺ Rotation] [↺ Scale]
+    const float BtnY   = HeaderY + 144.0f;
+    const float BtnGap = 6.0f;
+    const float BtnW   = std::floor((BodyW - BtnGap * 2.0f) / 3.0f);
+    static constexpr std::array<const char*, 3u> ResetLabels = {{ "Position", "Rotation", "Scale" }};
+    for (uint32_t B = 0u; B < 3u; ++B)
+    {
+        const Rectangle2D RB { BodyX + static_cast<float>(B) * (BtnW + BtnGap), BtnY, BtnW, 26.0f };
+        const bool Hov = RB.Contains(Cursor);
+        Surface.FillRectangle(RB, Hov ? ColorRgba{ 36u, 37u, 40u, 255u } : ColorRgba{ 27u, 27u, 29u, 255u }, 13.0f);
+        Surface.StrokeRectangle(RB, ColorRgba{ 255u, 255u, 255u, 16u }, 13.0f, 1.0f);
+        const float LW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 9.6f, ResetLabels[B]);
+        const float SX = RB.Center().X - (LW + 12.0f) * 0.5f;
+        ConstructLightResetGlyph(Surface, { SX + 4.0f, RB.Center().Y }, InspectorMetrics::MutedInk);
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { SX + 12.0f, RB.Y + 7.5f }, 9.6f, InspectorMetrics::MutedInk, ResetLabels[B]);
+        if (Hov && Input.PrimaryPointer.Pressed)
+        {
+            if (B == 0u)      { Entry.PositionX = 0.0f; Entry.PositionY = 2.0f; Entry.PositionZ = 0.0f; }
+            else if (B == 1u) { Entry.RotationX = 0.0f; Entry.RotationY = 0.0f; Entry.RotationZ = 0.0f; }
+            else              { Entry.ScaleX    = 1.0f; Entry.ScaleY    = 1.0f; Entry.ScaleZ    = 1.0f; }
+            OutMutated = true;
+        }
+    }
+
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, BtnY + 34.0f }, 9.4f, InspectorMetrics::DimInk, "Type or drag values \xC2\xB7 Shift for precision.");
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, BtnY + 48.0f }, 9.4f, InspectorMetrics::DimInk, "Browser transform draft; native scene unchanged.");
     return Card.Bottom() + InspectorMetrics::SectionGap;
 }
 

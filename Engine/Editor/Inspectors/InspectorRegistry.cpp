@@ -323,7 +323,14 @@ bool InspectorRegistry::ConstructActiveInspector(
         (Target == ResolvedInspectorTarget::PostProcess      ||
          Target == ResolvedInspectorTarget::MotionBlur       ||
          Target == ResolvedInspectorTarget::Exposure         ||
-         Target == ResolvedInspectorTarget::EnvironmentLight);
+         Target == ResolvedInspectorTarget::EnvironmentLight ||
+         Target == ResolvedInspectorTarget::PointLight       ||
+         Target == ResolvedInspectorTarget::SpotLight        ||
+         Target == ResolvedInspectorTarget::IesLight         ||
+         Target == ResolvedInspectorTarget::AreaLight        ||
+         Target == ResolvedInspectorTarget::TubeLight        ||
+         Target == ResolvedInspectorTarget::LedLight         ||
+         Target == ResolvedInspectorTarget::LedStrip);
 
     const float TargetInsetX = IsFolderLayout ? 22.0f : (IsGenericPostLayout ? 14.0f : InspectorMetrics::PaneInsetX);
     const float TopInsetY    = IsFolderLayout ? 24.0f : (IsGenericPostLayout ? 16.0f : 32.0f);

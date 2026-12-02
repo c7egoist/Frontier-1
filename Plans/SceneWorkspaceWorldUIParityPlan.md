@@ -117,6 +117,32 @@ Following the Scene Workspace `World` Outliner hierarchy (`00-scene-workspace-su
 
 ---
 
-## Phase 6 — Remaining World Folder Weather & Collection Inspectors
-1. **`Clouds`, `Precipitation`, `Local Cloud` (`CloudInspector`, `PrecipitationInspector`, `LocalCloudInspector`)** — cloud deck altitude/coverage diagram, rain/snow rate & streak optics, and bounded volume controls.
-2. **`World` Collection Folder (`FolderInspector.{h,cpp}`)** — collection summary, `Visible` / `Hidden` tiles, composition bar, tags, and notes.
+## Phase 6 — World Folder Weather & Collection Inspectors [COMPLETED & VERIFIED]
+- **Files**: `Engine/Editor/Inspectors/{CloudInspector,LocalCloudInspector,PrecipitationInspector,FolderInspector,InspectorInstanceRegister,InspectorRegistry}.{h,cpp}`
+1. **`Clouds` (`CloudInspector.{h,cpp}`, `?inspect=clouds`, 5 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - Full 5-tab `PageCarousel` (`Overview`, `Layer`, `Detail`, `Shading`, `Baking`), `.mp-duo` + altitude/coverage study + 4-stat `.mp-rail` + `.world-quick-presence` + `Tags` + `Notes`, and 4-slot 3-state `Cloud bake` (`Weather map`, `Base 3D noise`, `Detail 3D noise`, `Curl noise`) with `0` GPU uploads while Unbaked.
+2. **`Local Cloud` (`LocalCloudInspector.{h,cpp}`, `?inspect=local-cloud`, 3 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - Full 3-tab `PageCarousel` (`Overview`, `Medium`, `Shape`), isometric `Box` / `Prism` volume preview, optical depth & Henyey-Greenstein scattering controls, `Transform · WORLD SPACE` with vector `↺ Centre` reset, `Calculated world bounds`, `Quick controls`, `Tags`, and `Notes`.
+3. **`Precipitation` (`PrecipitationInspector.{h,cpp}`, `?inspect=rain`, 2 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - Full 2-tab `PageCarousel` (`Overview`, `Particles`), `Rain` / `Snow` / `Sleet` hydrometeor chamber study (`mm/h` rate, fall speed, wind tilt), `Quick controls`, `Tags`, and `Notes`.
+4. **`Folder` (`FolderInspector.{h,cpp}`, `1/1 Overview`)** — **[COMPLETED & VERIFIED]**:
+   - `1/1 Overview` `PageCarousel`, `Summary` (`ITEMS` / `VISIBLE` / `SUBFOLDERS`), `Contents` list with colored category glyphs & per-row eye toggles, `Quick controls` (`Show all` / `Hide all`), `Tags`, and `Notes`.
+
+---
+
+## Phase 7 — Environment IBL, Camera & Camera Settings Inspectors [COMPLETED & VERIFIED]
+- **Files**: `Engine/Editor/Inspectors/{EnvironmentLightInspector,CameraInspector,CameraSettingsInspector,InspectorInstanceRegister,InspectorRegistry}.{h,cpp}`
+1. **`Environment Light` (`EnvironmentLightInspector.{h,cpp}`, `?inspect=environment-light`, 3 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - Full 3-tab `PageCarousel` (`Overview`, `Sky & Ground`, `Baking`), lat-long sky/horizon/ground radiance study, 5-cell `Quick controls` (`Enabled`, `Diffuse IBL`, `Specular IBL`, `Ambient bounce`, `Lock to sun`), and 3-slot 3-state `Environment bake` (`Irradiance cubemap`, `Prefiltered specular`, `Split-sum BRDF LUT`).
+2. **`Camera` (`CameraInspector.{h,cpp}`, `?inspect=editor-camera` 5 Tabs / placed cameras 6 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - `Editor Camera` (`Overview`, `Optics`, `Rig`, `Sensor`, `Effects`) + placed cameras (`+ Transform`), `Framing & lens` focal/FOV wedge study, `Perspective` / `Orthographic` projection, `Orbit` / `Fly` rig controls, sensor gate & DOF, linked `Camera Settings` / `Motion Blur` / `Lens Flare` navigation cards, `Quick controls`, `Tags`, and `Notes`.
+3. **`Camera Settings` (`CameraSettingsInspector.{h,cpp}`, `?inspect=editor-camera-settings`, 5 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - Top owner banner (`Render pipeline for Editor Camera` -> `Inspect camera`), 5-tab `PageCarousel` (`Overview`, `Shadows`, `Lighting`, `AO`, `Output`), `Active pipeline` 4-tile summary + stage pills, `Cascaded shadow maps` (`1..4` cascades, `512..4096`), `Direct & image-based` lighting, `Ambient occlusion` (`GTAO` / `SSAO` / `Bent`), `Tone, bloom & output` (`ACES` / `AgX` / `Reinhard` / `Linear`), `Quick controls` (`5 / 5 on`), and `Notes`.
+
+---
+
+## Phase 8 — Direct Luminaire Inspectors (`Lights` Folder) [COMPLETED & VERIFIED]
+- **Files**: `Engine/Editor/Inspectors/{LightInspectorShared.h,PointLightInspector,SpotLightInspector,IesLightInspector,AreaLightInspector,TubeLightInspector,LedLightInspector,LedStripInspector,InspectorInstanceRegister,InspectorRegistry}.{h,cpp}`
+- All **7 direct luminaire inspectors** (`PointLight`, `SpotLight`, `IesLight`, `AreaLight`, `TubeLight`, `LedLight`, `LedStrip`) upgraded to `14px` dock inset (`w = 312px`), `0.32s` dual-page `PageCarousel` (`Overview` | `Source`), inline `Source & colour` / `Driver & colour` / `Output per metre` controls + `Emission tint` inside the Overview hero study card, `Scene participation` (`FLAGS`), `Quick controls` (`Visible`), `Tags` (`lighting`), `Notes`, complete Tab 2 optical curves (`8` LM-63 presets + `Output shaping` on `IES`), and interactive `Transform · WORLD SPACE` with vector-icon `[↺ Position] [↺ Rotation] [↺ Scale]` resets.
+- **Scope note**: Geometry, UV, Material, and Icon Capture inspectors (`AnalyticPrimitiveInspector`, `NativeGeometryInspector`, `ImportedGeometryInspector`, `ProceduralGeometryInspector`, `GeometryInspectorShared`) remain intentionally untouched per explicit user constraint.
+

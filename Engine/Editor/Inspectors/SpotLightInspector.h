@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                           SPOTLIGHTINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Standalone multi-instance Spot Light Inspector (Beam envelope cone & penumbra preview; Overview, Output, Beam, Placement, Shadows)
+// 🧩 1:1 Project Zero parity port of Spot Light Inspector (2 tabs: Overview, Source)
 
 #pragma once
 
@@ -22,15 +22,19 @@ public:
         OutlinerRecordEntry& Entry, SpotLightData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex) noexcept { Carousel.SelectPage(PageIndex, 2u, false); }
+    void ConfigureSimulatedSlide(uint32_t From, uint32_t To, int32_t Dir, float Prog) noexcept { Carousel.ConfigureSimulatedSlide(From, To, Dir, Prog); }
+    void ClearSimulation() noexcept { Carousel.ClearSimulation(); }
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
     [[nodiscard]] uint32_t QueryPreviewUploads() const noexcept { return EnvelopePreview.QueryUploadCount(); }
 
 private:
     void UpdateEnvelopeSurface(const SpotLightData& Instance);
 
-    uint32_t                ActivePage      = 0u;
-    uint32_t                ActiveDragId    = 0u;
-    InspectorPreviewSurface EnvelopePreview {};
+    InspectorPageCarouselState Carousel        {};
+    uint32_t                   ActiveDragId    = 0u;
+    InspectorPreviewSurface    EnvelopePreview {};
 };
 
 } // namespace Frontier
