@@ -57,9 +57,15 @@ Following the Scene Workspace `World` Outliner hierarchy (`00-scene-workspace-su
    - **Tab 4 — `Sky colour`**: `Sky Tint #FFFFFF`, `Sky Brightness`, `Horizon Glow`, `White Line`, and `Ground reflectance` (`Ground Albedo #796E60`).
    - **Tab 5 — `View`**: `Atmosphere from space` (`↗` focus button, 20-step single-scatter 3D globe raymarch, orbit pointer drag, `Animate orbit`, `Observer altitude`, `Preview sun angle`, `Limb thickness`) and `Wind binding` (`Wind source` 6-option selector).
    - **Tab 6 — `Baking`**: `BAKING` caption, 2-slot `Atmosphere bake` card (`Transmittance LUT` `256 × 64` + `Sky-view map` `1024 × 512` 3-state Unbaked `0`-upload / `2×2` Settings / Baked LUTs), and `Baked atmosphere` (`No native dome image loaded`, `Fetch Baked Dome`, `Dome Path` / `Sheet` / `Tier Samples`).
-2. **`Rainbow` (`RainbowInspector.{h,cpp}`)** — child of `Atmosphere` in Outliner (queued next).
-3. **`God Rays` (`GodRaysInspector.{h,cpp}`)** — child of `Sun` in Outliner (`Overview` + `Marching` / occlusion controls synced with `Sun` direction).
-4. **`Moons` (`LunarInspector.{h,cpp}`)** — 6-slot lunar body selector (`MoonPresets` / `MoonPresetSizes`), synodic phase gizmo, orbital inclination/direction, and appearance tabs with `ConstructCarouselPages`.
+2. **`Rainbow` (`RainbowInspector.{h,cpp}`)** — **[COMPLETED & VERIFIED]** (`Exhibits/Images/RainbowInspectorParity/01..02-*.png`):
+   - **Tab 1 — `Overview`**: `Optical preview` (`210px`, `#3a5468 -> #869997` sky gradient + CSS `radial-gradient` 42° spectral bow synced live with `Enabled` & `Intensity`), 2-cell `.world-quick-presence` (`Enabled`, `Alexander's Band`), interactive `Tags` (`environment`, `optics`), and `Notes`.
+   - **Tab 2 — `Bow`**: `Bow response` (`Intensity 1 ×`, `Width 1 ×`, `Secondary 1`, `Minimum Path 250 m`).
+   - **Tab 3 — `Baking`**: `Bake / image` card with vector `Bake` & `Load image` icons (`0` GPU uploads).
+3. **`God Rays` (`GodRaysInspector.{h,cpp}`)** — **[COMPLETED & VERIFIED]** (`Exhibits/Images/GodRaysInspectorParity/01..02-*.png`):
+   - **Header**: 2-line wrapped `.eyebrow` subtitle (`"Sun component · volumetric light shafts that clouds and fog occlude"`).
+   - **Tab 1 — `Overview`**: 3-cell `.world-quick-presence` (`Enabled`, `Cloud interaction`, `Fog interaction`), interactive `Tags` (`environment`, `light`), and `Notes`.
+   - **Tab 2 — `Settings`**: `Shafts` (`Intensity 1 ×`, `Anisotropy 0.76 g`, `Decay 0.95`, `Density 1 ×`), `March` (`Maximum distance 400 m`, `Steps 24`), and `Interaction` (`Shaft tint #FFF1D6`).
+4. **`Moons` (`LunarInspector.{h,cpp}`)** — 6-slot lunar body selector (`MoonPresets` / `MoonPresetSizes`), synodic phase gizmo, orbital inclination/direction, and appearance tabs with `ConstructCarouselPages` (queued next).
 5. **`Stars` (`StarfieldInspector.{h,cpp}`)** — magnitude distribution, Milky Way band, scintillation, and 3-state `Star field bake` (`1024 × 512`, 0 uploads until explicit Bake).
 
 ## Phase 4 — World Folder Weather, Wind, Clouds & Fog Inspectors

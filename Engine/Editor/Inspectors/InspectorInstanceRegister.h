@@ -104,7 +104,9 @@ struct LocalFogInstanceData
 
 struct GodRaysInstanceData
 {
-    GeometricRaster::GodRayConfiguration GodRays {};
+    GeometricRaster::GodRayConfiguration GodRays   {};
+    std::vector<std::string>             Tags      { "environment", "light" };
+    std::vector<InspectorNoteCardItem>   NoteCards { InspectorNoteCardItem{} };
 };
 
 struct PrecipitationInstanceData
@@ -118,11 +120,15 @@ struct PrecipitationInstanceData
 
 struct RainbowInstanceData
 {
-    bool  Enabled             = true;
-    float PrimaryIntensity    = 0.72f; // [0..2] - Primary 42 deg bow gain
-    float SecondaryIntensity  = 0.28f; // [0..1] - Secondary 51 deg bow gain
-    float SupernumeraryWidth  = 0.35f; // [0..1] - Drop dispersion softness
-    float DropletRadiusUm     = 500.0f;// [um]   - Mean water droplet radius
+    bool                               Enabled            = true;
+    bool                               AlexanderBand      = true;
+    float                              PrimaryIntensity   = 1.0f;   // [0..2.5]  - Intensity (default 1 x)
+    float                              SupernumeraryWidth = 1.0f;   // [0.25..3] - Width (default 1 x)
+    float                              SecondaryIntensity = 1.0f;   // [0..1]    - Secondary (default 1)
+    float                              MinimumPathMeters  = 250.0f; // [20..1500]- Minimum Path (default 250 m)
+    float                              DropletRadiusUm    = 500.0f; // [um]      - Mean water droplet radius
+    std::vector<std::string>           Tags               { "environment", "optics" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 struct CameraInstanceData

@@ -385,7 +385,9 @@
     <div class="top-actions">
       <div class="inspector-switch" aria-label="Inspector Switcher">
         <button class="active" data-insp="atmosphere">Atmosphere · 6 Tabs</button>
+        <button data-insp="rainbow">Rainbow · 3 Tabs</button>
         <button data-insp="sun">Sun · 5 Tabs</button>
+        <button data-insp="godrays">God Rays · 2 Tabs</button>
       </div>
       <nav class="mode-switch" role="tablist">
         <button class="active" data-view="side-by-side">Side-by-Side + Wipe</button>
@@ -524,6 +526,42 @@
           { h: "5. Tab 5 — View (HTML Reference vs Native C++)", p: "Atmosphere from space 20-step single-scatter 3D globe raymarch + orbit drag + Wind binding.", src: "/Exhibits/Images/AtmosphereInspectorParity/05-atmosphere-view-comparison.png" },
           { h: "6. Tab 6 — Baking: All 3 Interactive States (HTML Reference vs Native C++)", p: "2-slot Atmosphere bake (Transmittance LUT + Sky-view map Unbaked / 2×2 Settings / Both Baked) + Baked atmosphere.", src: "/Exhibits/Images/AtmosphereInspectorParity/06-atmosphere-baking-states-comparison.png" },
           { h: "7. Native C++ PageCarousel — Dual-Page Horizontal Slide (18% / 45% / 78%)", p: "Rendered directly by C++ ConstructCarouselPages via ConfigureSimulatedSlide.", src: "/Exhibits/Images/AtmosphereInspectorParity/07-atmosphere-carousel-slide-strip.png" },
+        ],
+      },
+      rainbow: {
+        title: "Frontier UI Parity Studio — Rainbow Inspector (3 Tabs)",
+        cppLabel: "Native C++ · RainbowInspector.cpp",
+        outlinerLabel: "Rainbow",
+        shots: [
+          { id: "r1", idx: "1", label: "Overview (Full)", html: "/Exhibits/Images/RainbowInspectorParity/captures/html/tab-1-overview-full.png", cpp: "/Exhibits/Images/RainbowInspectorParity/captures/cpp/tab-1-overview-full.png" },
+          { id: "r2", idx: "2", label: "Bow response",    html: "/Exhibits/Images/RainbowInspectorParity/captures/html/tab-2-bow-full.png",      cpp: "/Exhibits/Images/RainbowInspectorParity/captures/cpp/tab-2-bow-full.png" },
+          { id: "r3", idx: "3", label: "Baking",          html: "/Exhibits/Images/RainbowInspectorParity/captures/html/tab-3-baking-full.png",   cpp: "/Exhibits/Images/RainbowInspectorParity/captures/cpp/tab-3-baking-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/RainbowInspectorParity/captures/cpp/tab-1-overview-viewport.png" },
+          { label: "Bow",      img: "/Exhibits/Images/RainbowInspectorParity/captures/cpp/tab-2-bow-viewport.png" },
+          { label: "Baking",   img: "/Exhibits/Images/RainbowInspectorParity/captures/cpp/tab-3-baking-viewport.png" },
+        ],
+        boards: [
+          { h: "0. Scene Workspace Context (World Folder · Rainbow Selected)", p: "Full Project Zero Scene Workspace reference with Rainbow selected under Atmosphere.", src: "/Exhibits/Images/RainbowInspectorParity/captures/html/00-scene-workspace-rainbow.png" },
+          { h: "1. All 3 Tabs Side-by-Side (Overview | Bow | Baking)", p: "Optical preview 42° liquid-water dispersion arc synced with Enabled & Intensity, 2-cell Quick Controls, Tags, Notes, Bow response, and 0-upload Bake / image.", src: "/Exhibits/Images/RainbowInspectorParity/01-rainbow-all-tabs-comparison.png" },
+        ],
+      },
+      godrays: {
+        title: "Frontier UI Parity Studio — God Rays Inspector (2 Tabs)",
+        cppLabel: "Native C++ · GodRaysInspector.cpp",
+        outlinerLabel: "God Rays",
+        shots: [
+          { id: "g1", idx: "1", label: "Overview",        html: "/Exhibits/Images/GodRaysInspectorParity/captures/html/tab-1-overview-full.png", cpp: "/Exhibits/Images/GodRaysInspectorParity/captures/cpp/tab-1-overview-full.png" },
+          { id: "g2", idx: "2", label: "Settings (Full)", html: "/Exhibits/Images/GodRaysInspectorParity/captures/html/tab-2-settings-full.png", cpp: "/Exhibits/Images/GodRaysInspectorParity/captures/cpp/tab-2-settings-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/GodRaysInspectorParity/captures/cpp/tab-1-overview-viewport.png" },
+          { label: "Settings", img: "/Exhibits/Images/GodRaysInspectorParity/captures/cpp/tab-2-settings-viewport.png" },
+        ],
+        boards: [
+          { h: "0. Scene Workspace Context (World Folder · God Rays Selected)", p: "Full Project Zero Scene Workspace reference with God Rays selected under Sun.", src: "/Exhibits/Images/GodRaysInspectorParity/captures/html/00-scene-workspace-god-rays.png" },
+          { h: "1. Both Tabs Side-by-Side (Overview | Settings)", p: "2-line wrapped eyebrow subtitle, 3-cell Quick Controls (Enabled, Cloud interaction, Fog interaction), Tags, Notes, Shafts, March, and #FFF1D6 Shaft tint.", src: "/Exhibits/Images/GodRaysInspectorParity/01-godrays-all-tabs-comparison.png" },
         ],
       },
       sun: {

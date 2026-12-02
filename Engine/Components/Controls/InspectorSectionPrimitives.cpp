@@ -650,8 +650,20 @@ float ConstructInspectorHeader(
     WorkspaceAppearance::ConstructTruncatedText(
         Surface, FontWeightClass::Regular, { LeftX, TopY + 42.0f }, InnerWidth, 29.0f, ColorRgba{ 240u, 240u, 240u, 255u }, Title);
 
-    WorkspaceAppearance::ConstructTruncatedText(
-        Surface, FontWeightClass::Regular, { LeftX, TopY + 80.0f }, InnerWidth, 11.5f, InspectorMetrics::MutedInk, Subtitle);
+    if (Subtitle != nullptr && Subtitle[0] != '\0')
+    {
+        const float SubW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 11.8f, Subtitle);
+        if (SubW <= InnerWidth)
+        {
+            WorkspaceAppearance::ConstructWeightedText(
+                Surface, FontWeightClass::Regular, { LeftX, TopY + 80.0f }, 11.8f, InspectorMetrics::MutedInk, Subtitle);
+        }
+        else
+        {
+            (void)ConstructWrappedParagraph(
+                Surface, LeftX, TopY + 75.5f, InnerWidth, 11.8f, 14.5f, InspectorMetrics::MutedInk, Subtitle);
+        }
+    }
 
     return TopY + 110.0f;
 }
@@ -3028,15 +3040,26 @@ float ConstructBakeImageCard(
     RegisterInteractiveRect({ RightX, S.Y + 105.0f, HalfW, 33.0f });
     Surface.FillRectangle(BakeBtn, ColorRgba{ 36u, 36u, 36u, 255u }, 9.0f);
     Surface.StrokeRectangle(BakeBtn, ColorRgba{ 255u, 255u, 255u, 22u }, 9.0f, 1.0f);
-    const float BakeW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 11.2f, "Bake");
-    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BakeBtn.Center().X - BakeW * 0.5f + 6.0f, BakeBtn.Y + 10.5f }, 11.2f, ColorRgba{ 165u, 165u, 165u, 255u }, "Bake");
+    const float BakeW     = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 11.2f, "Bake");
+    const float BakeStart = BakeBtn.Center().X - (14.0f + 6.0f + BakeW) * 0.5f;
+    ConstructCardMarkGlyph(Surface, InspectorCardMark::Bake, { BakeStart, BakeBtn.Y + 9.5f }, 14.0f, ColorRgba{ 165u, 165u, 165u, 255u });
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BakeStart + 20.0f, BakeBtn.Y + 10.5f }, 11.2f, ColorRgba{ 165u, 165u, 165u, 255u }, "Bake");
     if (BakeBtn.Contains(Cursor) && Input.PrimaryPointer.Pressed) OutBakeClicked = true;
 
     const Rectangle2D LoadBtn { RightX, S.Y + 105.0f, HalfW, 33.0f };
     Surface.FillRectangle(LoadBtn, ColorRgba{ 36u, 36u, 36u, 255u }, 9.0f);
     Surface.StrokeRectangle(LoadBtn, ColorRgba{ 255u, 255u, 255u, 22u }, 9.0f, 1.0f);
-    const float LoadW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 11.2f, "Load image");
-    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { LoadBtn.Center().X - LoadW * 0.5f + 4.0f, LoadBtn.Y + 10.5f }, 11.2f, ColorRgba{ 165u, 165u, 165u, 255u }, "Load image");
+    const float LoadW     = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 11.2f, "Load image");
+    const float LoadStart = LoadBtn.Center().X - (11.0f + 6.0f + LoadW) * 0.5f;
+    {
+        const Point2D Uc { LoadStart + 5.0f, LoadBtn.Center().Y };
+        const ColorRgba UpInk { 148u, 148u, 148u, 255u };
+        Surface.StrokeLine({ Uc.X - 2.6f, Uc.Y - 4.2f }, { Uc.X + 2.6f, Uc.Y - 4.2f }, UpInk, 1.2f);
+        Surface.StrokeLine({ Uc.X, Uc.Y + 4.2f }, { Uc.X, Uc.Y - 2.0f }, UpInk, 1.2f);
+        Surface.StrokeLine({ Uc.X - 2.2f, Uc.Y - 0.2f }, { Uc.X, Uc.Y - 2.4f }, UpInk, 1.2f);
+        Surface.StrokeLine({ Uc.X + 2.2f, Uc.Y - 0.2f }, { Uc.X, Uc.Y - 2.4f }, UpInk, 1.2f);
+    }
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { LoadStart + 17.0f, LoadBtn.Y + 10.5f }, 11.2f, ColorRgba{ 165u, 165u, 165u, 255u }, "Load image");
     if (LoadBtn.Contains(Cursor) && Input.PrimaryPointer.Pressed) OutLoadClicked = true;
 
     const char* RightText = (RightCaption != nullptr && RightCaption[0] != '\0') ? RightCaption : "No image source connected.";
@@ -3125,7 +3148,7 @@ float ConstructWorldPresenceQuickControls(
             const std::size_t Idx = static_cast<std::size_t>(Row) * Cols + Col;
             if (Idx >= Switches.size()) break;
             std::string L1, L2;
-            SplitTwoLines(Switches[Idx].Label, TileW - 8.0f, L1, L2);
+            SplitTwoLines(Switches[Idx].Label, TileW - 14.0f, L1, L2);
             if (!L2.empty()) AnyTwoLine = true;
         }
         const float RowH = AnyTwoLine ? 83.0f : 68.0f;
@@ -3178,7 +3201,7 @@ float ConstructWorldPresenceQuickControls(
             }
 
             std::string L1, L2;
-            SplitTwoLines(Sw.Label, TileW - 8.0f, L1, L2);
+            SplitTwoLines(Sw.Label, TileW - 14.0f, L1, L2);
             float LabelY = Tile.Y + 38.0f;
             {
                 const float W1 = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.0f, L1);

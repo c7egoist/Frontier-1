@@ -219,6 +219,18 @@ GodRaysInstanceData& InspectorInstanceRegister::AccessGodRays(
     {
         It->second.GodRays = Scene.Atmosphere.Fog.GodRays;
         It->second.GodRays.Enabled = true;
+        // Seed exact Project Zero GodRaysSheet defaults when untouched from VolumetricFogSequence defaults
+        if (std::fabs(It->second.GodRays.Intensity - 0.85f) < 1.0e-3f &&
+            std::fabs(It->second.GodRays.MaxDistanceMeters - 220.0f) < 1.0f)
+        {
+            It->second.GodRays.Intensity         = 1.00f;
+            It->second.GodRays.AnisotropyG       = 0.76f;
+            It->second.GodRays.Decay             = 0.95f;
+            It->second.GodRays.Density           = 1.00f;
+            It->second.GodRays.MaxDistanceMeters = 400.0f;
+            It->second.GodRays.SampleSteps       = 24u;
+            It->second.GodRays.ShaftTint         = { 1.0000f, 0.8796f, 0.6724f }; // #FFF1D6 sRGB
+        }
     }
     return It->second;
 }

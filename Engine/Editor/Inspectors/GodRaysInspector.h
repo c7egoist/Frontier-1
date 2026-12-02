@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                            GODRAYSINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of God Rays Inspector (2 tabs: Overview, Settings)
+// 🧩 1:1 Project Zero parity port of God Rays Inspector (2 sliding tabs: Overview, Settings)
 
 #pragma once
 
@@ -22,11 +22,22 @@ public:
         OutlinerRecordEntry& Entry, GodRaysInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex, bool Animate = false) noexcept
+    {
+        Carousel.SelectPage(PageIndex, 2u, Animate);
+    }
+
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress01) noexcept
+    {
+        Carousel.ConfigureSimulatedSlide(FromPage, ToPage, Direction, Progress01);
+    }
+
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
 
 private:
-    uint32_t ActivePage   = 0u;
-    uint32_t ActiveDragId = 0u;
+    InspectorPageCarouselState Carousel     {};
+    uint32_t                   ActiveDragId = 0u;
 };
 
 } // namespace Frontier

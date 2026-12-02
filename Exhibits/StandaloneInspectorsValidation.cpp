@@ -848,6 +848,72 @@ title = "Overview"
                 PzAtmo.Medium.SkyBrightnessMultiplier > 1.8f,
                 "Interactive sync: Tab 4 Sky Brightness slider updates shared SkyBrightnessMultiplier live on Tab 1 Sky light");
         }
+
+        // 11. Project Zero 1:1 Rainbow Inspector parity suite (3 tabs: Overview, Bow, Baking + Carousel + shared-variable sync)
+        const auto RainbowParityDir = RepoRoot / "_ClaudeScratch/cpp-rainbow-parity";
+        std::filesystem::create_directories(RainbowParityDir, DirEc);
+
+        const OutlinerSlotToken PzRainbowTok = AppendEntry(Outliner, "Rainbow", "Rainbow \xC2\xB7 liquid-water optics", "env:rainbow", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        auto& PzRainbow = Reg.AccessRainbow(PzRainbowTok);
+        PzRainbow = RainbowInstanceData{};
+
+        auto& RainbowUi = Inspectors.QueryRainbow();
+        RainbowUi.SetActivePage(0u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzRainbowTok, 340, 870,  RainbowParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzRainbowTok, 340, 1222, RainbowParityDir / "tab-1-overview-full.png"),
+            "Rainbow parity Tab 1 (Overview) viewport + full-scroll rendered");
+
+        RainbowUi.SetActivePage(1u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzRainbowTok, 340, 870, RainbowParityDir / "tab-2-bow-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzRainbowTok, 340, 870, RainbowParityDir / "tab-2-bow-full.png"),
+            "Rainbow parity Tab 2 (Bow) viewport + full-scroll rendered");
+
+        RainbowUi.SetActivePage(2u, false);
+        const uint32_t RbUploadsBefore = RainbowUi.QueryPreviewUploads();
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzRainbowTok, 340, 870, RainbowParityDir / "tab-3-baking-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzRainbowTok, 340, 870, RainbowParityDir / "tab-3-baking-full.png") &&
+            RainbowUi.QueryPreviewUploads() == RbUploadsBefore,
+            "Rainbow parity Tab 3 (Baking - 0 uploads) rendered");
+
+        RainbowUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool RbSlideOk = RainbowUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzRainbowTok, 340, 870, RainbowParityDir / "carousel-slide-0-to-1-p45.png");
+        RainbowUi.ConfigureSimulatedSlide(0u, 0u, +1, 1.0f);
+        AllOk &= VerifyRequirement(RbSlideOk, "Rainbow PageCarousel dual-page horizontal slide rendered");
+
+        // 12. Project Zero 1:1 God Rays Inspector parity suite (2 tabs: Overview, Settings + Carousel + Quick controls)
+        const auto GodRaysParityDir = RepoRoot / "_ClaudeScratch/cpp-godrays-parity";
+        std::filesystem::create_directories(GodRaysParityDir, DirEc);
+
+        const OutlinerSlotToken PzGodRaysTok = AppendEntry(Outliner, "God Rays", "Crepuscular", "env:god-rays", ConstructSlotCategory::LayerGroup, EnvFolderTok);
+        auto& PzGodRays = Reg.AccessGodRays(PzGodRaysTok, Bundle.Scene);
+
+        auto& GodRaysUi = Inspectors.QueryGodRays();
+        GodRaysUi.SetActivePage(0u, false);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzGodRaysTok, 340, 870, GodRaysParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzGodRaysTok, 340, 870, GodRaysParityDir / "tab-1-overview-full.png"),
+            "God Rays parity Tab 1 (Overview) viewport + full-scroll rendered");
+
+        GodRaysUi.SetActivePage(1u, false);
+        AllOk &= VerifyRequirement(
+            std::fabs(PzGodRays.GodRays.Intensity - 1.0f) < 1e-4f &&
+            std::fabs(PzGodRays.GodRays.AnisotropyG - 0.76f) < 1e-4f &&
+            std::fabs(PzGodRays.GodRays.Decay - 0.95f) < 1e-4f &&
+            std::fabs(PzGodRays.GodRays.MaxDistanceMeters - 400.0f) < 1e-4f &&
+            PzGodRays.GodRays.SampleSteps == 24u &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzGodRaysTok, 340, 870,  GodRaysParityDir / "tab-2-settings-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzGodRaysTok, 340, 1113, GodRaysParityDir / "tab-2-settings-full.png"),
+            "God Rays parity Tab 2 (Settings - exact Project Zero defaults & #FFF1D6 Shaft tint) rendered");
+
+        GodRaysUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool GrSlideOk = GodRaysUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzGodRaysTok, 340, 870, GodRaysParityDir / "carousel-slide-0-to-1-p45.png");
+        GodRaysUi.ConfigureSimulatedSlide(0u, 0u, +1, 1.0f);
+        AllOk &= VerifyRequirement(GrSlideOk, "God Rays PageCarousel dual-page horizontal slide rendered");
     }
 
     AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");
