@@ -709,6 +709,8 @@ int LaunchDesktopWorkspace(
     bool                                               ComponentEditorHostReady  = false;
     bool                                               ProjectBrowserInitialized = false;
     bool                                               SharedThemeInitialized    = false;
+    bool                                               PendingReturnToProjectBrowser = false;
+    std::optional<Editor::Explorer::BrowserWorkspaceLaunchDirective> PendingBrowserLaunchDirective {};
 
     auto EnsureSharedControlCentreReady = [&]()
     {
@@ -806,13 +808,8 @@ int LaunchDesktopWorkspace(
             EditorLoopPtr->AssignReturnToProjectBrowserCallback(
                 [&]()
                 {
-                    EnsureProjectBrowserReady();
-                    if (HostProjectBrowserPtr)
-                    {
-                        HostProjectBrowserPtr->RefreshEntryThumbnailsFromDisk();
-                    }
-                    DesktopWindow.ApplyTitle(InitialOptions.WindowTitle);
-                    CurrentSurface = ActiveHostSurface::ProjectBrowserSurface;
+                    // Defer surface switch & thumbnail texture reload until outside ImGui::NewFrame()..ImGui::Render()
+                    PendingReturnToProjectBrowser = true;
                 });
             auto& EditorBrowserPanel = EditorLoopPtr->AccessContentBrowser().AccessPanel();
             EditorBrowserPanel.ConfigureShelfExtent(
@@ -1131,6 +1128,86 @@ int LaunchDesktopWorkspace(
         return true;
     };
 
+    auto ExecuteBrowserLaunchDirective = [&](const Editor::Explorer::BrowserWorkspaceLaunchDirective& Directive)
+    {
+        if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::BakingWorkspace)
+        {
+            if (EnsureBakingHostReady(Directive.SelectedFilePath))
+            {
+                CurrentSurface = ActiveHostSurface::BakingWorkspaceSurface;
+            }
+        }
+        else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::PatternWorkspace)
+        {
+            if (EnsurePatternHostReady(Directive.SelectedFilePath))
+            {
+                CurrentSurface = ActiveHostSurface::PatternWorkspaceSurface;
+            }
+        }
+        else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::StampWorkspace)
+        {
+            if (EnsureStampHostReady(Directive.SelectedFilePath))
+            {
+                CurrentSurface = ActiveHostSurface::StampWorkspaceSurface;
+            }
+        }
+        else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::UVWorkspace)
+        {
+            if (EnsureUvHostReady(Directive.SelectedFilePath))
+            {
+                CurrentSurface = ActiveHostSurface::UvWorkspaceSurface;
+            }
+        }
+        else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::FractureWorkspace)
+        {
+            if (EnsureFractureHostReady())
+            {
+                CurrentSurface = ActiveHostSurface::FractureWorkspaceSurface;
+            }
+        }
+        else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::ComponentEditorWorkspace)
+        {
+            if (EnsureComponentEditorHostReady())
+            {
+                CurrentSurface = ActiveHostSurface::ComponentEditorWorkspaceSurface;
+            }
+        }
+        else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::SketcherWorkspace)
+        {
+            const bool AlreadyInitialized = SketcherHostReady;
+            if (!Directive.SelectedFilePath.empty())
+            {
+                InitialOptions.StartupImportPath = Directive.SelectedFilePath;
+            }
+            if (EnsureSketcherHostReady())
+            {
+                if (AlreadyInitialized && !Directive.SelectedFilePath.empty() && SketcherHostPtr)
+                {
+                    (void)SketcherHostPtr->OpenDocumentPath(Directive.SelectedFilePath.string());
+                }
+                CurrentSurface = ActiveHostSurface::SketcherWorkspaceSurface;
+            }
+        }
+        else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::MaterialWorkspace)
+        {
+            if (EnsureMaterialHostReady())
+            {
+                CurrentSurface = ActiveHostSurface::MaterialWorkspaceSurface;
+            }
+        }
+        else
+        {
+            if (EnsureEditorLifecycleReady(
+                    Directive.SelectedFilePath,
+                    Directive.ProjectTitle,
+                    Directive.BlankPlaneSkyScene,
+                    Directive.SceneVariantIndex))
+            {
+                CurrentSurface = ActiveHostSurface::WorldEditorSurface;
+            }
+        }
+    };
+
     auto BindProjectBrowserLaunchCallback = [&]()
     {
         if (!HostProjectBrowserPtr)
@@ -1140,82 +1217,8 @@ int LaunchDesktopWorkspace(
         HostProjectBrowserPtr->AssignLaunchWorkspaceCallback(
             [&](const Editor::Explorer::BrowserWorkspaceLaunchDirective& Directive)
             {
-                if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::BakingWorkspace)
-                {
-                    if (EnsureBakingHostReady(Directive.SelectedFilePath))
-                    {
-                        CurrentSurface = ActiveHostSurface::BakingWorkspaceSurface;
-                    }
-                }
-                else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::PatternWorkspace)
-                {
-                    if (EnsurePatternHostReady(Directive.SelectedFilePath))
-                    {
-                        CurrentSurface = ActiveHostSurface::PatternWorkspaceSurface;
-                    }
-                }
-                else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::StampWorkspace)
-                {
-                    if (EnsureStampHostReady(Directive.SelectedFilePath))
-                    {
-                        CurrentSurface = ActiveHostSurface::StampWorkspaceSurface;
-                    }
-                }
-                else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::UVWorkspace)
-                {
-                    if (EnsureUvHostReady(Directive.SelectedFilePath))
-                    {
-                        CurrentSurface = ActiveHostSurface::UvWorkspaceSurface;
-                    }
-                }
-                else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::FractureWorkspace)
-                {
-                    if (EnsureFractureHostReady())
-                    {
-                        CurrentSurface = ActiveHostSurface::FractureWorkspaceSurface;
-                    }
-                }
-                else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::ComponentEditorWorkspace)
-                {
-                    if (EnsureComponentEditorHostReady())
-                    {
-                        CurrentSurface = ActiveHostSurface::ComponentEditorWorkspaceSurface;
-                    }
-                }
-                else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::SketcherWorkspace)
-                {
-                    const bool AlreadyInitialized = SketcherHostReady;
-                    if (!Directive.SelectedFilePath.empty())
-                    {
-                        InitialOptions.StartupImportPath = Directive.SelectedFilePath;
-                    }
-                    if (EnsureSketcherHostReady())
-                    {
-                        if (AlreadyInitialized && !Directive.SelectedFilePath.empty() && SketcherHostPtr)
-                        {
-                            (void)SketcherHostPtr->OpenDocumentPath(Directive.SelectedFilePath.string());
-                        }
-                        CurrentSurface = ActiveHostSurface::SketcherWorkspaceSurface;
-                    }
-                }
-                else if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::MaterialWorkspace)
-                {
-                    if (EnsureMaterialHostReady())
-                    {
-                        CurrentSurface = ActiveHostSurface::MaterialWorkspaceSurface;
-                    }
-                }
-                else
-                {
-                    if (EnsureEditorLifecycleReady(
-                            Directive.SelectedFilePath,
-                            Directive.ProjectTitle,
-                            Directive.BlankPlaneSkyScene,
-                            Directive.SceneVariantIndex))
-                    {
-                        CurrentSurface = ActiveHostSurface::WorldEditorSurface;
-                    }
-                }
+                // Defer heavy scene/BVH teardown & EventPump out of active ImGui::NewFrame()..ImGui::Render()
+                PendingBrowserLaunchDirective = Directive;
             });
     };
 
@@ -1434,9 +1437,44 @@ int LaunchDesktopWorkspace(
             break;
         }
 
+#if FRONTIER_EDITOR_ENABLED
+        if (PendingReturnToProjectBrowser)
+        {
+            PendingReturnToProjectBrowser = false;
+            if (DeviceInterchange.Ready())
+            {
+                (void)vkDeviceWaitIdle(DeviceInterchange.AccessDevice());
+            }
+            EnsureProjectBrowserReady();
+            BindProjectBrowserLaunchCallback();
+            if (HostProjectBrowserPtr)
+            {
+                HostProjectBrowserPtr->RefreshEntryThumbnailsFromDisk();
+            }
+            DesktopWindow.ApplyTitle(InitialOptions.WindowTitle);
+            CurrentSurface       = ActiveHostSurface::ProjectBrowserSurface;
+            SettleTicksRemaining = 6u;
+        }
+        if (PendingBrowserLaunchDirective.has_value())
+        {
+            const auto Directive = std::move(*PendingBrowserLaunchDirective);
+            PendingBrowserLaunchDirective.reset();
+            if (DeviceInterchange.Ready())
+            {
+                (void)vkDeviceWaitIdle(DeviceInterchange.AccessDevice());
+            }
+            ExecuteBrowserLaunchDirective(Directive);
+            SettleTicksRemaining = 6u;
+        }
+#endif
+
         bool ContinuousRefreshRequired = false;
 #if FRONTIER_EDITOR_ENABLED
-        if (CurrentSurface == ActiveHostSurface::WorldEditorSurface && EditorLoopPtr)
+        if (PendingReturnToProjectBrowser || PendingBrowserLaunchDirective.has_value())
+        {
+            ContinuousRefreshRequired = true;
+        }
+        else if (CurrentSurface == ActiveHostSurface::WorldEditorSurface && EditorLoopPtr)
         {
             ContinuousRefreshRequired = EditorLoopPtr->QueryRequiresContinuousRefresh();
         }

@@ -1002,6 +1002,10 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         UploadHostVisibleBuffer(MaterialEntryBuffer, &ZeroMaterial, sizeof(ZeroMaterial), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         const std::array<float, 4u> ZeroSolarDepth { 60.0f, 60.0f, 60.0f, 60.0f };
         UploadToDeviceBuffer(SolarShadowDepthBuffer, ZeroSolarDepth.data(), sizeof(ZeroSolarDepth), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        CachedFineSunCascade.ResolutionTexels = 0u;
+        CachedSunCascade.ResolutionTexels     = 0u;
+        CoarseShadowOffsetTexels              = 0u;
+        CascadeFocusInitialized               = false;
         MaskSliceOffsetBytes = 256ull;
         EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         if (ActiveClusterMaskBuffer.HostAddress != nullptr)
@@ -1556,7 +1560,9 @@ void VulkanWorldRenderSequence::EnsureDeviceBufferCapacity(
         FlushAllAsyncDispatches();
     }
     BoundDevice->ReleaseBuffer(TargetBuffer);
-    const uint64_t PaddedBytes = std::max<uint64_t>(SafeBytes, (SafeBytes * 5ull) / 4ull);
+    const uint64_t PaddedBytes = (LowVramBudgetAdapter && SafeBytes >= 1048576ull)
+        ? ((SafeBytes + 4095ull) & ~4095ull)
+        : std::max<uint64_t>(SafeBytes, (SafeBytes * 5ull) / 4ull);
     TargetBuffer               = DispatchEncoder.AllocateDeviceLocalBuffer(
         PaddedBytes, UsageMask | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 }
@@ -1754,6 +1760,41 @@ void VulkanWorldRenderSequence::ReleaseScreenIntermediateBuffers() noexcept
     BoundDevice->ReleaseBuffer(CloudRadiometricBuffer);
     TemporalHistoryValid    = false;
     HasValidRadiometricPickGBuf = false;
+}
+
+void VulkanWorldRenderSequence::ResetSceneAssetCaches() noexcept
+{
+    FlushAllAsyncDispatches();
+    if (BoundDevice != nullptr && BoundDevice->Ready())
+    {
+        (void)vkDeviceWaitIdle(BoundDevice->AccessDevice());
+    }
+    AssetClusterTreeCache.clear();
+    CwbvhBlasCache.clear();
+    ActiveCwbvhBlasTable.clear();
+    ResidentClusterInstances.clear();
+    TopBranchGateRules.clear();
+    CachedClusterPoolAssetSig   = 0ull;
+    CachedClusterInstanceSig    = 0ull;
+    CachedCwbvhBlasTableSig     = 0ull;
+    CachedCwbvhTlasTransformSig = 0ull;
+    CachedResidentTransformSig  = 0ull;
+    CachedResidentTopologySig   = 0ull;
+    CachedNaniteCutSignature    = 0ull;
+    ResidentClusterBvhActive    = false;
+    SceneUploadedOnce           = false;
+    CascadeFocusInitialized     = false;
+    ActiveClipFocusInitialized  = false;
+    CoarseShadowOffsetTexels    = 0u;
+    CachedFineSunCascade.ResolutionTexels = 0u;
+    CachedSunCascade.ResolutionTexels     = 0u;
+    TemporalHistoryValid        = false;
+    PrevHiZValid                = false;
+    HasValidRadiometricPickGBuf = false;
+    if (SurfelGiPass)
+    {
+        SurfelGiPass->ResetSceneAssetCaches();
+    }
 }
 
 void VulkanWorldRenderSequence::ReapRetiredDisplayImages(bool ForceDrainAll) noexcept
@@ -2980,6 +3021,7 @@ void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldScen
             UniqueAssets.push_back(Span);
 
             MixU64(AssetTableSig, reinterpret_cast<uintptr_t>(Inst.PyramidAsset));
+            MixU64(AssetTableSig, SpatialAcceleration::ComputeCompressedBvh8ContentHash(P, true, nullptr));
             MixU64(AssetTableSig, static_cast<uint64_t>(P.Positions.size()));
             MixU64(AssetTableSig, static_cast<uint64_t>(P.Triangles.size()));
             MixU64(AssetTableSig, static_cast<uint64_t>(P.Clusters.size()));
@@ -4195,9 +4237,13 @@ const VulkanWorldRenderSequence::CachedAssetClusterHierarchy&
 VulkanWorldRenderSequence::AcquireAssetClusterHierarchy(
     const SpatialAcceleration::ClusterPyramid* PyramidAsset)
 {
+    const uint64_t ContentHash = (PyramidAsset != nullptr)
+        ? SpatialAcceleration::ComputeCompressedBvh8ContentHash(*PyramidAsset, true, nullptr)
+        : 0ull;
     for (const auto& Cached : AssetClusterTreeCache)
     {
         if (Cached.PyramidAsset == PyramidAsset &&
+            Cached.ContentHash == ContentHash &&
             Cached.SourceClusterCount == PyramidAsset->Clusters.size() &&
             Cached.SourceTriangleCount == PyramidAsset->Triangles.size())
         {
@@ -4207,6 +4253,7 @@ VulkanWorldRenderSequence::AcquireAssetClusterHierarchy(
 
     CachedAssetClusterHierarchy Built {};
     Built.PyramidAsset        = PyramidAsset;
+    Built.ContentHash         = ContentHash;
     Built.SourceClusterCount  = PyramidAsset->Clusters.size();
     Built.SourceTriangleCount = PyramidAsset->Triangles.size();
 
@@ -6250,60 +6297,64 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
 
     auto ConstructPrecomputeSlots = [&](uint64_t UniOffs) -> std::array<ComputeSlotDescriptor, 53u>
     {
+        auto SafeSsb = [&](VkBuffer Candidate) noexcept -> VkBuffer
+        {
+            return (Candidate != VK_NULL_HANDLE) ? Candidate : BvhEntryBuffer.BufferHandle;
+        };
         return {{
-            {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PrecomputeUniformBuffer.BufferHandle,         sizeof(WorldViewportUniformBlockStd140), UniOffs },
-            {  1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BvhEntryBuffer.BufferHandle,                  VK_WHOLE_SIZE },
-            {  2u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ShadedTriangleBuffer.BufferHandle,            VK_WHOLE_SIZE },
-            {  3u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MaterialEntryBuffer.BufferHandle,             VK_WHOLE_SIZE },
-            {  4u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, OutputPixelBuffer.BufferHandle,               VK_WHOLE_SIZE },
-            {  5u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SolarShadowDepthBuffer.BufferHandle,          VK_WHOLE_SIZE },
-            {  6u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, AccumulationHdrBuffer.BufferHandle,           VK_WHOLE_SIZE },
-            {  7u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, AtmosphericSkyViewLutBuffer.BufferHandle,     VK_WHOLE_SIZE },
-            {  8u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LunarSurfaceAtlasBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            {  9u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BakedLensFlareAtlasBuffer.BufferHandle,       VK_WHOLE_SIZE },
-            { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufPosMaskBuffer.BufferHandle,               VK_WHOLE_SIZE },
-            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufNormAoBuffer.BufferHandle,                VK_WHOLE_SIZE },
-            { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufDirectBaseBuffer.BufferHandle,            VK_WHOLE_SIZE },
-            { 13u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufSunContribBuffer.BufferHandle,            VK_WHOLE_SIZE },
-            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufAlbedoBuffer.BufferHandle,                VK_WHOLE_SIZE },
-            { 15u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PingShadowAoBuffer.BufferHandle,              VK_WHOLE_SIZE },
-            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PongShadowAoBuffer.BufferHandle,              VK_WHOLE_SIZE },
-            { 17u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CloudRadiometricBuffer.BufferHandle,          VK_WHOLE_SIZE },
-            { 18u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ProjectedCatalogStarBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 19u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, StellarTileBinsBuffer.BufferHandle,           VK_WHOLE_SIZE },
-            { 20u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PlanetaryCloudNoiseBuffer.BufferHandle,       VK_WHOLE_SIZE },
-            { 21u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RawCatalogStarBuffer.BufferHandle,            VK_WHOLE_SIZE },
-            { 22u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PhotometricProfileTableBuffer.BufferHandle,   VK_WHOLE_SIZE },
-            { 23u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PhotometricLampEntryBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 24u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PingIndirectIrradianceBuffer.BufferHandle,    VK_WHOLE_SIZE },
-            { 25u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PongIndirectIrradianceBuffer.BufferHandle,    VK_WHOLE_SIZE },
-            { 26u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveClusterMaskBuffer.BufferHandle,         MaskSliceOffsetBytes, 0ull },
+            {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PrecomputeUniformBuffer.BufferHandle,               sizeof(WorldViewportUniformBlockStd140), UniOffs },
+            {  1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(BvhEntryBuffer.BufferHandle),               VK_WHOLE_SIZE },
+            {  2u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ShadedTriangleBuffer.BufferHandle),         VK_WHOLE_SIZE },
+            {  3u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(MaterialEntryBuffer.BufferHandle),          VK_WHOLE_SIZE },
+            {  4u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(OutputPixelBuffer.BufferHandle),            VK_WHOLE_SIZE },
+            {  5u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(SolarShadowDepthBuffer.BufferHandle),       VK_WHOLE_SIZE },
+            {  6u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(AccumulationHdrBuffer.BufferHandle),        VK_WHOLE_SIZE },
+            {  7u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(AtmosphericSkyViewLutBuffer.BufferHandle),  VK_WHOLE_SIZE },
+            {  8u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(LunarSurfaceAtlasBuffer.BufferHandle),      VK_WHOLE_SIZE },
+            {  9u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(BakedLensFlareAtlasBuffer.BufferHandle),    VK_WHOLE_SIZE },
+            { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(GBufPosMaskBuffer.BufferHandle),            VK_WHOLE_SIZE },
+            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(GBufNormAoBuffer.BufferHandle),             VK_WHOLE_SIZE },
+            { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(GBufDirectBaseBuffer.BufferHandle),         VK_WHOLE_SIZE },
+            { 13u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(GBufSunContribBuffer.BufferHandle),         VK_WHOLE_SIZE },
+            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(GBufAlbedoBuffer.BufferHandle),             VK_WHOLE_SIZE },
+            { 15u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PingShadowAoBuffer.BufferHandle),           VK_WHOLE_SIZE },
+            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PongShadowAoBuffer.BufferHandle),           VK_WHOLE_SIZE },
+            { 17u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(CloudRadiometricBuffer.BufferHandle),       VK_WHOLE_SIZE },
+            { 18u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ProjectedCatalogStarBuffer.BufferHandle),   VK_WHOLE_SIZE },
+            { 19u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(StellarTileBinsBuffer.BufferHandle),        VK_WHOLE_SIZE },
+            { 20u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PlanetaryCloudNoiseBuffer.BufferHandle),    VK_WHOLE_SIZE },
+            { 21u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(RawCatalogStarBuffer.BufferHandle),         VK_WHOLE_SIZE },
+            { 22u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PhotometricProfileTableBuffer.BufferHandle),VK_WHOLE_SIZE },
+            { 23u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PhotometricLampEntryBuffer.BufferHandle),   VK_WHOLE_SIZE },
+            { 24u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PingIndirectIrradianceBuffer.BufferHandle), VK_WHOLE_SIZE },
+            { 25u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PongIndirectIrradianceBuffer.BufferHandle), VK_WHOLE_SIZE },
+            { 26u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ActiveClusterMaskBuffer.BufferHandle),      MaskSliceOffsetBytes, 0ull },
             { 27u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisImage2D.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
-            { 28u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CockpitDisplayAtlasBuffer.BufferHandle,       VK_WHOLE_SIZE },
-            { 29u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveTriangleBuffer.BufferHandle,          VK_WHOLE_SIZE },
-            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveClusterBuffer.BufferHandle,           VK_WHOLE_SIZE },
-            { 31u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelRadiosityBuffer.BufferHandle,           VK_WHOLE_SIZE },
-            { 32u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PortalPairBuffer.BufferHandle,                VK_WHOLE_SIZE },
-            { 33u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClipInstanceRangeBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 34u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PingDirectDiffuseBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 35u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PongDirectDiffuseBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 28u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(CockpitDisplayAtlasBuffer.BufferHandle),    VK_WHOLE_SIZE },
+            { 29u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(EmissiveTriangleBuffer.BufferHandle),       VK_WHOLE_SIZE },
+            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(EmissiveClusterBuffer.BufferHandle),        VK_WHOLE_SIZE },
+            { 31u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(SurfelRadiosityBuffer.BufferHandle),        VK_WHOLE_SIZE },
+            { 32u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PortalPairBuffer.BufferHandle),             VK_WHOLE_SIZE },
+            { 33u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ClipInstanceRangeBuffer.BufferHandle),      VK_WHOLE_SIZE },
+            { 34u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PingDirectDiffuseBuffer.BufferHandle),      VK_WHOLE_SIZE },
+            { 35u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(PongDirectDiffuseBuffer.BufferHandle),      VK_WHOLE_SIZE },
             { 36u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisDepthImage2D.ViewHandle, NearestClampSampler2D, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL },
-            MakeWorldAccelSlot37(UseShadowHwRt, HardwareRtAccel.QueryTopLevelHandle(), CwbvhNodeBuffer.BufferHandle),
-            { 38u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTriBuffer.BufferHandle,                  VK_WHOLE_SIZE },
-            { 39u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTriShadingBuffer.BufferHandle,           VK_WHOLE_SIZE },
-            { 40u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasNodeBuffer.BufferHandle,             VK_WHOLE_SIZE },
-            { 41u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasInstanceBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 42u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasPrimIndexBuffer.BufferHandle,        VK_WHOLE_SIZE },
-            { 43u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterVertexPoolBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 44u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterIndexPoolBuffer.BufferHandle,          VK_WHOLE_SIZE },
-            { 45u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterTriAttribPoolBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 46u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterHeaderPoolBuffer.BufferHandle,         VK_WHOLE_SIZE },
-            { 47u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterInstanceTableBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 48u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VisibleClusterDrawBuffer.BufferHandle,        VK_WHOLE_SIZE },
-            { 49u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalIndirectBufferA.BufferHandle,         VK_WHOLE_SIZE },
-            { 50u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalIndirectBufferB.BufferHandle,         VK_WHOLE_SIZE },
-            { 51u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalMomentsBufferA.BufferHandle,          VK_WHOLE_SIZE },
-            { 52u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalMomentsBufferB.BufferHandle,          VK_WHOLE_SIZE },
+            MakeWorldAccelSlot37(UseShadowHwRt, HardwareRtAccel.QueryTopLevelHandle(), SafeSsb(CwbvhNodeBuffer.BufferHandle)),
+            { 38u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(CwbvhTriBuffer.BufferHandle),               VK_WHOLE_SIZE },
+            { 39u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(CwbvhTriShadingBuffer.BufferHandle),        VK_WHOLE_SIZE },
+            { 40u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(CwbvhTlasNodeBuffer.BufferHandle),          VK_WHOLE_SIZE },
+            { 41u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(CwbvhTlasInstanceBuffer.BufferHandle),      VK_WHOLE_SIZE },
+            { 42u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(CwbvhTlasPrimIndexBuffer.BufferHandle),     VK_WHOLE_SIZE },
+            { 43u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ClusterVertexPoolBuffer.BufferHandle),      VK_WHOLE_SIZE },
+            { 44u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ClusterIndexPoolBuffer.BufferHandle),       VK_WHOLE_SIZE },
+            { 45u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ClusterTriAttribPoolBuffer.BufferHandle),   VK_WHOLE_SIZE },
+            { 46u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ClusterHeaderPoolBuffer.BufferHandle),      VK_WHOLE_SIZE },
+            { 47u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(ClusterInstanceTableBuffer.BufferHandle),   VK_WHOLE_SIZE },
+            { 48u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(VisibleClusterDrawBuffer.BufferHandle),     VK_WHOLE_SIZE },
+            { 49u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(TemporalIndirectBufferA.BufferHandle),      VK_WHOLE_SIZE },
+            { 50u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(TemporalIndirectBufferB.BufferHandle),      VK_WHOLE_SIZE },
+            { 51u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(TemporalMomentsBufferA.BufferHandle),       VK_WHOLE_SIZE },
+            { 52u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SafeSsb(TemporalMomentsBufferB.BufferHandle),       VK_WHOLE_SIZE },
         }};
     };
 
@@ -7602,9 +7653,11 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                 {
                     const ClusterPyramid* Asset = UniqueAssets[Idx];
                     const uint32_t AssetTriCount = static_cast<uint32_t>(Asset->Triangles.size());
+                    const uint64_t Hash = AssetContentHashes[Idx];
                     auto LocalIt = CwbvhBlasCache.find(Asset);
                     if (LocalIt != CwbvhBlasCache.end() &&
                         LocalIt->second &&
+                        LocalIt->second->ContentHash == Hash &&
                         LocalIt->second->OpaqueSig == OpaqueSig &&
                         LocalIt->second->TriCount == AssetTriCount &&
                         LocalIt->second->BlasPtr &&
@@ -7612,7 +7665,6 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                     {
                         continue;
                     }
-                    const uint64_t Hash = AssetContentHashes[Idx];
 
                     bool InGlobal = false;
                     {
@@ -7620,10 +7672,11 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                         auto Git = AccessGlobalCwbvhBlasCache().find(Hash);
                         if (Git != AccessGlobalCwbvhBlasCache().end() && Git->second && Git->second->NodeCount > 0u)
                         {
-                            auto Fresh       = std::make_unique<CachedCwbvhBlasEntry>();
-                            Fresh->OpaqueSig = OpaqueSig;
-                            Fresh->TriCount  = AssetTriCount;
-                            Fresh->BlasPtr   = Git->second;
+                            auto Fresh         = std::make_unique<CachedCwbvhBlasEntry>();
+                            Fresh->ContentHash = Hash;
+                            Fresh->OpaqueSig   = OpaqueSig;
+                            Fresh->TriCount    = AssetTriCount;
+                            Fresh->BlasPtr     = Git->second;
                             CwbvhBlasCache[Asset] = std::move(Fresh);
                             InGlobal = true;
                         }
@@ -7740,15 +7793,17 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                         auto LocalIt = CwbvhBlasCache.find(Asset);
                         if (LocalIt == CwbvhBlasCache.end() ||
                             !LocalIt->second ||
+                            LocalIt->second->ContentHash != Hash ||
                             LocalIt->second->OpaqueSig != OpaqueSig ||
                             LocalIt->second->TriCount != AssetTriCount ||
                             !LocalIt->second->BlasPtr ||
                             LocalIt->second->BlasPtr->NodeCount == 0u)
                         {
                             auto Git = GlobalMap.find(Hash);
-                            auto Fresh = std::make_unique<CachedCwbvhBlasEntry>();
-                            Fresh->OpaqueSig = OpaqueSig;
-                            Fresh->TriCount  = AssetTriCount;
+                            auto Fresh         = std::make_unique<CachedCwbvhBlasEntry>();
+                            Fresh->ContentHash = Hash;
+                            Fresh->OpaqueSig   = OpaqueSig;
+                            Fresh->TriCount    = AssetTriCount;
                             if (Git != GlobalMap.end() && Git->second)
                             {
                                 Fresh->BlasPtr = Git->second;
@@ -9006,7 +9061,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         FlushAllAsyncDispatches();
         if (SurfelGiPass)
         {
-            SurfelGiPass->ReleaseTransientViewportTargets();
+            SurfelGiPass->ReleaseTransientViewportTargets(LowVramBudgetAdapter);
         }
         LastRenderedUsedSurfelGi = false;
     }
@@ -9192,7 +9247,13 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         (CopyToDisplayImage2D && DisplayOutputImage2D.ImageHandle == VK_NULL_HANDLE) ||
         AccumulationHdrBuffer.BufferHandle == VK_NULL_HANDLE ||
         GBufPosMaskBuffer.BufferHandle == VK_NULL_HANDLE ||
+        GBufNormAoBuffer.BufferHandle == VK_NULL_HANDLE ||
+        GBufDirectBaseBuffer.BufferHandle == VK_NULL_HANDLE ||
+        GBufSunContribBuffer.BufferHandle == VK_NULL_HANDLE ||
+        GBufAlbedoBuffer.BufferHandle == VK_NULL_HANDLE ||
+        PingShadowAoBuffer.BufferHandle == VK_NULL_HANDLE ||
         PongShadowAoBuffer.BufferHandle == VK_NULL_HANDLE ||
+        PingIndirectIrradianceBuffer.BufferHandle == VK_NULL_HANDLE ||
         PongIndirectIrradianceBuffer.BufferHandle == VK_NULL_HANDLE ||
         PingDirectDiffuseBuffer.BufferHandle == VK_NULL_HANDLE ||
         PongDirectDiffuseBuffer.BufferHandle == VK_NULL_HANDLE ||
@@ -9451,6 +9512,16 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.EngineShadowReflPad[2] = static_cast<uint32_t>(Config.ReflectionSource);
     Uniforms.EngineShadowReflPad[3] = EffectiveTickOrSample;
 
+    const uint64_t ExpectedCoarseTexels = static_cast<uint64_t>(CachedSunCascade.ResolutionTexels) *
+                                          static_cast<uint64_t>(CachedSunCascade.ResolutionTexels);
+    const uint64_t ExpectedFineTexels   = static_cast<uint64_t>(CachedFineSunCascade.ResolutionTexels) *
+                                          static_cast<uint64_t>(CachedFineSunCascade.ResolutionTexels);
+    const uint64_t RequiredSolarBytes   = (static_cast<uint64_t>(CoarseShadowOffsetTexels) + ExpectedCoarseTexels) * sizeof(float);
+    const bool     HasValidSolarCascadeBuffer =
+        (SolarShadowDepthBuffer.BufferHandle != VK_NULL_HANDLE) &&
+        (ExpectedCoarseTexels > 0ull || ExpectedFineTexels > 0ull) &&
+        (SolarShadowDepthBuffer.ByteCapacity >= std::max<uint64_t>(RequiredSolarBytes, ExpectedFineTexels * sizeof(float)));
+
     Uniforms.SunCascadeCenterSpan[0] = CachedSunCascade.CenterWorld.X;
     Uniforms.SunCascadeCenterSpan[1] = CachedSunCascade.CenterWorld.Y;
     Uniforms.SunCascadeCenterSpan[2] = CachedSunCascade.CenterWorld.Z;
@@ -9459,7 +9530,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.SunCascadeRightRes[0]   = CachedSunCascade.LightRightAxis.X;
     Uniforms.SunCascadeRightRes[1]   = CachedSunCascade.LightRightAxis.Y;
     Uniforms.SunCascadeRightRes[2]   = CachedSunCascade.LightRightAxis.Z;
-    Uniforms.SunCascadeRightRes[3]   = static_cast<float>(CachedSunCascade.ResolutionTexels);
+    Uniforms.SunCascadeRightRes[3]   = HasValidSolarCascadeBuffer ? static_cast<float>(CachedSunCascade.ResolutionTexels) : 0.0f;
 
     Uniforms.SunCascadeUpDepth[0]    = CachedSunCascade.LightUpAxis.X;
     Uniforms.SunCascadeUpDepth[1]    = CachedSunCascade.LightUpAxis.Y;
@@ -9476,9 +9547,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.FineCascadeCenterSpan[2] = CachedFineSunCascade.CenterWorld.Z;
     Uniforms.FineCascadeCenterSpan[3] = CachedFineSunCascade.HalfSpanMeters;
 
-    Uniforms.FineCascadeParams[0] = static_cast<float>(CachedFineSunCascade.ResolutionTexels);
+    Uniforms.FineCascadeParams[0] = HasValidSolarCascadeBuffer ? static_cast<float>(CachedFineSunCascade.ResolutionTexels) : 0.0f;
     Uniforms.FineCascadeParams[1] = CachedFineSunCascade.DepthExtentMeters;
-    Uniforms.FineCascadeParams[2] = static_cast<float>(CoarseShadowOffsetTexels);
+    Uniforms.FineCascadeParams[2] = HasValidSolarCascadeBuffer ? static_cast<float>(CoarseShadowOffsetTexels) : 0.0f;
 
     Uniforms.AtmosphereMaskPad[0] = (AtmoActive ? 1u : 0u) | (CelestialOrCloudsActive ? 2u : 0u);
     Uniforms.AtmosphereMaskPad[1] = AtmosphericSkySequence::SkyViewWidthPx;
@@ -10584,6 +10655,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             BoundDevice->FreeCommandBuffer(Cmd);
             return false;
         }
+        ActiveSlot.TimelineSignal = ChunkSignal;
         ActiveSlot.ExtraChunkCmds.push_back(Cmd);
         Cmd = BoundDevice->BeginSingleTimeCommands();
         if (Cmd == VK_NULL_HANDLE)

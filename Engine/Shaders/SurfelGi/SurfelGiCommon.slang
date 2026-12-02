@@ -149,9 +149,12 @@ uint SurfelPackUnorm2x16(float2 V)
 
 float2 SurfelSampleBlueNoise2D(StructuredBuffer<uint> BlueNoise, uint2 Px, uint SampleOrdinal)
 {
-    (void)BlueNoise;
-    (void)Px;
-    return SurfelSampleR2(SampleOrdinal, float2(0.5, 0.5));
+    // kSurfelBlueNoiseRanks stores 64x64 pixels (4096 uint32 words), each packing two 12-bit [0..4095] Void-and-Cluster ranks
+    uint  Idx  = ((Px.y & 63u) << 6u) | (Px.x & 63u);
+    uint  Word = BlueNoise[Idx];
+    float B0   = (float(Word & 0xFFFFu) + 0.5) * (1.0 / 4096.0);
+    float B1   = (float(Word >> 16u)    + 0.5) * (1.0 / 4096.0);
+    return SurfelSampleR2(SampleOrdinal, float2(B0, B1));
 }
 
 void SurfelBuildOrthonormalBasis(float3 N, out float3 T, out float3 B)

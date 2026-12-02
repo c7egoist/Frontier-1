@@ -157,7 +157,8 @@ public:
         uint32_t                        TimestampBaseSlot);
 
     void NotifySubmittedTick(uint64_t SubmittedTimelineTick) noexcept;
-    void ReleaseTransientViewportTargets() noexcept;
+    void ReleaseTransientViewportTargets(bool EvictLightingAtlases = false) noexcept;
+    void ResetSceneAssetCaches() noexcept;
 
     void PopulateTimingFromTimestamps(
         const uint64_t*          Timestamps,

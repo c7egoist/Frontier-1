@@ -910,7 +910,27 @@ DeviceBufferResource VulkanInterchange::AllocateBuffer(
         AllocSpec.pNext = &AddrFlagsInfo;
     }
 
-    if (vkAllocateMemory(LogicalDevice, &AllocSpec, nullptr, &Result.MemoryHandle) != VK_SUCCESS)
+    VkResult AllocStatus = vkAllocateMemory(LogicalDevice, &AllocSpec, nullptr, &Result.MemoryHandle);
+    if (AllocStatus != VK_SUCCESS &&
+        (RequiredProperties & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0u &&
+        (RequiredProperties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0u)
+    {
+        // Graceful low-VRAM fallback (e.g. 4 GiB GTX 1650 SUPER under engine-switch or multi-app DWM pressure):
+        // spill storage/vertex buffers into shared host-visible PCIe memory rather than failing with VK_NULL_HANDLE.
+        uint32_t FallbackIndex = SelectMemoryTypeIndex(
+            MemReq.memoryTypeBits,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (FallbackIndex == UINT32_MAX)
+        {
+            FallbackIndex = SelectMemoryTypeIndex(MemReq.memoryTypeBits, 0u);
+        }
+        if (FallbackIndex != UINT32_MAX && FallbackIndex != MemIndex)
+        {
+            AllocSpec.memoryTypeIndex = FallbackIndex;
+            AllocStatus = vkAllocateMemory(LogicalDevice, &AllocSpec, nullptr, &Result.MemoryHandle);
+        }
+    }
+    if (AllocStatus != VK_SUCCESS)
     {
         vkDestroyBuffer(LogicalDevice, Result.BufferHandle, nullptr);
         Result.BufferHandle = VK_NULL_HANDLE;

@@ -432,6 +432,12 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
     Inspectors.AccessInstances().Clear();
     LastOutlinerVisibilitySig = 0ull;
 
+    // Drain all in-flight GPU work and purge pointer-keyed scene/pyramid caches BEFORE destroying ShowcaseBundle!
+    if (GpuWorldRenderer != nullptr)
+    {
+        GpuWorldRenderer->ResetSceneAssetCaches();
+    }
+
     ShowcaseBundle     = std::make_unique<GeometricRaster::ShowcaseWorldSceneBundle>();
     ShowcaseRenderer   = std::make_unique<GeometricRaster::TieredWorldRenderSequence>();
     CachedWorldRgba8.clear();

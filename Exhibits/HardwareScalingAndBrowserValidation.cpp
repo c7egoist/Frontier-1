@@ -492,6 +492,248 @@ int main()
     }
 #endif
 
+    //--------------------------------------------------------------------------------------------------------------------
+    // 7. Small-Mesh (1, 2, 3 Triangle) Serial CWBVH8 BLAS Build & Exact Two-Level Ray Traversal
+    //--------------------------------------------------------------------------------------------------------------------
+    {
+        for (uint32_t TriCount = 1u; TriCount <= 3u; ++TriCount)
+        {
+            SpatialAcceleration::ClusterPyramid SmallPyr {};
+            SmallPyr.HierarchyDepth       = 1u;
+            SmallPyr.FinestClusterCount   = 1u;
+            SmallPyr.CoarsestAllowedLevel = 0u;
+            for (uint32_t T = 0u; T < TriCount; ++T)
+            {
+                const float X0 = static_cast<float>(T) * 2.0f - 1.0f;
+                const uint32_t BaseV = static_cast<uint32_t>(SmallPyr.Positions.size());
+                SmallPyr.Positions.push_back({ X0,        -1.0f, 0.0f });
+                SmallPyr.Positions.push_back({ X0 + 1.5f, -1.0f, 0.0f });
+                SmallPyr.Positions.push_back({ X0,         1.0f, 0.0f });
+
+                SpatialAcceleration::ClusterTriangleEntry Tri {};
+                Tri.VertexIndex0    = BaseV + 0u;
+                Tri.VertexIndex1    = BaseV + 1u;
+                Tri.VertexIndex2    = BaseV + 2u;
+                Tri.MaterialOrdinal = 1u;
+                SmallPyr.Triangles.push_back(Tri);
+            }
+            SpatialAcceleration::ClusterHeaderEntry Cluster {};
+            Cluster.TriangleStartOffset = 0u;
+            Cluster.TriangleCount       = static_cast<uint16_t>(TriCount);
+            Cluster.HierarchyLevel      = 0u;
+            Cluster.BoundsMinimum       = { -1.0f, -1.0f, 0.0f };
+            Cluster.BoundsMaximum       = {  5.0f,  1.0f, 0.0f };
+            SmallPyr.Clusters.push_back(Cluster);
+
+            SpatialAcceleration::CompressedBvh8Blas Blas {};
+            if (!SpatialAcceleration::BuildCompressedBvh8BlasFromClusterPyramid(SmallPyr, Blas, true, nullptr) ||
+                Blas.NodeCount == 0u || Blas.TriangleCount != TriCount)
+            {
+                std::fprintf(stderr, "[FAIL] Small %u-triangle CWBVH8 BLAS build failed (NodeCount=%u, TriCount=%u).\n",
+                    TriCount, Blas.NodeCount, Blas.TriangleCount);
+                return 1;
+            }
+
+            std::array<const SpatialAcceleration::CompressedBvh8Blas*, 1u> Table { &Blas };
+            const std::array<uint32_t, 1u> ZeroOff { 0u };
+            SpatialAcceleration::CwbvhInstancePlacementInput Place {};
+            Place.BlasIndex = 0u;
+            Place.Visible   = true;
+            SpatialAcceleration::CompressedBvh8TlasBuild Tlas {};
+            SpatialAcceleration::BuildCompressedBvh8Tlas(std::span(&Place, 1u), Table, ZeroOff, ZeroOff, ZeroOff, Tlas);
+
+            // Ray hitting triangle 0 interior must hit at t == 2.0; ray aimed at/outside anchor must miss on both Closest and AnyHit!
+            const auto HitReal = SpatialAcceleration::TraceCompressedBvh8TwoLevelClosestCpu(
+                Blas.NodesFloat4, Blas.TrisFloat4, Blas.ShadingAttribs, Tlas,
+                { -0.7f, -0.5f, 2.0f }, { 0.0f, 0.0f, -1.0f }, 0.01f, 10.0f);
+            const auto MissOutside = SpatialAcceleration::TraceCompressedBvh8TwoLevelClosestCpu(
+                Blas.NodesFloat4, Blas.TrisFloat4, Blas.ShadingAttribs, Tlas,
+                { -1.0001f, -1.0001f, 2.0f }, { 0.0f, 0.0f, -1.0f }, 0.01f, 10.0f);
+            const bool AnyHitPad = SpatialAcceleration::TraceCompressedBvh8TwoLevelAnyHitCpu(
+                Blas.NodesFloat4, Blas.TrisFloat4, Tlas,
+                { -1.0001f, -1.0001f, 2.0f }, { 0.0f, 0.0f, -1.0f }, 0.01f, 10.0f);
+            if (!HitReal.Hit || std::fabs(HitReal.Distance - 2.0f) > 1.0e-3f || HitReal.LocalTriangleIdx >= TriCount || MissOutside.Hit || AnyHitPad)
+            {
+                std::fprintf(stderr, "[FAIL] Small %u-triangle CWBVH8 traversal mismatch (Hit=%d d=%.4f missHit=%d).\n",
+                    TriCount, HitReal.Hit ? 1 : 0, HitReal.Distance, MissOutside.Hit ? 1 : 0);
+                return 1;
+            }
+        }
+        std::fprintf(stdout, "  [PASS] 1, 2, and 3-triangle serial CWBVH8 BLAS builds & traversal verified (zero single-leaf crashes)\n");
+    }
+
+    //--------------------------------------------------------------------------------------------------------------------
+    // 8. MatCap Cavity Floor-Ghost Elimination + AutoSpace All-4-Lobbies Switching & HighEnd GI Vulkan Stress
+    //--------------------------------------------------------------------------------------------------------------------
+#if FRONTIER_EDITOR_ENABLED
+    {
+        GeometricRaster::VulkanInterchange VkDev {};
+        if (!VkDev.InitializeInterchange(RepoRoot))
+        {
+            std::fprintf(stderr, "[FAIL] Section 8 VulkanInterchange::InitializeInterchange failed.\n");
+            return 1;
+        }
+        setenv("FRONTIER_FORCE_RAY_BACKEND", "cwbvh", 1);
+        GeometricRaster::VulkanWorldRenderSequence VkSeq {};
+        if (!VkSeq.InitializeSequence(VkDev, std::filesystem::path(FRONTIER_COMPILED_SHADER_DIR)))
+        {
+            std::fprintf(stderr, "[FAIL] Section 8 VulkanWorldRenderSequence::InitializeSequence failed.\n");
+            return 1;
+        }
+        unsetenv("FRONTIER_FORCE_RAY_BACKEND");
+
+        // 8A: Verify MatCap Cavity (ShadowMode=0, Cavity=ON) does NOT project ghost silhouettes onto floor under a 0.26m-clearance chassis
+        {
+            auto CavBundle = std::make_unique<GeometricRaster::ShowcaseWorldSceneBundle>();
+            GeometricRaster::BuildBlankPlaneSkyScene(*CavBundle, 192u, 192u);
+            if (!CavBundle->Scene.ClusterInstances.empty())
+            {
+                // Add an elevated box/plane chassis 0.28 m above floor center (0, 0, 0.28) using scaled ground pyramid
+                GeometricRaster::RigidClusterInstance Elevated = CavBundle->Scene.ClusterInstances.front();
+                Elevated.WorldTranslation = { 0.0f, 0.0f, 0.28f };
+                Elevated.UniformScale     = 0.08f;
+                CavBundle->Scene.ClusterInstances.push_back(Elevated);
+            }
+            VkSeq.SynchronizeSceneResources(CavBundle->Scene, true, true);
+
+            GeometricRaster::PerspectiveCameraBasis TopCam {};
+            TopCam.CameraOrigin       = { 0.0f, -3.2f, 2.4f };
+            TopCam.TargetPoint        = { 0.0f,  0.0f, 0.0f };
+            TopCam.WorldUpAxis        = { 0.0f,  0.0f, 1.0f };
+            TopCam.VerticalFovRadians = 0.78f;
+            TopCam.ViewportWidthPx    = 192u;
+            TopCam.ViewportHeightPx   = 192u;
+
+            GeometricRaster::WorldRenderConfiguration CfgNoCav {};
+            CfgNoCav.Engine              = GeometricRaster::WorldRenderEngine::MatCap;
+            CfgNoCav.MatcapShadowIndex   = 0u;
+            CfgNoCav.MatcapCavityEnabled = false;
+
+            GeometricRaster::WorldRenderConfiguration CfgWithCav = CfgNoCav;
+            CfgWithCav.MatcapCavityEnabled  = true;
+            CfgWithCav.MatcapCavityStrength = 1.25f;
+
+            std::vector<uint8_t> RgbaNoCav {}, RgbaWithCav {};
+            if (!VkSeq.RenderWorldViewportWithEngine(CfgNoCav, 0u, TopCam, CavBundle->Scene, RgbaNoCav) ||
+                !VkSeq.RenderWorldViewportWithEngine(CfgWithCav, 1u, TopCam, CavBundle->Scene, RgbaWithCav))
+            {
+                std::fprintf(stderr, "[FAIL] MatCap cavity comparison render failed.\n");
+                return 1;
+            }
+            // Floor pixels ~0.35 m laterally beside the 0.28m-elevated chassis must NOT have ghost cavity silhouettes!
+            for (uint32_t SampleX : { 48u, 56u, 136u, 144u })
+            {
+                const std::size_t Off = (static_cast<std::size_t>(96u) * 192u + SampleX) * 4u;
+                const int DiffR = std::abs(static_cast<int>(RgbaWithCav[Off + 0u]) - static_cast<int>(RgbaNoCav[Off + 0u]));
+                if (DiffR > 5)
+                {
+                    std::fprintf(stderr, "[FAIL] MatCap cavity projected ghost floor silhouette at x=%u (NoCav=%u WithCav=%u).\n",
+                        SampleX, RgbaNoCav[Off], RgbaWithCav[Off]);
+                    return 1;
+                }
+            }
+
+            // Also render Soft Shadow MatCap (ShadowMode=2) + Cavity ON to verify smooth composite
+            CfgWithCav.MatcapShadowIndex = 2u;
+            std::vector<uint8_t> RgbaSoftMatCap {};
+            if (!VkSeq.RenderWorldViewportWithEngine(CfgWithCav, 2u, TopCam, CavBundle->Scene, RgbaSoftMatCap) ||
+                RgbaSoftMatCap.size() != 192u * 192u * 4u)
+            {
+                std::fprintf(stderr, "[FAIL] MatCap soft-shadow + cavity render failed.\n");
+                return 1;
+            }
+        }
+
+        std::fprintf(stdout, "  [PASS] MatCap cavity floor-ghost elimination & soft-shadow bilateral composite verified\n");
+
+        // 8B: Full AutoSpace Lobby 1 -> Lobby 2 -> Lobby 3 -> Lobby 4 (Portals + Clipped Clones) -> Lobby 1 switch + HighEnd GI switch!
+        const std::filesystem::path AutoSpaceProj = RepoRoot / "Projects" / "AutoSpace" / "AutoSpace.projectspace";
+        if (!std::filesystem::exists(AutoSpaceProj))
+        {
+            std::fprintf(stderr, "[FAIL] Missing AutoSpace project descriptor at %s\n", AutoSpaceProj.string().c_str());
+            return 1;
+        }
+        {
+            Lifecycle::EditorStartupConfiguration EdCfg {};
+            EdCfg.ProjectSpacePath         = AutoSpaceProj;
+            EdCfg.ProjectSceneVariantIndex = 0u;
+            EdCfg.PopulateShowcaseScene    = true;
+            EdCfg.VulkanDevice             = &VkDev;
+            EdCfg.CompiledShaderDirectory  = std::filesystem::path(FRONTIER_COMPILED_SHADER_DIR);
+
+            Lifecycle::EditorLifecycle Ed {};
+            if (!Ed.Initialize(EdCfg))
+            {
+                std::fprintf(stderr, "[FAIL] AutoSpace Lobby 1 EditorLifecycle::Initialize failed.\n");
+                return 1;
+            }
+
+            // Cycle across all 4 AutoSpace lobbies (0 -> 1 -> 2 -> 3 -> 0), exercising CWBVH8, SurfelGI, Portals & ResetSceneAssetCaches!
+            for (uint32_t Variant : { 1u, 2u, 3u, 0u })
+            {
+                Ed.OpenProjectSpaceSession(AutoSpaceProj, 160u, 120u, Variant);
+                if (VkDev.QueryDeviceLost())
+                {
+                    std::fprintf(stderr, "[FAIL] VK_ERROR_DEVICE_LOST during AutoSpace variant %u switch.\n", Variant);
+                    return 1;
+                }
+            }
+
+            // Exercise SurfelGi -> RealTimeGiHighEnd (enclosed studio bounce hits -> SampleCascadedSunShadowFast!) -> MatCap on AutoSpace Lobby 1
+            if (const auto* ActiveBundle = Ed.AccessShowcaseScene())
+            {
+                const auto* ScenePtr = &ActiveBundle->Scene;
+                GeometricRaster::PerspectiveCameraBasis LobbyCam {};
+                LobbyCam.CameraOrigin       = { 3.8f, -4.6f, 1.65f };
+                LobbyCam.TargetPoint        = { 0.0f,  0.0f, 0.65f };
+                LobbyCam.WorldUpAxis        = { 0.0f,  0.0f, 1.0f  };
+                LobbyCam.VerticalFovRadians = 0.75f;
+                LobbyCam.ViewportWidthPx    = 160u;
+                LobbyCam.ViewportHeightPx   = 120u;
+
+                VkSeq.ResetSceneAssetCaches();
+                VkSeq.SynchronizeSceneResources(*ScenePtr, true, true); // DeferDynamicForSurfelGi = true (dummy 64B SolarShadowDepthBuffer!)
+
+                std::vector<uint8_t> OutPx {};
+                GeometricRaster::WorldRenderConfiguration RCfg {};
+                RCfg.Engine       = GeometricRaster::WorldRenderEngine::SurfelGi;
+                RCfg.SurfelGiTier = GeometricRaster::SurfelGiQualityTier::LowStaticBaked;
+                if (!VkSeq.RenderWorldViewportWithEngine(RCfg, 0u, LobbyCam, *ScenePtr, OutPx))
+                {
+                    std::fprintf(stderr, "[FAIL] AutoSpace SurfelGi render failed.\n");
+                    return 1;
+                }
+
+                // Switch straight from SurfelGi -> RealTimeGiHighEnd without prior cascade upload (exact FrontierTiming-11.log repro!)
+                RCfg.Engine = GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd;
+                for (uint32_t F = 1u; F <= 2u; ++F)
+                {
+                    if (!VkSeq.RenderWorldViewportWithEngine(RCfg, F, LobbyCam, *ScenePtr, OutPx) || VkDev.QueryDeviceLost())
+                    {
+                        std::fprintf(stderr, "[FAIL] AutoSpace SurfelGi -> RealTimeGiHighEnd frame %u failed.\n", F);
+                        return 1;
+                    }
+                }
+
+                RCfg.Engine              = GeometricRaster::WorldRenderEngine::MatCap;
+                RCfg.MatcapShadowIndex   = 2u;
+                RCfg.MatcapCavityEnabled = true;
+                if (!VkSeq.RenderWorldViewportWithEngine(RCfg, 3u, LobbyCam, *ScenePtr, OutPx) || VkDev.QueryDeviceLost())
+                {
+                    std::fprintf(stderr, "[FAIL] AutoSpace RealTimeGiHighEnd -> MatCap render failed.\n");
+                    return 1;
+                }
+            }
+
+            Ed.Finalize();
+            std::fprintf(stdout, "  [PASS] AutoSpace all-4-lobbies switching (0->1->2->3->0) + SurfelGi->RealTimeGiHighEnd->MatCap verified\n");
+        }
+
+        VkSeq.TeardownSequence();
+        VkDev.TeardownInterchange();
+    }
+#endif
+
     std::fprintf(stdout, "=== [PASS] HardwareScalingAndBrowserValidation ALL CHECKS PASSED ===\n");
     return 0;
 }

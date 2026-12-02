@@ -113,16 +113,45 @@ void BuildCwbvh8FromVertexBuffer(
         return;
     }
 
-    tinybvh::BVH8_CWBVH Tree;
-    Tree.threadedBuild = false; // Deterministic single-pass build across all worker threads
-    if (EnableSpatialSplits && TriCount >= 16u)
+    // Explicitly disable tinybvh's global static JobSystem thread pool: BVHBase checks settings.enableThreading
+    // and BVHContext callbacks (NOT deprecated threadedBuild), and SynchronizeCompressedBvh8Accelerator already
+    // parallelizes BLAS builds safely at a higher level across std::async tasks.
+    tinybvh::BVHContext SerialCtx {};
+    SerialCtx.spawn        = nullptr;
+    SerialCtx.barrier      = nullptr;
+    SerialCtx.parallel_for = nullptr;
+
+    // tinybvh's BVH8_CWBVH::ConvertFrom triggers BVH_FATAL_ERROR_IF(bvh8.mbvhNode[0].isLeaf()) whenever
+    // BuildTriCount <= 3 (e.g. 2-triangle quad floors, walls, or portal cards, since SplitLeafs(3) only splits
+    // leaves with triCount > 3). Pad <4-triangle meshes to 4 primitives using zero-area point triangles at
+    // Vertices[0]: zero AABB expansion, guaranteed SplitLeafs(3) internal root split, and E1=E2=0 (Det == 0)
+    // so neither CPU nor GPU Moeller-Trumbore can ever intersect the padding entries.
+    std::vector<tinybvh::bvhvec4> PaddedVertices;
+    const tinybvh::bvhvec4*       BuildVertsPtr  = Vertices.data();
+    uint32_t                      BuildTriCount  = TriCount;
+    if (TriCount < 4u)
     {
-        Tree.BuildHQ(Vertices.data(), TriCount);
+        BuildTriCount = 4u;
+        PaddedVertices.assign(Vertices.begin(), Vertices.end());
+        const tinybvh::bvhvec4 Anchor = Vertices[0];
+        while (PaddedVertices.size() < static_cast<std::size_t>(BuildTriCount) * 3u)
+        {
+            PaddedVertices.push_back(Anchor);
+        }
+        BuildVertsPtr = PaddedVertices.data();
+    }
+
+    tinybvh::BVH8_CWBVH Tree(SerialCtx);
+    Tree.threadedBuild            = false;
+    Tree.settings.enableThreading = false;
+    if (EnableSpatialSplits && BuildTriCount >= 16u)
+    {
+        Tree.BuildHQ(BuildVertsPtr, BuildTriCount);
         OutBlas.UsedSpatialSplits = true;
     }
     else
     {
-        Tree.Build(Vertices.data(), TriCount);
+        Tree.Build(BuildVertsPtr, BuildTriCount);
     }
 
     if (Tree.bvh8Data == nullptr || Tree.usedBlocks == 0u || Tree.bvh8Tris == nullptr || Tree.usedTriBlocks == 0u)
@@ -137,14 +166,15 @@ void BuildCwbvh8FromVertexBuffer(
     OutBlas.TrisFloat4.resize(Tree.usedTriBlocks);
     std::memcpy(OutBlas.TrisFloat4.data(), Tree.bvh8Tris, static_cast<std::size_t>(Tree.usedTriBlocks) * sizeof(std::array<float, 4u>));
 
-    // Tag v0.w with bit 31 = OpaqueShadowBit so AnyHit shadow traversal skips glass/transparent tris without touching ShadingAttribs!
+    // Tag v0.w with bit 31 = OpaqueShadowBit so AnyHit shadow traversal skips glass/transparent & padded point tris without touching ShadingAttribs!
     const uint32_t PackedTriCount = Tree.usedTriBlocks / 3u;
     for (uint32_t K = 0u; K < PackedTriCount; ++K)
     {
         float& PrimFloat = OutBlas.TrisFloat4[K * 3u + 2u][3];
         const uint32_t OrigPrim = std::bit_cast<uint32_t>(PrimFloat) & 0x7FFFFFFFu;
-        const bool IsOpaque = (OrigPrim < OpaqueFlags.size()) ? (OpaqueFlags[OrigPrim] != 0u) : true;
-        const uint32_t Tagged = OrigPrim | (IsOpaque ? kCwbvhOpaqueShadowBit : 0u);
+        const uint32_t SafePrim = (OrigPrim < TriCount) ? OrigPrim : 0u;
+        const bool IsOpaque = (OrigPrim < TriCount) && ((OrigPrim < OpaqueFlags.size()) ? (OpaqueFlags[OrigPrim] != 0u) : true);
+        const uint32_t Tagged = SafePrim | (IsOpaque ? kCwbvhOpaqueShadowBit : 0u);
         PrimFloat = std::bit_cast<float>(Tagged);
     }
 }

@@ -893,7 +893,7 @@ void SurfelGiRenderPass::NotifySubmittedTick(uint64_t SubmittedTimelineTick) noe
     PendingCurrentCmdStaging.clear();
 }
 
-void SurfelGiRenderPass::ReleaseTransientViewportTargets() noexcept
+void SurfelGiRenderPass::ReleaseTransientViewportTargets(bool EvictLightingAtlases) noexcept
 {
     if (BoundDevice == nullptr)
     {
@@ -901,9 +901,43 @@ void SurfelGiRenderPass::ReleaseTransientViewportTargets() noexcept
     }
     const uint64_t CurTick = BoundDevice->QueryCurrentTimelineTick();
     RetireViewportImagesDeferred(CurTick);
+    if (EvictLightingAtlases)
+    {
+        RetireLightingAtlasImagesDeferred(CurTick, true, true);
+        PriorPodAtlasSignature64      = 0ull;
+        PriorStaticClipmapSignature64 = 0ull;
+        StaticClipmapActive           = false;
+        UploadedPodCount              = 0u;
+        CachedLuminaireSig            = 0ull;
+        CachedLumTopologySig          = 0ull;
+        BoundDevice->ReleaseBuffer(TileListsBuffer);
+        BoundDevice->ReleaseBuffer(HalfTileDirtyBuffer);
+    }
     ReapRetiredResources(true);
     HasPrevFrameHistory  = false;
     LastCallerFrameIndex = UINT32_MAX;
+}
+
+void SurfelGiRenderPass::ResetSceneAssetCaches() noexcept
+{
+    PyramidForestCache.clear();
+    PyramidMaterialSummaries.clear();
+    PrevInstancePoses.clear();
+    CachedStaticClipmapSourcesYUp.clear();
+    Field                             = {};
+    CachedSceneTopologySig            = 0ull;
+    CachedMaterialSig                 = 0ull;
+    CachedLuminaireSig                = 0ull;
+    CachedLumTopologySig              = 0ull;
+    PriorPodAtlasSignature64          = 0ull;
+    PriorStaticClipmapSignature64     = 0ull;
+    StaticClipmapActive               = false;
+    UploadedPodCount                  = 0u;
+    NeedsInitialPersistentBufferClear = true;
+    NeedsWarmup                       = true;
+    HasPrevFrameHistory               = false;
+    LastCallerFrameIndex              = UINT32_MAX;
+    HasValidPickGBuffer               = false;
 }
 
 void SurfelGiRenderPass::Teardown() noexcept
@@ -2396,6 +2430,11 @@ bool SurfelGiRenderPass::PrepareSceneAndRunSplitWarmupIfNeeded(
     }
 
     ReapRetiredResources(false);
+    if ((PodAtlasImage.ViewHandle == VK_NULL_HANDLE && !EnsurePodAtlasImage(1u, 1u)) ||
+        (StaticFineIrrImage.ViewHandle == VK_NULL_HANDLE && !EnsureStaticClipmapImages(16u, 16u)))
+    {
+        return false;
+    }
 
     const float BaseSpacingM = std::clamp(Config.SurfelBaseSpacingM, 0.10f, 0.60f);
     bool FieldRebuilt = false;
@@ -2561,6 +2600,11 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
 
     // Reap any previously retired buffers/viewport pools whose GPU timeline ticks have completed
     ReapRetiredResources(false);
+    if ((PodAtlasImage.ViewHandle == VK_NULL_HANDLE && !EnsurePodAtlasImage(1u, 1u)) ||
+        (StaticFineIrrImage.ViewHandle == VK_NULL_HANDLE && !EnsureStaticClipmapImages(16u, 16u)))
+    {
+        return false;
+    }
 
     const uint32_t W        = std::max<uint32_t>(1u, Camera.ViewportWidthPx);
     const uint32_t H        = std::max<uint32_t>(1u, Camera.ViewportHeightPx);

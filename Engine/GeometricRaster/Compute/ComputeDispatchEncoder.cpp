@@ -336,6 +336,11 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
 
         if (Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
         {
+            if (Slots[Idx].AccelerationStructureHandle == VK_NULL_HANDLE)
+            {
+                std::fprintf(stderr, "[ComputeDispatchEncoder] Aborting dispatch: null TLAS at binding %u.\n", Slots[Idx].SlotIndex);
+                return false;
+            }
             AsSpecs[Idx].sType                      = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
             AsSpecs[Idx].accelerationStructureCount = 1u;
             AsSpecs[Idx].pAccelerationStructures    = &Slots[Idx].AccelerationStructureHandle;
@@ -346,6 +351,18 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
                  Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
                  Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
         {
+            if (Slots[Idx].SlotCategory != VK_DESCRIPTOR_TYPE_SAMPLER && Slots[Idx].ImageViewHandle == VK_NULL_HANDLE)
+            {
+                std::fprintf(stderr, "[ComputeDispatchEncoder] Aborting dispatch: null ImageView at binding %u.\n", Slots[Idx].SlotIndex);
+                return false;
+            }
+            if ((Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER ||
+                 Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) &&
+                Slots[Idx].SamplerHandle == VK_NULL_HANDLE)
+            {
+                std::fprintf(stderr, "[ComputeDispatchEncoder] Aborting dispatch: null Sampler at binding %u.\n", Slots[Idx].SlotIndex);
+                return false;
+            }
             ImgSpecs[Idx].sampler     = Slots[Idx].SamplerHandle;
             ImgSpecs[Idx].imageView   = Slots[Idx].ImageViewHandle;
             ImgSpecs[Idx].imageLayout = Slots[Idx].ImageLayout;
@@ -353,6 +370,11 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
         }
         else
         {
+            if (Slots[Idx].BufferHandle == VK_NULL_HANDLE)
+            {
+                std::fprintf(stderr, "[ComputeDispatchEncoder] Aborting dispatch: null VkBuffer at binding %u.\n", Slots[Idx].SlotIndex);
+                return false;
+            }
             BufSpecs[Idx].buffer    = Slots[Idx].BufferHandle;
             BufSpecs[Idx].offset    = Slots[Idx].OffsetBytes;
             BufSpecs[Idx].range     = Slots[Idx].ByteRange;
