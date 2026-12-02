@@ -325,15 +325,6 @@ void EnsureObjectLocalSmoothTriangles(ShowcaseWorldAssetEntry& Obj)
     }
 }
 
-[[nodiscard]] Mathematics::Axis3D RotateAroundZ(Mathematics::Axis3D Vec, float CosZ, float SinZ) noexcept
-{
-    return {
-        Vec.X * CosZ - Vec.Y * SinZ,
-        Vec.X * SinZ + Vec.Y * CosZ,
-        Vec.Z,
-    };
-}
-
 [[nodiscard]] bool NearlyEqualFloat(float Left, float Right) noexcept
 {
     return std::fabs(Left - Right) <= 1.0e-4f;
@@ -609,14 +600,13 @@ void BuildCameraRay(
     }
 
     // Transform world ray into unnormalized local space so parametric T equals exact world-space distance in meters!
-    const float YawRad = Inst.RotationZDegrees * Frontier::Constants::DegToRadFloat;
-    const float CosZ   = std::cos(YawRad);
-    const float SinZ   = std::sin(YawRad);
-    const Mathematics::Axis3D RelO  = WorldOrigin - Inst.WorldTranslation;
-    const Mathematics::Axis3D RotO  = (std::fabs(YawRad) > 1.0e-5f) ? RotateAroundZ(RelO, CosZ, -SinZ) : RelO;
-    const Mathematics::Axis3D RotD  = (std::fabs(YawRad) > 1.0e-5f) ? RotateAroundZ(WorldDir, CosZ, -SinZ) : WorldDir;
-    const Mathematics::Axis3D LocO  { RotO.X / ScaleX, RotO.Y / ScaleY, RotO.Z / ScaleZ };
-    const Mathematics::Axis3D LocD  { RotD.X / ScaleX, RotD.Y / ScaleY, RotD.Z / ScaleZ };
+    const Mathematics::Axis3D EulerDeg { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees };
+    const bool HasRot = (std::fabs(EulerDeg.X) > 1.0e-5f) || (std::fabs(EulerDeg.Y) > 1.0e-5f) || (std::fabs(EulerDeg.Z) > 1.0e-5f);
+    const Mathematics::Axis3D RelO = WorldOrigin - Inst.WorldTranslation;
+    const Mathematics::Axis3D RotO = HasRot ? Mathematics::InverseRotateVectorByEulerZyxDegrees(RelO, EulerDeg) : RelO;
+    const Mathematics::Axis3D RotD = HasRot ? Mathematics::InverseRotateVectorByEulerZyxDegrees(WorldDir, EulerDeg) : WorldDir;
+    const Mathematics::Axis3D LocO { RotO.X / ScaleX, RotO.Y / ScaleY, RotO.Z / ScaleZ };
+    const Mathematics::Axis3D LocD { RotD.X / ScaleX, RotD.Y / ScaleY, RotD.Z / ScaleZ };
 
     float BestT = MaxT;
     bool  Hit   = false;
@@ -818,6 +808,8 @@ bool LoadWorldSceneFromSpaceFile(
         Entry.CenterWorld          = Placement.CenterWorld;
         Entry.DimensionsMeters     = Placement.DimensionsMeters;
         Entry.AuthoredDimensions   = Placement.DimensionsMeters;
+        Entry.RotationXDegrees     = Placement.RotationXDegrees;
+        Entry.RotationYDegrees     = Placement.RotationYDegrees;
         Entry.RotationZDegrees     = Placement.RotationZDegrees;
         Entry.SphericalPrimitive   = Placement.SphericalPrimitive;
         Entry.GlassShell           = Placement.GlassShell;
@@ -943,11 +935,13 @@ bool LoadWorldSceneFromSpaceFile(
         Inst.PyramidAsset        = &GeomAsset->Pyramid;
         Inst.WorldTranslation    = Entry.CenterWorld;
         Inst.PreviousTranslation = Entry.CenterWorld;
-        Inst.UniformScale        = 1.0f;
+        Inst.UniformScale        = Placement.UniformScale;
         Inst.MaterialSlot        = Entry.MaterialSlot;
         Inst.TransparentGlass    = Entry.SphericalPrimitive && Entry.GlassShell;
+        Inst.RotationXDegrees    = Entry.RotationXDegrees;
+        Inst.RotationYDegrees    = Entry.RotationYDegrees;
         Inst.RotationZDegrees    = Entry.RotationZDegrees;
-        Inst.NonUniformScale     = { 1.0f, 1.0f, 1.0f };
+        Inst.NonUniformScale     = { Placement.NonUniformScale.X, Placement.NonUniformScale.Y, Placement.NonUniformScale.Z };
         Inst.LocalHalfExtents    = {
             std::max(0.02f, Entry.AuthoredDimensions.X * 0.5f),
             std::max(0.02f, Entry.AuthoredDimensions.Y * 0.5f),
@@ -1545,21 +1539,24 @@ void RegisterShowcaseGalleryInOutliner(
 
         if (OutlinerRecordEntry* Entry = TargetOutliner.AccessEntry(Slot))
         {
-            Entry->Category          = ConstructSlotCategory::GeometryVolume;
-            Entry->Title             = Obj.Title;
-            Entry->CategoryLabel     = "Geometry · " + Obj.MaterialTitle;
-            Entry->Subtitle          = Obj.Subtitle;
-            Entry->DomainTag         = Obj.SphericalPrimitive ? "geom:primitive" : "geom:native";
-            Entry->AuthorNotes       = Obj.AuthorNotes;
-            Entry->PositionX         = Obj.CenterWorld.X;
-            Entry->PositionY         = Obj.CenterWorld.Y;
-            Entry->PositionZ         = Obj.CenterWorld.Z;
-            Entry->RotationZ         = Obj.RotationZDegrees;
-            Entry->ScaleX            = Obj.DimensionsMeters.X;
-            Entry->ScaleY            = Obj.DimensionsMeters.Y;
-            Entry->ScaleZ            = Obj.DimensionsMeters.Z;
-            Entry->VisibilityEnabled = true;
-            Entry->CastShadows       = !Obj.GlassShell;
+            Entry->Category                    = ConstructSlotCategory::GeometryVolume;
+            Entry->Title                       = Obj.Title;
+            Entry->CategoryLabel               = "Geometry · " + Obj.MaterialTitle;
+            Entry->Subtitle                    = Obj.Subtitle;
+            Entry->DomainTag                   = Obj.SphericalPrimitive ? "geom:primitive" : "geom:native";
+            Entry->AuthorNotes                 = Obj.AuthorNotes;
+            Entry->PositionX                   = Obj.CenterWorld.X;
+            Entry->PositionY                   = Obj.CenterWorld.Y;
+            Entry->PositionZ                   = Obj.CenterWorld.Z;
+            Entry->RotationX                   = Obj.RotationXDegrees;
+            Entry->RotationY                   = Obj.RotationYDegrees;
+            Entry->RotationZ                   = Obj.RotationZDegrees;
+            Entry->ScaleX                      = Obj.DimensionsMeters.X;
+            Entry->ScaleY                      = Obj.DimensionsMeters.Y;
+            Entry->ScaleZ                      = Obj.DimensionsMeters.Z;
+            Entry->VisibilityEnabled           = true;
+            Entry->CastShadows                 = !Obj.GlassShell;
+            Entry->BoundClusterInstanceOrdinal = Obj.ClusterInstanceIndex;
         }
     }
 
@@ -1798,9 +1795,18 @@ void RegisterShowcaseGalleryInOutliner(
                     std::to_string(static_cast<int>(std::round(Softbox.HalfHeightMeters * 20.0f)) / 10.0).substr(0, 4) + " m";
                 LightEntry->DomainTag         = "light:area";
                 LightEntry->AuthorNotes       = "Polygonal LTC area luminaire illuminating scene surfaces.";
+                const Mathematics::Axis3D UnitX = Mathematics::NormalizeAxis(Softbox.RightTangent, { 1.0f, 0.0f, 0.0f });
+                const Mathematics::Axis3D RawY  = Softbox.UpBitangent - UnitX * Mathematics::EvaluateDot(Softbox.UpBitangent, UnitX);
+                const Mathematics::Axis3D UnitY = Mathematics::NormalizeAxis(RawY, { 0.0f, 1.0f, 0.0f });
+                const Mathematics::Axis3D UnitZ = Mathematics::NormalizeAxis(Mathematics::EvaluateCross(UnitX, UnitY), { 0.0f, 0.0f, 1.0f });
+                const Mathematics::Axis3D LightEuler = Mathematics::ExtractEulerZyxDegreesFromBasis(UnitX, UnitY, UnitZ);
+
                 LightEntry->PositionX         = Softbox.CenterWorld.X;
                 LightEntry->PositionY         = Softbox.CenterWorld.Y;
                 LightEntry->PositionZ         = Softbox.CenterWorld.Z;
+                LightEntry->RotationX         = LightEuler.X;
+                LightEntry->RotationY         = LightEuler.Y;
+                LightEntry->RotationZ         = LightEuler.Z;
                 LightEntry->ScaleX            = Softbox.HalfWidthMeters * 2.0f;
                 LightEntry->ScaleY            = Softbox.HalfHeightMeters * 2.0f;
                 LightEntry->ScaleZ            = 1.0f;
@@ -1830,9 +1836,18 @@ void RegisterShowcaseGalleryInOutliner(
                 RadEntry->Subtitle          = "IES Profile #" + std::to_string(Radiator.ProfileOrdinal);
                 RadEntry->DomainTag         = "light:photometric";
                 RadEntry->AuthorNotes       = "Measured candela distribution luminaire.";
+                const Mathematics::Axis3D UnitZ = Mathematics::NormalizeAxis(Radiator.BeamAxis * -1.0f, { 0.0f, 0.0f, 1.0f });
+                const Mathematics::Axis3D RawX  = Radiator.ZeroAzimuthAxis - UnitZ * Mathematics::EvaluateDot(Radiator.ZeroAzimuthAxis, UnitZ);
+                const Mathematics::Axis3D UnitX = Mathematics::NormalizeAxis(RawX, { 1.0f, 0.0f, 0.0f });
+                const Mathematics::Axis3D UnitY = Mathematics::NormalizeAxis(Mathematics::EvaluateCross(UnitZ, UnitX), { 0.0f, 1.0f, 0.0f });
+                const Mathematics::Axis3D RadEuler = Mathematics::ExtractEulerZyxDegreesFromBasis(UnitX, UnitY, UnitZ);
+
                 RadEntry->PositionX         = Radiator.PositionWorld.X;
                 RadEntry->PositionY         = Radiator.PositionWorld.Y;
                 RadEntry->PositionZ         = Radiator.PositionWorld.Z;
+                RadEntry->RotationX         = RadEuler.X;
+                RadEntry->RotationY         = RadEuler.Y;
+                RadEntry->RotationZ         = RadEuler.Z;
                 RadEntry->ScaleX            = 1.0f;
                 RadEntry->ScaleY            = 1.0f;
                 RadEntry->ScaleZ            = 1.0f;
@@ -1916,23 +1931,27 @@ void RebuildShowcaseSceneAcceleration(ShowcaseWorldSceneBundle& InOutBundle)
             continue;
         }
 
-        const float Scale   = Inst.UniformScale;
-        const float YawRad  = Obj.RotationZDegrees * Frontier::Constants::DegToRadFloat;
-        const bool  HasYaw  = std::fabs(YawRad) > 1.0e-5f;
-        const float CosZ    = HasYaw ? std::cos(YawRad) : 1.0f;
-        const float SinZ    = HasYaw ? std::sin(YawRad) : 0.0f;
-        const auto  Center  = Obj.CenterWorld;
-        const uint16_t Mat  = Obj.MaterialSlot;
+        const Mathematics::Axis3D Scale3 {
+            Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.X),
+            Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Y),
+            Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Z),
+        };
+        const Mathematics::Axis3D EulerDeg { Obj.RotationXDegrees, Obj.RotationYDegrees, Obj.RotationZDegrees };
+        const bool HasRot = (std::fabs(EulerDeg.X) > 1.0e-5f) ||
+                            (std::fabs(EulerDeg.Y) > 1.0e-5f) ||
+                            (std::fabs(EulerDeg.Z) > 1.0e-5f);
+        const auto     Center = Obj.CenterWorld;
+        const uint16_t Mat    = Obj.MaterialSlot;
 
         for (const CachedLocalSmoothTriangle& LocalTri : Obj.LocalSmoothTriangles)
         {
-            const Mathematics::Axis3D L0 = LocalTri.Corner0 * Scale;
-            const Mathematics::Axis3D L1 = LocalTri.Corner1 * Scale;
-            const Mathematics::Axis3D L2 = LocalTri.Corner2 * Scale;
+            const Mathematics::Axis3D L0 = Mathematics::HadamardMultiply(LocalTri.Corner0, Scale3);
+            const Mathematics::Axis3D L1 = Mathematics::HadamardMultiply(LocalTri.Corner1, Scale3);
+            const Mathematics::Axis3D L2 = Mathematics::HadamardMultiply(LocalTri.Corner2, Scale3);
 
-            const Mathematics::Axis3D W0 = Center + (HasYaw ? RotateAroundZ(L0, CosZ, SinZ) : L0);
-            const Mathematics::Axis3D W1 = Center + (HasYaw ? RotateAroundZ(L1, CosZ, SinZ) : L1);
-            const Mathematics::Axis3D W2 = Center + (HasYaw ? RotateAroundZ(L2, CosZ, SinZ) : L2);
+            const Mathematics::Axis3D W0 = Center + (HasRot ? Mathematics::RotateVectorByEulerZyxDegrees(L0, EulerDeg) : L0);
+            const Mathematics::Axis3D W1 = Center + (HasRot ? Mathematics::RotateVectorByEulerZyxDegrees(L1, EulerDeg) : L1);
+            const Mathematics::Axis3D W2 = Center + (HasRot ? Mathematics::RotateVectorByEulerZyxDegrees(L2, EulerDeg) : L2);
 
             SpatialAcceleration::RayTrianglePrimitive Prim {};
             Prim.Corner0          = W0;
@@ -1947,9 +1966,9 @@ void RebuildShowcaseSceneAcceleration(ShowcaseWorldSceneBundle& InOutBundle)
             WorldPrims.push_back(Prim);
 
             SpatialAcceleration::TriangleSmoothNormals Smooth {};
-            Smooth.Normal0 = HasYaw ? RotateAroundZ(LocalTri.Normal0, CosZ, SinZ) : LocalTri.Normal0;
-            Smooth.Normal1 = HasYaw ? RotateAroundZ(LocalTri.Normal1, CosZ, SinZ) : LocalTri.Normal1;
-            Smooth.Normal2 = HasYaw ? RotateAroundZ(LocalTri.Normal2, CosZ, SinZ) : LocalTri.Normal2;
+            Smooth.Normal0 = HasRot ? Mathematics::RotateVectorByEulerZyxDegrees(LocalTri.Normal0, EulerDeg) : LocalTri.Normal0;
+            Smooth.Normal1 = HasRot ? Mathematics::RotateVectorByEulerZyxDegrees(LocalTri.Normal1, EulerDeg) : LocalTri.Normal1;
+            Smooth.Normal2 = HasRot ? Mathematics::RotateVectorByEulerZyxDegrees(LocalTri.Normal2, EulerDeg) : LocalTri.Normal2;
             WorldNormals.push_back(Smooth);
 
             ++PrimCounter;
@@ -2021,24 +2040,31 @@ bool SynchronizeShowcaseGalleryFromOutliner(
         const bool EffectiveVis = (Entry != nullptr) &&
                                   SourceOutliner.QueryEffectiveVisibility(Obj.SlotToken) &&
                                   !QueryEntrySuppressedByHiddenLight(SourceOutliner, InOutBundle, ObjIdx);
-        const float BaseExtent   = std::max(0.05f, std::max({ Obj.AuthoredDimensions.X, Obj.AuthoredDimensions.Y, Obj.AuthoredDimensions.Z }));
-        float       UserScale    = 1.0f;
+        Mathematics::Axis3D TargetNonUniform { 1.0f, 1.0f, 1.0f };
         if (Entry != nullptr && Obj.AuthoredDimensions.X > 1.0e-4f)
         {
-            const float MaxDim = std::max(0.05f, std::max({ Entry->ScaleX, Entry->ScaleY, Entry->ScaleZ }));
-            UserScale          = std::clamp(MaxDim / BaseExtent, 0.10f, 8.0f);
+            TargetNonUniform.X = std::clamp(Entry->ScaleX / std::max(0.02f, Obj.AuthoredDimensions.X), 0.05f, 16.0f);
+            TargetNonUniform.Y = std::clamp(Entry->ScaleY / std::max(0.02f, Obj.AuthoredDimensions.Y), 0.05f, 16.0f);
+            TargetNonUniform.Z = std::clamp(Entry->ScaleZ / std::max(0.02f, Obj.AuthoredDimensions.Z), 0.05f, 16.0f);
         }
-        const float TargetScale = EffectiveVis ? UserScale : 0.0f;
+        const float TargetScale = EffectiveVis ? 1.0f : 0.0f;
+        if (!EffectiveVis)
+        {
+            TargetNonUniform = { 0.0f, 0.0f, 0.0f };
+        }
         if (Inst.VisibilityEnabled != EffectiveVis)
         {
             Inst.VisibilityEnabled = EffectiveVis;
             Changed                = true;
             AccelInvalidated       = true;
         }
-        if (!NearlyEqualFloat(Inst.UniformScale, TargetScale))
+        if (!NearlyEqualFloat(Inst.UniformScale, TargetScale) ||
+            !NearlyEqualFloat(Inst.NonUniformScale.X, TargetNonUniform.X) ||
+            !NearlyEqualFloat(Inst.NonUniformScale.Y, TargetNonUniform.Y) ||
+            !NearlyEqualFloat(Inst.NonUniformScale.Z, TargetNonUniform.Z))
         {
             Inst.UniformScale    = TargetScale;
-            Inst.NonUniformScale = { TargetScale, TargetScale, TargetScale };
+            Inst.NonUniformScale = TargetNonUniform;
             Changed              = true;
             AccelInvalidated     = true;
         }
@@ -2056,10 +2082,18 @@ bool SynchronizeShowcaseGalleryFromOutliner(
                 Changed                  = true;
                 AccelInvalidated         = true;
             }
-            if (!NearlyEqualFloat(Obj.RotationZDegrees, Entry->RotationZ) ||
+            if (!NearlyEqualFloat(Obj.RotationXDegrees, Entry->RotationX) ||
+                !NearlyEqualFloat(Obj.RotationYDegrees, Entry->RotationY) ||
+                !NearlyEqualFloat(Obj.RotationZDegrees, Entry->RotationZ) ||
+                !NearlyEqualFloat(Inst.RotationXDegrees, Entry->RotationX) ||
+                !NearlyEqualFloat(Inst.RotationYDegrees, Entry->RotationY) ||
                 !NearlyEqualFloat(Inst.RotationZDegrees, Entry->RotationZ))
             {
+                Obj.RotationXDegrees  = Entry->RotationX;
+                Obj.RotationYDegrees  = Entry->RotationY;
                 Obj.RotationZDegrees  = Entry->RotationZ;
+                Inst.RotationXDegrees = Entry->RotationX;
+                Inst.RotationYDegrees = Entry->RotationY;
                 Inst.RotationZDegrees = Entry->RotationZ;
                 Changed               = true;
                 AccelInvalidated      = true;
@@ -2259,12 +2293,13 @@ bool SynchronizeShowcaseGalleryFromOutliner(
         const Mathematics::LinearRGB TargetEmit = LightOn
             ? Binding.BaseEmittedRadiance
             : Mathematics::LinearRGB{ 0.0f, 0.0f, 0.0f };
+        bool LightModified = false;
         if (!NearlyEqualFloat(Quad.EmittedRadiance.R, TargetEmit.R) ||
             !NearlyEqualFloat(Quad.EmittedRadiance.G, TargetEmit.G) ||
             !NearlyEqualFloat(Quad.EmittedRadiance.B, TargetEmit.B))
         {
             Quad.EmittedRadiance = TargetEmit;
-            Changed              = true;
+            LightModified        = true;
         }
         if (LightEntry != nullptr)
         {
@@ -2274,7 +2309,22 @@ bool SynchronizeShowcaseGalleryFromOutliner(
                 !NearlyEqualFloat(Quad.CenterWorld.Z, NextCenter.Z))
             {
                 Quad.CenterWorld = NextCenter;
-                Changed          = true;
+                LightModified    = true;
+            }
+            Mathematics::Axis3D NextRight {}, NextUp {}, NextNormal {};
+            Mathematics::EvaluateEulerZyxBasisDegrees(
+                { LightEntry->RotationX, LightEntry->RotationY, LightEntry->RotationZ },
+                NextRight, NextUp, NextNormal);
+            if (!NearlyEqualFloat(Quad.RightTangent.X, NextRight.X) ||
+                !NearlyEqualFloat(Quad.RightTangent.Y, NextRight.Y) ||
+                !NearlyEqualFloat(Quad.RightTangent.Z, NextRight.Z) ||
+                !NearlyEqualFloat(Quad.UpBitangent.X, NextUp.X) ||
+                !NearlyEqualFloat(Quad.UpBitangent.Y, NextUp.Y) ||
+                !NearlyEqualFloat(Quad.UpBitangent.Z, NextUp.Z))
+            {
+                Quad.RightTangent = NextRight;
+                Quad.UpBitangent  = NextUp;
+                LightModified     = true;
             }
             const float NextHalfW = std::max(0.10f, LightEntry->ScaleX * 0.5f);
             const float NextHalfH = std::max(0.10f, LightEntry->ScaleY * 0.5f);
@@ -2283,8 +2333,17 @@ bool SynchronizeShowcaseGalleryFromOutliner(
             {
                 Quad.HalfWidthMeters  = NextHalfW;
                 Quad.HalfHeightMeters = NextHalfH;
-                Changed               = true;
+                LightModified         = true;
             }
+        }
+        if (LightModified)
+        {
+            ++InOutBundle.Scene.DynamicLightGeneration;
+            if (Quad.Mobility == LightMobility::Static)
+            {
+                ++InOutBundle.Scene.StaticLightGeneration;
+            }
+            Changed = true;
         }
         SyncCoupledDiffuserVisibility(Binding.CoupledDiffuserEntryIndex, LightOn, Binding.DiffuserSuppressedByLight);
     }
@@ -2338,12 +2397,13 @@ bool SynchronizeShowcaseGalleryFromOutliner(
         const Mathematics::LinearRGB TargetPeak = LampOn
             ? Binding.BasePeakIntensityRgb
             : Mathematics::LinearRGB{ 0.0f, 0.0f, 0.0f };
+        bool LampModified = false;
         if (!NearlyEqualFloat(Radiator.PeakIntensityRgb.R, TargetPeak.R) ||
             !NearlyEqualFloat(Radiator.PeakIntensityRgb.G, TargetPeak.G) ||
             !NearlyEqualFloat(Radiator.PeakIntensityRgb.B, TargetPeak.B))
         {
             Radiator.PeakIntensityRgb = TargetPeak;
-            Changed                   = true;
+            LampModified              = true;
         }
         if (RadEntry != nullptr)
         {
@@ -2353,8 +2413,33 @@ bool SynchronizeShowcaseGalleryFromOutliner(
                 !NearlyEqualFloat(Radiator.PositionWorld.Z, NextPos.Z))
             {
                 Radiator.PositionWorld = NextPos;
-                Changed                = true;
+                LampModified           = true;
             }
+            Mathematics::Axis3D NextZeroAz {}, NextSide {}, NextUpAxis {};
+            Mathematics::EvaluateEulerZyxBasisDegrees(
+                { RadEntry->RotationX, RadEntry->RotationY, RadEntry->RotationZ },
+                NextZeroAz, NextSide, NextUpAxis);
+            const Mathematics::Axis3D NextBeam = NextUpAxis * -1.0f;
+            if (!NearlyEqualFloat(Radiator.BeamAxis.X, NextBeam.X) ||
+                !NearlyEqualFloat(Radiator.BeamAxis.Y, NextBeam.Y) ||
+                !NearlyEqualFloat(Radiator.BeamAxis.Z, NextBeam.Z) ||
+                !NearlyEqualFloat(Radiator.ZeroAzimuthAxis.X, NextZeroAz.X) ||
+                !NearlyEqualFloat(Radiator.ZeroAzimuthAxis.Y, NextZeroAz.Y) ||
+                !NearlyEqualFloat(Radiator.ZeroAzimuthAxis.Z, NextZeroAz.Z))
+            {
+                Radiator.BeamAxis        = NextBeam;
+                Radiator.ZeroAzimuthAxis = NextZeroAz;
+                LampModified             = true;
+            }
+        }
+        if (LampModified)
+        {
+            ++InOutBundle.Scene.DynamicLightGeneration;
+            if (Radiator.Mobility == LightMobility::Static)
+            {
+                ++InOutBundle.Scene.StaticLightGeneration;
+            }
+            Changed = true;
         }
         SyncCoupledDiffuserVisibility(Binding.CoupledDiffuserEntryIndex, LampOn, Binding.DiffuserSuppressedByLight);
     }
@@ -2450,6 +2535,8 @@ bool SynchronizeShowcaseGallerySceneLive(
                     SpawnInst.UniformScale        = 1.0f;
                     SpawnInst.MaterialSlot        = MatSlot;
                     SpawnInst.TransparentGlass    = false;
+                    SpawnInst.RotationXDegrees    = Entry.RotationX;
+                    SpawnInst.RotationYDegrees    = Entry.RotationY;
                     SpawnInst.RotationZDegrees    = Entry.RotationZ;
                     SpawnInst.NonUniformScale     = { 1.0f, 1.0f, 1.0f };
                     SpawnInst.LocalHalfExtents    = { Dims.X * 0.5f, Dims.Y * 0.5f, Dims.Z * 0.5f };
@@ -2457,6 +2544,11 @@ bool SynchronizeShowcaseGallerySceneLive(
                     InOutBundle.Scene.ClusterInstances.push_back(SpawnInst);
                 }
                 InOutBundle.DynamicGeometryAssets.push_back(std::move(DynAsset));
+
+                if (OutlinerRecordEntry* MutEntry = InOutOutliner.AccessEntry(Entry.Token))
+                {
+                    MutEntry->BoundClusterInstanceOrdinal = InstanceIdx;
+                }
 
                 ShowcaseWorldAssetEntry NewObj {};
                 NewObj.Title                = Entry.Title;
@@ -2467,6 +2559,9 @@ bool SynchronizeShowcaseGallerySceneLive(
                 NewObj.CenterWorld          = SpawnCenter;
                 NewObj.DimensionsMeters     = Dims;
                 NewObj.AuthoredDimensions   = Dims;
+                NewObj.RotationXDegrees     = Entry.RotationX;
+                NewObj.RotationYDegrees     = Entry.RotationY;
+                NewObj.RotationZDegrees     = Entry.RotationZ;
                 NewObj.MaterialSlot         = MatSlot;
                 NewObj.ClusterInstanceIndex = InstanceIdx;
                 NewObj.GlassShell           = false;
@@ -2543,24 +2638,31 @@ bool SynchronizeShowcaseGallerySceneLive(
             Changed                = true;
             AccelInvalidated       = true;
         }
-        const float AuthoredMaxExtent = std::max(0.05f, std::max({ Obj.AuthoredDimensions.X, Obj.AuthoredDimensions.Y, Obj.AuthoredDimensions.Z }));
-        float       UserScale         = 1.0f;
+        Mathematics::Axis3D TargetNonUniform { 1.0f, 1.0f, 1.0f };
         if (Entry != nullptr && Obj.AuthoredDimensions.X > 1.0e-4f)
         {
-            const float MaxDim = std::max(0.05f, std::max({ Entry->ScaleX, Entry->ScaleY, Entry->ScaleZ }));
-            UserScale          = std::clamp(MaxDim / AuthoredMaxExtent, 0.10f, 8.0f);
+            TargetNonUniform.X = std::clamp(Entry->ScaleX / std::max(0.02f, Obj.AuthoredDimensions.X), 0.05f, 16.0f);
+            TargetNonUniform.Y = std::clamp(Entry->ScaleY / std::max(0.02f, Obj.AuthoredDimensions.Y), 0.05f, 16.0f);
+            TargetNonUniform.Z = std::clamp(Entry->ScaleZ / std::max(0.02f, Obj.AuthoredDimensions.Z), 0.05f, 16.0f);
         }
-        const float TargetScale = EffectiveVis ? UserScale : 0.0f;
+        const float TargetScale = EffectiveVis ? 1.0f : 0.0f;
+        if (!EffectiveVis)
+        {
+            TargetNonUniform = { 0.0f, 0.0f, 0.0f };
+        }
         if (Inst.VisibilityEnabled != EffectiveVis)
         {
             Inst.VisibilityEnabled = EffectiveVis;
             Changed                = true;
             AccelInvalidated       = true;
         }
-        if (!NearlyEqualFloat(Inst.UniformScale, TargetScale))
+        if (!NearlyEqualFloat(Inst.UniformScale, TargetScale) ||
+            !NearlyEqualFloat(Inst.NonUniformScale.X, TargetNonUniform.X) ||
+            !NearlyEqualFloat(Inst.NonUniformScale.Y, TargetNonUniform.Y) ||
+            !NearlyEqualFloat(Inst.NonUniformScale.Z, TargetNonUniform.Z))
         {
             Inst.UniformScale    = TargetScale;
-            Inst.NonUniformScale = { TargetScale, TargetScale, TargetScale };
+            Inst.NonUniformScale = TargetNonUniform;
             Changed              = true;
             AccelInvalidated     = true;
         }
@@ -2577,10 +2679,18 @@ bool SynchronizeShowcaseGallerySceneLive(
                 Changed                  = true;
                 AccelInvalidated         = true;
             }
-            if (!NearlyEqualFloat(Obj.RotationZDegrees, Entry->RotationZ) ||
+            if (!NearlyEqualFloat(Obj.RotationXDegrees, Entry->RotationX) ||
+                !NearlyEqualFloat(Obj.RotationYDegrees, Entry->RotationY) ||
+                !NearlyEqualFloat(Obj.RotationZDegrees, Entry->RotationZ) ||
+                !NearlyEqualFloat(Inst.RotationXDegrees, Entry->RotationX) ||
+                !NearlyEqualFloat(Inst.RotationYDegrees, Entry->RotationY) ||
                 !NearlyEqualFloat(Inst.RotationZDegrees, Entry->RotationZ))
             {
+                Obj.RotationXDegrees  = Entry->RotationX;
+                Obj.RotationYDegrees  = Entry->RotationY;
                 Obj.RotationZDegrees  = Entry->RotationZ;
+                Inst.RotationXDegrees = Entry->RotationX;
+                Inst.RotationYDegrees = Entry->RotationY;
                 Inst.RotationZDegrees = Entry->RotationZ;
                 Changed               = true;
                 AccelInvalidated      = true;

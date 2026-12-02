@@ -12,6 +12,7 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/SimulationSpace/SimulationViewportOverlayPass.h"
+#include "Engine/SimulationSpace/WorldPhysicsExchange.h"
 #include "Engine/SimulationSpace/WorldSimulationSession.h"
 
 #include <array>
@@ -29,6 +30,12 @@ struct EditorSimulationToolbarState
     bool                 StepRequested        = false;
     double               DeltaSeconds         = 0.0;
     std::array<float, 3> CameraWorldMeters    { 4.10f, 2.35f, 4.95f };
+    GeometricRaster::WorldSceneSpecification* BoundWorldScene          = nullptr;
+    OutlinerPanel*                            BoundOutliner            = nullptr;
+    uint32_t                                  ActiveGizmoDraggedCluster= UINT32_MAX;
+    bool                                      EnableVehicleDriverInput = false;
+    PhysicsSpace::VehicleControlDirective     VehicleDriverInput       {};
+    std::filesystem::path                     RepositoryRootPath       {};
 };
 
 class EditorSimulationAdapter
@@ -78,9 +85,12 @@ public:
     [[nodiscard]] bool QueryOverlayReady() const noexcept { return OverlayPass_.QueryReady(); }
     [[nodiscard]] const SimulationViewportOverlayPass& InspectOverlayPass() const noexcept { return OverlayPass_; }
     [[nodiscard]] SimulationViewportOverlayPass&       AccessOverlayPass() noexcept { return OverlayPass_; }
+    [[nodiscard]] const WorldPhysicsExchange&          InspectWorldExchange() const noexcept { return WorldExchange_; }
+    [[nodiscard]] WorldPhysicsExchange&                AccessWorldExchange() noexcept { return WorldExchange_; }
 
 private:
     SimulationViewportOverlayPass        OverlayPass_              {};
+    WorldPhysicsExchange                 WorldExchange_            {};
     SimulationGpuRenderFeedPacket        ReusableFeedPacket_       {};
     GeometricRaster::VulkanInterchange*  DeferredDevice_           = nullptr;
     std::filesystem::path                DeferredShaderDir_        {};

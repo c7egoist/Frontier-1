@@ -1483,7 +1483,7 @@ void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
             Inst.VisibilityEnabled,
         };
         Entry.ErrorScale = 1.0f;
-        Entry.IsDynamic  = (Idx == 0u);
+        Entry.IsDynamic  = (Idx == 0u) || (Inst.AnalyticalShapeCode == 2u);
         Entries.push_back(std::move(Entry));
     }
 

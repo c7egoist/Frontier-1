@@ -42,7 +42,8 @@ enum class ConstraintCategory : uint8_t
     Spring        = 7u, // [-] - Suspension spring-damper slider joint (frequency Hz & damping ratio)
     Spin          = 8u, // [-] - Continuous velocity-motorized revolute wheel/rotor joint
     Tether        = 9u, // [-] - Unilateral distance rope (slack under MaxLimit, taut + breakable at MaxLimit)
-    Dock          = 10u // [-] - Key-filtered latching fixed joint engaging within SnapRadiusMeters & breaking above BreakForceN
+    Dock          = 10u,// [-] - Key-filtered latching fixed joint engaging within SnapRadiusMeters & breaking above BreakForceN
+    SixDOF        = 11u // [-] - Configurable 6-DOF linear + angular joint with per-axis limits and optional spring compliance
 };
 
 enum class ConstraintDriveCategory : uint8_t

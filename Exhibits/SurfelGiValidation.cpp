@@ -1566,6 +1566,122 @@ int main()
                      "Fast-init SurfelGi switches live into RealTimeGiHighEnd / OpenPbrDirect / MatCap without null-descriptor faults");
     }
 
+    // 24. Moving Shadow-Casting Dynamic Emissive Orb Illumination, Shadow & Zero-Self-Occlusion Audit (Bug 0)
+    {
+        WorldSceneSpecification OrbScene = Lobby.InspectWorldScene();
+        for (auto& Q : OrbScene.AreaLights)           Q.EmittedRadiance  = { 0.0f, 0.0f, 0.0f };
+        for (auto& L : OrbScene.PhotometricRadiators) L.PeakIntensityRgb = { 0.0f, 0.0f, 0.0f };
+        for (auto& P : OrbScene.PointLights)          P.Intensity        = 0.0f;
+        OrbScene.SkyRadiance                           = { 0.0f, 0.0f, 0.0f };
+        OrbScene.Sun.SolarIrradiance                   = { 0.0f, 0.0f, 0.0f };
+        OrbScene.Atmosphere.Solar.SolarEnabled         = false;
+        OrbScene.Atmosphere.Medium.AtmosphereEnabled   = false;
+
+        int32_t OrbIdx = -1;
+        for (size_t I = 0u; I < OrbScene.ClusterInstances.size(); ++I)
+        {
+            auto& Inst = OrbScene.ClusterInstances[I];
+            if (Inst.AnalyticalShapeCode == 2u && Inst.MaterialSlot < OrbScene.MaterialRegister.QuerySlotCount())
+            {
+                const auto& Mat = OrbScene.MaterialRegister.InspectAuthoredMaterial(Inst.MaterialSlot);
+                if (Mat.PorosityLight.EmissionLuminanceNits > 1000.0f)
+                {
+                    OrbIdx = static_cast<int32_t>(I);
+                    continue;
+                }
+            }
+            // Hide studio light fixture diffusers co-located with disabled studio AreaLights / PhotometricRadiators
+            for (const auto& Q : Scene.AreaLights)
+            {
+                const float Dx = Inst.WorldTranslation.X - Q.CenterWorld.X;
+                const float Dy = Inst.WorldTranslation.Y - Q.CenterWorld.Y;
+                const float Dz = Inst.WorldTranslation.Z - Q.CenterWorld.Z;
+                if (Dx * Dx + Dy * Dy + Dz * Dz < 1.35f * 1.35f)
+                {
+                    Inst.VisibilityEnabled = false;
+                    break;
+                }
+            }
+            for (const auto& L : Scene.PhotometricRadiators)
+            {
+                const float Dx = Inst.WorldTranslation.X - L.PositionWorld.X;
+                const float Dy = Inst.WorldTranslation.Y - L.PositionWorld.Y;
+                const float Dz = Inst.WorldTranslation.Z - L.PositionWorld.Z;
+                if (Dx * Dx + Dy * Dy + Dz * Dz < 1.35f * 1.35f)
+                {
+                    Inst.VisibilityEnabled = false;
+                    break;
+                }
+            }
+            if (Inst.MaterialSlot < OrbScene.MaterialRegister.QuerySlotCount())
+            {
+                const auto& Mat = OrbScene.MaterialRegister.InspectAuthoredMaterial(Inst.MaterialSlot);
+                if (Mat.PorosityLight.EmissionLuminanceNits > 5.0f)
+                {
+                    Inst.VisibilityEnabled = false;
+                }
+            }
+        }
+
+        PerspectiveCameraBasis OrbCam = Cam;
+        OrbCam.CameraOrigin     = { -4.40f, -3.90f, 1.85f };
+        OrbCam.TargetPoint      = {  0.00f,  0.00f, 0.45f };
+        OrbCam.ViewportWidthPx  = 160u;
+        OrbCam.ViewportHeightPx = 90u;
+
+        bool   OrbOk              = (OrbIdx >= 0);
+        double DarkRoomNoOrbLuma  = 0.0;
+        double SurfelPosALuma     = 0.0;
+        double HighEndPosALuma    = 0.0;
+        double SurfelMoveRmse     = 0.0;
+
+        if (OrbOk)
+        {
+            auto& OrbInst = OrbScene.ClusterInstances[static_cast<size_t>(OrbIdx)];
+            OrbInst.CastShadows       = true;
+            OrbInst.VisibilityEnabled = false;
+            ++OrbScene.StaticLightGeneration;
+            ++OrbScene.DynamicLightGeneration;
+            Renderer.SynchronizeSceneResources(OrbScene, true);
+
+            std::vector<uint8_t> FrameDark {}, FramePosA {}, FramePosB {}, FrameHighEndA {};
+            WorldRenderConfiguration OrbCfg = MakeSurfelCfg(0u);
+            OrbOk = OrbOk && Renderer.RenderWorldViewportWithEngine(OrbCfg, 990u, OrbCam, OrbScene, FrameDark);
+            OrbOk = OrbOk && Renderer.RenderWorldViewportWithEngine(OrbCfg, 991u, OrbCam, OrbScene, FrameDark);
+            DarkRoomNoOrbLuma = ComputeMeanLuma(FrameDark, OrbCam.ViewportWidthPx, OrbCam.ViewportHeightPx);
+
+            // Enable shadow-casting orb at Position A near hero coupe left flank
+            OrbInst.VisibilityEnabled = true;
+            OrbInst.WorldTranslation  = { -1.45f, -1.35f, 0.88f };
+            ++OrbScene.DynamicLightGeneration;
+            Renderer.SynchronizeSceneResources(OrbScene, false);
+            OrbOk = OrbOk && Renderer.RenderWorldViewportWithEngine(OrbCfg, 992u, OrbCam, OrbScene, FramePosA);
+            OrbOk = OrbOk && Renderer.RenderWorldViewportWithEngine(OrbCfg, 993u, OrbCam, OrbScene, FramePosA);
+            SurfelPosALuma = ComputeMeanLuma(FramePosA, OrbCam.ViewportWidthPx, OrbCam.ViewportHeightPx);
+
+            WorldRenderConfiguration HighEndOrbCfg = OrbCfg;
+            HighEndOrbCfg.Engine          = WorldRenderEngine::RealTimeGiHighEnd;
+            HighEndOrbCfg.ShadowAlgorithm = SolarShadowAlgorithm::WideTreeRayQuery;
+            OrbOk = OrbOk && Renderer.RenderWorldViewportWithEngine(HighEndOrbCfg, 994u, OrbCam, OrbScene, FrameHighEndA);
+            HighEndPosALuma = ComputeMeanLuma(FrameHighEndA, OrbCam.ViewportWidthPx, OrbCam.ViewportHeightPx);
+
+            // Translate shadow-casting orb across the cyclorama to Position B
+            OrbInst.WorldTranslation = { 1.85f, 1.45f, 0.88f };
+            ++OrbScene.DynamicLightGeneration;
+            Renderer.SynchronizeSceneResources(OrbScene, false);
+            OrbOk = OrbOk && Renderer.RenderWorldViewportWithEngine(OrbCfg, 995u, OrbCam, OrbScene, FramePosB);
+            OrbOk = OrbOk && Renderer.RenderWorldViewportWithEngine(OrbCfg, 996u, OrbCam, OrbScene, FramePosB);
+            SurfelMoveRmse = ComputeRgbRmse(FramePosA, FramePosB, OrbCam.ViewportWidthPx, OrbCam.ViewportHeightPx);
+        }
+
+        std::printf("[SurfelGiValidation] DynamicEmissiveOrb(CastShadows=YES): NoOrb=%.2f SurfelPosA=%.2f HighEndPosA=%.2f MoveRMSE=%.4f\n",
+                    DarkRoomNoOrbLuma, SurfelPosALuma, HighEndPosALuma, SurfelMoveRmse);
+        Tally.Verify(OrbOk && DarkRoomNoOrbLuma < 20.0 && SurfelPosALuma > DarkRoomNoOrbLuma + 12.0 && HighEndPosALuma > DarkRoomNoOrbLuma + 12.0,
+                     "Shadow-casting Dynamic Emissive Orb illuminates studio floor & vehicle without CWBVH self-occlusion in SurfelGi & HighEnd");
+        Tally.Verify(OrbOk && SurfelMoveRmse >= 0.04,
+                     "Translating shadow-casting Dynamic Emissive Orb updates live direct shadows & 3D Surfel GI bounce cleanly");
+    }
+
     Renderer.TeardownSequence();
     VulkanDevice.TeardownInterchange();
 

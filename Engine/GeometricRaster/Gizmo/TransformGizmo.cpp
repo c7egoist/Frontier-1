@@ -350,14 +350,46 @@ void TransformGizmo::ConfigureHandleFilter(GizmoHandleFilter Filter) noexcept
     HandleFilter = Filter;
 }
 
+void TransformGizmo::ConfigureCoordinateSpace(GizmoCoordinateSpace Space) noexcept
+{
+    CoordinateSpace = Space;
+}
+
 void TransformGizmo::ConfigureAnchor(
     Mathematics::Axis3D PivotOrigin,
     float               ConstantWorldRadius,
     float               NewAnchorYawDegrees) noexcept
 {
-    PivotPosition    = PivotOrigin;
-    WorldRadius      = std::max(0.01f, ConstantWorldRadius);
-    AnchorYawDegrees = (DimensionMode == GizmoDimensionMode::Spatial3D) ? NewAnchorYawDegrees : 0.0f;
+    ConfigureAnchor(PivotOrigin, ConstantWorldRadius, Mathematics::Axis3D{ 0.0f, 0.0f, NewAnchorYawDegrees });
+}
+
+void TransformGizmo::ConfigureAnchor(
+    Mathematics::Axis3D PivotOrigin,
+    float               ConstantWorldRadius,
+    Mathematics::Axis3D NewAnchorEulerDegrees) noexcept
+{
+    PivotPosition         = PivotOrigin;
+    WorldRadius           = std::max(0.01f, ConstantWorldRadius);
+    AnchorRotationDegrees = (DimensionMode == GizmoDimensionMode::Spatial3D)
+        ? NewAnchorEulerDegrees
+        : Mathematics::Axis3D{ 0.0f, 0.0f, 0.0f };
+}
+
+void TransformGizmo::EvaluateOrientedAxes(
+    Mathematics::Axis3D& OutAxisX,
+    Mathematics::Axis3D& OutAxisY,
+    Mathematics::Axis3D& OutAxisZ) const noexcept
+{
+    if (DimensionMode == GizmoDimensionMode::Spatial3D && CoordinateSpace == GizmoCoordinateSpace::Local)
+    {
+        Mathematics::EvaluateEulerZyxBasisDegrees(AnchorRotationDegrees, OutAxisX, OutAxisY, OutAxisZ);
+    }
+    else
+    {
+        OutAxisX = { 1.0f, 0.0f, 0.0f };
+        OutAxisY = { 0.0f, 1.0f, 0.0f };
+        OutAxisZ = { 0.0f, 0.0f, 1.0f };
+    }
 }
 
 void TransformGizmo::AssignHoveredHandle(GizmoHandleOrdinal Handle) noexcept
@@ -382,15 +414,8 @@ std::vector<GizmoGPUVertex> TransformGizmo::BuildTriangleStream(
     const float TipDist = 0.95f * L;
     const float CylDist = TipDist - 0.28f * L; // 0.67 * L
 
-    const float YawRad = (DimensionMode == GizmoDimensionMode::Spatial3D)
-        ? (AnchorYawDegrees * Constants::DegToRadFloat)
-        : 0.0f;
-    const float CosYaw = std::cos(YawRad);
-    const float SinYaw = std::sin(YawRad);
-
-    const Mathematics::Axis3D UnitX {  CosYaw, SinYaw, 0.0f };
-    const Mathematics::Axis3D UnitY { -SinYaw, CosYaw, 0.0f };
-    const Mathematics::Axis3D UnitZ {  0.0f,   0.0f,   1.0f };
+    Mathematics::Axis3D UnitX {}, UnitY {}, UnitZ {};
+    EvaluateOrientedAxes(UnitX, UnitY, UnitZ);
 
     const Mathematics::Axis3D RightN = DimensionMode == GizmoDimensionMode::Planar2D
         ? UnitX
@@ -575,14 +600,8 @@ GizmoHandleOrdinal TransformGizmo::EvaluateRayHover(
     GizmoHandleOrdinal BestHandle = GizmoHandleOrdinal::None;
     float              BestScore  = 1.0f; // Normalized: candidate distance / candidate threshold (must stay < 1)
 
-    const float YawRad = Spatial ? (AnchorYawDegrees * Constants::DegToRadFloat) : 0.0f;
-    const float CosYaw = std::cos(YawRad);
-    const float SinYaw = std::sin(YawRad);
-    const Mathematics::Axis3D UnitAxes[3] = {
-        {  CosYaw, SinYaw, 0.0f },
-        { -SinYaw, CosYaw, 0.0f },
-        {  0.0f,   0.0f,   1.0f },
-    };
+    Mathematics::Axis3D UnitAxes[3] {};
+    EvaluateOrientedAxes(UnitAxes[0], UnitAxes[1], UnitAxes[2]);
     const GizmoHandleOrdinal  TranslateOrd[3] = { GizmoHandleOrdinal::TranslateX, GizmoHandleOrdinal::TranslateY, GizmoHandleOrdinal::TranslateZ };
     const GizmoHandleOrdinal  ScaleOrd[3]     = { GizmoHandleOrdinal::ScaleX, GizmoHandleOrdinal::ScaleY, GizmoHandleOrdinal::ScaleZ };
     const uint32_t            AxisCount       = Spatial ? 3u : 2u;
@@ -754,14 +773,8 @@ bool TransformGizmo::BeginDragInteraction(
     DragCurrentLinearDelta   = 0.0f;
     DragActiveHudReadout.clear();
 
-    const float YawRad = (DimensionMode == GizmoDimensionMode::Spatial3D)
-        ? (AnchorYawDegrees * Constants::DegToRadFloat)
-        : 0.0f;
-    const float CosYaw = std::cos(YawRad);
-    const float SinYaw = std::sin(YawRad);
-    const Mathematics::Axis3D LocalX {  CosYaw, SinYaw, 0.0f };
-    const Mathematics::Axis3D LocalY { -SinYaw, CosYaw, 0.0f };
-    const Mathematics::Axis3D LocalZ {  0.0f,   0.0f,   1.0f };
+    Mathematics::Axis3D LocalX {}, LocalY {}, LocalZ {};
+    EvaluateOrientedAxes(LocalX, LocalY, LocalZ);
 
     switch (PickedHandle)
     {
@@ -973,21 +986,44 @@ GizmoInteractionDelta TransformGizmo::EvaluateDragInteraction(
     const char* RotTag = "Z";
     if (ActiveDragHandle == GizmoHandleOrdinal::RotateX)
     {
-        Out.RotationDegrees.X     = DeltaDeg;
-        InOutTransform.Rotation.X = DragStartTransform.Rotation.X + DeltaDeg;
+        Out.RotationDegrees.X = DeltaDeg;
         RotTag = "X";
     }
     else if (ActiveDragHandle == GizmoHandleOrdinal::RotateY)
     {
-        Out.RotationDegrees.Y     = DeltaDeg;
-        InOutTransform.Rotation.Y = DragStartTransform.Rotation.Y + DeltaDeg;
+        Out.RotationDegrees.Y = DeltaDeg;
         RotTag = "Y";
     }
     else
     {
-        Out.RotationDegrees.Z     = DeltaDeg;
-        InOutTransform.Rotation.Z = DragStartTransform.Rotation.Z + DeltaDeg;
+        Out.RotationDegrees.Z = DeltaDeg;
         RotTag = DimensionMode == GizmoDimensionMode::Planar2D ? "UV" : "Z";
+    }
+
+    if (DimensionMode == GizmoDimensionMode::Planar2D || std::fabs(DragPlaneNormal.Z) > 0.9999f)
+    {
+        const float SignZ         = (DragPlaneNormal.Z >= 0.0f) ? 1.0f : -1.0f;
+        InOutTransform.Rotation   = DragStartTransform.Rotation;
+        InOutTransform.Rotation.Z = DragStartTransform.Rotation.Z + SignZ * DeltaDeg;
+    }
+    else if (CoordinateSpace == GizmoCoordinateSpace::Local && ActiveDragHandle == GizmoHandleOrdinal::RotateX)
+    {
+        InOutTransform.Rotation   = DragStartTransform.Rotation;
+        InOutTransform.Rotation.X = DragStartTransform.Rotation.X + DeltaDeg;
+    }
+    else
+    {
+        Mathematics::Axis3D StartX {}, StartY {}, StartZ {};
+        Mathematics::EvaluateEulerZyxBasisDegrees(DragStartTransform.Rotation, StartX, StartY, StartZ);
+        const Mathematics::Axis3D NextX = Mathematics::RotateVectorAroundAxisDegrees(StartX, DragPlaneNormal, DeltaDeg);
+        const Mathematics::Axis3D NextY = Mathematics::RotateVectorAroundAxisDegrees(StartY, DragPlaneNormal, DeltaDeg);
+        const Mathematics::Axis3D NextZ = Mathematics::RotateVectorAroundAxisDegrees(StartZ, DragPlaneNormal, DeltaDeg);
+        InOutTransform.Rotation = Mathematics::ExtractEulerZyxDegreesFromBasis(NextX, NextY, NextZ);
+    }
+
+    if (DimensionMode == GizmoDimensionMode::Spatial3D)
+    {
+        AnchorRotationDegrees = InOutTransform.Rotation;
     }
 
     Out.TransformChanged     = true;

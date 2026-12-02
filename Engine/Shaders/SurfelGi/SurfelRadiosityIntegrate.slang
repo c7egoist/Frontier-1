@@ -375,17 +375,17 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID)
         float  NextIncon  = IsWarmup ? 0.0 : saturate(lerp(PrevIncon, RawIncon, 0.28));
         float  BlendDelay = saturate(lerp(PrevMsme1.w, (NextIncon > 0.25) ? 1.0 : 0.0, 0.35));
 
-        float SampleCap   = LumTopoChanged ? 4.0 : (LightsChanged ? 10.0 : (GeomMoved ? 14.0 : (IsDynamicChange ? 18.0 : 240.0)));
+        float SampleCap   = LumTopoChanged ? 4.0 : (LightsChanged ? 5.0 : (GeomMoved ? 10.0 : (IsDynamicChange ? 16.0 : 240.0)));
         float PrevSamples = min(Prev0.w, SampleCap);
         float NextSamples = min(240.0, PrevSamples + 1.0);
         float BaseAlpha   = IsWarmup ? ((FrameIdx <= 1u) ? 1.0 : (1.0 / float(FrameIdx))) : (1.0 / NextSamples);
 
-        // Adaptive MSME blend: calm 1/240 when steady, surges smoothly up to 0.36 locally when Inconsistency spikes!
+        // Adaptive MSME blend: calm 1/240 when steady, surges smoothly up to 0.52 locally when dynamic lights/emissives move!
         float MsmeBoost   = IsWarmup ? 0.0 : (NextIncon * NextIncon * 0.34 * (0.55 + 0.45 * BlendDelay));
-        float AlphaInd    = clamp(max(BaseAlpha, MsmeBoost), BaseAlpha, IsWarmup ? 1.0 : 0.45);
+        float AlphaInd    = clamp(max(BaseAlpha, max(MsmeBoost, LightsChanged ? 0.42 : 0.0)), BaseAlpha, IsWarmup ? 1.0 : 0.55);
         float AlphaTot    = IsWarmup
             ? ((FrameIdx <= 1u) ? 1.0 : (1.0 / float(FrameIdx)))
-            : max(max(AlphaInd, MsmeBoost * 1.15), LumTopoChanged ? 0.55 : (LightsChanged ? 0.30 : (GeomMoved ? 0.22 : AlphaInd)));
+            : max(max(AlphaInd, MsmeBoost * 1.15), LumTopoChanged ? 0.60 : (LightsChanged ? 0.52 : (GeomMoved ? 0.32 : AlphaInd)));
 
         // Gently relax effective sample counter on high local inconsistency so MSME converges rapidly then stabilizes again
         float EffectiveSamples = IsWarmup ? NextSamples : lerp(NextSamples, min(NextSamples, 12.0), NextIncon * 0.55);

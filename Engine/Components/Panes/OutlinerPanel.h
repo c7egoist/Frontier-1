@@ -129,6 +129,7 @@ struct OutlinerRecordEntry
     std::string          RemovalReason      {};                                         // [-]  - Hover tooltip reason when Delete is disabled
     std::string          DomainTag          {};                                         // [-]  - Domain identifier (e.g. "env:sun", "env:folder")
     std::size_t          IconTileIndex      = OutlinerNoIconTile;                       // [idx]- Optional baked specimen tile inside ThumbnailSheetRepository
+    uint32_t             BoundClusterInstanceOrdinal = 0xFFFFFFFFu;                     // [idx]- Deterministic ClusterInstances[] slot (0xFFFFFFFF = unbound)
 };
 
 struct OutlinerVisibleRow

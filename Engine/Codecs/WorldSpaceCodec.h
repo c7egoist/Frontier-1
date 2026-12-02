@@ -38,6 +38,8 @@ struct WorldGeometryPlacementEntry
     std::string           PrimaryMaterialPath   {};                     // [-]   - Relative .MaterialSpace asset path
     Mathematics::Axis3D   CenterWorld           { 0.0f, 0.0f, 0.0f };   // [m]   - World-space center coordinate
     Mathematics::Scalar3D DimensionsMeters      { 1.0f, 1.0f, 1.0f };   // [m]   - Full X/Y/Z extent in meters
+    float                 RotationXDegrees      = 0.0f;                 // [deg] - Rigid roll rotation around +X
+    float                 RotationYDegrees      = 0.0f;                 // [deg] - Rigid pitch rotation around +Y
     float                 RotationZDegrees      = 0.0f;                 // [deg] - Rigid yaw rotation around +Z
     float                 UniformScale          = 1.0f;                 // [-]   - Rigid uniform world scale
     Mathematics::Scalar3D NonUniformScale       { 1.0f, 1.0f, 1.0f };   // [-]   - Full 3-axis rigid world scale

@@ -119,7 +119,7 @@ struct TiledFloorParams
     float FloorWidth   = 48.0f;
     float FloorDepth   = 40.0f;
     float TilePitch    = 1.2f;
-    bool  CheckerTiles = true;
+    bool  CheckerTiles = false;
 };
 
 struct CeilingTrussParams
@@ -243,6 +243,9 @@ struct RaceTrackParams
 [[nodiscard]] Frontier::Mathematics::Axis3D ConvertHtmlYUpNormalToWorldZUp(
     Frontier::Mathematics::Axis3D HtmlNormal,
     const StudioMeshBakeTransform& Transform = {}) noexcept;
+
+[[nodiscard]] Frontier::Mathematics::Axis3D ConvertHtmlBakeRotationToWorldEulerDegrees(
+    const StudioMeshBakeTransform& Transform) noexcept;
 
 [[nodiscard]] Frontier::Mathematics::LinearRGB SrgbHexToLinearRgb(uint32_t HexRgb) noexcept;
 [[nodiscard]] float                            ComputeTripodMountHeight(const TripodParams& Params) noexcept;

@@ -38,29 +38,30 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
         const uint16_t SilverPaint   = RegisterVehicleBodyPaintMaterial(Scene.MaterialRegister, "LiquidTitanium", SrgbHexToLinearRgb(0x9ca5b4), 0.92f, 0.18f, 0.95f);
         const uint16_t RedBrake      = RegisterVehicleBodyPaintMaterial(Scene.MaterialRegister, "CrimsonCaliper", SrgbHexToLinearRgb(0xb81d24), 0.35f, 0.20f, 0.85f);
 
-        (void)Ctx.AppendSurfaceEntity(
-            "vehicle-hero", "Hero Vehicle · Forest Stage", "ControlledIntegrator · Forest Sage center stage",
-            BuildAssembledControlVehicleSurface(VehicleTemplate, Palette, SagePaint, SageBrake, { 0.78f, -22.0f, 0.0f, 0.0f }, "HeroForestStage"),
-            ConvertHtmlPositionToWorldZUp(0.0f, 0.0f, -0.35f), SagePaint, VehiclesFolder, true);
+        AppendSplitControlVehicleToLobby(
+            Ctx, "vehicle-hero", "Hero Vehicle · Forest Stage", "ControlledIntegrator · Forest Sage center stage",
+            ConvertHtmlPositionToWorldZUp(0.0f, 0.0f, -0.35f), { 0.78f, -22.0f, 0.0f, 0.0f },
+            SagePaint, SageBrake, VehiclesFolder, true);
         Ctx.IncrementVehicleCount();
 
-        (void)Ctx.AppendSurfaceEntity(
-            "vehicle-gt3", "Obsidian Coupe · Left Stage", "ControlledIntegrator · Companion coupe",
-            BuildAssembledControlVehicleSurface(VehicleTemplate, Palette, ObsidianPaint, RedBrake, { 0.74f, -24.0f, 0.0f, 0.0f }, "ObsidianOuterLeft"),
-            ConvertHtmlPositionToWorldZUp(-11.8f, 0.0f, 4.2f), ObsidianPaint, VehiclesFolder, true);
+        AppendSplitControlVehicleToLobby(
+            Ctx, "vehicle-gt3", "Obsidian Coupe · Left Stage", "ControlledIntegrator · Companion coupe",
+            ConvertHtmlPositionToWorldZUp(-11.8f, 0.0f, 4.2f), { 0.74f, -24.0f, 0.0f, 0.0f },
+            ObsidianPaint, RedBrake, VehiclesFolder, true);
         Ctx.IncrementVehicleCount();
 
-        (void)Ctx.AppendSurfaceEntity(
-            "vehicle-tourer", "Alpine GT · Right Stage", "ControlledIntegrator · Companion coupe",
-            BuildAssembledControlVehicleSurface(VehicleTemplate, Palette, WhitePaint, RedBrake, { 0.74f, -156.0f, 0.0f, 0.0f }, "AlpineOuterRight"),
-            ConvertHtmlPositionToWorldZUp(11.8f, 0.0f, 4.2f), WhitePaint, VehiclesFolder, true);
+        AppendSplitControlVehicleToLobby(
+            Ctx, "vehicle-tourer", "Alpine GT · Right Stage", "ControlledIntegrator · Companion coupe",
+            ConvertHtmlPositionToWorldZUp(11.8f, 0.0f, 4.2f), { 0.74f, -156.0f, 0.0f, 0.0f },
+            WhitePaint, RedBrake, VehiclesFolder, true);
         Ctx.IncrementVehicleCount();
 
-        (void)Ctx.AppendSurfaceEntity(
-            "vehicle-reserve", "Liquid Tourer · Reserve Bay", "ControlledIntegrator · Reserve vehicle",
-            BuildAssembledControlVehicleSurface(VehicleTemplate, Palette, SilverPaint, RedBrake, { 0.74f, -138.0f, 0.0f, 0.0f }, "LiquidReserve"),
-            ConvertHtmlPositionToWorldZUp(10.8f, 0.0f, 9.4f), SilverPaint, VehiclesFolder, true);
+        AppendSplitControlVehicleToLobby(
+            Ctx, "vehicle-reserve", "Liquid Tourer · Reserve Bay", "ControlledIntegrator · Reserve vehicle",
+            ConvertHtmlPositionToWorldZUp(10.8f, 0.0f, 9.4f), { 0.74f, -138.0f, 0.0f, 0.0f },
+            SilverPaint, RedBrake, VehiclesFolder, true);
         Ctx.IncrementVehicleCount();
+        (void)VehicleTemplate;
     }
 
     // 2. Forest Soundstage Set Folder (LED Backdrop, Concrete Floor, Ceiling Truss; rocks/fallen wood/ferns/grass omitted)
@@ -75,8 +76,8 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
 
         (void)Ctx.AppendSurfaceEntity(
             "studio-floor", "Studio Concrete Floor",
-            "Procedural studio.tiled_floor · matte studio concrete floor",
-            BuildTiledFloorSurface({ 46.0f, 40.0f, 1.8f, true }, Palette),
+            "Procedural studio.tiled_floor · uniform matte studio concrete floor",
+            BuildTiledFloorSurface({ 46.0f, 40.0f, 1.8f, false }, Palette),
             ConvertHtmlPositionToWorldZUp(0.0f, 0.0f, 1.5f),
             Palette.Resolve(StudioMaterialCode::TiledFloor), SetFolder, false);
 
@@ -96,9 +97,10 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
         (void)Ctx.AppendSurfaceEntity(
             "l2-studio-fan", "Studio Wind Fan (Blower)",
             "Procedural studio.studio_fan · wheeled wind blower aimed across stage",
-            BuildStudioFanSurface({ 1.28f, 0.52f, -4.0f }, Palette, { 1.0f, AimFan.YawDeg, 0.0f, 0.0f }),
+            BuildStudioFanSurface({ 1.28f, 0.52f, -4.0f }, Palette, { 1.0f, 0.0f, 0.0f, 0.0f }),
             ConvertHtmlPositionToWorldZUp(FanHtml.X, FanHtml.Y, FanHtml.Z),
-            Palette.Resolve(StudioMaterialCode::FanHousing), AtmosFolder, true);
+            Palette.Resolve(StudioMaterialCode::FanHousing), AtmosFolder, true,
+            ConvertHtmlBakeRotationToWorldEulerDegrees({ 1.0f, AimFan.YawDeg, 0.0f, 0.0f }));
 
         Ctx.AppendParticleEmitter(
             "l2-dust-particles", "Sunbeam Dust Particles",
@@ -117,24 +119,29 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
             ConvertHtmlPositionToWorldZUp(0.0f, 4.42f, -0.45f),
             Palette.Resolve(StudioMaterialCode::DarkMetal), LightFolder, false);
         const Axis3D SbLightPos = ConvertHtmlPositionToWorldZUp(0.0f, 4.18f, -0.45f);
-        Scene.AreaLights.push_back(MakeAimedAreaQuadLight(SbLightPos, HeroAimZUp, 6.4f, 3.8f, { 1.10f, 1.15f, 1.22f }));
-        (void)Ctx.AppendLuminaireEntity("Overhead Softbox Area Light", "Rect Area Light · 6.4 x 3.8 m diffuser", "light:area", SbLightPos, { 2u, 1.10f, 1.15f, 1.22f, 22.0f, 125.0f, true }, SbParent);
+        const auto SbQuad = MakeAimedAreaQuadLight(SbLightPos, HeroAimZUp, 6.4f, 3.8f, { 1.10f, 1.15f, 1.22f });
+        Scene.AreaLights.push_back(SbQuad);
+        (void)Ctx.AppendLuminaireEntity("Overhead Softbox Area Light", "Rect Area Light · 6.4 x 3.8 m diffuser", "light:area", SbLightPos, { 2u, 1.10f, 1.15f, 1.22f, 22.0f, 125.0f, true }, SbParent, ComputeAreaQuadEulerDegrees(SbQuad));
 
         const Axis3D KeyPos = ConvertHtmlPositionToWorldZUp(-4.75f, 2.70f, 1.45f);
-        Scene.PhotometricRadiators.push_back(MakeAimedPhotometricSpotLight(KeyPos, HeroAimZUp, { 19.0f, 14.0f, 8.5f }, 24.0f, 2u));
-        (void)Ctx.AppendLuminaireEntity("Key Sun Fresnel IES Light", "IES Photometric · 3450 K warm woodland sunbeam", "light:ies", KeyPos, { 3u, 19.0f, 14.0f, 8.5f, 24.0f, 54.0f, true }, LightFolder);
+        const auto KeyLamp = MakeAimedPhotometricSpotLight(KeyPos, HeroAimZUp, { 19.0f, 14.0f, 8.5f }, 24.0f, 2u);
+        Scene.PhotometricRadiators.push_back(KeyLamp);
+        (void)Ctx.AppendLuminaireEntity("Key Sun Fresnel IES Light", "IES Photometric · 3450 K warm woodland sunbeam", "light:ies", KeyPos, { 3u, 19.0f, 14.0f, 8.5f, 24.0f, 54.0f, true }, LightFolder, ComputePhotometricEulerDegrees(KeyLamp));
 
         const Axis3D UmbPos = ConvertHtmlPositionToWorldZUp(4.85f, 2.35f, 2.15f);
-        Scene.AreaLights.push_back(MakeAimedAreaQuadLight(UmbPos, HeroAimZUp, 1.55f, 1.55f, { 1.40f, 1.55f, 1.65f }));
-        (void)Ctx.AppendLuminaireEntity("Umbrella Bounce Area Light", "Rect Area Light · ambient stage fill", "light:area", UmbPos, { 2u, 1.40f, 1.55f, 1.65f, 18.0f, 135.0f, true }, LightFolder);
+        const auto UmbQuad = MakeAimedAreaQuadLight(UmbPos, HeroAimZUp, 1.55f, 1.55f, { 1.40f, 1.55f, 1.65f });
+        Scene.AreaLights.push_back(UmbQuad);
+        (void)Ctx.AppendLuminaireEntity("Umbrella Bounce Area Light", "Rect Area Light · ambient stage fill", "light:area", UmbPos, { 2u, 1.40f, 1.55f, 1.65f, 18.0f, 135.0f, true }, LightFolder, ComputeAreaQuadEulerDegrees(UmbQuad));
 
         const Axis3D RimPos = ConvertHtmlPositionToWorldZUp(-4.95f, 2.75f, -2.55f);
-        Scene.AreaLights.push_back(MakeAimedAreaQuadLight(RimPos, HeroAimZUp, 1.05f, 0.62f, { 2.20f, 2.50f, 3.00f }));
-        (void)Ctx.AppendLuminaireEntity("Rim LED Area Light", "Rect Area Light · canopy edge rim", "light:area", RimPos, { 2u, 2.20f, 2.50f, 3.00f, 18.0f, 110.0f, true }, LightFolder);
+        const auto RimQuad = MakeAimedAreaQuadLight(RimPos, HeroAimZUp, 1.05f, 0.62f, { 2.20f, 2.50f, 3.00f });
+        Scene.AreaLights.push_back(RimQuad);
+        (void)Ctx.AppendLuminaireEntity("Rim LED Area Light", "Rect Area Light · canopy edge rim", "light:area", RimPos, { 2u, 2.20f, 2.50f, 3.00f, 18.0f, 110.0f, true }, LightFolder, ComputeAreaQuadEulerDegrees(RimQuad));
 
         const Axis3D AccPos = ConvertHtmlPositionToWorldZUp(5.05f, 2.65f, -2.25f);
-        Scene.PhotometricRadiators.push_back(MakeAimedPhotometricSpotLight(AccPos, HeroAimZUp, { 16.0f, 11.2f, 6.8f }, 22.0f, 2u));
-        (void)Ctx.AppendLuminaireEntity("Accent Strobe IES Light", "IES Photometric · 3250 K warm sun-rim backlight", "light:ies", AccPos, { 3u, 16.0f, 11.2f, 6.8f, 22.0f, 52.0f, true }, LightFolder);
+        const auto AccLamp = MakeAimedPhotometricSpotLight(AccPos, HeroAimZUp, { 16.0f, 11.2f, 6.8f }, 22.0f, 2u);
+        Scene.PhotometricRadiators.push_back(AccLamp);
+        (void)Ctx.AppendLuminaireEntity("Accent Strobe IES Light", "IES Photometric · 3250 K warm sun-rim backlight", "light:ies", AccPos, { 3u, 16.0f, 11.2f, 6.8f, 22.0f, 52.0f, true }, LightFolder, ComputePhotometricEulerDegrees(AccLamp));
     }
 
     // 5. Camera Rigs & Crew Props
@@ -146,12 +153,14 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
         const InstanceToken PropsFolder = Ctx.CreateFolderEntry("Studio Props & Crew", "Tether desk & grip cases outside soundstage", {});
         (void)Ctx.AppendSurfaceEntity(
             "prop-workstation", "Tether Workstation & Desk", "Hairpin desk & calibration laptop",
-            BuildWorkstationSurface({ 1.48f, 0.72f, 0.78f, true, true, true }, Palette, { 1.0f, -28.0f, 0.0f, 0.0f }),
-            ConvertHtmlPositionToWorldZUp(6.4f, 0.0f, 6.85f), Palette.Resolve(StudioMaterialCode::DarkMetal), PropsFolder, true);
+            BuildWorkstationSurface({ 1.48f, 0.72f, 0.78f, true, true, true }, Palette, { 1.0f, 0.0f, 0.0f, 0.0f }),
+            ConvertHtmlPositionToWorldZUp(6.4f, 0.0f, 6.85f), Palette.Resolve(StudioMaterialCode::DarkMetal), PropsFolder, true,
+            ConvertHtmlBakeRotationToWorldEulerDegrees({ 1.0f, -28.0f, 0.0f, 0.0f }));
         (void)Ctx.AppendSurfaceEntity(
             "prop-grip-cases", "Grip Cases & Cables", "Pelican flight cases & coiled power cable",
-            BuildWorkstationSurface({ 1.0f, 0.55f, 0.65f, false, true, true }, Palette, { 1.0f, 22.0f, 0.0f, 0.0f }),
-            ConvertHtmlPositionToWorldZUp(-6.8f, 0.0f, 6.55f), Palette.Resolve(StudioMaterialCode::PelicanCase), PropsFolder, true);
+            BuildWorkstationSurface({ 1.0f, 0.55f, 0.65f, false, true, true }, Palette, { 1.0f, 0.0f, 0.0f, 0.0f }),
+            ConvertHtmlPositionToWorldZUp(-6.8f, 0.0f, 6.55f), Palette.Resolve(StudioMaterialCode::PelicanCase), PropsFolder, true,
+            ConvertHtmlBakeRotationToWorldEulerDegrees({ 1.0f, 22.0f, 0.0f, 0.0f }));
     }
 
     Scene.Atmosphere.Medium.AtmosphereEnabled = false;

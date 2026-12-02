@@ -69,6 +69,24 @@ struct StudioCameraPresetView
     Frontier::GeometricRaster::LightMobility Mobility        = Frontier::GeometricRaster::LightMobility::Static,
     uint32_t                                 LightRigGroupId = 0u) noexcept;
 
+[[nodiscard]] Frontier::Mathematics::Axis3D ComputeAreaQuadEulerDegrees(
+    const Frontier::GeometricRaster::PolygonalAreaQuadLight& Quad) noexcept;
+
+[[nodiscard]] Frontier::Mathematics::Axis3D ComputePhotometricEulerDegrees(
+    const Frontier::GeometricRaster::PhotometricPointRadiator& Lamp) noexcept;
+
+void AppendSplitControlVehicleToLobby(
+    class IStudioLobbySceneBuilderContext& Ctx,
+    std::string_view                       StableIdPrefix,
+    std::string_view                       DisplayTitlePrefix,
+    std::string_view                       ChassisSubtitle,
+    Frontier::Mathematics::Axis3D          WorldOriginZUp,
+    const StudioMeshBakeTransform&         HtmlTransform,
+    uint16_t                               BodyPaintSlot,
+    uint16_t                               BrakeCaliperSlot,
+    Frontier::World::InstanceToken         EnclosingFolder,
+    bool                                   IncludeCockpitInterior = true);
+
 //------------------------------------------------------------------------------------------------------------------------
 //                                                       INTERFACE
 //------------------------------------------------------------------------------------------------------------------------
@@ -96,7 +114,8 @@ public:
         Frontier::Mathematics::Axis3D        WorldTranslation,
         uint16_t                             FallbackMaterialSlot,
         Frontier::World::InstanceToken       EnclosingToken,
-        bool                                 CastShadows = true) = 0;
+        bool                                 CastShadows          = true,
+        Frontier::Mathematics::Axis3D        WorldRotationDegrees = {}) = 0;
 
     virtual Frontier::World::InstanceToken AppendLuminaireEntity(
         std::string_view                                     Title,
@@ -104,7 +123,8 @@ public:
         std::string_view                                     DomainTag,
         Frontier::Mathematics::Axis3D                        WorldPos,
         const Frontier::World::LuminaireInstanceParameters&  Params,
-        Frontier::World::InstanceToken                       EnclosingToken) = 0;
+        Frontier::World::InstanceToken                       EnclosingToken,
+        Frontier::Mathematics::Axis3D                        WorldRotationDegrees = {}) = 0;
 
     virtual Frontier::World::InstanceToken AppendCameraEntity(
         std::string_view                                  Title,

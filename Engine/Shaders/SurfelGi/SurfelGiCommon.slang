@@ -1399,20 +1399,30 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
             }
         }
     }
-    else // Category 4: Point Light (or Category 2 fallback)
+    else // Category 4: Point Light / Spherical Radiator
     {
-        float3 ToLamp = Lum.CenterAndCategory.xyz - P;
-        float  Range  = max(0.5, Lum.AxisVAndParamV.w);
-        float  RngSq  = Range * Range;
-        float  DistSq = max(0.04, dot(ToLamp, ToLamp));
-        if (DistSq < RngSq)
+        float3 ToLamp       = Lum.CenterAndCategory.xyz - P;
+        float  Range        = max(0.5, Lum.AxisVAndParamV.w);
+        float  RngSq        = Range * Range;
+        float  OrbRad       = max(0.03, Lum.AxisUAndParamU.w);
+        bool   SphericalOrb = (Lum.RadianceAndExtra.w > 0.5);
+        float  RawDistSq    = dot(ToLamp, ToLamp);
+        float  DistSq       = max(SphericalOrb ? (OrbRad * OrbRad * 1.08) : 0.04, RawDistSq);
+        if (RawDistSq < RngSq && (!SphericalOrb || RawDistSq > OrbRad * OrbRad * 0.55))
         {
-            float  InvD  = rsqrt(DistSq);
-            float3 LDir  = ToLamp * InvD;
-            float  NDotL = max(0.0, dot(N, LDir));
+            float  InvD    = rsqrt(max(1.0e-5, RawDistSq));
+            float3 LDir    = ToLamp * InvD;
+            float  RawNdot = dot(N, LDir);
+            float  NDotL   = max(0.0, RawNdot);
+            if (SphericalOrb)
+            {
+                float DistM       = sqrt(max(1.0e-5, RawDistSq));
+                float HorizonWrap = saturate((DistM * RawNdot + OrbRad) / max(1.0e-4, 2.0 * OrbRad));
+                NDotL             = HorizonWrap * (NDotL + (1.0 - NDotL) * 0.25 * HorizonWrap * (OrbRad / max(DistM, OrbRad)));
+            }
             if (NDotL > 0.0)
             {
-                float  R2  = DistSq / RngSq;
+                float  R2  = RawDistSq / RngSq;
                 float  W1  = saturate(1.0 - R2 * R2);
                 float  Win = W1 * W1;
                 float3 Li  = Lum.RadianceAndExtra.xyz * (Win / DistSq);
@@ -1421,7 +1431,7 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
                 {
                     SpecDir  = LDir;
                     SpecLi   = Li;
-                    SpecAngR = clamp(Lum.AxisUAndParamU.w * min(InvD, 4.0), 0.015, 0.40);
+                    SpecAngR = clamp(OrbRad * min(InvD, 4.0), 0.015, 0.45);
                 }
             }
         }
@@ -1606,14 +1616,34 @@ SurfelEmitterSample SampleSurfelLuminaireShadowRay(GpuSurfelLuminaire64 Lum, flo
     }
     else // Point / Spherical Orb
     {
-        float3 ToL = Lum.CenterAndCategory.xyz - Origin;
-        float3 Dir = (dot(ToL, ToL) > 1.0e-6) ? normalize(ToL) : float3(0.0, 0.0, 1.0);
+        float3 ToL         = Lum.CenterAndCategory.xyz - Origin;
+        float  DistCenter2 = dot(ToL, ToL);
+        float  DistCenter  = sqrt(max(1.0e-6, DistCenter2));
+        float3 Dir         = (DistCenter2 > 1.0e-6) ? (ToL / DistCenter) : float3(0.0, 0.0, 1.0);
+        float  OrbRad      = max(0.025, Lum.AxisUAndParamU.w);
+        bool   Spherical   = (Lum.RadianceAndExtra.w > 0.5);
         float3 T, B;
         SurfelBuildOrthonormalBasis(Dir, T, B);
-        float R   = sqrt(Xi.x) * Lum.AxisUAndParamU.w * S;
+        if (Spherical && DistCenter > OrbRad * 1.04)
+        {
+            // Sample front spherical cap facing Origin and stop right before the physical CWBVH shell so CastShadows=true never self-occludes!
+            float SinMax2  = saturate((OrbRad * OrbRad) / max(DistCenter2, OrbRad * OrbRad * 1.08));
+            float CosMax   = sqrt(max(0.0, 1.0 - SinMax2));
+            float CosTheta = lerp(1.0, CosMax, saturate(Xi.x * min(1.0, S)));
+            float SinTheta = sqrt(max(0.0, 1.0 - CosTheta * CosTheta));
+            float Phi      = kSurfelTau * Xi.y;
+            Out.RayDir     = normalize(T * (SinTheta * cos(Phi)) + B * (SinTheta * sin(Phi)) + Dir * CosTheta);
+            float BProj    = dot(ToL, Out.RayDir);
+            float Disc     = max(0.0, BProj * BProj - (DistCenter2 - OrbRad * OrbRad));
+            float ShellT   = BProj - sqrt(Disc);
+            Out.RayDist      = max(0.015, ShellT - max(0.025, OrbRad * 0.14));
+            Out.SourceRadius = OrbRad * S;
+            return Out;
+        }
+        float R   = sqrt(Xi.x) * OrbRad * S;
         float Phi = kSurfelTau * Xi.y;
         TargetPos = Lum.CenterAndCategory.xyz + (T * cos(Phi) + B * sin(Phi)) * R;
-        SrcRad    = Lum.AxisUAndParamU.w * S;
+        SrcRad    = OrbRad * S;
     }
 
     float3 ToS = TargetPos - Origin;

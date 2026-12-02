@@ -121,6 +121,7 @@ struct ViewportDisplaySettings
     float    SurfelGiIntensity        = 1.0f;   // [x]   - Surfel GI indirect bounce intensity [0..2.5]
     float    SurfelMaxTraceDistanceM  = 18.0f;  // [m]   - Surfel hemisphere BVH gather reach [4..64]
     uint32_t EmissiveShadowRayBudget = 2u;   // [cnt] - Emissive shadow/visibility ray budget [1..8]
+    uint32_t GizmoCoordinateSpaceIndex = 0u; // [idx] - 0=Local (default), 1=Global, 2=World
     uint32_t MatcapChannelIndex    = 0u;     // [idx] - 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
     float    MatcapRimGain         = 0.35f;  // [0-1] - MatCap silhouette rim boost
     float    CameraFocalLengthMm   = 35.0f;  // [mm]  - Active viewport camera focal length [12..200]

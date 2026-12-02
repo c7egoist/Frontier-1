@@ -500,6 +500,8 @@ bool AutoSpaceSpaceResourceArchive::BakeLobbyToDisk(
         Place.PrimaryMaterialPath = (Inst.MaterialSlot < SlotRelPaths.size()) ? SlotRelPaths[Inst.MaterialSlot] : std::string{};
         Place.CenterWorld         = Inst.WorldTranslation;
         Place.DimensionsMeters    = Extents;
+        Place.RotationXDegrees    = Inst.RotationXDegrees;
+        Place.RotationYDegrees    = Inst.RotationYDegrees;
         Place.RotationZDegrees    = Inst.RotationZDegrees;
         Place.UniformScale        = Inst.UniformScale;
         Place.NonUniformScale     = { Inst.NonUniformScale.X, Inst.NonUniformScale.Y, Inst.NonUniformScale.Z };
@@ -699,6 +701,8 @@ bool AutoSpaceSpaceResourceArchive::LoadLobbyFromDisk(
         Inst.PreviousTranslation = Place.CenterWorld;
         Inst.UniformScale        = Place.UniformScale;
         Inst.NonUniformScale     = { Place.NonUniformScale.X, Place.NonUniformScale.Y, Place.NonUniformScale.Z };
+        Inst.RotationXDegrees    = Place.RotationXDegrees;
+        Inst.RotationYDegrees    = Place.RotationYDegrees;
         Inst.RotationZDegrees    = Place.RotationZDegrees;
         Inst.MaterialSlot        = MatSlot;
         Inst.TransparentGlass    = Place.GlassShell;
@@ -722,6 +726,8 @@ bool AutoSpaceSpaceResourceArchive::LoadLobbyFromDisk(
         AssetEntry.CenterWorld          = Place.CenterWorld;
         AssetEntry.DimensionsMeters     = Place.DimensionsMeters;
         AssetEntry.AuthoredDimensions   = Place.DimensionsMeters;
+        AssetEntry.RotationXDegrees     = Place.RotationXDegrees;
+        AssetEntry.RotationYDegrees     = Place.RotationYDegrees;
         AssetEntry.RotationZDegrees     = Place.RotationZDegrees;
         AssetEntry.MaterialSlot         = MatSlot;
         AssetEntry.ClusterInstanceIndex = ClusterIdx;

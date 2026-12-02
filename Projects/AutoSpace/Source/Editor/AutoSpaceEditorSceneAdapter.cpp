@@ -350,6 +350,7 @@ namespace
                 Inst.PreviousTranslation = Inst.WorldTranslation;
                 Inst.WorldTranslation    = OrbPos;
                 Inst.AnalyticalShapeCode = 2u;
+                Inst.CastShadows         = true;
                 OrbUpdated               = true;
             }
             break;

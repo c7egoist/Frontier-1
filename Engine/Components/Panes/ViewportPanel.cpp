@@ -565,22 +565,7 @@ void ViewportPanel::RenderCanvasPane(
 
     if (!RenderedLiveSurface)
     {
-        // Subtle dark checker canvas matching reference layout (#161616 / #1B1B1B)
-        Surface.FillRectangle(PaneBounds, ColorRgba{ 22, 22, 22, 255 });
-        constexpr float CellSize = 24.0f;
-        const int       Cols     = static_cast<int>(std::ceil(PaneBounds.Width / CellSize)) + 1;
-        const int       Rows     = static_cast<int>(std::ceil(PaneBounds.Height / CellSize)) + 1;
-        for (int Row = 0; Row < Rows; ++Row)
-        {
-            for (int Col = (Row & 1); Col < Cols; Col += 2)
-            {
-                const float CellX = PaneBounds.X + static_cast<float>(Col) * CellSize;
-                const float CellY = PaneBounds.Y + static_cast<float>(Row) * CellSize;
-                Surface.FillRectangle(
-                    { CellX, CellY, std::min(CellSize, PaneBounds.Right() - CellX), std::min(CellSize, PaneBounds.Bottom() - CellY) },
-                    ColorRgba{ 27, 27, 27, 255 });
-            }
-        }
+        Surface.FillRectangle(PaneBounds, ColorRgba{ 22, 22, 24, 255 });
     }
 
     bool ProjectionChipConsumed = false;
@@ -3094,6 +3079,44 @@ void ViewportPanel::Render(
                 ProjectionDropdownOpen  = false;
                 ConstructSheetOpen      = false;
                 RenderSettingsSheetOpen       = false;
+            }
+
+            // Gizmo Coordinate Space Pill: Local (default) / Global / World
+            const float SpaceBtnX = HeaderDbgBtn.Right() + 6.0f;
+            constexpr float SpaceBtnW = 92.0f;
+            if (SpaceBtnX + SpaceBtnW + 8.0f < SplitBtn.X)
+            {
+                static constexpr std::array<const char*, 3> kGizmoSpaceNames = {{
+                    "Space: Local",
+                    "Space: Global",
+                    "Space: World",
+                }};
+                const uint32_t SpaceIdx = DisplaySettings.GizmoCoordinateSpaceIndex % 3u;
+                const Rectangle2D SpaceBtn{ SpaceBtnX, ToolsRowY, SpaceBtnW, 31.0f };
+                const bool SpaceHovered = !OverlayOpenBefore && SpaceBtn.Contains(Cursor);
+                const bool IsLocal      = (SpaceIdx == 0u);
+                const ColorRgba SpaceBg = IsLocal
+                    ? (SpaceHovered ? ColorRgba{ 48, 41, 32, 255 } : ColorRgba{ 36, 31, 25, 255 })
+                    : (SpaceHovered ? ColorRgba{ 43, 43, 43, 255 } : ColorRgba{ 26, 26, 26, 255 });
+                Surface.FillRectangle(SpaceBtn, SpaceBg, 15.5f);
+                Surface.StrokeRectangle(
+                    SpaceBtn,
+                    IsLocal ? ColorRgba{ 191, 162, 122, 95 } : ColorRgba{ 255, 255, 255, 20 },
+                    15.5f,
+                    1.0f);
+                const float LabelW = WorkspaceAppearance::MeasureWeightedTextWidth(
+                    Surface, FontWeightClass::Regular, 10.2f, kGizmoSpaceNames[SpaceIdx]);
+                WorkspaceAppearance::ConstructWeightedText(
+                    Surface,
+                    FontWeightClass::Regular,
+                    { SpaceBtn.X + (SpaceBtn.Width - LabelW) * 0.5f, SpaceBtn.Y + 9.0f },
+                    10.2f,
+                    IsLocal ? ColorRgba{ 226, 198, 154, 255 } : ColorRgba{ 208, 212, 218, 255 },
+                    kGizmoSpaceNames[SpaceIdx]);
+                if (SpaceHovered && Input.PrimaryPointer.Pressed)
+                {
+                    DisplaySettings.GizmoCoordinateSpaceIndex = (SpaceIdx + 1u) % 3u;
+                }
             }
         }
     }

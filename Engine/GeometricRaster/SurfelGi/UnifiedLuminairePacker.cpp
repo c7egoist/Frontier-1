@@ -580,23 +580,28 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                     else
                     {
                         const float Rad  = std::clamp(std::max(0.04f, Inst.LocalHalfExtents.X * MaxS), 0.04f, 1.2f);
-                        const float Flux = RadLuma * (4.0f * Constants::PiFloat * Rad * Rad) * 0.40f;
+                        const float Flux = RadLuma * (4.0f * Constants::PiFloat * Rad * Rad) * Constants::PiFloat;
                         if (Flux >= 0.04f)
                         {
+                            // Exact Lambertian spherical radiator radiant intensity: I = pi * R^2 * L_e
+                            const float SphereIntensityScale = Constants::PiFloat * Rad * Rad;
                             LumRecordInternal R {};
                             R.Gpu.CenterAndCategory[0] = Wx;
                             R.Gpu.CenterAndCategory[1] = Wy;
                             R.Gpu.CenterAndCategory[2] = Wz;
                             R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryPoint);
                             R.Gpu.AxisUAndParamU[3]    = Rad;
-                            R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 26.0f + 4.0f, 5.0f, 18.0f);
-                            R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * Rad * Rad * 0.55f;
-                            R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * Rad * Rad * 0.55f;
-                            R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * Rad * Rad * 0.55f;
+                            R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 34.0f + 6.0f, 7.0f, 24.0f);
+                            R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * SphereIntensityScale;
+                            R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * SphereIntensityScale;
+                            R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * SphereIntensityScale;
                             R.Gpu.RadianceAndExtra[3]  = 1.0f;
-                            R.FluxPower   = Flux;
-                            R.BoundRadius = Rad;
-                            R.StableKey   = (5ull << 56u) | (static_cast<uint64_t>(InstIdx) << 24u) | 0xFFFFFu;
+                            R.FluxPower      = Flux;
+                            R.BoundRadius    = Rad;
+                            R.StableKey      = (5ull << 56u) | (static_cast<uint64_t>(InstIdx) << 24u) | 0xFFFFFu;
+                            R.Mobility       = LightMobility::Dynamic;
+                            R.PodEligible    = false;
+                            R.StaticEligible = false;
                             EmissiveCands.push_back(R);
                         }
                     }
@@ -940,23 +945,27 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
                         else
                         {
                             const float Rad  = std::clamp(std::sqrt(MaxR2) * 0.85f, 0.04f, 1.2f);
-                            const float Flux = RadLuma * (4.0f * Constants::PiFloat * Rad * Rad) * 0.35f;
+                            const float Flux = RadLuma * (4.0f * Constants::PiFloat * Rad * Rad) * Constants::PiFloat;
                             if (Flux < 0.05f) continue;
 
+                            const float SphereIntensityScale = Constants::PiFloat * Rad * Rad;
                             LumRecordInternal R {};
                             R.Gpu.CenterAndCategory[0] = WCx;
                             R.Gpu.CenterAndCategory[1] = WCy;
                             R.Gpu.CenterAndCategory[2] = WCz;
                             R.Gpu.CenterAndCategory[3] = static_cast<float>(kSurfelLumCategoryPoint);
                             R.Gpu.AxisUAndParamU[3]    = Rad;
-                            R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 26.0f + 4.0f, 5.0f, 18.0f);
-                            R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * Rad * Rad * 0.55f;
-                            R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * Rad * Rad * 0.55f;
-                            R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * Rad * Rad * 0.55f;
+                            R.Gpu.AxisVAndParamV[3]    = std::clamp(Rad * 34.0f + 6.0f, 7.0f, 24.0f);
+                            R.Gpu.RadianceAndExtra[0]  = BlackbodyRad.R * SphereIntensityScale;
+                            R.Gpu.RadianceAndExtra[1]  = BlackbodyRad.G * SphereIntensityScale;
+                            R.Gpu.RadianceAndExtra[2]  = BlackbodyRad.B * SphereIntensityScale;
                             R.Gpu.RadianceAndExtra[3]  = 1.0f;
-                            R.FluxPower   = Flux;
-                            R.BoundRadius = Rad;
-                            R.StableKey   = Key;
+                            R.FluxPower      = Flux;
+                            R.BoundRadius    = Rad;
+                            R.StableKey      = Key;
+                            R.Mobility       = LightMobility::Dynamic;
+                            R.PodEligible    = false;
+                            R.StaticEligible = false;
                             EmissiveCands.push_back(R);
                         }
                     }
@@ -965,16 +974,16 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
         }
     }
 
-    if (EmissiveCands.size() > 32u)
+    if (EmissiveCands.size() > 64u)
     {
         std::partial_sort(
-            EmissiveCands.begin(), EmissiveCands.begin() + 32u, EmissiveCands.end(),
+            EmissiveCands.begin(), EmissiveCands.begin() + 64u, EmissiveCands.end(),
             [](const LumRecordInternal& A, const LumRecordInternal& B)
             {
                 if (A.FluxPower != B.FluxPower) return A.FluxPower > B.FluxPower;
                 return A.StableKey < B.StableKey;
             });
-        EmissiveCands.resize(32u);
+        EmissiveCands.resize(64u);
     }
     std::sort(
         EmissiveCands.begin(), EmissiveCands.end(),

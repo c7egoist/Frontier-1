@@ -3340,7 +3340,7 @@ float EvaluateExactEmissiveVisibility(
     {
         float3 DirS = DirC;
         float  MaxT = SphericalLuminaire
-            ? max(0.02, DistC - EffR * 1.02)
+            ? max(0.02, DistC - EffR * 1.10)
             : max(0.02, DistC - 0.035);
         bool TraceThisTap = true;
         if (UseJitter && SphericalLuminaire)
@@ -3351,10 +3351,10 @@ float EvaluateExactEmissiveVisibility(
             float SinTheta = sqrt(max(0.0, 1.0 - CosTheta * CosTheta));
             float Phi      = (float(S) * 2.39996323) + R2P.y * FrontierTau;
             DirS = normalize(BasisT * (SinTheta * cos(Phi)) + BasisB * (SinTheta * sin(Phi)) + DirC * CosTheta);
-            // Analytic front-hemisphere ray-sphere entry distance so limb rays never self-occlude or overshoot
+            // Analytic front-hemisphere ray-sphere entry distance so limb rays never self-occlude faceted UV-spheres
             float BProj = dot(ToC, DirS);
             float Disc  = max(0.0, BProj * BProj - (DistC * DistC - EffR * EffR));
-            MaxT        = max(0.02, (BProj - sqrt(Disc)) - 0.015);
+            MaxT        = max(0.02, (BProj - sqrt(Disc)) - max(0.025, EffR * 0.12));
             if (dot(GeomN, DirS) <= -0.02)
             {
                 TraceThisTap = false;
@@ -3423,11 +3423,9 @@ void EvaluateStokesEmissiveDirectLightingSplit(
     float  TransW   = saturate(Mat.CoatRoughnessOptics.y);
     float3 DiffAlb  = Mat.DiffuseAlbedoRoughness.xyz * (1.0 - Metal) * (1.0 - TransW);
 
-    // Lossless Top-K irradiance-sorted shadow selection for interactive viewports:
-    // Interactive temporal-SVGF modes shadow the Top-2 brightest emissives per pixel,
-    // while non-temporal HighEnd keeps Top-4.
+    // Lossless Top-4 irradiance-sorted shadow selection across interactive and HighEnd modes so hero emissive orbs always cast shadows
     uint EngModeCur      = WorldUniforms.EngineShadowReflPad.x;
-    uint ShadowTopLimit  = (EngModeCur <= 2u || IsTemporalSvgfActive()) ? 2u : 4u;
+    uint ShadowTopLimit  = (EngModeCur <= 1u) ? 3u : 4u;
     bool UseTopKShadow   = !DiffuseOnlyMode && (EngModeCur <= 3u) && (ClusterCnt > ShadowTopLimit);
     uint ShadowMaskBits  = 0xFFFFFFFFu;
     if (UseTopKShadow)

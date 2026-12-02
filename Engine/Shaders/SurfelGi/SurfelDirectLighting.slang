@@ -806,34 +806,37 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
         float ImpW = Ev.Importance * NearScale;
         if (ImpW <= 1.0e-5) continue;
 
-        uint PackedD = PackRgb9e5(Ev.DiffuseIrradiance * NearScale);
-        uint PackedS = PackRgb9e5(Ev.SpecularRadiance  * NearScale);
-
-        if (ImpW > TopImp0)
+        if (ImpW > TopImp3)
         {
-            if (TopIdx3 != 0xFFFFFFFFu) { ResidualDiff += UnpackRgb9e5(TopD3); ResidualSpec += UnpackRgb9e5(TopS3); }
-            TopIdx3 = TopIdx2; TopImp3 = TopImp2; TopD3 = TopD2; TopS3 = TopS2;
-            TopIdx2 = TopIdx1; TopImp2 = TopImp1; TopD2 = TopD1; TopS2 = TopS1;
-            TopIdx1 = TopIdx0; TopImp1 = TopImp0; TopD1 = TopD0; TopS1 = TopS0;
-            TopIdx0 = Li;      TopImp0 = ImpW;    TopD0 = PackedD; TopS0 = PackedS;
-        }
-        else if (ImpW > TopImp1)
-        {
-            if (TopIdx3 != 0xFFFFFFFFu) { ResidualDiff += UnpackRgb9e5(TopD3); ResidualSpec += UnpackRgb9e5(TopS3); }
-            TopIdx3 = TopIdx2; TopImp3 = TopImp2; TopD3 = TopD2; TopS3 = TopS2;
-            TopIdx2 = TopIdx1; TopImp2 = TopImp1; TopD2 = TopD1; TopS2 = TopS1;
-            TopIdx1 = Li;      TopImp1 = ImpW;    TopD1 = PackedD; TopS1 = PackedS;
-        }
-        else if (ImpW > TopImp2)
-        {
-            if (TopIdx3 != 0xFFFFFFFFu) { ResidualDiff += UnpackRgb9e5(TopD3); ResidualSpec += UnpackRgb9e5(TopS3); }
-            TopIdx3 = TopIdx2; TopImp3 = TopImp2; TopD3 = TopD2; TopS3 = TopS2;
-            TopIdx2 = Li;      TopImp2 = ImpW;    TopD2 = PackedD; TopS2 = PackedS;
-        }
-        else if (ImpW > TopImp3)
-        {
-            if (TopIdx3 != 0xFFFFFFFFu) { ResidualDiff += UnpackRgb9e5(TopD3); ResidualSpec += UnpackRgb9e5(TopS3); }
-            TopIdx3 = Li;      TopImp3 = ImpW;    TopD3 = PackedD; TopS3 = PackedS;
+            if (TopIdx3 != 0xFFFFFFFFu)
+            {
+                ResidualDiff += UnpackRgb9e5(TopD3);
+                ResidualSpec += UnpackRgb9e5(TopS3);
+            }
+            uint PackedD = PackRgb9e5(Ev.DiffuseIrradiance * NearScale);
+            uint PackedS = PackRgb9e5(Ev.SpecularRadiance  * NearScale);
+            if (ImpW > TopImp0)
+            {
+                TopIdx3 = TopIdx2; TopImp3 = TopImp2; TopD3 = TopD2; TopS3 = TopS2;
+                TopIdx2 = TopIdx1; TopImp2 = TopImp1; TopD2 = TopD1; TopS2 = TopS1;
+                TopIdx1 = TopIdx0; TopImp1 = TopImp0; TopD1 = TopD0; TopS1 = TopS0;
+                TopIdx0 = Li;      TopImp0 = ImpW;    TopD0 = PackedD; TopS0 = PackedS;
+            }
+            else if (ImpW > TopImp1)
+            {
+                TopIdx3 = TopIdx2; TopImp3 = TopImp2; TopD3 = TopD2; TopS3 = TopS2;
+                TopIdx2 = TopIdx1; TopImp2 = TopImp1; TopD2 = TopD1; TopS2 = TopS1;
+                TopIdx1 = Li;      TopImp1 = ImpW;    TopD1 = PackedD; TopS1 = PackedS;
+            }
+            else if (ImpW > TopImp2)
+            {
+                TopIdx3 = TopIdx2; TopImp3 = TopImp2; TopD3 = TopD2; TopS3 = TopS2;
+                TopIdx2 = Li;      TopImp2 = ImpW;    TopD2 = PackedD; TopS2 = PackedS;
+            }
+            else
+            {
+                TopIdx3 = Li;      TopImp3 = ImpW;    TopD3 = PackedD; TopS3 = PackedS;
+            }
         }
         else
         {

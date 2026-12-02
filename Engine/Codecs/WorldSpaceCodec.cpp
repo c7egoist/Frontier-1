@@ -139,6 +139,8 @@ SpaceContainerPayload WorldSpaceEncoder::BuildPayload(
             Tbl.insert_or_assign("PrimaryMaterialPath", Entry.PrimaryMaterialPath);
             Tbl.insert_or_assign("CenterWorld", PackWorldVec3(Entry.CenterWorld.X, Entry.CenterWorld.Y, Entry.CenterWorld.Z));
             Tbl.insert_or_assign("DimensionsMeters", PackWorldVec3(Entry.DimensionsMeters.X, Entry.DimensionsMeters.Y, Entry.DimensionsMeters.Z));
+            Tbl.insert_or_assign("RotationXDegrees", static_cast<double>(Entry.RotationXDegrees));
+            Tbl.insert_or_assign("RotationYDegrees", static_cast<double>(Entry.RotationYDegrees));
             Tbl.insert_or_assign("RotationZDegrees", static_cast<double>(Entry.RotationZDegrees));
             Tbl.insert_or_assign("UniformScale", static_cast<double>(Entry.UniformScale));
             Tbl.insert_or_assign("NonUniformScale", PackWorldVec3(Entry.NonUniformScale.X, Entry.NonUniformScale.Y, Entry.NonUniformScale.Z));
@@ -343,6 +345,8 @@ bool WorldSpaceDecoder::ExtractModel(
             Entry.PrimaryMaterialPath   = (*Tbl)["PrimaryMaterialPath"].value_or(std::string{});
             UnpackWorldVec3((*Tbl)["CenterWorld"], Entry.CenterWorld.X, Entry.CenterWorld.Y, Entry.CenterWorld.Z);
             UnpackWorldVec3((*Tbl)["DimensionsMeters"], Entry.DimensionsMeters.X, Entry.DimensionsMeters.Y, Entry.DimensionsMeters.Z);
+            Entry.RotationXDegrees      = static_cast<float>((*Tbl)["RotationXDegrees"].value_or(0.0));
+            Entry.RotationYDegrees      = static_cast<float>((*Tbl)["RotationYDegrees"].value_or(0.0));
             Entry.RotationZDegrees      = static_cast<float>((*Tbl)["RotationZDegrees"].value_or(0.0));
             Entry.UniformScale          = static_cast<float>((*Tbl)["UniformScale"].value_or(1.0));
             UnpackWorldVec3((*Tbl)["NonUniformScale"], Entry.NonUniformScale.X, Entry.NonUniformScale.Y, Entry.NonUniformScale.Z);

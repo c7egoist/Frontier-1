@@ -188,6 +188,10 @@ inline uint32_t ResolveSceneClusterInstance(
     const GeometricRaster::WorldSceneSpecification* Scene) noexcept
 {
     if (Scene == nullptr || Scene->ClusterInstances.empty()) return 0xFFFFFFFFu;
+    if (Entry.BoundClusterInstanceOrdinal < static_cast<uint32_t>(Scene->ClusterInstances.size()))
+    {
+        return Entry.BoundClusterInstanceOrdinal;
+    }
     uint32_t BestIdx  = 0xFFFFFFFFu;
     float    BestDist = 0.75f;
     for (uint32_t I = 0u; I < static_cast<uint32_t>(Scene->ClusterInstances.size()); ++I)
@@ -223,6 +227,8 @@ inline void SyncGeometryLiveToScene(
         {
             Inst.PreviousTranslation = Inst.WorldTranslation;
             Inst.WorldTranslation    = { Entry.PositionX, Entry.PositionY, Entry.PositionZ };
+            Inst.RotationXDegrees    = Entry.RotationX;
+            Inst.RotationYDegrees    = Entry.RotationY;
             Inst.RotationZDegrees    = Entry.RotationZ;
             Inst.NonUniformScale     = {
                 std::max(0.05f, Entry.ScaleX),

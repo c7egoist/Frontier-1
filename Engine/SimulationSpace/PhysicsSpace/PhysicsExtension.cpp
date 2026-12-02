@@ -41,6 +41,7 @@
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSettings.h>
@@ -1014,6 +1015,7 @@ struct PhysicsExtension::JoltSimulationRuntime final : public JPH::ContactListen
             case ConstraintCategory::Fixed:
             case ConstraintCategory::BreakableBond:
             case ConstraintCategory::Point:
+            case ConstraintCategory::SixDOF:
             {
                 Slot.CurrentCoordinate = SeparationMeters;
                 break;
@@ -1084,6 +1086,13 @@ struct PhysicsExtension::JoltSimulationRuntime final : public JPH::ContactListen
                         const auto* Slider = static_cast<const JPH::SliderConstraint*>(Slot.JoltConstraint.GetPtr());
                         ForceLambda  = Slider->GetTotalLambdaPosition().Length();
                         TorqueLambda = Slider->GetTotalLambdaRotation().Length();
+                        break;
+                    }
+                    case ConstraintCategory::SixDOF:
+                    {
+                        const auto* SixDof = static_cast<const JPH::SixDOFConstraint*>(Slot.JoltConstraint.GetPtr());
+                        ForceLambda  = SixDof->GetTotalLambdaPosition().Length();
+                        TorqueLambda = SixDof->GetTotalLambdaRotation().Length();
                         break;
                     }
                 }
@@ -2366,6 +2375,60 @@ ConstraintToken PhysicsExtension::IssueConstraint(const ConstraintDescriptor& De
                 }
                 break;
             }
+            case ConstraintCategory::SixDOF:
+            {
+                const JPH::Vec3 AxisX = ToJoltVec3(Mathematics::NormalizeAxis(Descriptor.AxisUnit, { 1.0f, 0.0f, 0.0f }));
+                const JPH::Vec3 AxisY = AxisX.GetNormalizedPerpendicular();
+                JPH::SixDOFConstraintSettings Cfg;
+                Cfg.mSpace     = JPH::EConstraintSpace::WorldSpace;
+                Cfg.mPosition1 = PrimaryAnchorWorld;
+                Cfg.mPosition2 = PrimaryAnchorWorld;
+                Cfg.mAxisX1    = AxisX;
+                Cfg.mAxisX2    = AxisX;
+                Cfg.mAxisY1    = AxisY;
+                Cfg.mAxisY2    = AxisY;
+                if (Descriptor.MaxLimit > Descriptor.MinLimit)
+                {
+                    Cfg.SetLimitedAxis(JPH::SixDOFConstraintSettings::EAxis::TranslationX, Descriptor.MinLimit, Descriptor.MaxLimit);
+                    if (Descriptor.SpringFrequencyHz > 0.0f)
+                    {
+                        Cfg.mLimitsSpringSettings[JPH::SixDOFConstraintSettings::EAxis::TranslationX].mMode =
+                            JPH::ESpringMode::FrequencyAndDamping;
+                        Cfg.mLimitsSpringSettings[JPH::SixDOFConstraintSettings::EAxis::TranslationX].mFrequency =
+                            Descriptor.SpringFrequencyHz;
+                        Cfg.mLimitsSpringSettings[JPH::SixDOFConstraintSettings::EAxis::TranslationX].mDamping =
+                            std::max(0.05f, Descriptor.SpringDampingRatio);
+                    }
+                }
+                else
+                {
+                    Cfg.MakeFixedAxis(JPH::SixDOFConstraintSettings::EAxis::TranslationX);
+                }
+                Cfg.MakeFixedAxis(JPH::SixDOFConstraintSettings::EAxis::TranslationY);
+                Cfg.MakeFixedAxis(JPH::SixDOFConstraintSettings::EAxis::TranslationZ);
+                const float TwistLim = std::clamp(Descriptor.TwistHalfAngleRad, 0.0f, 3.14f);
+                const float ConeLim  = std::clamp(Descriptor.ConeHalfAngleRad, 0.0f, 3.10f);
+                if (TwistLim > 1.0e-4f)
+                {
+                    Cfg.SetLimitedAxis(JPH::SixDOFConstraintSettings::EAxis::RotationX, -TwistLim, TwistLim);
+                }
+                else
+                {
+                    Cfg.MakeFixedAxis(JPH::SixDOFConstraintSettings::EAxis::RotationX);
+                }
+                if (ConeLim > 1.0e-4f)
+                {
+                    Cfg.SetLimitedAxis(JPH::SixDOFConstraintSettings::EAxis::RotationY, -ConeLim, ConeLim);
+                    Cfg.SetLimitedAxis(JPH::SixDOFConstraintSettings::EAxis::RotationZ, -ConeLim, ConeLim);
+                }
+                else
+                {
+                    Cfg.MakeFixedAxis(JPH::SixDOFConstraintSettings::EAxis::RotationY);
+                    Cfg.MakeFixedAxis(JPH::SixDOFConstraintSettings::EAxis::RotationZ);
+                }
+                Created = Cfg.Create(*BodyA, *BodyB);
+                break;
+            }
         }
     }
 
@@ -2585,7 +2648,11 @@ RayCastHitReading PhysicsExtension::ExecuteRayCastIgnoringBody(
     }
     const JPH::Body& HitBody = BodyLock.GetBody();
     const JPH::RVec3 ImpactR = Ray.GetPointOnRay(Hit.mFraction);
-    const JPH::Vec3  Normal  = HitBody.GetWorldSpaceSurfaceNormal(Hit.mSubShapeID2, ImpactR);
+    JPH::Vec3        Normal  = HitBody.GetWorldSpaceSurfaceNormal(Hit.mSubShapeID2, ImpactR);
+    if (Normal.IsNaN() || Normal.LengthSq() < 1.0e-6f)
+    {
+        Normal = JPH::Vec3::sAxisY();
+    }
 
     Reading.HitDetected    = true;
     Reading.HitBody        = Runtime->ResolveBodyTokenFromTag(HitBody.GetUserData());

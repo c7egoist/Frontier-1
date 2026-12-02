@@ -1308,6 +1308,7 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/Codecs/WorldSpaceCodec.cpp
     Engine/Codecs/InstanceCodec.cpp
     Engine/Codecs/ControlVehicleSurfaceDecoder.cpp
+    Engine/Codecs/GritTyrxCodec.cpp
     Engine/World/WorldInstanceRegister.cpp
     Engine/World/CategoryInstances.cpp
     Engine/World/WorldSceneSyncBridge.cpp
@@ -1362,6 +1363,7 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/SimulationSpace/SimulationGpuRenderFeed.cpp
     Engine/SimulationSpace/SimulationViewportOverlayPass.cpp
     Engine/SimulationSpace/EditorSimulationAdapter.cpp
+    Engine/SimulationSpace/WorldPhysicsExchange.cpp
     Engine/SimulationSpace/SimulationCheckpointBuffer.cpp
     Engine/SimulationSpace/SimulationBudgetGovernor.cpp
     Engine/SimulationSpace/SimulationTelemetryProfiler.cpp
@@ -1821,6 +1823,15 @@ if(BUILD_TESTING)
     target_compile_definitions(NativeSpaceResourceRoundTripValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
     target_link_libraries(NativeSpaceResourceRoundTripValidation PRIVATE AutoSpaceProject)
     add_test(NAME NativeSpaceResourceRoundTripValidation COMMAND NativeSpaceResourceRoundTripValidation)
+
+    add_executable(InteractiveWorldPhysicsValidation Exhibits/InteractiveWorldPhysicsValidation.cpp)
+    target_include_directories(InteractiveWorldPhysicsValidation PRIVATE
+        "${CMAKE_SOURCE_DIR}"
+        "${CMAKE_SOURCE_DIR}/Projects/AutoSpace"
+        "${CMAKE_SOURCE_DIR}/ExternalPackages/stb")
+    target_compile_definitions(InteractiveWorldPhysicsValidation PRIVATE "FRONTIER_REPO_ROOT_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    target_link_libraries(InteractiveWorldPhysicsValidation PRIVATE AutoSpaceProject)
+    add_test(NAME InteractiveWorldPhysicsValidation COMMAND InteractiveWorldPhysicsValidation)
 
     add_executable(OutlinerSpecimenIconsValidation Exhibits/OutlinerSpecimenIconsValidation.cpp)
     target_include_directories(OutlinerSpecimenIconsValidation PRIVATE

@@ -66,7 +66,7 @@ float3 EvaluateReflHitRadiance(SurfelRayHit Hit, float3 IncomingDir, float ConeS
     SurfelGatherResult Gi = EvaluateWorldSurfelGi(
         uFrame, sSurfelGeometry, sSurfelGrid, sSurfelIrrRead, sSurfelDepthAtlas,
         Hit.WorldPos, Hit.WorldNormal, Hit.GeomNormal, Hit.InstIdx, false, false);
-    float3 ConeFilteredEmission = HMat.Emission / (1.0 + ConeSpread * 5.0);
+    float3 ConeFilteredEmission = min(HMat.Emission, float3(12.0)) / (1.0 + ConeSpread * 5.0);
     return max(ConeFilteredEmission, Gi.TotalRadiosity);
 }
 

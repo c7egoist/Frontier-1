@@ -392,6 +392,22 @@ Axis3D ConvertHtmlYUpToWorldZUp(
         Frontier::Mathematics::WorldCoordinateBasis::RightHandedZUp);
 }
 
+Axis3D ConvertHtmlBakeRotationToWorldEulerDegrees(
+    const StudioMeshBakeTransform& Transform) noexcept
+{
+    using Frontier::Mathematics::WorldCoordinateBasis;
+    const Axis3D BasisX = ConvertHtmlYUpNormalToWorldZUp(
+        Frontier::Mathematics::ConvertVectorBetweenBases({ 1.0f, 0.0f, 0.0f }, WorldCoordinateBasis::RightHandedZUp, WorldCoordinateBasis::RightHandedYUp),
+        Transform);
+    const Axis3D BasisY = ConvertHtmlYUpNormalToWorldZUp(
+        Frontier::Mathematics::ConvertVectorBetweenBases({ 0.0f, 1.0f, 0.0f }, WorldCoordinateBasis::RightHandedZUp, WorldCoordinateBasis::RightHandedYUp),
+        Transform);
+    const Axis3D BasisZ = ConvertHtmlYUpNormalToWorldZUp(
+        Frontier::Mathematics::ConvertVectorBetweenBases({ 0.0f, 0.0f, 1.0f }, WorldCoordinateBasis::RightHandedZUp, WorldCoordinateBasis::RightHandedYUp),
+        Transform);
+    return Frontier::Mathematics::ExtractEulerZyxDegreesFromBasis(BasisX, BasisY, BasisZ);
+}
+
 Axis3D ConvertHtmlYUpNormalToWorldZUp(
     Axis3D                         HtmlNormal,
     const StudioMeshBakeTransform& Transform) noexcept
@@ -975,10 +991,8 @@ StudioBuiltMesh BuildTiledFloorSurface(
         {
             const float Z0 = StartZ + static_cast<float>(Iz) * Dz;
             const float Z1 = Z0 + Dz;
-            const StudioMaterialCode TileMat =
-                (Params.CheckerTiles && (((Ix + Iz) & 1) != 0))
-                    ? StudioMaterialCode::TiledFloorAlt
-                    : StudioMaterialCode::TiledFloor;
+            (void)Params.CheckerTiles;
+            const StudioMaterialCode TileMat = StudioMaterialCode::TiledFloor;
             B.PushTri({ X0, 0.0f, Z1 }, { X1, 0.0f, Z1 }, { X1, 0.0f, Z0 }, UpN, UpN, UpN, TileMat, { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f });
             B.PushTri({ X0, 0.0f, Z1 }, { X1, 0.0f, Z0 }, { X0, 0.0f, Z0 }, UpN, UpN, UpN, TileMat, { 0.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f });
         }
@@ -3119,7 +3133,7 @@ void EvaluateDynamicEmissiveOrbState(
             const float Y = static_cast<float>(-0.20 + 1.95 * std::sin(Phase + 2.35));
             const float Z = static_cast<float>(1.08 + 0.28 * std::sin(Phase * 2.0 + 0.4));
             OutWorldPosition = { X, Y, Z };
-            OutLuminanceNits = 15000.0f;
+            OutLuminanceNits = 65000.0f;
             break;
         }
         case 2u: // Lobby 3: Racing Garage
@@ -3128,19 +3142,17 @@ void EvaluateDynamicEmissiveOrbState(
             const float Y = static_cast<float>(-0.45 + 1.75 * std::sin(Phase + 2.20));
             const float Z = static_cast<float>(1.02 + 0.26 * std::sin(Phase * 2.0 + 0.8));
             OutWorldPosition = { X, Y, Z };
-            OutLuminanceNits = 15000.0f;
+            OutLuminanceNits = 65000.0f;
             break;
         }
         case 0u: // Lobby 1: Cyclorama Interior
         default:
         {
-            // Orbits cleanly around the hero coupe — starting in the open left-side gap at t=0 so both
-            // the glowing orb AND the entire hero coupe + under-car SDF shadow are 100% unobstructed.
             const float X = static_cast<float>(2.45 * std::cos(Phase + 3.05));
             const float Y = static_cast<float>(-0.25 + 1.95 * std::sin(Phase + 3.05));
             const float Z = static_cast<float>(1.04 + 0.26 * std::sin(Phase * 2.0 + 0.3));
             OutWorldPosition = { X, Y, Z };
-            OutLuminanceNits = 13500.0f;
+            OutLuminanceNits = 68000.0f;
             break;
         }
     }

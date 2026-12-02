@@ -229,12 +229,25 @@ bool EditorSimulationAdapter::SynchronizeToolbarControls(
         (void)EnsureVulkanAttached(worldSession);
 #endif
         // Play / Simulate started from Edit mode
-        if (!LastToolbarActive_ && worldSession.QueryStatus() == PreviewRunStatus::Idle)
+        if (!LastToolbarActive_)
         {
-            if (beginPlayCallback)
+            if (worldSession.QueryStatus() == PreviewRunStatus::Idle && beginPlayCallback)
             {
                 (void)beginPlayCallback();
                 HeroSurfaceUploaded_ = false;
+            }
+            if (toolbarState.BoundWorldScene != nullptr && !WorldExchange_.QueryActive())
+            {
+                WorldPhysicsExchangeConfiguration ExchangeCfg {};
+                ExchangeCfg.FixedStepHz            = 120.0f;
+                ExchangeCfg.SpawnDedicatedOsThread = true;
+                ExchangeCfg.PacedToWallClock       = true;
+                ExchangeCfg.EnableVisualFemTyres   = true;
+                ExchangeCfg.RepositoryRootPath     = toolbarState.RepositoryRootPath;
+                (void)WorldExchange_.StartSession(
+                    *toolbarState.BoundWorldScene,
+                    toolbarState.BoundOutliner,
+                    ExchangeCfg);
             }
         }
 
@@ -242,26 +255,72 @@ bool EditorSimulationAdapter::SynchronizeToolbarControls(
         if (toolbarState.Paused && !LastToolbarPaused_)
         {
             (void)worldSession.Pause();
+            if (WorldExchange_.QueryActive())
+            {
+                WorldExchange_.SuspendStepping();
+            }
         }
         else if (!toolbarState.Paused && LastToolbarPaused_)
         {
             (void)worldSession.Resume();
+            if (WorldExchange_.QueryActive())
+            {
+                WorldExchange_.ResumeStepping();
+            }
         }
+
+        if (WorldExchange_.QueryActive() && toolbarState.EnableVehicleDriverInput)
+        {
+            (void)WorldExchange_.SubmitVehicleDriverInput(toolbarState.VehicleDriverInput);
+        }
+
+        const Mathematics::Axis3D CamZUp {
+            toolbarState.CameraWorldMeters[0],
+            toolbarState.CameraWorldMeters[1],
+            toolbarState.CameraWorldMeters[2],
+        };
 
         // Single-step while paused (or active)
         if (toolbarState.StepRequested)
         {
             stepped = worldSession.StepSingleTick(1.0 / 60.0, toolbarState.CameraWorldMeters);
+            if (WorldExchange_.QueryActive() && toolbarState.BoundWorldScene != nullptr)
+            {
+                (void)WorldExchange_.StepDeterministicTicks(2u);
+                stepped = WorldExchange_.SynchronizeVisualScene(
+                              *toolbarState.BoundWorldScene,
+                              toolbarState.BoundOutliner,
+                              1.0 / 60.0,
+                              CamZUp,
+                              toolbarState.ActiveGizmoDraggedCluster) || stepped;
+            }
         }
-        else if (!toolbarState.Paused && worldSession.QueryPlaying() && toolbarState.DeltaSeconds > 0.0)
+        else if (!toolbarState.Paused && toolbarState.DeltaSeconds > 0.0)
         {
-            worldSession.Tick(toolbarState.DeltaSeconds, toolbarState.CameraWorldMeters);
-            stepped = true;
+            if (worldSession.QueryPlaying())
+            {
+                worldSession.Tick(toolbarState.DeltaSeconds, toolbarState.CameraWorldMeters);
+                stepped = true;
+            }
+            if (WorldExchange_.QueryActive() && toolbarState.BoundWorldScene != nullptr)
+            {
+                stepped = WorldExchange_.SynchronizeVisualScene(
+                              *toolbarState.BoundWorldScene,
+                              toolbarState.BoundOutliner,
+                              toolbarState.DeltaSeconds,
+                              CamZUp,
+                              toolbarState.ActiveGizmoDraggedCluster) || stepped;
+            }
         }
     }
     else if (LastToolbarActive_)
     {
         // Stopped back to Edit mode
+        if (WorldExchange_.QueryActive())
+        {
+            WorldExchange_.StopSession(toolbarState.BoundWorldScene, toolbarState.BoundOutliner, true);
+            stepped = true;
+        }
         if (worldSession.QueryStatus() != PreviewRunStatus::Idle)
         {
             worldSession.Stop();
@@ -282,6 +341,7 @@ bool EditorSimulationAdapter::SynchronizeToolbarControls(
 
 void EditorSimulationAdapter::Teardown() noexcept
 {
+    WorldExchange_.StopSession(nullptr, nullptr, false);
     OverlayPass_.TeardownOverlay();
     DeferredDevice_      = nullptr;
     DeferredShaderDir_.clear();

@@ -6369,6 +6369,41 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
 
     if (AnyEmissiveMaterial && !Scene.ClusterInstances.empty())
     {
+        // First register analytical spherical luminaires (e.g. DynamicEmissiveOrb) so they are never evicted when >32 vehicle lamp clusters exist
+        for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
+        {
+            const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
+            if (!Inst.VisibilityEnabled || Inst.UniformScale <= 1.0e-4f || Inst.PyramidAsset == nullptr ||
+                Inst.AnalyticalShapeCode != 2u || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
+            {
+                continue;
+            }
+            const uint16_t MatId = Inst.MaterialSlot;
+            if (MatId < MatSlotCount && EmissiveMatLum[MatId] > 0.15f)
+            {
+                const auto  Em      = EmissiveMatRadiance[MatId];
+                const float SphereR = std::max(0.05f, Inst.LocalHalfExtents.X * Inst.UniformScale);
+                GpuEmissiveCluster64 Cl {};
+                Cl.CenterRadius[0]     = Inst.WorldTranslation.X;
+                Cl.CenterRadius[1]     = Inst.WorldTranslation.Y;
+                Cl.CenterRadius[2]     = Inst.WorldTranslation.Z;
+                Cl.CenterRadius[3]     = SphereR;
+                Cl.MeanNormalSphere[0] = 0.0f;
+                Cl.MeanNormalSphere[1] = 0.0f;
+                Cl.MeanNormalSphere[2] = 1.0f;
+                Cl.MeanNormalSphere[3] = SphereR;
+                Cl.MeanRadianceArea[0] = Em.R;
+                Cl.MeanRadianceArea[1] = Em.G;
+                Cl.MeanRadianceArea[2] = Em.B;
+                Cl.MeanRadianceArea[3] = 4.0f * Constants::PiFloat * SphereR * SphereR;
+                Cl.TriRangeMask[0]     = 0u;
+                Cl.TriRangeMask[1]     = 0u;
+                Cl.TriRangeMask[2]     = 1u;
+                Cl.TriRangeMask[3]     = InstIdx;
+                EmissiveClusters.push_back(Cl);
+            }
+        }
+
         for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
         {
             const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
@@ -6376,38 +6411,11 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
             {
                 continue;
             }
-            const auto& Asset = *Inst.PyramidAsset;
-            // Fast analytical spherical luminaire path (e.g. DynamicEmissiveOrb): exact live position & color every frame!
-            if (Inst.AnalyticalShapeCode == 2u)
+            if (Inst.AnalyticalShapeCode == 2u && Inst.MaterialSlot < MatSlotCount && EmissiveMatLum[Inst.MaterialSlot] > 0.15f)
             {
-                const uint16_t MatId = Inst.MaterialSlot;
-                if (MatId < MatSlotCount && EmissiveMatLum[MatId] > 0.15f)
-                {
-                    const auto Em = EmissiveMatRadiance[MatId];
-                    {
-                        const float SphereR = std::max(0.05f, Inst.LocalHalfExtents.X * Inst.UniformScale);
-                        GpuEmissiveCluster64 Cl {};
-                        Cl.CenterRadius[0]     = Inst.WorldTranslation.X;
-                        Cl.CenterRadius[1]     = Inst.WorldTranslation.Y;
-                        Cl.CenterRadius[2]     = Inst.WorldTranslation.Z;
-                        Cl.CenterRadius[3]     = SphereR;
-                        Cl.MeanNormalSphere[0] = 0.0f;
-                        Cl.MeanNormalSphere[1] = 0.0f;
-                        Cl.MeanNormalSphere[2] = 1.0f;
-                        Cl.MeanNormalSphere[3] = SphereR;
-                        Cl.MeanRadianceArea[0] = Em.R;
-                        Cl.MeanRadianceArea[1] = Em.G;
-                        Cl.MeanRadianceArea[2] = Em.B;
-                        Cl.MeanRadianceArea[3] = 4.0f * Constants::PiFloat * SphereR * SphereR;
-                        Cl.TriRangeMask[0]    = 0u;
-                        Cl.TriRangeMask[1]    = 0u;
-                        Cl.TriRangeMask[2]    = 1u; // Exact spherical emitter (0 triangles needed)
-                        Cl.TriRangeMask[3]    = InstIdx;
-                        EmissiveClusters.push_back(Cl);
-                        continue;
-                    }
-                }
+                continue;
             }
+            const auto& Asset = *Inst.PyramidAsset;
 
             // Collect world-space emissive triangles grouped by material slot (O(1) precomputed emissive lookup!)
             struct EmissiveMaterialBucket
@@ -6966,7 +6974,7 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
         {
             const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
             if (!Inst.VisibilityEnabled || Inst.UniformScale <= 1.0e-4f || Inst.PyramidAsset == nullptr || Inst.ClipPlaneEnabled ||
-                (Inst.AnalyticalShapeCode == 2u && !Inst.CastShadows))
+                (Inst.AnalyticalShapeCode == 2u && Inst.MaterialSlot < MatSlotCount && EmissiveMatLum[Inst.MaterialSlot] > 0.15f))
             {
                 continue;
             }

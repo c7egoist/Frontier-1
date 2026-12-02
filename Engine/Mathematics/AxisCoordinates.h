@@ -109,6 +109,11 @@ static_assert(offsetof(GPUAxis4, W) == 12u, "GPUAxis4::W must sit at byte offset
 [[nodiscard]] constexpr Axis3D InterpolateLinear(Axis3D Start, Axis3D Finish, float Parameter) noexcept;
 [[nodiscard]] constexpr UVAxes InterpolateLinear(UVAxes Start, UVAxes Finish, float Parameter) noexcept;
 [[nodiscard]] inline    Axis3D ApplySpatialTransform(const SpatialTransform& Transform, Axis3D LocalAxes) noexcept;
+inline    void   EvaluateEulerZyxBasisDegrees(Axis3D EulerDegrees, Axis3D& OutAxisX, Axis3D& OutAxisY, Axis3D& OutAxisZ) noexcept;
+[[nodiscard]] inline    Axis3D ExtractEulerZyxDegreesFromBasis(Axis3D AxisX, Axis3D AxisY, Axis3D AxisZ) noexcept;
+[[nodiscard]] inline    Axis3D RotateVectorByEulerZyxDegrees(Axis3D Vector, Axis3D EulerDegrees) noexcept;
+[[nodiscard]] inline    Axis3D InverseRotateVectorByEulerZyxDegrees(Axis3D Vector, Axis3D EulerDegrees) noexcept;
+[[nodiscard]] inline    Axis3D RotateVectorAroundAxisDegrees(Axis3D Vector, Axis3D UnitAxis, float AngleDegrees) noexcept;
 [[nodiscard]] constexpr GPUAxis4 PackGPUAxis4(Axis3D XYZ, float W = 1.0f) noexcept;
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -273,6 +278,76 @@ inline Axis3D ApplySpatialTransform(const SpatialTransform& Transform, Axis3D Lo
         RotXY.Z,
     };
     return RotXYZ + Transform.Position;
+}
+
+inline void EvaluateEulerZyxBasisDegrees(Axis3D EulerDegrees, Axis3D& OutAxisX, Axis3D& OutAxisY, Axis3D& OutAxisZ) noexcept
+{
+    const float RollRad  = EulerDegrees.X * Constants::DegToRadFloat;
+    const float PitchRad = EulerDegrees.Y * Constants::DegToRadFloat;
+    const float YawRad   = EulerDegrees.Z * Constants::DegToRadFloat;
+    const float Cx = std::cos(RollRad),  Sx = std::sin(RollRad);
+    const float Cy = std::cos(PitchRad), Sy = std::sin(PitchRad);
+    const float Cz = std::cos(YawRad),   Sz = std::sin(YawRad);
+
+    OutAxisX = { Cz * Cy,                  Sz * Cy,                  -Sy      };
+    OutAxisY = { Cz * Sy * Sx - Sz * Cx,   Sz * Sy * Sx + Cz * Cx,    Cy * Sx };
+    OutAxisZ = { Cz * Sy * Cx + Sz * Sx,   Sz * Sy * Cx - Cz * Sx,    Cy * Cx };
+}
+
+inline Axis3D ExtractEulerZyxDegreesFromBasis(Axis3D AxisX, Axis3D AxisY, Axis3D AxisZ) noexcept
+{
+    const Axis3D UnitX = NormalizeAxis(AxisX, { 1.0f, 0.0f, 0.0f });
+    const Axis3D UnitY = NormalizeAxis(AxisY, { 0.0f, 1.0f, 0.0f });
+    const Axis3D UnitZ = NormalizeAxis(AxisZ, { 0.0f, 0.0f, 1.0f });
+
+    const float SinPitch = (UnitX.Z < -1.0f) ? 1.0f : ((UnitX.Z > 1.0f) ? -1.0f : -UnitX.Z);
+    const float PitchRad = std::asin(SinPitch);
+    float       RollRad  = 0.0f;
+    float       YawRad   = 0.0f;
+
+    if (std::fabs(UnitX.Z) < 0.99985f)
+    {
+        RollRad = std::atan2(UnitY.Z, UnitZ.Z);
+        YawRad  = std::atan2(UnitX.Y, UnitX.X);
+    }
+    else
+    {
+        RollRad = 0.0f;
+        YawRad  = std::atan2(-UnitY.X, UnitY.Y);
+    }
+
+    return {
+        RollRad  * Constants::RadToDegFloat,
+        PitchRad * Constants::RadToDegFloat,
+        YawRad   * Constants::RadToDegFloat,
+    };
+}
+
+inline Axis3D RotateVectorByEulerZyxDegrees(Axis3D Vector, Axis3D EulerDegrees) noexcept
+{
+    Axis3D AxisX {}, AxisY {}, AxisZ {};
+    EvaluateEulerZyxBasisDegrees(EulerDegrees, AxisX, AxisY, AxisZ);
+    return AxisX * Vector.X + AxisY * Vector.Y + AxisZ * Vector.Z;
+}
+
+inline Axis3D InverseRotateVectorByEulerZyxDegrees(Axis3D Vector, Axis3D EulerDegrees) noexcept
+{
+    Axis3D AxisX {}, AxisY {}, AxisZ {};
+    EvaluateEulerZyxBasisDegrees(EulerDegrees, AxisX, AxisY, AxisZ);
+    return {
+        EvaluateDot(Vector, AxisX),
+        EvaluateDot(Vector, AxisY),
+        EvaluateDot(Vector, AxisZ),
+    };
+}
+
+inline Axis3D RotateVectorAroundAxisDegrees(Axis3D Vector, Axis3D UnitAxis, float AngleDegrees) noexcept
+{
+    const Axis3D K   = NormalizeAxis(UnitAxis, { 0.0f, 0.0f, 1.0f });
+    const float  Rad = AngleDegrees * Constants::DegToRadFloat;
+    const float  C   = std::cos(Rad);
+    const float  S   = std::sin(Rad);
+    return Vector * C + EvaluateCross(K, Vector) * S + K * (EvaluateDot(K, Vector) * (1.0f - C));
 }
 
 constexpr GPUAxis4 PackGPUAxis4(Axis3D XYZ, float W) noexcept

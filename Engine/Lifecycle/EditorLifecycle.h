@@ -301,6 +301,7 @@ private:
     float                                                            LastSurfelGiIntensity = 1.0f;
     float                                                            LastSurfelMaxTraceM  = 18.0f;
     uint32_t                                                         LastEmissiveShadowRays = 2u;
+    uint32_t                                                         LastGizmoSpaceIndex    = 0u;
     uint32_t                                                         LastMatcapChannel    = 0u;
     float                                                            LastMatcapRimGain    = 0.35f;
     float                                                            LastCameraFocalMm    = 35.0f;

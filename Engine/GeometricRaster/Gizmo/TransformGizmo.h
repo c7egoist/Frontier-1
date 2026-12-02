@@ -37,6 +37,13 @@ enum class GizmoHandleFilter : uint8_t
     ScaleOnly     = 3u,
 };
 
+enum class GizmoCoordinateSpace : uint8_t
+{
+    Local  = 0u, // [-] - Aligns handles with the entity's full 3D local orientation (default)
+    Global = 1u, // [-] - Aligns handles with the global parent/reference axes
+    World  = 2u, // [-] - Aligns handles strictly with canonical World (+X, +Y, +Z) axes
+};
+
 enum class GizmoHandleOrdinal : uint32_t
 {
     None            = 0u,
@@ -91,7 +98,10 @@ public:
     void ConfigureDimensionMode(GizmoDimensionMode Mode) noexcept;
     void ConfigureHandleFilter(GizmoHandleFilter Filter) noexcept;
     [[nodiscard]] GizmoHandleFilter QueryHandleFilter() const noexcept { return HandleFilter; }
+    void ConfigureCoordinateSpace(GizmoCoordinateSpace Space) noexcept;
+    [[nodiscard]] GizmoCoordinateSpace QueryCoordinateSpace() const noexcept { return CoordinateSpace; }
     void ConfigureAnchor(Mathematics::Axis3D PivotOrigin, float ConstantWorldRadius = 1.0f, float AnchorYawDegrees = 0.0f) noexcept;
+    void ConfigureAnchor(Mathematics::Axis3D PivotOrigin, float ConstantWorldRadius, Mathematics::Axis3D AnchorEulerDegrees) noexcept;
     void AssignHoveredHandle(GizmoHandleOrdinal Handle) noexcept;
 
     [[nodiscard]] std::vector<GizmoGPUVertex> BuildTriangleStream(
@@ -133,7 +143,13 @@ public:
     [[nodiscard]] float               QueryActiveLinearDelta() const noexcept          { return DragCurrentLinearDelta; }
     [[nodiscard]] const std::string&  QueryActiveHudReadout() const noexcept           { return DragActiveHudReadout; }
     [[nodiscard]] float               QueryWorldRadius() const noexcept   { return WorldRadius; }
-    [[nodiscard]] float               QueryAnchorYawDegrees() const noexcept { return AnchorYawDegrees; }
+    [[nodiscard]] float               QueryAnchorYawDegrees() const noexcept { return AnchorRotationDegrees.Z; }
+    [[nodiscard]] Mathematics::Axis3D QueryAnchorRotationDegrees() const noexcept { return AnchorRotationDegrees; }
+
+    void EvaluateOrientedAxes(
+        Mathematics::Axis3D& OutAxisX,
+        Mathematics::Axis3D& OutAxisY,
+        Mathematics::Axis3D& OutAxisZ) const noexcept;
 
     [[nodiscard]] static float EvaluateAxisRayParameter(
         Mathematics::Axis3D AxisOrigin,
@@ -149,9 +165,10 @@ public:
 private:
     GizmoDimensionMode            DimensionMode            = GizmoDimensionMode::Spatial3D;
     GizmoHandleFilter             HandleFilter             = GizmoHandleFilter::Universal;
+    GizmoCoordinateSpace          CoordinateSpace          = GizmoCoordinateSpace::Local;
     Mathematics::Axis3D           PivotPosition            { 0.0f, 0.0f, 0.0f };
     float                         WorldRadius              = 1.0f;
-    float                         AnchorYawDegrees         = 0.0f;
+    Mathematics::Axis3D           AnchorRotationDegrees    { 0.0f, 0.0f, 0.0f };
     GizmoHandleOrdinal            HoveredHandle            = GizmoHandleOrdinal::None;
     GizmoHandleOrdinal            ActiveDragHandle         = GizmoHandleOrdinal::None;
     Mathematics::SpatialTransform DragStartTransform       {};

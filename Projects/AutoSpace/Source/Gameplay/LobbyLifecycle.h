@@ -149,7 +149,8 @@ private:
         Frontier::Mathematics::Axis3D WorldTranslation,
         uint16_t                      FallbackMaterialSlot,
         Frontier::World::InstanceToken EnclosingToken,
-        bool                          CastShadows = true) override;
+        bool                          CastShadows          = true,
+        Frontier::Mathematics::Axis3D WorldRotationDegrees = {}) override;
 
     Frontier::World::InstanceToken AppendLuminaireEntity(
         std::string_view                                     Title,
@@ -157,7 +158,8 @@ private:
         std::string_view                                     DomainTag,
         Frontier::Mathematics::Axis3D                        WorldPos,
         const Frontier::World::LuminaireInstanceParameters&  Params,
-        Frontier::World::InstanceToken                       EnclosingToken) override;
+        Frontier::World::InstanceToken                       EnclosingToken,
+        Frontier::Mathematics::Axis3D                        WorldRotationDegrees = {}) override;
 
     Frontier::World::InstanceToken AppendCameraEntity(
         std::string_view                                  Title,

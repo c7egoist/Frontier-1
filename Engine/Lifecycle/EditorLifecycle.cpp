@@ -1122,7 +1122,12 @@ void EditorLifecycle::SynchronizeShowcaseGizmoAnchor() noexcept
     // scales linearly with vertical FOV and distance to camera so handles never shrink into sub-pixel slivers!
     const float TanHalfFov = std::tan(std::clamp(ShowcaseBundle->EditorCamera.VerticalFovRadians, 0.10f, 2.60f) * 0.5f);
     const float WorldRad   = std::max(0.18f, DistToCam * TanHalfFov * 0.48f);
-    WorldTransformGizmo.ConfigureAnchor(Pivot, WorldRad, Entry->RotationZ);
+    const uint32_t SpaceIdx = Panes->Viewport.QueryDisplaySettings().GizmoCoordinateSpaceIndex % 3u;
+    WorldTransformGizmo.ConfigureCoordinateSpace(static_cast<Editor::GizmoCoordinateSpace>(SpaceIdx));
+    WorldTransformGizmo.ConfigureAnchor(
+        Pivot,
+        WorldRad,
+        Mathematics::Axis3D{ Entry->RotationX, Entry->RotationY, Entry->RotationZ });
     LastGizmoSlot = PrimarySlot;
 }
 
@@ -1642,17 +1647,44 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
                     SelectedEntry->ScaleX    = std::max(0.08f, GizmoActiveTransform.Scale.X);
                     SelectedEntry->ScaleY    = std::max(0.08f, GizmoActiveTransform.Scale.Y);
                     SelectedEntry->ScaleZ    = std::max(0.08f, GizmoActiveTransform.Scale.Z);
+                    SelectedEntry->RotationX = GizmoActiveTransform.Rotation.X;
+                    SelectedEntry->RotationY = GizmoActiveTransform.Rotation.Y;
                     SelectedEntry->RotationZ = GizmoActiveTransform.Rotation.Z;
                     WorldTransformGizmo.ConfigureAnchor(
                         GizmoActiveTransform.Position,
                         WorldTransformGizmo.QueryWorldRadius(),
-                        SelectedEntry->RotationZ);
+                        Mathematics::Axis3D{ SelectedEntry->RotationX, SelectedEntry->RotationY, SelectedEntry->RotationZ });
+                    if (SimulationAdapter.InspectWorldExchange().QueryActive() &&
+                        ShowcaseBundle != nullptr &&
+                        SelectedEntry->BoundClusterInstanceOrdinal < ShowcaseBundle->Scene.ClusterInstances.size())
+                    {
+                        (void)SimulationAdapter.AccessWorldExchange().SubmitGizmoClusterPose(
+                            SelectedEntry->BoundClusterInstanceOrdinal,
+                            GizmoActiveTransform.Position,
+                            Mathematics::Axis3D{ SelectedEntry->RotationX, SelectedEntry->RotationY, SelectedEntry->RotationZ },
+                            true);
+                    }
                     SceneChanged = true;
                 }
             }
         }
         else
         {
+            if (SimulationAdapter.InspectWorldExchange().QueryActive() &&
+                ShowcaseBundle != nullptr &&
+                LastGizmoSlot.Valid())
+            {
+                if (const OutlinerRecordEntry* ReleasedEntry = Panes->Outliner.FindEntry(LastGizmoSlot);
+                    ReleasedEntry != nullptr &&
+                    ReleasedEntry->BoundClusterInstanceOrdinal < ShowcaseBundle->Scene.ClusterInstances.size())
+                {
+                    (void)SimulationAdapter.AccessWorldExchange().SubmitGizmoClusterPose(
+                        ReleasedEntry->BoundClusterInstanceOrdinal,
+                        { ReleasedEntry->PositionX, ReleasedEntry->PositionY, ReleasedEntry->PositionZ },
+                        { ReleasedEntry->RotationX, ReleasedEntry->RotationY, ReleasedEntry->RotationZ },
+                        false);
+                }
+            }
             WorldTransformGizmo.EndDragInteraction();
             CameraInteractiveDrag = false;
             GizmoDragEnded        = true;
@@ -1690,10 +1722,10 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
             {
                 if (const OutlinerRecordEntry* SelectedEntry = Panes->Outliner.FindEntry(LastGizmoSlot))
                 {
-                    GizmoActiveTransform            = {};
-                    GizmoActiveTransform.Position   = { SelectedEntry->PositionX, SelectedEntry->PositionY, SelectedEntry->PositionZ };
-                    GizmoActiveTransform.Rotation.Z = SelectedEntry->RotationZ;
-                    GizmoActiveTransform.Scale      = { SelectedEntry->ScaleX, SelectedEntry->ScaleY, SelectedEntry->ScaleZ };
+                    GizmoActiveTransform          = {};
+                    GizmoActiveTransform.Position = { SelectedEntry->PositionX, SelectedEntry->PositionY, SelectedEntry->PositionZ };
+                    GizmoActiveTransform.Rotation = { SelectedEntry->RotationX, SelectedEntry->RotationY, SelectedEntry->RotationZ };
+                    GizmoActiveTransform.Scale    = { SelectedEntry->ScaleX, SelectedEntry->ScaleY, SelectedEntry->ScaleZ };
                     (void)WorldTransformGizmo.BeginDragInteraction(Hovered, CursorRay, GizmoActiveTransform, RenderRight, RenderUp);
                     CameraInteractiveDrag = true;
                     GizmoOverlayOnly      = true;
@@ -1933,6 +1965,15 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
         else if (ImGui::IsKeyPressed(ImGuiKey_U, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false))
         {
             WorldTransformGizmo.ConfigureHandleFilter(Editor::GizmoHandleFilter::Universal);
+            GizmoOverlayOnly = true;
+        }
+        else if (ImGui::IsKeyPressed(ImGuiKey_X, false))
+        {
+            auto& Disp = Panes->Viewport.AccessDisplaySettings();
+            Disp.GizmoCoordinateSpaceIndex = (Disp.GizmoCoordinateSpaceIndex + 1u) % 3u;
+            WorldTransformGizmo.ConfigureCoordinateSpace(
+                static_cast<Editor::GizmoCoordinateSpace>(Disp.GizmoCoordinateSpaceIndex));
+            SynchronizeShowcaseGizmoAnchor();
             GizmoOverlayOnly = true;
         }
         else if (ImGui::IsKeyPressed(ImGuiKey_F, false))
@@ -3385,18 +3426,57 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
     bool WorldSimStepped = false;
     {
         SimulationSpace::EditorSimulationToolbarState TbState {};
-        TbState.DeltaSeconds      = SafeStep;
-        TbState.CameraWorldMeters = { DesiredCameraOrigin.X, DesiredCameraOrigin.Y, DesiredCameraOrigin.Z };
+        TbState.DeltaSeconds       = SafeStep;
+        TbState.CameraWorldMeters  = { DesiredCameraOrigin.X, DesiredCameraOrigin.Y, DesiredCameraOrigin.Z };
+#ifdef FRONTIER_REPO_ROOT_DIR
+        TbState.RepositoryRootPath = std::filesystem::path(FRONTIER_REPO_ROOT_DIR);
+#endif
+        if (ShowcaseBundle != nullptr)
+        {
+            TbState.BoundWorldScene = &ShowcaseBundle->Scene;
+        }
         if (WorkspaceSessionPanes* ActivePanes = Workspaces.AccessActivePanes())
         {
-            TbState.PlayOrSimulateActive = (ActivePanes->Viewport.QueryExecutionMode() != ViewportExecutionMode::Edit);
+            const ViewportExecutionMode ExecMode = ActivePanes->Viewport.QueryExecutionMode();
+            TbState.PlayOrSimulateActive = (ExecMode != ViewportExecutionMode::Edit);
             TbState.Paused               = ActivePanes->Viewport.QueryPlayPaused();
             TbState.StepRequested        = ActivePanes->Viewport.ConsumeSimulationStepRequest();
+            TbState.BoundOutliner        = &ActivePanes->Outliner;
+
+            if (WorldTransformGizmo.QueryDragging() && LastGizmoSlot.Valid())
+            {
+                if (const OutlinerRecordEntry* DraggedEntry = ActivePanes->Outliner.FindEntry(LastGizmoSlot))
+                {
+                    TbState.ActiveGizmoDraggedCluster = DraggedEntry->BoundClusterInstanceOrdinal;
+                }
+            }
+
+            if (TbState.PlayOrSimulateActive && ImGui::GetCurrentContext() != nullptr && !ImGui::GetIO().WantTextInput)
+            {
+                const bool AllowWasdDrive = (ExecMode == ViewportExecutionMode::Play) && !RightMouseFlyActive;
+                const bool FwdHeld   = ImGui::IsKeyDown(ImGuiKey_UpArrow)    || (AllowWasdDrive && ImGui::IsKeyDown(ImGuiKey_W));
+                const bool BackHeld  = ImGui::IsKeyDown(ImGuiKey_DownArrow)  || (AllowWasdDrive && ImGui::IsKeyDown(ImGuiKey_S));
+                const bool LeftHeldK = ImGui::IsKeyDown(ImGuiKey_LeftArrow)  || (AllowWasdDrive && ImGui::IsKeyDown(ImGuiKey_A));
+                const bool RightHeldK= ImGui::IsKeyDown(ImGuiKey_RightArrow) || (AllowWasdDrive && ImGui::IsKeyDown(ImGuiKey_D));
+                const bool Handbrake = ImGui::IsKeyDown(ImGuiKey_Space);
+
+                TbState.EnableVehicleDriverInput = true;
+                TbState.VehicleDriverInput.Category            = SimulationSpace::PhysicsSpace::VehicleDirectiveCategory::DriverInput;
+                TbState.VehicleDriverInput.ThrottleNormalized  = FwdHeld ? 1.0f : 0.0f;
+                TbState.VehicleDriverInput.BrakeNormalized     = BackHeld ? 1.0f : 0.0f;
+                TbState.VehicleDriverInput.SteeringNormalized  = (RightHeldK ? 1.0f : 0.0f) - (LeftHeldK ? 1.0f : 0.0f);
+                TbState.VehicleDriverInput.HandbrakeNormalized = Handbrake ? 1.0f : 0.0f;
+            }
         }
         WorldSimStepped = SimulationAdapter.SynchronizeToolbarControls(
             WorldSimulation,
             TbState,
             [this]() { return BeginWorldSimulationPlay(); });
+        if (WorldSimStepped)
+        {
+            PendingInteractionWorldRefresh = true;
+            SynchronizeShowcaseGizmoAnchor();
+        }
     }
     if (ShowcaseBundle != nullptr)
     {
@@ -3685,6 +3765,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 std::abs(DisplayCfg.SurfelGiIntensity - LastSurfelGiIntensity) > 0.001f ||
                 std::abs(DisplayCfg.SurfelMaxTraceDistanceM - LastSurfelMaxTraceM) > 0.01f ||
                 DisplayCfg.EmissiveShadowRayBudget != LastEmissiveShadowRays ||
+                DisplayCfg.GizmoCoordinateSpaceIndex != LastGizmoSpaceIndex ||
                 DisplayCfg.MatcapChannelIndex != LastMatcapChannel ||
                 std::abs(DisplayCfg.MatcapRimGain - LastMatcapRimGain) > 0.001f ||
                 std::abs(DisplayCfg.CameraFocalLengthMm - LastCameraFocalMm) > 0.01f ||
@@ -3751,6 +3832,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             LastSurfelGiIntensity  = DisplayCfg.SurfelGiIntensity;
             LastSurfelMaxTraceM    = DisplayCfg.SurfelMaxTraceDistanceM;
             LastEmissiveShadowRays = DisplayCfg.EmissiveShadowRayBudget;
+            LastGizmoSpaceIndex    = DisplayCfg.GizmoCoordinateSpaceIndex;
             LastMatcapChannel      = DisplayCfg.MatcapChannelIndex;
             LastMatcapRimGain      = DisplayCfg.MatcapRimGain;
             LastCameraFocalMm      = DisplayCfg.CameraFocalLengthMm;

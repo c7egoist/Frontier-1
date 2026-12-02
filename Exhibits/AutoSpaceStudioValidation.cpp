@@ -628,7 +628,7 @@ int main(int Argc, char** Argv)
         Tracker.Check(Tel.CameraRigCount == 3u && Tel.ParticleCloudCount == 0u && Tel.TotalMeshTriangles >= 85000u,
             "Lobby 1 rigs & mesh budget verified (3 camera rigs, 0 particles, >= 85k tris)");
 #if FRONTIER_PROFILE_EDITOR
-        Tracker.Check(Tel.OutlinerRowCount == 37u,
+        Tracker.Check(Tel.OutlinerRowCount == 49u,
             "Lobby 1 Editor Outliner populated cleanly via WorldInstanceEditorBridge (rows=" + std::to_string(Tel.OutlinerRowCount) + ")");
 #else
         Tracker.Check(Tel.OutlinerRowCount == 0u, "Lobby 1 Shipping build carries 0 Editor Outliner rows");
@@ -683,14 +683,14 @@ int main(int Argc, char** Argv)
         Tracker.Check(Tel.ParticleCloudCount == 1u && Tel.SimulatedParticleCount == 280u,
             "Lobby 2 ParticleSpace cloud active (ground-dust, 280 simulated particles)");
 #if FRONTIER_PROFILE_EDITOR
-        Tracker.Check(Tel.OutlinerRowCount == 25u,
+        Tracker.Check(Tel.OutlinerRowCount == 41u,
             "Lobby 2 Editor Outliner populated without leak/rocks/foliage (rows=" + std::to_string(Tel.OutlinerRowCount) + ")");
 #else
         Tracker.Check(Tel.OutlinerRowCount == 0u, "Lobby 2 Shipping build carries 0 Editor Outliner rows");
 #endif
 
-        // Confirm zero rock or foliage entities exist in Lobby 2 scene surface registry (4 vehicles + 3 set + 1 fan + 1 softbox + 2 crew + 1 dynamic orb = 12)
-        bool HasFoliageOrRocks = (Tel.SurfaceInstanceCount != 12u);
+        // Confirm zero rock or foliage entities exist in Lobby 2 scene surface registry (4 vehicles * 5 parts + 3 set + 1 fan + 1 softbox + 2 crew + 1 dynamic orb = 28)
+        bool HasFoliageOrRocks = (Tel.SurfaceInstanceCount != 28u);
         const auto& DustNodeList = Lifecycle.InspectLobbyLifecycle().InspectParticleClouds();
         for (const auto& Cloud : DustNodeList)
         {
@@ -702,7 +702,7 @@ int main(int Argc, char** Argv)
                 HasFoliageOrRocks = true;
             }
         }
-        Tracker.Check(!HasFoliageOrRocks, "Lobby 2 leaves rocks & botanical foliage completely blank/omitted (surfaces=12)");
+        Tracker.Check(!HasFoliageOrRocks, "Lobby 2 leaves rocks & botanical foliage completely blank/omitted (surfaces=" + std::to_string(Tel.SurfaceInstanceCount) + ")");
 
         const uint32_t Ticks = Lifecycle.RunBoundedTicks(30u, 1.0 / 60.0);
         Tracker.Check(Ticks == 30u, "Lobby 2 simulated 30 deterministic ticks cleanly");
@@ -746,7 +746,7 @@ int main(int Argc, char** Argv)
         Tracker.Check(Tel.ParticleCloudCount == 1u && Tel.SimulatedParticleCount == 165u && Tel.TotalMeshTriangles >= 115000u,
             "Lobby 3 ParticleSpace active (ground-dust only, 165 active particles, zero tire smoke, >= 115k tris)");
 #if FRONTIER_PROFILE_EDITOR
-        Tracker.Check(Tel.OutlinerRowCount == 27u,
+        Tracker.Check(Tel.OutlinerRowCount == 43u,
             "Lobby 3 Editor Outliner populated without leak (rows=" + std::to_string(Tel.OutlinerRowCount) + ")");
 #else
         Tracker.Check(Tel.OutlinerRowCount == 0u, "Lobby 3 Shipping build carries 0 Editor Outliner rows");
