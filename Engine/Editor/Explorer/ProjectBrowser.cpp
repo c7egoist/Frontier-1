@@ -676,107 +676,25 @@ void ProjectBrowser::EnsurePreviewRendererReady()
     return true;
 }
 
-void SynthesizeInstantPlaceholderCardRgba(
-    BrowserEntryCategory Category,
-    uint32_t             VariantSeed,
-    uint32_t             Width,
-    uint32_t             Height,
-    std::vector<uint8_t>& OutRgba)
-{
-    const uint32_t W = std::max(16u, Width);
-    const uint32_t H = std::max(16u, Height);
-    OutRgba.resize(static_cast<std::size_t>(W) * static_cast<std::size_t>(H) * 4u);
-
-    float AccentR = 0.24f, AccentG = 0.56f, AccentB = 0.96f;
-    if (Category == BrowserEntryCategory::Cad)
-    {
-        AccentR = 0.22f; AccentG = 0.78f; AccentB = 0.68f;
-    }
-    else if (Category == BrowserEntryCategory::Geometry)
-    {
-        AccentR = 0.88f; AccentG = 0.54f; AccentB = 0.26f;
-    }
-
-    const float SunU = 0.28f + 0.14f * static_cast<float>(VariantSeed % 5u);
-    const float HorizonV = 0.58f;
-    const float InvW = 1.0f / static_cast<float>(W);
-    const float InvH = 1.0f / static_cast<float>(H);
-
-    for (uint32_t Y = 0u; Y < H; ++Y)
-    {
-        const float V = (static_cast<float>(Y) + 0.5f) * InvH;
-        uint8_t* Row = OutRgba.data() + static_cast<std::size_t>(Y) * W * 4u;
-        for (uint32_t X = 0u; X < W; ++X)
-        {
-            const float U = (static_cast<float>(X) + 0.5f) * InvW;
-            float R = 0.0f, G = 0.0f, B = 0.0f;
-            if (V <= HorizonV)
-            {
-                const float SkyT = std::clamp(V / HorizonV, 0.0f, 1.0f);
-                R = 0.055f + SkyT * (0.11f + 0.16f * AccentR);
-                G = 0.070f + SkyT * (0.14f + 0.16f * AccentG);
-                B = 0.105f + SkyT * (0.20f + 0.18f * AccentB);
-
-                const float Dx = U - SunU;
-                const float Dy = (V - (HorizonV - 0.12f)) * (static_cast<float>(H) * InvW);
-                const float Glow = std::exp(-(Dx * Dx + Dy * Dy) * 18.0f);
-                R += Glow * (0.20f + 0.22f * AccentR);
-                G += Glow * (0.20f + 0.22f * AccentG);
-                B += Glow * (0.22f + 0.24f * AccentB);
-            }
-            else
-            {
-                const float GroundT = std::clamp((V - HorizonV) / (1.0f - HorizonV), 0.0f, 1.0f);
-                R = 0.075f * (1.0f - 0.45f * GroundT) + 0.04f * AccentR * (1.0f - GroundT);
-                G = 0.085f * (1.0f - 0.45f * GroundT) + 0.04f * AccentG * (1.0f - GroundT);
-                B = 0.105f * (1.0f - 0.45f * GroundT) + 0.05f * AccentB * (1.0f - GroundT);
-
-                const float PerspZ = 0.18f / std::max(0.025f, V - HorizonV);
-                const float PerspX = (U - 0.5f) * PerspZ * 3.2f;
-                const float GridX  = std::abs(PerspX - std::round(PerspX));
-                const float GridZ  = std::abs(PerspZ - std::round(PerspZ));
-                const float Line   = (GridX < 0.035f || GridZ < 0.045f) ? (1.0f - GroundT) * 0.28f : 0.0f;
-                R += Line * AccentR;
-                G += Line * AccentG;
-                B += Line * AccentB;
-            }
-
-            if (std::abs(V - HorizonV) < InvH * 1.35f)
-            {
-                R += 0.24f * AccentR;
-                G += 0.24f * AccentG;
-                B += 0.28f * AccentB;
-            }
-
-            Row[X * 4u + 0u] = static_cast<uint8_t>(std::clamp(R * 255.0f, 0.0f, 255.0f));
-            Row[X * 4u + 1u] = static_cast<uint8_t>(std::clamp(G * 255.0f, 0.0f, 255.0f));
-            Row[X * 4u + 2u] = static_cast<uint8_t>(std::clamp(B * 255.0f, 0.0f, 255.0f));
-            Row[X * 4u + 3u] = 255u;
-        }
-    }
-}
-
 void ProjectBrowser::RenderThumbnailForEntry(BrowserCollectionEntry& Entry, uint32_t ViewOrdinal)
 {
     if (!Entry.ViewThumbnailPaths.empty())
     {
-        for (std::size_t Try = 0u; Try < Entry.ViewThumbnailPaths.size(); ++Try)
+        const std::filesystem::path& ThumbPath =
+            Entry.ViewThumbnailPaths[static_cast<std::size_t>(ViewOrdinal) % Entry.ViewThumbnailPaths.size()];
+        std::vector<uint8_t> DiskRgba {};
+        uint32_t DiskW = 0u, DiskH = 0u;
+        if (LoadDiskPngPreviewRgba(ThumbPath, DiskRgba, DiskW, DiskH))
         {
-            const std::size_t PathIdx = (static_cast<std::size_t>(ViewOrdinal) + Try) % Entry.ViewThumbnailPaths.size();
-            std::vector<uint8_t> DiskRgba {};
-            uint32_t DiskW = 0u, DiskH = 0u;
-            if (LoadDiskPngPreviewRgba(Entry.ViewThumbnailPaths[PathIdx], DiskRgba, DiskW, DiskH))
+            Entry.ThumbnailRgba = std::move(DiskRgba);
+            Entry.ThumbnailW    = DiskW;
+            Entry.ThumbnailH    = DiskH;
+            if (Entry.ThumbnailTex == nullptr)
             {
-                Entry.ThumbnailRgba = std::move(DiskRgba);
-                Entry.ThumbnailW    = DiskW;
-                Entry.ThumbnailH    = DiskH;
-                if (Entry.ThumbnailTex == nullptr)
-                {
-                    Entry.ThumbnailTex = std::make_unique<ImTextureData>();
-                }
-                UploadRgbaToTextureData(*Entry.ThumbnailTex, Entry.ThumbnailRgba.data(), Entry.ThumbnailW, Entry.ThumbnailH);
-                return;
+                Entry.ThumbnailTex = std::make_unique<ImTextureData>();
             }
+            UploadRgbaToTextureData(*Entry.ThumbnailTex, Entry.ThumbnailRgba.data(), Entry.ThumbnailW, Entry.ThumbnailH);
+            return;
         }
     }
 
@@ -799,16 +717,65 @@ void ProjectBrowser::RenderThumbnailForEntry(BrowserCollectionEntry& Entry, uint
         }
     }
 
-    // Fast (< 0.25 ms) procedural studio placeholder card when level screenshot PNG does not yet exist on disk.
-    // Real level screenshots are captured & saved automatically by EditorLifecycle on level open/switch/close!
-    Entry.ThumbnailW = 264u;
-    Entry.ThumbnailH = 160u;
-    SynthesizeInstantPlaceholderCardRgba(
-        Entry.Category,
-        Entry.CameraPresetIdx + ViewOrdinal,
-        Entry.ThumbnailW,
-        Entry.ThumbnailH,
-        Entry.ThumbnailRgba);
+    EnsurePreviewRendererReady();
+
+    GeometricRaster::PerspectiveCameraBasis Cam = PreviewSceneBundle->EditorCamera;
+    Cam.ViewportWidthPx  = 264u;
+    Cam.ViewportHeightPx = 160u;
+
+    const uint32_t Preset = (Entry.CameraPresetIdx + ViewOrdinal) % 5u;
+    switch (Preset)
+    {
+    case 0u:
+        Cam.CameraOrigin = { 0.00f, -3.55f, 0.42f };
+        Cam.TargetPoint  = { 0.00f,  0.55f, 0.15f };
+        break;
+    case 1u:
+        Cam.CameraOrigin = { -1.65f, -2.75f, 0.65f };
+        Cam.TargetPoint  = {  0.15f,  0.40f, 0.05f };
+        break;
+    case 2u:
+        Cam.CameraOrigin = {  1.70f, -2.65f, 0.58f };
+        Cam.TargetPoint  = { -0.15f,  0.45f, 0.08f };
+        break;
+    case 3u:
+        Cam.CameraOrigin = { -0.85f, -1.95f, 0.92f };
+        Cam.TargetPoint  = { -0.45f,  0.20f, -0.35f };
+        break;
+    default:
+        Cam.CameraOrigin = {  0.90f, -2.10f, 0.25f };
+        Cam.TargetPoint  = {  0.30f,  0.55f, -0.20f };
+        break;
+    }
+
+    std::vector<uint8_t> DisplayRgba {};
+    uint32_t             OutW        = Cam.ViewportWidthPx;
+    uint32_t             OutH        = Cam.ViewportHeightPx;
+    bool                 GpuRendered = false;
+    if (GpuPreviewRenderer != nullptr && GpuPreviewRenderer->QueryReady())
+    {
+        GpuRendered = GpuPreviewRenderer->RenderWorldViewportRgba8(
+            GeometricRaster::WorldRenderTier::Tier1GtxCalibrated,
+            Cam,
+            PreviewSceneBundle->Scene,
+            0u,
+            DisplayRgba);
+    }
+    if (!GpuRendered)
+    {
+        auto CpuOutput = PreviewWorldRenderer->RenderWorldFrame(
+            GeometricRaster::WorldRenderTier::Tier1GtxCalibrated,
+            Cam,
+            Cam,
+            PreviewSceneBundle->Scene);
+        OutW        = CpuOutput.WidthPx;
+        OutH        = CpuOutput.HeightPx;
+        DisplayRgba = std::move(CpuOutput.DisplayRgba8);
+    }
+
+    Entry.ThumbnailRgba = std::move(DisplayRgba);
+    Entry.ThumbnailW    = OutW;
+    Entry.ThumbnailH    = OutH;
     if (Entry.ThumbnailTex == nullptr)
     {
         Entry.ThumbnailTex = std::make_unique<ImTextureData>();
@@ -822,14 +789,56 @@ void ProjectBrowser::RefreshReaderPreviewTexture()
     {
         return;
     }
-    const auto& ActiveEntry = Collection[static_cast<std::size_t>(ActiveEntryIndex)];
-
-    if (ActiveEntry.Category == BrowserEntryCategory::Cad && !ActiveEntry.FilePath.empty())
+    const auto& ActiveCadEntry = Collection[static_cast<std::size_t>(ActiveEntryIndex)];
+    if (!ActiveCadEntry.ViewThumbnailPaths.empty())
     {
-        const std::string ExtLower = LowercaseString(ActiveEntry.FilePath.extension().string());
+        const std::filesystem::path& MainThumbPath =
+            ActiveCadEntry.ViewThumbnailPaths[static_cast<std::size_t>(ActiveViewIndex) % ActiveCadEntry.ViewThumbnailPaths.size()];
+        std::vector<uint8_t> MainDiskRgba {};
+        uint32_t MainDiskW = 0u, MainDiskH = 0u;
+        if (LoadDiskPngPreviewRgba(MainThumbPath, MainDiskRgba, MainDiskW, MainDiskH))
+        {
+            ReaderPreviewRgba = std::move(MainDiskRgba);
+            ReaderPreviewW    = MainDiskW;
+            ReaderPreviewH    = MainDiskH;
+            if (ReaderPreviewTex == nullptr)
+            {
+                ReaderPreviewTex = std::make_unique<ImTextureData>();
+            }
+            UploadRgbaToTextureData(*ReaderPreviewTex, ReaderPreviewRgba.data(), ReaderPreviewW, ReaderPreviewH);
+            if (ReaderViewThumbs.size() < ActiveCadEntry.ViewTitles.size())
+            {
+                ReaderViewThumbs.resize(ActiveCadEntry.ViewTitles.size());
+            }
+            for (std::size_t VIdx = 0u; VIdx < ActiveCadEntry.ViewTitles.size(); ++VIdx)
+            {
+                if (ReaderViewThumbs[VIdx] == nullptr)
+                {
+                    ReaderViewThumbs[VIdx] = std::make_unique<ImTextureData>();
+                }
+                const std::filesystem::path& ViewPath =
+                    ActiveCadEntry.ViewThumbnailPaths[VIdx % ActiveCadEntry.ViewThumbnailPaths.size()];
+                std::vector<uint8_t> ViewRgba {};
+                uint32_t ViewW = 0u, ViewH = 0u;
+                if (LoadDiskPngPreviewRgba(ViewPath, ViewRgba, ViewW, ViewH))
+                {
+                    UploadRgbaToTextureData(*ReaderViewThumbs[VIdx], ViewRgba.data(), ViewW, ViewH);
+                }
+                else
+                {
+                    UploadRgbaToTextureData(*ReaderViewThumbs[VIdx], ReaderPreviewRgba.data(), ReaderPreviewW, ReaderPreviewH);
+                }
+            }
+            return;
+        }
+    }
+
+    if (ActiveCadEntry.Category == BrowserEntryCategory::Cad && !ActiveCadEntry.FilePath.empty())
+    {
+        const std::string ExtLower = LowercaseString(ActiveCadEntry.FilePath.extension().string());
         std::vector<uint8_t> EmbeddedRgba {};
         uint32_t EmbeddedW = 0u, EmbeddedH = 0u;
-        if (MatchesSolidArcSketchSuffix(ExtLower) && LoadSolidArcPreviewRgba(ActiveEntry.FilePath, EmbeddedRgba, EmbeddedW, EmbeddedH))
+        if (MatchesSolidArcSketchSuffix(ExtLower) && LoadSolidArcPreviewRgba(ActiveCadEntry.FilePath, EmbeddedRgba, EmbeddedW, EmbeddedH))
         {
             ReaderPreviewRgba = std::move(EmbeddedRgba);
             ReaderPreviewW    = EmbeddedW;
@@ -839,11 +848,11 @@ void ProjectBrowser::RefreshReaderPreviewTexture()
                 ReaderPreviewTex = std::make_unique<ImTextureData>();
             }
             UploadRgbaToTextureData(*ReaderPreviewTex, ReaderPreviewRgba.data(), ReaderPreviewW, ReaderPreviewH);
-            if (ReaderViewThumbs.size() < ActiveEntry.ViewTitles.size())
+            if (ReaderViewThumbs.size() < ActiveCadEntry.ViewTitles.size())
             {
-                ReaderViewThumbs.resize(ActiveEntry.ViewTitles.size());
+                ReaderViewThumbs.resize(ActiveCadEntry.ViewTitles.size());
             }
-            for (std::size_t VIdx = 0u; VIdx < ActiveEntry.ViewTitles.size(); ++VIdx)
+            for (std::size_t VIdx = 0u; VIdx < ActiveCadEntry.ViewTitles.size(); ++VIdx)
             {
                 if (ReaderViewThumbs[VIdx] == nullptr)
                 {
@@ -855,72 +864,107 @@ void ProjectBrowser::RefreshReaderPreviewTexture()
         }
     }
 
-    bool LoadedMainFromDisk = false;
-    if (!ActiveEntry.ViewThumbnailPaths.empty())
+    EnsurePreviewRendererReady();
+
+    GeometricRaster::PerspectiveCameraBasis Cam = PreviewSceneBundle->EditorCamera;
+    Cam.ViewportWidthPx  = 560u;
+    Cam.ViewportHeightPx = 384u;
+
+    const float YawShift = static_cast<float>(ActiveViewIndex) * 0.48f - static_cast<float>(ActiveRevisionIndex) * 0.22f;
+    const float Dist     = 3.45f;
+    Cam.CameraOrigin     = {
+        std::sin(YawShift) * Dist * 0.65f,
+        -std::cos(YawShift) * Dist,
+        0.42f + static_cast<float>(ActiveViewIndex) * 0.16f,
+    };
+    Cam.TargetPoint = { 0.00f, 0.48f, 0.08f };
+
+    std::vector<uint8_t> MainRgba {};
+    uint32_t             MainW    = Cam.ViewportWidthPx;
+    uint32_t             MainH    = Cam.ViewportHeightPx;
+    bool                 GpuReady = (GpuPreviewRenderer != nullptr && GpuPreviewRenderer->QueryReady());
+    bool                 MainDone = false;
+    if (GpuReady)
     {
-        const std::filesystem::path& MainThumbPath =
-            ActiveEntry.ViewThumbnailPaths[static_cast<std::size_t>(ActiveViewIndex) % ActiveEntry.ViewThumbnailPaths.size()];
-        std::vector<uint8_t> MainDiskRgba {};
-        uint32_t MainDiskW = 0u, MainDiskH = 0u;
-        if (LoadDiskPngPreviewRgba(MainThumbPath, MainDiskRgba, MainDiskW, MainDiskH))
-        {
-            ReaderPreviewRgba  = std::move(MainDiskRgba);
-            ReaderPreviewW     = MainDiskW;
-            ReaderPreviewH     = MainDiskH;
-            LoadedMainFromDisk = true;
-        }
+        MainDone = GpuPreviewRenderer->RenderWorldViewportRgba8(
+            GeometricRaster::WorldRenderTier::Tier1GtxCalibrated,
+            Cam,
+            PreviewSceneBundle->Scene,
+            0u,
+            MainRgba);
     }
-    if (!LoadedMainFromDisk)
+    if (!MainDone)
     {
-        ReaderPreviewW = 560u;
-        ReaderPreviewH = 384u;
-        SynthesizeInstantPlaceholderCardRgba(
-            ActiveEntry.Category,
-            ActiveEntry.CameraPresetIdx + ActiveViewIndex,
-            ReaderPreviewW,
-            ReaderPreviewH,
-            ReaderPreviewRgba);
+        auto CpuOutput = PreviewWorldRenderer->RenderWorldFrame(
+            GeometricRaster::WorldRenderTier::Tier1GtxCalibrated,
+            Cam,
+            Cam,
+            PreviewSceneBundle->Scene);
+        MainW    = CpuOutput.WidthPx;
+        MainH    = CpuOutput.HeightPx;
+        MainRgba = std::move(CpuOutput.DisplayRgba8);
     }
 
+    ReaderPreviewRgba = std::move(MainRgba);
+    ReaderPreviewW    = MainW;
+    ReaderPreviewH    = MainH;
     if (ReaderPreviewTex == nullptr)
     {
         ReaderPreviewTex = std::make_unique<ImTextureData>();
     }
     UploadRgbaToTextureData(*ReaderPreviewTex, ReaderPreviewRgba.data(), ReaderPreviewW, ReaderPreviewH);
 
+    // Populate distinct camera angles for each view in the left Reader sequence rail
+    const auto& ActiveEntry = Collection[static_cast<std::size_t>(ActiveEntryIndex)];
     if (ReaderViewThumbs.size() < ActiveEntry.ViewTitles.size())
     {
         ReaderViewThumbs.resize(ActiveEntry.ViewTitles.size());
     }
     for (std::size_t VIdx = 0u; VIdx < ActiveEntry.ViewTitles.size(); ++VIdx)
     {
+        GeometricRaster::PerspectiveCameraBasis ThumbCam = PreviewSceneBundle->EditorCamera;
+        ThumbCam.ViewportWidthPx  = 220u;
+        ThumbCam.ViewportHeightPx = 148u;
+        const float VYaw          = static_cast<float>(VIdx) * 0.52f - static_cast<float>(ActiveRevisionIndex) * 0.22f;
+        ThumbCam.CameraOrigin     = {
+            std::sin(VYaw) * 3.45f * 0.65f,
+            -std::cos(VYaw) * 3.45f,
+            0.42f + static_cast<float>(VIdx) * 0.16f,
+        };
+        ThumbCam.TargetPoint = { 0.00f, 0.48f, 0.08f };
+        std::vector<uint8_t> ThumbRgba {};
+        uint32_t             ThumbW    = ThumbCam.ViewportWidthPx;
+        uint32_t             ThumbH    = ThumbCam.ViewportHeightPx;
+        bool                 ThumbDone = false;
+        if (GpuReady)
+        {
+            ThumbDone = GpuPreviewRenderer->RenderWorldViewportRgba8(
+                GeometricRaster::WorldRenderTier::Tier1GtxCalibrated,
+                ThumbCam,
+                PreviewSceneBundle->Scene,
+                0u,
+                ThumbRgba);
+        }
+        if (!ThumbDone)
+        {
+            const auto ThumbOutput = PreviewWorldRenderer->RenderWorldFrame(
+                GeometricRaster::WorldRenderTier::Tier1GtxCalibrated,
+                ThumbCam,
+                ThumbCam,
+                PreviewSceneBundle->Scene);
+            ThumbW    = ThumbOutput.WidthPx;
+            ThumbH    = ThumbOutput.HeightPx;
+            ThumbRgba = ThumbOutput.DisplayRgba8;
+        }
         if (ReaderViewThumbs[VIdx] == nullptr)
         {
             ReaderViewThumbs[VIdx] = std::make_unique<ImTextureData>();
         }
-        std::vector<uint8_t> ViewRgba {};
-        uint32_t ViewW = 0u, ViewH = 0u;
-        if (!ActiveEntry.ViewThumbnailPaths.empty() &&
-            LoadDiskPngPreviewRgba(
-                ActiveEntry.ViewThumbnailPaths[VIdx % ActiveEntry.ViewThumbnailPaths.size()],
-                ViewRgba,
-                ViewW,
-                ViewH))
-        {
-            UploadRgbaToTextureData(*ReaderViewThumbs[VIdx], ViewRgba.data(), ViewW, ViewH);
-        }
-        else
-        {
-            ViewW = 220u;
-            ViewH = 148u;
-            SynthesizeInstantPlaceholderCardRgba(
-                ActiveEntry.Category,
-                ActiveEntry.CameraPresetIdx + static_cast<uint32_t>(VIdx),
-                ViewW,
-                ViewH,
-                ViewRgba);
-            UploadRgbaToTextureData(*ReaderViewThumbs[VIdx], ViewRgba.data(), ViewW, ViewH);
-        }
+        UploadRgbaToTextureData(
+            *ReaderViewThumbs[VIdx],
+            ThumbRgba.data(),
+            ThumbW,
+            ThumbH);
     }
 }
 
@@ -994,16 +1038,6 @@ void ProjectBrowser::InitializeDefaultCollection(
         Entry.Notes           = std::move(Notes);
         Entry.Starred         = Starred;
         Entry.CameraPresetIdx = CamPreset;
-        if (Entry.Category == BrowserEntryCategory::Project && !Entry.FilePath.empty())
-        {
-            const std::filesystem::path ShotsDir = Entry.FilePath.parent_path() / "Saved" / "Screenshots";
-            const std::size_t ViewCount = std::max<std::size_t>(1u, Entry.ViewTitles.size());
-            Entry.ViewThumbnailPaths.reserve(ViewCount);
-            for (std::size_t V = 0u; V < ViewCount; ++V)
-            {
-                Entry.ViewThumbnailPaths.push_back(ShotsDir / ("Level_" + std::to_string(V) + ".png"));
-            }
-        }
         RenderThumbnailForEntry(Entry, 0u);
         Collection.push_back(std::move(Entry));
     };
@@ -1247,13 +1281,6 @@ bool ProjectBrowser::RegisterDiskPathInCollection(const std::filesystem::path& D
                 }
             }
         }
-        const std::filesystem::path ShotsDir = DiskPath.parent_path() / "Saved" / "Screenshots";
-        const std::size_t TargetCount = std::max<std::size_t>(1u, Entry.ViewTitles.size());
-        while (Entry.ViewThumbnailPaths.size() < TargetCount)
-        {
-            const std::size_t V = Entry.ViewThumbnailPaths.size();
-            Entry.ViewThumbnailPaths.push_back(ShotsDir / ("Level_" + std::to_string(V) + ".png"));
-        }
     }
 
     RenderThumbnailForEntry(Entry, 0u);
@@ -1331,38 +1358,6 @@ void ProjectBrowser::ReturnToLibrary() noexcept
 {
     ActiveEntryIndex     = -1;
     RevisionDropdownOpen = false;
-}
-
-void ProjectBrowser::RefreshEntryThumbnailsFromDisk()
-{
-    for (auto& Entry : Collection)
-    {
-        if (Entry.Category == BrowserEntryCategory::Project && !Entry.FilePath.empty())
-        {
-            if (const auto* SceneAdapter = Lifecycle::ProjectEditorSceneRegistry::FindMatchingAdapter(Entry.FilePath);
-                SceneAdapter != nullptr && SceneAdapter->QueryBrowserDescriptor)
-            {
-                Lifecycle::ProjectBrowserDisplayDescriptor Desc {};
-                if (SceneAdapter->QueryBrowserDescriptor(Entry.FilePath, FrontierRootDir, Desc) &&
-                    !Desc.ViewThumbnailPaths.empty())
-                {
-                    Entry.ViewThumbnailPaths = std::move(Desc.ViewThumbnailPaths);
-                }
-            }
-            const std::filesystem::path ShotsDir = Entry.FilePath.parent_path() / "Saved" / "Screenshots";
-            const std::size_t TargetCount = std::max<std::size_t>(1u, Entry.ViewTitles.size());
-            while (Entry.ViewThumbnailPaths.size() < TargetCount)
-            {
-                const std::size_t V = Entry.ViewThumbnailPaths.size();
-                Entry.ViewThumbnailPaths.push_back(ShotsDir / ("Level_" + std::to_string(V) + ".png"));
-            }
-        }
-        RenderThumbnailForEntry(Entry, 0u);
-    }
-    if (ActiveEntryIndex >= 0 && static_cast<std::size_t>(ActiveEntryIndex) < Collection.size())
-    {
-        RefreshReaderPreviewTexture();
-    }
 }
 
 void ProjectBrowser::Render(Rectangle2D ViewportBounds, double DeltaSeconds, float DpiScale)

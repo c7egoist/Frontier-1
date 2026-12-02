@@ -16,7 +16,7 @@
 #include "SurfelGiCommon.slang"
 
 [[vk::binding(0, 0)]]  ConstantBuffer<GpuSurfelGiFrameUniforms>   uFrame;
-[[vk::binding(1, 0)]]  SurfelAccelSlotType                        CwbvhNodes;
+[[vk::binding(1, 0)]]  StructuredBuffer<float4>                   CwbvhNodes;
 [[vk::binding(2, 0)]]  StructuredBuffer<float4>                   CwbvhTris;
 [[vk::binding(3, 0)]]  StructuredBuffer<GpuCwbvhTlasNode32>       TlasNodes;
 [[vk::binding(4, 0)]]  StructuredBuffer<GpuCwbvhTlasInstance128>  TlasInstances;
@@ -46,10 +46,8 @@ groupshared uint   sTileBoundsU[6];
 groupshared uint   sActiveLumMask[4];
 groupshared float4 sTileRefPlane;
 groupshared uint   sTileRayConsensus[3];
-#ifndef FRONTIER_USE_HW_RAY_QUERY
 groupshared uint   sShadowTlasStack[64][kDirectTlasStackMax];
 groupshared uint   sShadowBlasStack[64][kDirectBlasStackMax];
-#endif
 
 uint DirectFloatToOrderedUint(float V)
 {
@@ -119,20 +117,6 @@ SurfelShadowHit TraceDirectShadowSharedSram(
     float  TMax,
     bool   HeroGlassMode)
 {
-#ifdef FRONTIER_USE_HW_RAY_QUERY
-    return TraceSurfelShadowTransmittance(
-        CwbvhNodes,
-        CwbvhTris,
-        TlasNodes,
-        TlasInstances,
-        TlasPrimIndices,
-        uFrame.SceneMeta.x,
-        Origin,
-        Dir,
-        TMin,
-        TMax,
-        HeroGlassMode);
-#else
     SurfelShadowHit Out;
     Out.Transmittance = float3(1.0, 1.0, 1.0);
     Out.FirstBlockerT = -1.0;
@@ -394,7 +378,6 @@ SurfelShadowHit TraceDirectShadowSharedSram(
         Out.Transmittance = GlassTrans;
     }
     return Out;
-#endif
 }
 
 // Exact 3D G-Buffer contact-tube check: seals the 4-18 mm CWBVH normal-offset gap under tyres, tripod feet,
@@ -959,6 +942,10 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
                         DoTrace = true;
                     }
                 }
+                else if (TraceLocalShadows && Slot > 0u)
+                {
+                    Vis = lerp(float3(0.35), float3(1.0), KeyVis);
+                }
             }
         }
 
@@ -1088,9 +1075,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
     }
 
     float LocalScalarVis = (UnoccludedLumaSum > 1.0e-4) ? saturate(ShadowedLumaSum / max(1.0e-4, UnoccludedLumaSum)) : 1.0;
-    // Never stamp Top-4 directional shadow silhouettes onto untraced residual lights located at unrelated angles.
-    ShadowedLocalDiff += ResidualDiff;
-    ShadowedLocalSpec += ResidualSpec;
+    float ResidScale     = lerp(0.30, 1.0, LocalScalarVis);
+    ShadowedLocalDiff += ResidualDiff * ResidScale;
+    ShadowedLocalSpec += ResidualSpec * ResidScale;
 
     float Tier1ShadowedLuma = dot(ShadowedLocalDiff, float3(0.2126, 0.7152, 0.0722));
     float PromotedLuma      = 0.0;

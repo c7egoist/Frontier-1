@@ -11,7 +11,6 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
-#include <fstream>
 #include <limits>
 #include <numeric>
 
@@ -113,45 +112,16 @@ void BuildCwbvh8FromVertexBuffer(
         return;
     }
 
-    // Explicitly disable tinybvh's global static JobSystem thread pool: BVHBase checks settings.enableThreading
-    // and BVHContext callbacks (NOT deprecated threadedBuild), and SynchronizeCompressedBvh8Accelerator already
-    // parallelizes BLAS builds safely at a higher level across std::async tasks.
-    tinybvh::BVHContext SerialCtx {};
-    SerialCtx.spawn        = nullptr;
-    SerialCtx.barrier      = nullptr;
-    SerialCtx.parallel_for = nullptr;
-
-    // tinybvh's BVH8_CWBVH::ConvertFrom triggers BVH_FATAL_ERROR_IF(bvh8.mbvhNode[0].isLeaf()) whenever
-    // BuildTriCount <= 3 (e.g. 2-triangle quad floors, walls, or portal cards, since SplitLeafs(3) only splits
-    // leaves with triCount > 3). Pad <4-triangle meshes to 4 primitives using zero-area point triangles at
-    // Vertices[0]: zero AABB expansion, guaranteed SplitLeafs(3) internal root split, and E1=E2=0 (Det == 0)
-    // so neither CPU nor GPU Moeller-Trumbore can ever intersect the padding entries.
-    std::vector<tinybvh::bvhvec4> PaddedVertices;
-    const tinybvh::bvhvec4*       BuildVertsPtr  = Vertices.data();
-    uint32_t                      BuildTriCount  = TriCount;
-    if (TriCount < 4u)
+    tinybvh::BVH8_CWBVH Tree;
+    Tree.threadedBuild = false; // Deterministic single-pass build across all worker threads
+    if (EnableSpatialSplits && TriCount >= 16u)
     {
-        BuildTriCount = 4u;
-        PaddedVertices.assign(Vertices.begin(), Vertices.end());
-        const tinybvh::bvhvec4 Anchor = Vertices[0];
-        while (PaddedVertices.size() < static_cast<std::size_t>(BuildTriCount) * 3u)
-        {
-            PaddedVertices.push_back(Anchor);
-        }
-        BuildVertsPtr = PaddedVertices.data();
-    }
-
-    tinybvh::BVH8_CWBVH Tree(SerialCtx);
-    Tree.threadedBuild            = false;
-    Tree.settings.enableThreading = false;
-    if (EnableSpatialSplits && BuildTriCount >= 16u)
-    {
-        Tree.BuildHQ(BuildVertsPtr, BuildTriCount);
+        Tree.BuildHQ(Vertices.data(), TriCount);
         OutBlas.UsedSpatialSplits = true;
     }
     else
     {
-        Tree.Build(BuildVertsPtr, BuildTriCount);
+        Tree.Build(Vertices.data(), TriCount);
     }
 
     if (Tree.bvh8Data == nullptr || Tree.usedBlocks == 0u || Tree.bvh8Tris == nullptr || Tree.usedTriBlocks == 0u)
@@ -166,15 +136,14 @@ void BuildCwbvh8FromVertexBuffer(
     OutBlas.TrisFloat4.resize(Tree.usedTriBlocks);
     std::memcpy(OutBlas.TrisFloat4.data(), Tree.bvh8Tris, static_cast<std::size_t>(Tree.usedTriBlocks) * sizeof(std::array<float, 4u>));
 
-    // Tag v0.w with bit 31 = OpaqueShadowBit so AnyHit shadow traversal skips glass/transparent & padded point tris without touching ShadingAttribs!
+    // Tag v0.w with bit 31 = OpaqueShadowBit so AnyHit shadow traversal skips glass/transparent tris without touching ShadingAttribs!
     const uint32_t PackedTriCount = Tree.usedTriBlocks / 3u;
     for (uint32_t K = 0u; K < PackedTriCount; ++K)
     {
         float& PrimFloat = OutBlas.TrisFloat4[K * 3u + 2u][3];
         const uint32_t OrigPrim = std::bit_cast<uint32_t>(PrimFloat) & 0x7FFFFFFFu;
-        const uint32_t SafePrim = (OrigPrim < TriCount) ? OrigPrim : 0u;
-        const bool IsOpaque = (OrigPrim < TriCount) && ((OrigPrim < OpaqueFlags.size()) ? (OpaqueFlags[OrigPrim] != 0u) : true);
-        const uint32_t Tagged = SafePrim | (IsOpaque ? kCwbvhOpaqueShadowBit : 0u);
+        const bool IsOpaque = (OrigPrim < OpaqueFlags.size()) ? (OpaqueFlags[OrigPrim] != 0u) : true;
+        const uint32_t Tagged = OrigPrim | (IsOpaque ? kCwbvhOpaqueShadowBit : 0u);
         PrimFloat = std::bit_cast<float>(Tagged);
     }
 }
@@ -568,31 +537,26 @@ bool TraverseBlasCwbvh8Cpu(
 //                                                    PUBLIC BUILDERS
 //------------------------------------------------------------------------------------------------------------------------
 
-bool ExtractClusterPyramidLevel0ShadingAndPositions(
+bool BuildCompressedBvh8BlasFromClusterPyramid(
     const ClusterPyramid&       Pyramid,
     CompressedBvh8Blas&         OutBlas,
-    std::vector<float>*         OutFlatPositionsFloat3,
-    bool*                       OutAllTrianglesOpaque,
+    bool                        EnableSpatialSplits,
     const std::vector<uint8_t>* MaterialOpaqueFlags)
 {
     OutBlas = {};
-    if (OutFlatPositionsFloat3 != nullptr)
-    {
-        OutFlatPositionsFloat3->clear();
-    }
-    if (OutAllTrianglesOpaque != nullptr)
-    {
-        *OutAllTrianglesOpaque = true;
-    }
     if (Pyramid.Clusters.empty() || Pyramid.Positions.empty() || Pyramid.Triangles.empty())
     {
         return false;
     }
 
+    std::vector<tinybvh::bvhvec4> Vertices;
+    std::vector<uint8_t>          OpaqueFlags;
+    OutBlas.ShadingAttribs.clear();
+
     Axis3D BMin {  1.0e30f,  1.0e30f,  1.0e30f };
     Axis3D BMax { -1.0e30f, -1.0e30f, -1.0e30f };
-    bool   AllOpaque = true;
 
+    // Extract Level-0 finest triangles once per unique ClusterPyramid asset
     for (const ClusterHeaderEntry& Cls : Pyramid.Clusters)
     {
         if (Cls.HierarchyLevel != 0u)
@@ -639,27 +603,16 @@ bool ExtractClusterPyramidLevel0ShadingAndPositions(
             BMax.Y = std::max({ BMax.Y, V0.Y, V1.Y, V2.Y });
             BMax.Z = std::max({ BMax.Z, V0.Z, V1.Z, V2.Z });
 
-            if (OutFlatPositionsFloat3 != nullptr)
-            {
-                OutFlatPositionsFloat3->push_back(V0.X);
-                OutFlatPositionsFloat3->push_back(V0.Y);
-                OutFlatPositionsFloat3->push_back(V0.Z);
-                OutFlatPositionsFloat3->push_back(V1.X);
-                OutFlatPositionsFloat3->push_back(V1.Y);
-                OutFlatPositionsFloat3->push_back(V1.Z);
-                OutFlatPositionsFloat3->push_back(V2.X);
-                OutFlatPositionsFloat3->push_back(V2.Y);
-                OutFlatPositionsFloat3->push_back(V2.Z);
-            }
+            Vertices.emplace_back(V0.X, V0.Y, V0.Z, 0.0f);
+            Vertices.emplace_back(V1.X, V1.Y, V1.Z, 0.0f);
+            Vertices.emplace_back(V2.X, V2.Y, V2.Z, 0.0f);
 
             const uint16_t MatSlot = Tri.MaterialOrdinal;
+            // When Tri.MaterialOrdinal == 0, the instance's MaterialSlot & CastShadows flag govern opacity (never slot 0!).
             const bool IsOpaque = (MatSlot != 0u && MaterialOpaqueFlags != nullptr && MatSlot < MaterialOpaqueFlags->size())
                 ? ((*MaterialOpaqueFlags)[MatSlot] != 0u)
                 : true;
-            if (!IsOpaque)
-            {
-                AllOpaque = false;
-            }
+            OpaqueFlags.push_back(IsOpaque ? 1u : 0u);
 
             GpuCwbvhTriShading64 Attrib {};
             const uint32_t MetaWord =
@@ -678,6 +631,7 @@ bool ExtractClusterPyramidLevel0ShadingAndPositions(
             Attrib.Normal2AndUvB[1]  = N2.Y;
             Attrib.Normal2AndUvB[2]  = N2.Z;
 
+            // Preserve real authored CornerUV0..2 from ClusterTriangleEntry (fallback to box projection only if all zero)
             const bool HasAuthoredUvs =
                 (std::fabs(Tri.CornerUV0.U) + std::fabs(Tri.CornerUV0.V) +
                  std::fabs(Tri.CornerUV1.U) + std::fabs(Tri.CornerUV1.V) +
@@ -707,259 +661,14 @@ bool ExtractClusterPyramidLevel0ShadingAndPositions(
         }
     }
 
-    if (OutBlas.ShadingAttribs.empty())
+    if (Vertices.empty())
     {
         return false;
     }
     OutBlas.LocalBoundsMin = BMin;
     OutBlas.LocalBoundsMax = BMax;
-    OutBlas.TriangleCount  = static_cast<uint32_t>(OutBlas.ShadingAttribs.size());
-    if (OutAllTrianglesOpaque != nullptr)
-    {
-        *OutAllTrianglesOpaque = AllOpaque;
-    }
-    return true;
-}
-
-bool BuildCompressedBvh8BlasFromClusterPyramid(
-    const ClusterPyramid&       Pyramid,
-    CompressedBvh8Blas&         OutBlas,
-    bool                        EnableSpatialSplits,
-    const std::vector<uint8_t>* MaterialOpaqueFlags)
-{
-    std::vector<float> FlatPos;
-    if (!ExtractClusterPyramidLevel0ShadingAndPositions(Pyramid, OutBlas, &FlatPos, nullptr, MaterialOpaqueFlags))
-    {
-        return false;
-    }
-
-    const std::size_t TriCount = OutBlas.ShadingAttribs.size();
-    std::vector<tinybvh::bvhvec4> Vertices(TriCount * 3u);
-    std::vector<uint8_t>          OpaqueFlags(TriCount, 1u);
-    for (std::size_t T = 0u; T < TriCount; ++T)
-    {
-        for (std::size_t K = 0u; K < 3u; ++K)
-        {
-            const std::size_t Base = (T * 3u + K) * 3u;
-            Vertices[T * 3u + K] = tinybvh::bvhvec4(FlatPos[Base + 0u], FlatPos[Base + 1u], FlatPos[Base + 2u], 0.0f);
-        }
-        OpaqueFlags[T] = ((OutBlas.ShadingAttribs[T].MaterialClusterPack[0] & (1u << 16u)) != 0u) ? 1u : 0u;
-    }
-
     BuildCwbvh8FromVertexBuffer(Vertices, OpaqueFlags, EnableSpatialSplits, OutBlas);
     return (OutBlas.NodeCount > 0u);
-}
-
-namespace
-{
-
-struct alignas(8) CompressedBvh8CacheHeader
-{
-    uint32_t Magic             = kCompressedBvh8CacheMagic;
-    uint32_t Version           = kCompressedBvh8CacheVer;
-    uint64_t ContentHash       = 0ull;
-    uint32_t NodeCount         = 0u;
-    uint32_t NodesFloat4Count  = 0u;
-    uint32_t TrisFloat4Count   = 0u;
-    uint32_t ShadingCount      = 0u;
-    uint32_t TriangleCount     = 0u;
-    uint32_t Flags             = 0u; // bit0 = UsedSpatialSplits
-    float    BoundsMin[3]      {};
-    float    BoundsMax[3]      {};
-};
-
-inline void MixFnv1a64Bytes(uint64_t& Hash, const void* Data, std::size_t Bytes) noexcept
-{
-    const auto* Ptr = static_cast<const uint8_t*>(Data);
-    for (std::size_t I = 0u; I < Bytes; ++I)
-    {
-        Hash ^= static_cast<uint64_t>(Ptr[I]);
-        Hash *= 1099511628211ull;
-    }
-}
-
-} // namespace
-
-uint64_t ComputeCompressedBvh8ContentHash(
-    const ClusterPyramid&       Pyramid,
-    bool                        EnableSpatialSplits,
-    const std::vector<uint8_t>* MaterialOpaqueFlags) noexcept
-{
-    uint64_t H = 14695981039346656037ull;
-    const uint32_t VerTag    = kCompressedBvh8CacheVer;
-    const uint8_t  SplitFlag = EnableSpatialSplits ? 1u : 0u;
-    const uint32_t PosCnt    = static_cast<uint32_t>(Pyramid.Positions.size());
-    const uint32_t TriCnt    = static_cast<uint32_t>(Pyramid.Triangles.size());
-    const uint32_t ClsCnt    = static_cast<uint32_t>(Pyramid.Clusters.size());
-    MixFnv1a64Bytes(H, &VerTag,    sizeof(VerTag));
-    MixFnv1a64Bytes(H, &SplitFlag, sizeof(SplitFlag));
-    MixFnv1a64Bytes(H, &PosCnt,    sizeof(PosCnt));
-    MixFnv1a64Bytes(H, &TriCnt,    sizeof(TriCnt));
-    MixFnv1a64Bytes(H, &ClsCnt,    sizeof(ClsCnt));
-    if (!Pyramid.Positions.empty())
-    {
-        // Stride-sampled vertex & triangle fingerprint keeps hashing < 0.05 ms even on 100k-tri car meshes while catching any edit
-        const std::size_t StepP = std::max<std::size_t>(1u, Pyramid.Positions.size() / 64u);
-        for (std::size_t I = 0u; I < Pyramid.Positions.size(); I += StepP)
-        {
-            MixFnv1a64Bytes(H, &Pyramid.Positions[I], sizeof(Axis3D));
-        }
-        MixFnv1a64Bytes(H, &Pyramid.Positions.back(), sizeof(Axis3D));
-    }
-    if (!Pyramid.Triangles.empty())
-    {
-        const std::size_t StepT = std::max<std::size_t>(1u, Pyramid.Triangles.size() / 64u);
-        for (std::size_t I = 0u; I < Pyramid.Triangles.size(); I += StepT)
-        {
-            MixFnv1a64Bytes(H, &Pyramid.Triangles[I], sizeof(ClusterTriangleEntry));
-        }
-        MixFnv1a64Bytes(H, &Pyramid.Triangles.back(), sizeof(ClusterTriangleEntry));
-    }
-    if (MaterialOpaqueFlags != nullptr && !MaterialOpaqueFlags->empty())
-    {
-        MixFnv1a64Bytes(H, MaterialOpaqueFlags->data(), MaterialOpaqueFlags->size());
-    }
-    return H;
-}
-
-bool SerializeCompressedBvh8Blas(
-    const CompressedBvh8Blas& Blas,
-    uint64_t                  ContentHash,
-    std::vector<uint8_t>&     OutBytes)
-{
-    if (Blas.NodeCount == 0u || Blas.NodesFloat4.empty() || Blas.TrisFloat4.empty())
-    {
-        return false;
-    }
-
-    CompressedBvh8CacheHeader Hdr {};
-    Hdr.ContentHash      = ContentHash;
-    Hdr.NodeCount        = Blas.NodeCount;
-    Hdr.NodesFloat4Count = static_cast<uint32_t>(Blas.NodesFloat4.size());
-    Hdr.TrisFloat4Count  = static_cast<uint32_t>(Blas.TrisFloat4.size());
-    Hdr.ShadingCount     = static_cast<uint32_t>(Blas.ShadingAttribs.size());
-    Hdr.TriangleCount    = Blas.TriangleCount;
-    Hdr.Flags            = Blas.UsedSpatialSplits ? 1u : 0u;
-    Hdr.BoundsMin[0]     = Blas.LocalBoundsMin.X;
-    Hdr.BoundsMin[1]     = Blas.LocalBoundsMin.Y;
-    Hdr.BoundsMin[2]     = Blas.LocalBoundsMin.Z;
-    Hdr.BoundsMax[0]     = Blas.LocalBoundsMax.X;
-    Hdr.BoundsMax[1]     = Blas.LocalBoundsMax.Y;
-    Hdr.BoundsMax[2]     = Blas.LocalBoundsMax.Z;
-
-    const std::size_t NodesBytes = Blas.NodesFloat4.size() * sizeof(std::array<float, 4u>);
-    const std::size_t TrisBytes  = Blas.TrisFloat4.size() * sizeof(std::array<float, 4u>);
-    const std::size_t ShadBytes  = Blas.ShadingAttribs.size() * sizeof(GpuCwbvhTriShading64);
-    OutBytes.resize(sizeof(CompressedBvh8CacheHeader) + NodesBytes + TrisBytes + ShadBytes);
-
-    std::size_t Off = 0u;
-    std::memcpy(OutBytes.data() + Off, &Hdr, sizeof(Hdr)); Off += sizeof(Hdr);
-    std::memcpy(OutBytes.data() + Off, Blas.NodesFloat4.data(), NodesBytes); Off += NodesBytes;
-    std::memcpy(OutBytes.data() + Off, Blas.TrisFloat4.data(), TrisBytes); Off += TrisBytes;
-    if (ShadBytes > 0u)
-    {
-        std::memcpy(OutBytes.data() + Off, Blas.ShadingAttribs.data(), ShadBytes);
-    }
-    return true;
-}
-
-bool DeserializeCompressedBvh8Blas(
-    const uint8_t*      Data,
-    std::size_t         ByteCount,
-    uint64_t            ExpectedContentHash,
-    CompressedBvh8Blas& OutBlas)
-{
-    if (Data == nullptr || ByteCount < sizeof(CompressedBvh8CacheHeader))
-    {
-        return false;
-    }
-
-    CompressedBvh8CacheHeader Hdr {};
-    std::memcpy(&Hdr, Data, sizeof(Hdr));
-    if (Hdr.Magic != kCompressedBvh8CacheMagic ||
-        Hdr.Version != kCompressedBvh8CacheVer ||
-        Hdr.ContentHash != ExpectedContentHash ||
-        Hdr.NodeCount == 0u ||
-        Hdr.NodesFloat4Count != Hdr.NodeCount * 5u ||
-        Hdr.TrisFloat4Count == 0u)
-    {
-        return false;
-    }
-
-    const std::size_t NodesBytes = static_cast<std::size_t>(Hdr.NodesFloat4Count) * sizeof(std::array<float, 4u>);
-    const std::size_t TrisBytes  = static_cast<std::size_t>(Hdr.TrisFloat4Count)  * sizeof(std::array<float, 4u>);
-    const std::size_t ShadBytes  = static_cast<std::size_t>(Hdr.ShadingCount)     * sizeof(GpuCwbvhTriShading64);
-    if (ByteCount != sizeof(CompressedBvh8CacheHeader) + NodesBytes + TrisBytes + ShadBytes)
-    {
-        return false;
-    }
-
-    OutBlas = {};
-    OutBlas.NodeCount         = Hdr.NodeCount;
-    OutBlas.TriangleCount     = Hdr.TriangleCount;
-    OutBlas.UsedSpatialSplits = ((Hdr.Flags & 1u) != 0u);
-    OutBlas.LocalBoundsMin    = { Hdr.BoundsMin[0], Hdr.BoundsMin[1], Hdr.BoundsMin[2] };
-    OutBlas.LocalBoundsMax    = { Hdr.BoundsMax[0], Hdr.BoundsMax[1], Hdr.BoundsMax[2] };
-    OutBlas.NodesFloat4.resize(Hdr.NodesFloat4Count);
-    OutBlas.TrisFloat4.resize(Hdr.TrisFloat4Count);
-    OutBlas.ShadingAttribs.resize(Hdr.ShadingCount);
-
-    std::size_t Off = sizeof(Hdr);
-    std::memcpy(OutBlas.NodesFloat4.data(), Data + Off, NodesBytes); Off += NodesBytes;
-    std::memcpy(OutBlas.TrisFloat4.data(), Data + Off, TrisBytes); Off += TrisBytes;
-    if (ShadBytes > 0u)
-    {
-        std::memcpy(OutBlas.ShadingAttribs.data(), Data + Off, ShadBytes);
-    }
-    return true;
-}
-
-bool SaveCompressedBvh8BlasToFile(
-    const std::filesystem::path& FilePath,
-    const CompressedBvh8Blas&    Blas,
-    uint64_t                     ContentHash)
-{
-    std::vector<uint8_t> Bytes;
-    if (!SerializeCompressedBvh8Blas(Blas, ContentHash, Bytes))
-    {
-        return false;
-    }
-    std::error_code Ec {};
-    if (FilePath.has_parent_path())
-    {
-        std::filesystem::create_directories(FilePath.parent_path(), Ec);
-    }
-    std::ofstream Out(FilePath, std::ios::binary | std::ios::trunc);
-    if (!Out)
-    {
-        return false;
-    }
-    Out.write(reinterpret_cast<const char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()));
-    return Out.good();
-}
-
-bool LoadCompressedBvh8BlasFromFile(
-    const std::filesystem::path& FilePath,
-    uint64_t                     ExpectedContentHash,
-    CompressedBvh8Blas&          OutBlas)
-{
-    std::ifstream In(FilePath, std::ios::binary | std::ios::ate);
-    if (!In)
-    {
-        return false;
-    }
-    const std::streamsize Size = In.tellg();
-    if (Size < static_cast<std::streamsize>(sizeof(CompressedBvh8CacheHeader)))
-    {
-        return false;
-    }
-    std::vector<uint8_t> Bytes(static_cast<std::size_t>(Size));
-    In.seekg(0, std::ios::beg);
-    if (!In.read(reinterpret_cast<char*>(Bytes.data()), Size))
-    {
-        return false;
-    }
-    return DeserializeCompressedBvh8Blas(Bytes.data(), Bytes.size(), ExpectedContentHash, OutBlas);
 }
 
 bool BuildCompressedBvh8BlasFromRawPrimitives(
@@ -1065,7 +774,6 @@ void BuildCompressedBvh8Tlas(
     OutTlas.TlasNodes.clear();
     OutTlas.TlasInstances.clear();
     OutTlas.TlasPrimIndices.clear();
-    OutTlas.TlasInstanceBlasIndices.clear();
 
     std::vector<TlasBuildItem> BuildItems;
     BuildItems.reserve(Placements.size());
@@ -1077,7 +785,7 @@ void BuildCompressedBvh8Tlas(
             continue;
         }
         const CompressedBvh8Blas* Blas = BlasTable[P.BlasIndex];
-        if (Blas->NodeCount == 0u && Blas->TriangleCount == 0u)
+        if (Blas->NodeCount == 0u)
         {
             continue;
         }
@@ -1182,7 +890,6 @@ void BuildCompressedBvh8Tlas(
 
         const uint32_t InstIdx = static_cast<uint32_t>(OutTlas.TlasInstances.size());
         OutTlas.TlasInstances.push_back(Inst);
-        OutTlas.TlasInstanceBlasIndices.push_back(P.BlasIndex);
 
         TlasBuildItem Item {};
         Item.InstanceIdx = InstIdx;
@@ -1263,7 +970,7 @@ CwbvhCpuHitResult TraceCompressedBvh8TwoLevelClosestCpu(
             {
                 const uint32_t InstIdx = Tlas.TlasPrimIndices[First + I];
                 const auto& Inst = Tlas.TlasInstances[InstIdx];
-                if ((Inst.InstanceFlags[0] & kCwbvhInstanceFlagVisible) == 0u || Inst.InstanceFlags[3] == 0u)
+                if ((Inst.InstanceFlags[0] & kCwbvhInstanceFlagVisible) == 0u)
                 {
                     continue;
                 }
@@ -1410,8 +1117,7 @@ bool TraceCompressedBvh8TwoLevelAnyHitCpu(
                 const uint32_t InstIdx = Tlas.TlasPrimIndices[First + I];
                 const auto& Inst = Tlas.TlasInstances[InstIdx];
                 if ((Inst.InstanceFlags[0] & (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows)) !=
-                    (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows) ||
-                    Inst.InstanceFlags[3] == 0u)
+                    (kCwbvhInstanceFlagVisible | kCwbvhInstanceFlagCastShadows))
                 {
                     continue;
                 }

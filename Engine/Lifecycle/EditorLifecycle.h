@@ -175,8 +175,6 @@ public:
     [[nodiscard]] bool Resume() noexcept;
     void               RequestTermination() noexcept;
     void               Finalize() noexcept;
-    bool               CaptureAndSaveActiveLevelScreenshot();
-    [[nodiscard]] std::filesystem::path ResolveActiveLevelScreenshotPath() const;
 
     void PresentPrimaryEditorImGui(double Δt);
     void RecordFramePresentationTiming(
@@ -373,9 +371,6 @@ private:
     const ProjectEditorSceneAdapter*                                 ActiveProjectSceneAdapter = nullptr;
     uint32_t                                                         ActiveProjectSceneVariant = 0u;
     double                                                           ProjectSceneSimSeconds    = 0.0;
-    std::filesystem::path                                            ActiveLevelScreenshotPath {};
-    bool                                                             PendingInitialLevelScreenshot = false;
-    uint32_t                                                         ActiveLevelRenderedFrames = 0u;
     std::vector<ComponentClass::ComponentClassDefinition> ComponentDefinitions {}; // [-] - Loaded .ComponentSpace definitions
     ComponentClass::ComponentWorldPlacementRegister     WorldPlacements     {};   // [-]  - Placed ComponentClass instances
     std::vector<OutlinerPlacementLink>                  PlacementLinks      {};   // [-]  - Outliner slot <-> ComponentWorldPlacement map

@@ -36,21 +36,19 @@ bool ComputeDispatchEncoder::InitializeEncoder(VulkanInterchange* BoundDevice, u
 
     DeviceInterchange = BoundDevice;
     MaxDispatchesPerAllocator = std::clamp(MaxDispatchesPerAllocator, 1u, 4096u);
-    const bool EnableAccelDescriptors = BoundDevice->QueryHardwareRayQuerySupported();
-    const std::array<VkDescriptorPoolSize, 7u> AllocatorCapacities {{
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,             MaxDispatchesPerAllocator * 2u },
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             MaxDispatchesPerAllocator * 64u },
-        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              MaxDispatchesPerAllocator * 8u },
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     MaxDispatchesPerAllocator * 20u },
-        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,              MaxDispatchesPerAllocator * 12u },
-        { VK_DESCRIPTOR_TYPE_SAMPLER,                    MaxDispatchesPerAllocator * 4u },
-        { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, MaxDispatchesPerAllocator * 2u },
+    const std::array<VkDescriptorPoolSize, 6u> AllocatorCapacities {{
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         MaxDispatchesPerAllocator * 2u },
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         MaxDispatchesPerAllocator * 64u },
+        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          MaxDispatchesPerAllocator * 8u },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MaxDispatchesPerAllocator * 20u },
+        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,          MaxDispatchesPerAllocator * 12u },
+        { VK_DESCRIPTOR_TYPE_SAMPLER,                MaxDispatchesPerAllocator * 4u },
     }};
 
     VkDescriptorPoolCreateInfo AllocatorSpec {};
     AllocatorSpec.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     AllocatorSpec.maxSets       = MaxDispatchesPerAllocator;
-    AllocatorSpec.poolSizeCount = EnableAccelDescriptors ? 7u : 6u;
+    AllocatorSpec.poolSizeCount = static_cast<uint32_t>(AllocatorCapacities.size());
     AllocatorSpec.pPoolSizes    = AllocatorCapacities.data();
 
     ActiveDescriptorRingSlot = 0u;
@@ -73,10 +71,7 @@ void ComputeDispatchEncoder::TeardownEncoder() noexcept
     if (DeviceInterchange != nullptr && DeviceInterchange->Ready())
     {
         VkDevice DeviceHandle = DeviceInterchange->AccessDevice();
-        if (!DeviceInterchange->QueryDeviceLost())
-        {
-            vkDeviceWaitIdle(DeviceHandle);
-        }
+        vkDeviceWaitIdle(DeviceHandle);
         for (RegisteredComputeProgram& Prog : Programs)
         {
             if (Prog.ComputeProgram != VK_NULL_HANDLE)
@@ -271,20 +266,18 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
         {
             return false;
         }
-        const bool EnableAccelDescriptors = DeviceInterchange->QueryHardwareRayQuerySupported();
-        const std::array<VkDescriptorPoolSize, 7u> AllocatorSizes {{
-            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,             MaxDispatchesPerAllocator * 2u },
-            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             MaxDispatchesPerAllocator * 64u },
-            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              MaxDispatchesPerAllocator * 8u },
-            { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     MaxDispatchesPerAllocator * 20u },
-            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,              MaxDispatchesPerAllocator * 12u },
-            { VK_DESCRIPTOR_TYPE_SAMPLER,                    MaxDispatchesPerAllocator * 4u },
-            { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, MaxDispatchesPerAllocator * 2u },
+        const std::array<VkDescriptorPoolSize, 6u> AllocatorSizes {{
+            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         MaxDispatchesPerAllocator * 2u },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         MaxDispatchesPerAllocator * 64u },
+            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          MaxDispatchesPerAllocator * 8u },
+            { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MaxDispatchesPerAllocator * 20u },
+            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,          MaxDispatchesPerAllocator * 12u },
+            { VK_DESCRIPTOR_TYPE_SAMPLER,                MaxDispatchesPerAllocator * 4u },
         }};
         VkDescriptorPoolCreateInfo AllocatorSpecNew {};
         AllocatorSpecNew.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         AllocatorSpecNew.maxSets       = MaxDispatchesPerAllocator;
-        AllocatorSpecNew.poolSizeCount = EnableAccelDescriptors ? 7u : 6u;
+        AllocatorSpecNew.poolSizeCount = static_cast<uint32_t>(AllocatorSizes.size());
         AllocatorSpecNew.pPoolSizes    = AllocatorSizes.data();
         VkDescriptorPool NewAllocator = VK_NULL_HANDLE;
         if (vkCreateDescriptorPool(DeviceHandle, &AllocatorSpecNew, nullptr, &NewAllocator) != VK_SUCCESS)
@@ -301,28 +294,23 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
     }
 
     constexpr std::size_t kInlineSlotCapacity = 64u;
-    std::array<VkDescriptorBufferInfo,                       kInlineSlotCapacity> InlineBufSpecs {};
-    std::array<VkDescriptorImageInfo,                        kInlineSlotCapacity> InlineImgSpecs {};
-    std::array<VkWriteDescriptorSetAccelerationStructureKHR, kInlineSlotCapacity> InlineAsSpecs  {};
-    std::array<VkWriteDescriptorSet,                         kInlineSlotCapacity> InlineWrites   {};
-    std::vector<VkDescriptorBufferInfo>                       OverflowBufSpecs {};
-    std::vector<VkDescriptorImageInfo>                        OverflowImgSpecs {};
-    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> OverflowAsSpecs  {};
-    std::vector<VkWriteDescriptorSet>                         OverflowWrites   {};
+    std::array<VkDescriptorBufferInfo, kInlineSlotCapacity> InlineBufSpecs {};
+    std::array<VkDescriptorImageInfo,  kInlineSlotCapacity> InlineImgSpecs {};
+    std::array<VkWriteDescriptorSet,   kInlineSlotCapacity> InlineWrites   {};
+    std::vector<VkDescriptorBufferInfo> OverflowBufSpecs {};
+    std::vector<VkDescriptorImageInfo>  OverflowImgSpecs {};
+    std::vector<VkWriteDescriptorSet>   OverflowWrites   {};
 
-    VkDescriptorBufferInfo*                       BufSpecs = InlineBufSpecs.data();
-    VkDescriptorImageInfo*                        ImgSpecs = InlineImgSpecs.data();
-    VkWriteDescriptorSetAccelerationStructureKHR* AsSpecs  = InlineAsSpecs.data();
-    VkWriteDescriptorSet*                         Writes   = InlineWrites.data();
+    VkDescriptorBufferInfo* BufSpecs = InlineBufSpecs.data();
+    VkDescriptorImageInfo*  ImgSpecs = InlineImgSpecs.data();
+    VkWriteDescriptorSet*   Writes   = InlineWrites.data();
     if (Slots.size() > kInlineSlotCapacity)
     {
         OverflowBufSpecs.resize(Slots.size());
         OverflowImgSpecs.resize(Slots.size());
-        OverflowAsSpecs.resize(Slots.size());
         OverflowWrites.resize(Slots.size());
         BufSpecs = OverflowBufSpecs.data();
         ImgSpecs = OverflowImgSpecs.data();
-        AsSpecs  = OverflowAsSpecs.data();
         Writes   = OverflowWrites.data();
     }
 
@@ -334,35 +322,11 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
         Writes[Idx].descriptorCount = 1u;
         Writes[Idx].descriptorType  = Slots[Idx].SlotCategory;
 
-        if (Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
+        if (Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+            Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+            Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+            Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
         {
-            if (Slots[Idx].AccelerationStructureHandle == VK_NULL_HANDLE)
-            {
-                std::fprintf(stderr, "[ComputeDispatchEncoder] Aborting dispatch: null TLAS at binding %u.\n", Slots[Idx].SlotIndex);
-                return false;
-            }
-            AsSpecs[Idx].sType                      = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
-            AsSpecs[Idx].accelerationStructureCount = 1u;
-            AsSpecs[Idx].pAccelerationStructures    = &Slots[Idx].AccelerationStructureHandle;
-            Writes[Idx].pNext                       = &AsSpecs[Idx];
-        }
-        else if (Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
-                 Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
-                 Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
-                 Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
-        {
-            if (Slots[Idx].SlotCategory != VK_DESCRIPTOR_TYPE_SAMPLER && Slots[Idx].ImageViewHandle == VK_NULL_HANDLE)
-            {
-                std::fprintf(stderr, "[ComputeDispatchEncoder] Aborting dispatch: null ImageView at binding %u.\n", Slots[Idx].SlotIndex);
-                return false;
-            }
-            if ((Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER ||
-                 Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) &&
-                Slots[Idx].SamplerHandle == VK_NULL_HANDLE)
-            {
-                std::fprintf(stderr, "[ComputeDispatchEncoder] Aborting dispatch: null Sampler at binding %u.\n", Slots[Idx].SlotIndex);
-                return false;
-            }
             ImgSpecs[Idx].sampler     = Slots[Idx].SamplerHandle;
             ImgSpecs[Idx].imageView   = Slots[Idx].ImageViewHandle;
             ImgSpecs[Idx].imageLayout = Slots[Idx].ImageLayout;
@@ -370,11 +334,6 @@ bool ComputeDispatchEncoder::EncodeComputeDispatch(
         }
         else
         {
-            if (Slots[Idx].BufferHandle == VK_NULL_HANDLE)
-            {
-                std::fprintf(stderr, "[ComputeDispatchEncoder] Aborting dispatch: null VkBuffer at binding %u.\n", Slots[Idx].SlotIndex);
-                return false;
-            }
             BufSpecs[Idx].buffer    = Slots[Idx].BufferHandle;
             BufSpecs[Idx].offset    = Slots[Idx].OffsetBytes;
             BufSpecs[Idx].range     = Slots[Idx].ByteRange;
@@ -469,20 +428,18 @@ bool ComputeDispatchEncoder::EncodeComputeDispatchIndirect(
         {
             return false;
         }
-        const bool EnableAccelDescriptors = DeviceInterchange->QueryHardwareRayQuerySupported();
-        const std::array<VkDescriptorPoolSize, 7u> AllocatorSizes {{
-            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,             MaxDispatchesPerAllocator * 2u },
-            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,             MaxDispatchesPerAllocator * 64u },
-            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              MaxDispatchesPerAllocator * 8u },
-            { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,     MaxDispatchesPerAllocator * 20u },
-            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,              MaxDispatchesPerAllocator * 12u },
-            { VK_DESCRIPTOR_TYPE_SAMPLER,                    MaxDispatchesPerAllocator * 4u },
-            { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, MaxDispatchesPerAllocator * 2u },
+        const std::array<VkDescriptorPoolSize, 6u> AllocatorSizes {{
+            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         MaxDispatchesPerAllocator * 2u },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         MaxDispatchesPerAllocator * 64u },
+            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          MaxDispatchesPerAllocator * 8u },
+            { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MaxDispatchesPerAllocator * 20u },
+            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,          MaxDispatchesPerAllocator * 12u },
+            { VK_DESCRIPTOR_TYPE_SAMPLER,                MaxDispatchesPerAllocator * 4u },
         }};
         VkDescriptorPoolCreateInfo AllocatorSpecNew {};
         AllocatorSpecNew.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         AllocatorSpecNew.maxSets       = MaxDispatchesPerAllocator;
-        AllocatorSpecNew.poolSizeCount = EnableAccelDescriptors ? 7u : 6u;
+        AllocatorSpecNew.poolSizeCount = static_cast<uint32_t>(AllocatorSizes.size());
         AllocatorSpecNew.pPoolSizes    = AllocatorSizes.data();
         VkDescriptorPool NewAllocator = VK_NULL_HANDLE;
         if (vkCreateDescriptorPool(DeviceHandle, &AllocatorSpecNew, nullptr, &NewAllocator) != VK_SUCCESS)
@@ -499,28 +456,23 @@ bool ComputeDispatchEncoder::EncodeComputeDispatchIndirect(
     }
 
     constexpr std::size_t kInlineSlotCapacity = 64u;
-    std::array<VkDescriptorBufferInfo,                       kInlineSlotCapacity> InlineBufSpecs {};
-    std::array<VkDescriptorImageInfo,                        kInlineSlotCapacity> InlineImgSpecs {};
-    std::array<VkWriteDescriptorSetAccelerationStructureKHR, kInlineSlotCapacity> InlineAsSpecs  {};
-    std::array<VkWriteDescriptorSet,                         kInlineSlotCapacity> InlineWrites   {};
-    std::vector<VkDescriptorBufferInfo>                       OverflowBufSpecs {};
-    std::vector<VkDescriptorImageInfo>                        OverflowImgSpecs {};
-    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> OverflowAsSpecs  {};
-    std::vector<VkWriteDescriptorSet>                         OverflowWrites   {};
+    std::array<VkDescriptorBufferInfo, kInlineSlotCapacity> InlineBufSpecs {};
+    std::array<VkDescriptorImageInfo,  kInlineSlotCapacity> InlineImgSpecs {};
+    std::array<VkWriteDescriptorSet,   kInlineSlotCapacity> InlineWrites   {};
+    std::vector<VkDescriptorBufferInfo> OverflowBufSpecs {};
+    std::vector<VkDescriptorImageInfo>  OverflowImgSpecs {};
+    std::vector<VkWriteDescriptorSet>   OverflowWrites   {};
 
-    VkDescriptorBufferInfo*                       BufSpecs = InlineBufSpecs.data();
-    VkDescriptorImageInfo*                        ImgSpecs = InlineImgSpecs.data();
-    VkWriteDescriptorSetAccelerationStructureKHR* AsSpecs  = InlineAsSpecs.data();
-    VkWriteDescriptorSet*                         Writes   = InlineWrites.data();
+    VkDescriptorBufferInfo* BufSpecs = InlineBufSpecs.data();
+    VkDescriptorImageInfo*  ImgSpecs = InlineImgSpecs.data();
+    VkWriteDescriptorSet*   Writes   = InlineWrites.data();
     if (Slots.size() > kInlineSlotCapacity)
     {
         OverflowBufSpecs.resize(Slots.size());
         OverflowImgSpecs.resize(Slots.size());
-        OverflowAsSpecs.resize(Slots.size());
         OverflowWrites.resize(Slots.size());
         BufSpecs = OverflowBufSpecs.data();
         ImgSpecs = OverflowImgSpecs.data();
-        AsSpecs  = OverflowAsSpecs.data();
         Writes   = OverflowWrites.data();
     }
 
@@ -532,17 +484,10 @@ bool ComputeDispatchEncoder::EncodeComputeDispatchIndirect(
         Writes[Idx].descriptorCount = 1u;
         Writes[Idx].descriptorType  = Slots[Idx].SlotCategory;
 
-        if (Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
-        {
-            AsSpecs[Idx].sType                      = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR;
-            AsSpecs[Idx].accelerationStructureCount = 1u;
-            AsSpecs[Idx].pAccelerationStructures    = &Slots[Idx].AccelerationStructureHandle;
-            Writes[Idx].pNext                       = &AsSpecs[Idx];
-        }
-        else if (Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
-                 Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
-                 Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
-                 Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
+        if (Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+            Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+            Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
+            Slots[Idx].SlotCategory == VK_DESCRIPTOR_TYPE_SAMPLER)
         {
             ImgSpecs[Idx].sampler     = Slots[Idx].SamplerHandle;
             ImgSpecs[Idx].imageView   = Slots[Idx].ImageViewHandle;

@@ -146,7 +146,6 @@ public:
 
     void ActivateEntryByIndex(int32_t EntryIndex) noexcept;
     void ReturnToLibrary() noexcept;
-    void RefreshEntryThumbnailsFromDisk();
 
     [[nodiscard]] bool                            QueryReaderActive() const noexcept { return ActiveEntryIndex >= 0; }
     [[nodiscard]] int32_t                         QueryActiveEntryIndex() const noexcept { return ActiveEntryIndex; }

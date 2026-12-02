@@ -71,7 +71,7 @@ namespace
 }
 
 [[nodiscard]] bool QueryAutoSpaceBrowserDescriptor(
-    const std::filesystem::path&                  ProjectSpacePath,
+    const std::filesystem::path&                  /*ProjectSpacePath*/,
     const std::filesystem::path&                  RepositoryRoot,
     Frontier::Lifecycle::ProjectBrowserDisplayDescriptor& OutDescriptor)
 {
@@ -86,37 +86,17 @@ namespace
         "Lobby 4 · Training Ground",
     };
 
-    const std::filesystem::path ProjectRoot = ProjectSpacePath.empty()
-        ? (RepositoryRoot / "Projects" / "AutoSpace")
-        : ProjectSpacePath.parent_path();
-    const std::filesystem::path SavedShotsDir = ProjectRoot / "Saved" / "Screenshots";
-    const std::filesystem::path ExhibitsDir   = RepositoryRoot / "Exhibits" / "Images" / "AutoSpace";
-    const std::array<std::filesystem::path, 4u> FallbackExhibits {{
-        ExhibitsDir / "studio-lobby-Hero34-VulkanGi.png",
-        ExhibitsDir / "studio-lobby-2-Hero34-VulkanGi.png",
-        ExhibitsDir / "studio-lobby-3-Hero34-VulkanGi.png",
-        ExhibitsDir / "studio-lobby-4-Hero34-VulkanGi.png",
-    }};
+    const std::filesystem::path ExhibitsDir = RepositoryRoot / "Exhibits" / "Images" / "AutoSpace";
+    const std::filesystem::path Lobby1Thumb = ExhibitsDir / "studio-lobby-Hero34-VulkanGi.png";
+    const std::filesystem::path Lobby2Thumb = ExhibitsDir / "studio-lobby-2-Hero34-VulkanGi.png";
+    const std::filesystem::path Lobby3Thumb = ExhibitsDir / "studio-lobby-3-Hero34-VulkanGi.png";
 
-    OutDescriptor.ViewThumbnailPaths.clear();
-    OutDescriptor.ViewThumbnailPaths.reserve(4u);
     std::error_code ExistEc {};
-    for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
+    if (std::filesystem::exists(Lobby1Thumb, ExistEc) ||
+        std::filesystem::exists(Lobby2Thumb, ExistEc) ||
+        std::filesystem::exists(Lobby3Thumb, ExistEc))
     {
-        const std::filesystem::path RuntimeShot =
-            SavedShotsDir / ("Level_" + std::to_string(Idx) + ".png");
-        if (std::filesystem::exists(RuntimeShot, ExistEc))
-        {
-            OutDescriptor.ViewThumbnailPaths.push_back(RuntimeShot);
-        }
-        else if (std::filesystem::exists(FallbackExhibits[Idx], ExistEc))
-        {
-            OutDescriptor.ViewThumbnailPaths.push_back(FallbackExhibits[Idx]);
-        }
-        else
-        {
-            OutDescriptor.ViewThumbnailPaths.push_back(RuntimeShot);
-        }
+        OutDescriptor.ViewThumbnailPaths = { Lobby1Thumb, Lobby2Thumb, Lobby3Thumb };
     }
     return true;
 }

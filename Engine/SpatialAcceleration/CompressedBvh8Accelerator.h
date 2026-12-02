@@ -15,15 +15,11 @@
 
 #include <array>
 #include <cstdint>
-#include <filesystem>
 #include <span>
 #include <vector>
 
 namespace Frontier::SpatialAcceleration
 {
-
-inline constexpr uint32_t kCompressedBvh8CacheMagic = 0x42574346u; // "FCWB"
-inline constexpr uint32_t kCompressedBvh8CacheVer   = 1u;
 
 //------------------------------------------------------------------------------------------------------------------------
 //                                                    GPU-MIRRORED LAYOUTS
@@ -103,10 +99,9 @@ struct CwbvhInstancePlacementInput
 
 struct CompressedBvh8TlasBuild
 {
-    std::vector<GpuCwbvhTlasNode32>      TlasNodes               {};
-    std::vector<GpuCwbvhTlasInstance128> TlasInstances           {};
-    std::vector<uint32_t>                TlasPrimIndices         {};
-    std::vector<uint32_t>                TlasInstanceBlasIndices {}; // 1:1 BLAS index for each entry in TlasInstances (for Hardware RTX TLAS)
+    std::vector<GpuCwbvhTlasNode32>      TlasNodes       {};
+    std::vector<GpuCwbvhTlasInstance128> TlasInstances   {};
+    std::vector<uint32_t>                TlasPrimIndices {};
 };
 
 struct CwbvhCpuHitResult
@@ -125,48 +120,12 @@ struct CwbvhCpuHitResult
 //                                                    BUILD & VERIFICATION API
 //------------------------------------------------------------------------------------------------------------------------
 
-// Extracts Level-0 non-degenerate triangle positions (9 floats per tri) + 64 B split shading attributes in 1:1 primitive order.
-// Used directly by Hardware RTX BLAS builds (skipping CPU tinybvh SBVH) and internally by BuildCompressedBvh8BlasFromClusterPyramid.
-[[nodiscard]] bool ExtractClusterPyramidLevel0ShadingAndPositions(
-    const ClusterPyramid&       Pyramid,
-    CompressedBvh8Blas&         OutShadingAndBoundsOnly,
-    std::vector<float>*         OutFlatPositionsFloat3,
-    bool*                       OutAllTrianglesOpaque = nullptr,
-    const std::vector<uint8_t>* MaterialOpaqueFlags   = nullptr);
-
 // Builds a single per-asset 8-wide quantized CWBVH8 BLAS (with SBVH spatial splits for meshes >= 16 triangles).
 [[nodiscard]] bool BuildCompressedBvh8BlasFromClusterPyramid(
     const ClusterPyramid&  Pyramid,
     CompressedBvh8Blas&    OutBlas,
     bool                   EnableSpatialSplits = true,
     const std::vector<uint8_t>* MaterialOpaqueFlags = nullptr);
-
-// Deterministic content hash & persistent binary codec ("FCWB" v1) for .cwbvh8 disk & sequential pack caching.
-[[nodiscard]] uint64_t ComputeCompressedBvh8ContentHash(
-    const ClusterPyramid&       Pyramid,
-    bool                        EnableSpatialSplits,
-    const std::vector<uint8_t>* MaterialOpaqueFlags = nullptr) noexcept;
-
-[[nodiscard]] bool SerializeCompressedBvh8Blas(
-    const CompressedBvh8Blas& Blas,
-    uint64_t                  ContentHash,
-    std::vector<uint8_t>&     OutBytes);
-
-[[nodiscard]] bool DeserializeCompressedBvh8Blas(
-    const uint8_t*      Data,
-    std::size_t         ByteCount,
-    uint64_t            ExpectedContentHash,
-    CompressedBvh8Blas& OutBlas);
-
-[[nodiscard]] bool SaveCompressedBvh8BlasToFile(
-    const std::filesystem::path& FilePath,
-    const CompressedBvh8Blas&    Blas,
-    uint64_t                     ContentHash);
-
-[[nodiscard]] bool LoadCompressedBvh8BlasFromFile(
-    const std::filesystem::path& FilePath,
-    uint64_t                     ExpectedContentHash,
-    CompressedBvh8Blas&          OutBlas);
 
 // Builds a single 8-wide quantized CWBVH8 BLAS directly from raw world-space RayTrianglePrimitive arrays.
 [[nodiscard]] bool BuildCompressedBvh8BlasFromRawPrimitives(

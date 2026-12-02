@@ -57,6 +57,7 @@
 #include <exception>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -709,8 +710,13 @@ int LaunchDesktopWorkspace(
     bool                                               ComponentEditorHostReady  = false;
     bool                                               ProjectBrowserInitialized = false;
     bool                                               SharedThemeInitialized    = false;
-    bool                                               PendingReturnToProjectBrowser = false;
+#if FRONTIER_EDITOR_ENABLED
+    // Surface transitions requested from inside ImGui::NewFrame()..ImGui::Render() are deferred to the top of the
+    // host loop: switching surfaces tears down / rebuilds GPU scenes and pumps OS events, which must never run
+    // while an ImGui frame is open (re-entrant NewFrame/Render corrupts draw data and crashes on level switches).
+    bool                                                         PendingReturnToProjectBrowser = false;
     std::optional<Editor::Explorer::BrowserWorkspaceLaunchDirective> PendingBrowserLaunchDirective {};
+#endif
 
     auto EnsureSharedControlCentreReady = [&]()
     {
@@ -808,8 +814,14 @@ int LaunchDesktopWorkspace(
             EditorLoopPtr->AssignReturnToProjectBrowserCallback(
                 [&]()
                 {
-                    // Defer surface switch & thumbnail texture reload until outside ImGui::NewFrame()..ImGui::Render()
+#if FRONTIER_EDITOR_ENABLED
+                    // Defer the surface switch (and its GPU drain) until the open ImGui frame has been presented.
                     PendingReturnToProjectBrowser = true;
+#else
+                    EnsureProjectBrowserReady();
+                    DesktopWindow.ApplyTitle(InitialOptions.WindowTitle);
+                    CurrentSurface = ActiveHostSurface::ProjectBrowserSurface;
+#endif
                 });
             auto& EditorBrowserPanel = EditorLoopPtr->AccessContentBrowser().AccessPanel();
             EditorBrowserPanel.ConfigureShelfExtent(
@@ -1128,6 +1140,8 @@ int LaunchDesktopWorkspace(
         return true;
     };
 
+    // Runs a Project Browser launch directive. Only ever invoked from the top of the host loop (never inside an
+    // open ImGui frame): Ensure*HostReady rebuilds GPU scenes, drains the timeline and pumps OS events.
     auto ExecuteBrowserLaunchDirective = [&](const Editor::Explorer::BrowserWorkspaceLaunchDirective& Directive)
     {
         if (Directive.TargetWorkspace == Workspaces::HostWorkspaceTarget::BakingWorkspace)
@@ -1217,8 +1231,12 @@ int LaunchDesktopWorkspace(
         HostProjectBrowserPtr->AssignLaunchWorkspaceCallback(
             [&](const Editor::Explorer::BrowserWorkspaceLaunchDirective& Directive)
             {
-                // Defer heavy scene/BVH teardown & EventPump out of active ImGui::NewFrame()..ImGui::Render()
+#if FRONTIER_EDITOR_ENABLED
+                // Deferred: executed by the host loop once the current ImGui frame has been presented.
                 PendingBrowserLaunchDirective = Directive;
+#else
+                ExecuteBrowserLaunchDirective(Directive);
+#endif
             });
     };
 
@@ -1438,28 +1456,26 @@ int LaunchDesktopWorkspace(
         }
 
 #if FRONTIER_EDITOR_ENABLED
+        // Deferred surface transitions (requested from inside the previous ImGui frame) execute here, with no
+        // ImGui frame open: drain the Vulkan timeline first so scene teardown never races in-flight dispatches.
         if (PendingReturnToProjectBrowser)
         {
             PendingReturnToProjectBrowser = false;
-            if (DeviceInterchange.Ready())
+            if (DeviceInterchange.Ready() && !DeviceInterchange.QueryDeviceLost())
             {
                 (void)vkDeviceWaitIdle(DeviceInterchange.AccessDevice());
             }
             EnsureProjectBrowserReady();
             BindProjectBrowserLaunchCallback();
-            if (HostProjectBrowserPtr)
-            {
-                HostProjectBrowserPtr->RefreshEntryThumbnailsFromDisk();
-            }
             DesktopWindow.ApplyTitle(InitialOptions.WindowTitle);
             CurrentSurface       = ActiveHostSurface::ProjectBrowserSurface;
             SettleTicksRemaining = 6u;
         }
         if (PendingBrowserLaunchDirective.has_value())
         {
-            const auto Directive = std::move(*PendingBrowserLaunchDirective);
+            const Editor::Explorer::BrowserWorkspaceLaunchDirective Directive = std::move(*PendingBrowserLaunchDirective);
             PendingBrowserLaunchDirective.reset();
-            if (DeviceInterchange.Ready())
+            if (DeviceInterchange.Ready() && !DeviceInterchange.QueryDeviceLost())
             {
                 (void)vkDeviceWaitIdle(DeviceInterchange.AccessDevice());
             }
@@ -1470,11 +1486,7 @@ int LaunchDesktopWorkspace(
 
         bool ContinuousRefreshRequired = false;
 #if FRONTIER_EDITOR_ENABLED
-        if (PendingReturnToProjectBrowser || PendingBrowserLaunchDirective.has_value())
-        {
-            ContinuousRefreshRequired = true;
-        }
-        else if (CurrentSurface == ActiveHostSurface::WorldEditorSurface && EditorLoopPtr)
+        if (CurrentSurface == ActiveHostSurface::WorldEditorSurface && EditorLoopPtr)
         {
             ContinuousRefreshRequired = EditorLoopPtr->QueryRequiresContinuousRefresh();
         }
@@ -1973,17 +1985,8 @@ int LaunchDesktopWorkspace(
 
                 if (CapsuleButton::Construct(TopOverlay, { PillX, 3.0f, 76.0f, 23.0f }, ButtonDescriptor{ "Projects", ButtonTone::Secondary, 10.2f, 11.5f }, Ptr).Pressed)
                 {
-                    if (EditorLoopPtr && EditorStackReady)
-                    {
-                        (void)EditorLoopPtr->CaptureAndSaveActiveLevelScreenshot();
-                    }
-                    EnsureProjectBrowserReady();
-                    BindProjectBrowserLaunchCallback();
-                    if (HostProjectBrowserPtr)
-                    {
-                        HostProjectBrowserPtr->RefreshEntryThumbnailsFromDisk();
-                    }
-                    CurrentSurface = ActiveHostSurface::ProjectBrowserSurface;
+                    // Deferred to the top of the host loop (no ImGui frame open): see PendingReturnToProjectBrowser.
+                    PendingReturnToProjectBrowser = true;
                 }
             }
         }
@@ -2018,6 +2021,9 @@ int LaunchDesktopWorkspace(
         {
             const std::string Diagnostic(SwapchainPresenter.QueryLastPresentationDiagnostic());
             std::fprintf(stderr, "[FrontierHost] ImGui Vulkan presentation failed: %s\n", Diagnostic.c_str());
+            // Leave the loop so every host (editor, workspaces, GPU scene) is torn down in reverse order below.
+            // Destroying the ImGui context here would leave live ProjectBrowser / EditorLifecycle ImTextureData
+            // owners referencing a freed context, which crashes during the shutdown that follows a device loss.
             PresentationFatalExit = true;
             break;
         }
