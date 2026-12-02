@@ -73,7 +73,10 @@ void ComputeDispatchEncoder::TeardownEncoder() noexcept
     if (DeviceInterchange != nullptr && DeviceInterchange->Ready())
     {
         VkDevice DeviceHandle = DeviceInterchange->AccessDevice();
-        vkDeviceWaitIdle(DeviceHandle);
+        if (!DeviceInterchange->QueryDeviceLost())
+        {
+            vkDeviceWaitIdle(DeviceHandle);
+        }
         for (RegisteredComputeProgram& Prog : Programs)
         {
             if (Prog.ComputeProgram != VK_NULL_HANDLE)

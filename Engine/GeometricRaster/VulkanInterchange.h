@@ -181,7 +181,9 @@ public:
     [[nodiscard]] bool            AwaitTimelineTick(uint64_t TargetTimelineTick, uint64_t TimeoutNanoseconds = 5000000000ull) const noexcept;
     [[nodiscard]] uint64_t        QueryCurrentTimelineTick() const noexcept { return (NextTimelineTick > 1ull) ? (NextTimelineTick - 1ull) : 0ull; }
     [[nodiscard]] bool            QueryDeviceLost() const noexcept { return DeviceLostObserved.load(std::memory_order_relaxed); }
+    void                          NotifyDeviceLost(const char* OptionalContextTag = nullptr) const noexcept;
     [[nodiscard]] VkResult        QueryLastSubmitResult() const noexcept { return LastSubmitResult.load(std::memory_order_relaxed); }
+    [[nodiscard]] bool            QueryWarmPipelineCacheLoaded() const noexcept { return WarmPipelineCacheLoaded; }
 
     [[nodiscard]] VkPipelineCache      AccessSharedPipelineCache() const noexcept { return SharedPipelineCache; }
     [[nodiscard]] std::vector<uint8_t> ExportSharedIsaRepositoryBytes() const;
@@ -201,6 +203,8 @@ private:
     VkSemaphore      TimelineSyncHandle             = VK_NULL_HANDLE; // [-]     - Monotonic Vulkan Timeline Semaphore
     VkPipelineCache  SharedPipelineCache            = VK_NULL_HANDLE; // [-]     - Single device-wide persistent ISA pipeline cache
     std::filesystem::path SharedPipelineCachePath   {};               // [-]     - Driver-UUID validated cache path in OS temp directory
+    mutable std::size_t   LastPersistedCacheBytes   = 0u;             // [B]     - Last persisted pipeline cache size (skips redundant HDD writes)
+    bool             WarmPipelineCacheLoaded        = false;          // [-]     - True when disk ISA pipeline cache loaded on startup
     uint64_t         NextTimelineTick               = 1ull;           // [count] - Next timeline signal counter
     uint64_t         DeviceLocalVramBytes           = 0ull;           // [B]     - Sum of VK_MEMORY_HEAP_DEVICE_LOCAL_BIT heaps
     uint64_t         RebarHostVisibleVramBytes      = 0ull;           // [B]     - Largest DEVICE_LOCAL | HOST_VISIBLE BAR heap (ReBAR)

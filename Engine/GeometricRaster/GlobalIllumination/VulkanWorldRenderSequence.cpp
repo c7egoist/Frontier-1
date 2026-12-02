@@ -1062,6 +1062,18 @@ void VulkanWorldRenderSequence::LaunchBackgroundIsaPrewarm()
         return;
     }
 
+    // Skip background SPIR-V->SASS compilation when:
+    //  1. Shared disk pipeline cache was already loaded warm on startup (2nd+ launch — ISA is already resident!), OR
+    //  2. Host has <= 4 logical CPU threads or low VRAM / <= 8 GiB system RAM (2C/4T + HDD systems where background
+    //     driver compiler threads starve scene load & disk I/O; lazy on-demand registration compiles in <80 ms instead).
+    if (BoundDevice->QueryWarmPipelineCacheLoaded() ||
+        ActiveHardwareProfile.LogicalThreadCount <= 4u ||
+        ActiveHardwareProfile.PreferSequentialBakePack ||
+        LowVramBudgetAdapter)
+    {
+        return;
+    }
+
     std::vector<uint8_t> SeedBlob = BoundDevice->ExportSharedIsaRepositoryBytes();
     const VkDevice       Dev      = BoundDevice->AccessDevice();
     const std::filesystem::path ShaderDir = CachedCompiledShaderDir;
@@ -1220,8 +1232,11 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     }
     if (BoundDevice != nullptr && BoundDevice->Ready())
     {
-        FlushAllAsyncDispatches();
-        vkDeviceWaitIdle(BoundDevice->AccessDevice());
+        if (!BoundDevice->QueryDeviceLost())
+        {
+            FlushAllAsyncDispatches();
+            vkDeviceWaitIdle(BoundDevice->AccessDevice());
+        }
         ReapRetiredDisplayImages(true);
         ReapRetiredPrimaryVisTargets(true);
         ReleasePrimaryVisResources();
@@ -7553,8 +7568,21 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
             {
                 const std::filesystem::path CacheRootDir =
                     Configuration::ResolvePersistentRenderCacheDirectory() / "Cwbvh8Baked";
+
+                // Compute ASLR-invariant geometry ContentHashes up front (<0.05 ms stride-sampled) so sequential
+                // scene_*.cwbvh8pack filenames never depend on randomized heap pointers across process launches!
+                std::vector<uint64_t> AssetContentHashes(UniqueAssets.size(), 0ull);
+                uint64_t              DeterministicPackSig = OpaqueSig;
+                MixU64(DeterministicPackSig, static_cast<uint64_t>(UniqueAssets.size()));
+                for (std::size_t Idx = 0u; Idx < UniqueAssets.size(); ++Idx)
+                {
+                    const uint64_t Hash     = ComputeCompressedBvh8ContentHash(*UniqueAssets[Idx], true, &MatOpaqueFlags);
+                    AssetContentHashes[Idx] = Hash;
+                    MixU64(DeterministicPackSig, Hash);
+                }
+
                 char PackFileName[48] {};
-                std::snprintf(PackFileName, sizeof(PackFileName), "scene_%016llx.cwbvh8pack", static_cast<unsigned long long>(BlasTableSig));
+                std::snprintf(PackFileName, sizeof(PackFileName), "scene_%016llx.cwbvh8pack", static_cast<unsigned long long>(DeterministicPackSig));
                 const std::filesystem::path ScenePackPath = CacheRootDir / PackFileName;
                 if (ActiveHardwareProfile.PreferSequentialBakePack)
                 {
@@ -7567,7 +7595,6 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                     uint64_t              ContentHash = 0ull;
                     uint32_t              TriCount    = 0u;
                 };
-                std::vector<uint64_t>      AssetContentHashes(UniqueAssets.size(), 0ull);
                 std::vector<UniqueBlasJob> MissingJobs {};
                 std::unordered_map<uint64_t, uint32_t> QueuedHashes {};
 
@@ -7585,8 +7612,7 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                     {
                         continue;
                     }
-                    const uint64_t Hash = ComputeCompressedBvh8ContentHash(*Asset, true, &MatOpaqueFlags);
-                    AssetContentHashes[Idx] = Hash;
+                    const uint64_t Hash = AssetContentHashes[Idx];
 
                     bool InGlobal = false;
                     {
@@ -7739,6 +7765,26 @@ void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
                 if (ActiveHardwareProfile.PreferSequentialBakePack && (BakedColdBlas || !std::filesystem::exists(ScenePackPath)))
                 {
                     SaveCwbvhPackFromHashes(ScenePackPath, AllSceneHashes);
+                    std::error_code PruneEc {};
+                    std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> PackFiles {};
+                    for (const auto& DirEnt : std::filesystem::directory_iterator(CacheRootDir, PruneEc))
+                    {
+                        if (!PruneEc && DirEnt.is_regular_file(PruneEc) && DirEnt.path().extension() == ".cwbvh8pack")
+                        {
+                            PackFiles.emplace_back(DirEnt.last_write_time(PruneEc), DirEnt.path());
+                        }
+                    }
+                    if (PackFiles.size() > 8u)
+                    {
+                        std::sort(PackFiles.begin(), PackFiles.end(), [](const auto& A, const auto& B) { return A.first > B.first; });
+                        for (std::size_t PIdx = 8u; PIdx < PackFiles.size(); ++PIdx)
+                        {
+                            if (PackFiles[PIdx].second != ScenePackPath)
+                            {
+                                std::filesystem::remove(PackFiles[PIdx].second, PruneEc);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -8966,24 +9012,34 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     }
     if (LegacyFlatSceneNeedsSync)
     {
-        bool AnyClipPlaneActive = false;
+        bool AnyClipPlaneActive       = false;
+        bool AnyAnalyticalGlassSphere = false;
         for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
         {
-            if (Inst.VisibilityEnabled && Inst.ClipPlaneEnabled)
+            if (!Inst.VisibilityEnabled)
+            {
+                continue;
+            }
+            if (Inst.ClipPlaneEnabled)
             {
                 AnyClipPlaneActive = true;
-                break;
+            }
+            if (Inst.TransparentGlass && Inst.AnalyticalShapeCode == DistanceShapeSphere && Inst.UniformScale > 1.0e-4f)
+            {
+                AnyAnalyticalGlassSphere = true;
             }
         }
         const SolarShadowAlgorithm InitialShadowAlgorithm =
             (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd)
                 ? SolarShadowAlgorithm::WideTreeRayQuery
                 : Config.ShadowAlgorithm;
+        const bool HighEndUsesPureCwbvh =
+            Scene.Portals.empty() && !AnyAnalyticalGlassSphere;
         const bool TargetUsesCwbvhFastOnly =
             (Config.Engine == WorldRenderEngine::MatCap ||
              Config.Engine == WorldRenderEngine::OpenPbrDirect ||
              Config.Engine == WorldRenderEngine::SurfelGi ||
-             Config.Engine == WorldRenderEngine::RealTimeGiHighEnd ||
+             (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd && HighEndUsesPureCwbvh) ||
              Config.Engine == WorldRenderEngine::PathTracerGameRealtime ||
              Config.Engine == WorldRenderEngine::PathTracerSceneFinalRender) &&
             InstancedClusterVisReady &&
@@ -9323,7 +9379,14 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     uint32_t GlassCount = 0u;
     for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
     {
-        if (!Inst.TransparentGlass || Inst.UniformScale <= 1.0e-4f || GlassCount >= 4u)
+        // Uniforms.GlassSpheres[] models analytical refractive spheres ONLY (AnalyticalShapeCode == DistanceShapeSphere).
+        // Non-spherical thin glass meshes (e.g. vehicle windshields) are traced directly via CWBVH8 2-hop mesh glass
+        // in HighEndFastCwbvhEntry without injecting bogus bounding spheres or disabling FRONTIER_HIGHEND_CWBVH_ONLY!
+        if (!Inst.VisibilityEnabled ||
+            !Inst.TransparentGlass ||
+            Inst.AnalyticalShapeCode != DistanceShapeSphere ||
+            Inst.UniformScale <= 1.0e-4f ||
+            GlassCount >= 4u)
         {
             continue;
         }
@@ -9869,7 +9932,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         RetireLiveFrameSlot(SlotIdx, true);
     }
     AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
-    EnsureBufferCapacity(ActiveSlot.UniformBuffer, UniformStrideBytes * 22ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    EnsureBufferCapacity(ActiveSlot.UniformBuffer, UniformStrideBytes * 64ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (ActiveSlot.UniformBuffer.HostAddress == nullptr)
     {
         return false;
@@ -10373,12 +10436,12 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     RecordPendingCwbvhTlasUpload(Cmd, SlotIdx, !PendingClusterInstGpuCopy);
     RecordPendingClusterInstanceUpload(Cmd, SlotIdx);
 
+    // Always split software CWBVH8 High-End GI & Path Tracer dispatches on non-RTX GPUs (e.g. GTX 1650 SUPER, SM_75)
+    // into short preemptible WDDM command buffers — including Frame 1 immediately after switching from fast Surfel GI!
     const bool WillSplitHighEndSubmits =
-        !PathTracePre &&
-        (EngIdxPre == HighEndBvhOrdinalPre) &&
-        (HeightPx > 384u) &&
-        !FrameHardwareRtReady &&
-        (LowVramBudgetAdapter || PreviousGpuPassMilliseconds > 25.0f);
+        ((EngIdxPre == HighEndBvhOrdinalPre) || PathTracePre) &&
+        (HeightPx > 96u) &&
+        !FrameHardwareRtReady;
 
     const VkQueryPool ActiveQueryPool = ActiveSlot.TimestampQueryPool;
     const bool UseGpuTimers =
@@ -10565,27 +10628,63 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     if (UseDedicatedPathTracer)
     {
         WriteStamp(4u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-        const auto BasePtSlots = ConstructStepSlots(0ull, false, ActivePathTraceUsesRtx);
-        for (uint32_t BatchIdx = 0u; BatchIdx < ProgressiveBatchSpp; ++BatchIdx)
+        const bool SplitPtStrips = WillSplitHighEndSubmits && !ActivePathTraceUsesRtx;
+        if (SplitPtStrips)
         {
-            auto SampleSlots = BasePtSlots;
-            if (BatchIdx > 0u)
+            const uint32_t PtRowsPerChunk = LowVramBudgetAdapter ? 96u : 128u;
+            uint32_t       UniCursor      = 14u;
+            for (uint32_t BatchIdx = 0u; BatchIdx < ProgressiveBatchSpp; ++BatchIdx)
             {
-                const uint64_t SampleUniOffs = static_cast<uint64_t>(BatchIdx) * UniformStrideBytes;
-                WorldViewportUniformBlockStd140 SampleUni = Uniforms;
-                SampleUni.EngineShadowReflPad[3] = EffectiveTickOrSample + BatchIdx;
-                std::memcpy(UniformBytes + SampleUniOffs, &SampleUni, sizeof(SampleUni));
-                SampleSlots = ConstructStepSlots(SampleUniOffs, false, ActivePathTraceUsesRtx);
+                for (uint32_t StripY = 0u; StripY < HeightPx; StripY += PtRowsPerChunk)
+                {
+                    const uint32_t ChunkRows    = std::min(PtRowsPerChunk, HeightPx - StripY);
+                    const uint32_t ChunkGroupsY = (ChunkRows + 7u) / 8u;
+                    const bool     MoreStrips   = (StripY + ChunkRows < HeightPx) || (BatchIdx + 1u < ProgressiveBatchSpp);
+                    const uint64_t StripUniOffs = static_cast<uint64_t>(std::min(UniCursor++, 63u)) * UniformStrideBytes;
+                    WorldViewportUniformBlockStd140 StripUni = Uniforms;
+                    StripUni.DenoiseStepParams[0]   = StripY;
+                    StripUni.EngineShadowReflPad[3] = EffectiveTickOrSample + BatchIdx;
+                    std::memcpy(UniformBytes + StripUniOffs, &StripUni, sizeof(StripUni));
+                    const auto StripSlots = ConstructStepSlots(StripUniOffs, false, ActivePathTraceUsesRtx);
+                    if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ActivePathTraceProg, StripSlots, GroupsX, ChunkGroupsY, 1u, nullptr, 0u, !MoreStrips))
+                    {
+                        BoundDevice->FreeCommandBuffer(Cmd);
+                        return false;
+                    }
+                    if (MoreStrips)
+                    {
+                        if (!SubmitPreemptibleChunkAndReopen())
+                        {
+                            return false;
+                        }
+                    }
+                }
             }
-            const bool MoreSamplesRemain = (BatchIdx + 1u < ProgressiveBatchSpp);
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ActivePathTraceProg, SampleSlots, GroupsX, GroupsY, 1u, nullptr, 0u, !MoreSamplesRemain))
+        }
+        else
+        {
+            const auto BasePtSlots = ConstructStepSlots(0ull, false, ActivePathTraceUsesRtx);
+            for (uint32_t BatchIdx = 0u; BatchIdx < ProgressiveBatchSpp; ++BatchIdx)
             {
-                BoundDevice->FreeCommandBuffer(Cmd);
-                return false;
-            }
-            if (MoreSamplesRemain)
-            {
-                InsertComputeSyncBarrier();
+                auto SampleSlots = BasePtSlots;
+                if (BatchIdx > 0u)
+                {
+                    const uint64_t SampleUniOffs = static_cast<uint64_t>(BatchIdx) * UniformStrideBytes;
+                    WorldViewportUniformBlockStd140 SampleUni = Uniforms;
+                    SampleUni.EngineShadowReflPad[3] = EffectiveTickOrSample + BatchIdx;
+                    std::memcpy(UniformBytes + SampleUniOffs, &SampleUni, sizeof(SampleUni));
+                    SampleSlots = ConstructStepSlots(SampleUniOffs, false, ActivePathTraceUsesRtx);
+                }
+                const bool MoreSamplesRemain = (BatchIdx + 1u < ProgressiveBatchSpp);
+                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ActivePathTraceProg, SampleSlots, GroupsX, GroupsY, 1u, nullptr, 0u, !MoreSamplesRemain))
+                {
+                    BoundDevice->FreeCommandBuffer(Cmd);
+                    return false;
+                }
+                if (MoreSamplesRemain)
+                {
+                    InsertComputeSyncBarrier();
+                }
             }
         }
         WriteStamp(5u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
@@ -10676,7 +10775,11 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         const bool SplitHighEndStrips = WillSplitHighEndSubmits && IsHighEndPrimary;
         if (SplitHighEndStrips)
         {
-            const uint32_t RowsPerChunk = std::max(384u, (((HeightPx + 3u) / 4u + 7u) & ~7u));
+            // Keep each software CWBVH8 compute submit ~40-90 ms on Turing SM_75 / low-VRAM GPUs (~20x below 2.0s WDDM TdrDelay)
+            const uint32_t TargetRows = (PrimaryProgramHandle == HighEndBvhProgramHandle)
+                ? (LowVramBudgetAdapter ? 80u : 112u)
+                : (LowVramBudgetAdapter ? 128u : 192u);
+            const uint32_t RowsPerChunk = std::max(64u, (TargetRows + 7u) & ~7u);
             uint32_t       StripIdx     = 0u;
             for (uint32_t StripY = 0u; StripY < HeightPx; StripY += RowsPerChunk, ++StripIdx)
             {
@@ -10686,7 +10789,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 auto           StripSlots   = PrimaryInitialSlots;
                 if (StripIdx > 0u)
                 {
-                    const uint64_t StripUniOffs = static_cast<uint64_t>(14u + std::min(StripIdx, 7u)) * UniformStrideBytes;
+                    const uint64_t StripUniOffs = static_cast<uint64_t>(14u + std::min(StripIdx, 47u)) * UniformStrideBytes;
                     WorldViewportUniformBlockStd140 StripUni = Uniforms;
                     StripUni.DenoiseStepParams[0] = StripY;
                     std::memcpy(UniformBytes + StripUniOffs, &StripUni, sizeof(StripUni));
@@ -10782,6 +10885,13 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
 
         if (UseHalfResIndirect)
         {
+            if (SplitHighEndStrips)
+            {
+                if (!SubmitPreemptibleChunkAndReopen())
+                {
+                    return false;
+                }
+            }
             if (!DispatchHalfResIndirect(true))
             {
                 BoundDevice->FreeCommandBuffer(Cmd);

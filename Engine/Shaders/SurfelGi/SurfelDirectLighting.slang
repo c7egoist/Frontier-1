@@ -959,10 +959,6 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
                         DoTrace = true;
                     }
                 }
-                else if (TraceLocalShadows && Slot > 0u)
-                {
-                    Vis = lerp(float3(0.35), float3(1.0), KeyVis);
-                }
             }
         }
 
@@ -1092,9 +1088,9 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
     }
 
     float LocalScalarVis = (UnoccludedLumaSum > 1.0e-4) ? saturate(ShadowedLumaSum / max(1.0e-4, UnoccludedLumaSum)) : 1.0;
-    float ResidScale     = lerp(0.30, 1.0, LocalScalarVis);
-    ShadowedLocalDiff += ResidualDiff * ResidScale;
-    ShadowedLocalSpec += ResidualSpec * ResidScale;
+    // Never stamp Top-4 directional shadow silhouettes onto untraced residual lights located at unrelated angles.
+    ShadowedLocalDiff += ResidualDiff;
+    ShadowedLocalSpec += ResidualSpec;
 
     float Tier1ShadowedLuma = dot(ShadowedLocalDiff, float3(0.2126, 0.7152, 0.0722));
     float PromotedLuma      = 0.0;

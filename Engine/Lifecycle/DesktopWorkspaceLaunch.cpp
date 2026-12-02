@@ -1415,6 +1415,7 @@ int LaunchDesktopWorkspace(
     uint32_t LastPresentedSurfaceW  = 0u;
     uint32_t LastPresentedSurfaceH  = 0u;
     float    LastPresentedDpiScale  = 0.0f;
+    bool     PresentationFatalExit  = false;
 #if FRONTIER_EDITOR_ENABLED
     ActiveHostSurface LastPresentedSurface = CurrentSurface;
 #endif
@@ -1979,9 +1980,8 @@ int LaunchDesktopWorkspace(
         {
             const std::string Diagnostic(SwapchainPresenter.QueryLastPresentationDiagnostic());
             std::fprintf(stderr, "[FrontierHost] ImGui Vulkan presentation failed: %s\n", Diagnostic.c_str());
-            SwapchainPresenter.TeardownOverlay();
-            ImGui::DestroyContext(GuiCtx);
-            return 1;
+            PresentationFatalExit = true;
+            break;
         }
         const auto PresentEnd = std::chrono::steady_clock::now();
 #if FRONTIER_EDITOR_ENABLED
@@ -2040,7 +2040,7 @@ int LaunchDesktopWorkspace(
         ++ExecutedSteps;
     }
 
-    if (!InitialOptions.CapturePngOutputPath.empty())
+    if (!PresentationFatalExit && !DeviceInterchange.QueryDeviceLost() && !InitialOptions.CapturePngOutputPath.empty())
     {
         std::vector<uint8_t> CapturedRgba {};
         uint32_t             CapW = 0u;
@@ -2049,9 +2049,7 @@ int LaunchDesktopWorkspace(
             !Frontier::Codecs::WriteLosslessRgba8PngFile(InitialOptions.CapturePngOutputPath, CapW, CapH, CapturedRgba))
         {
             std::fprintf(stderr, "[FrontierHost] Failed to capture presented swapchain PNG.\n");
-            SwapchainPresenter.TeardownOverlay();
-            ImGui::DestroyContext(GuiCtx);
-            return 1;
+            PresentationFatalExit = true;
         }
     }
 
@@ -2135,7 +2133,7 @@ int LaunchDesktopWorkspace(
     TypographyRepository::AssignCurrent(nullptr);
     ImGui::DestroyContext(GuiCtx);
     Diagnostics::ThoughtLog::Shutdown(); // Application closing: flush the thought log and close it
-    return 0;
+    return (PresentationFatalExit || DeviceInterchange.QueryDeviceLost()) ? 1 : 0;
 }
 
 } // namespace Frontier::Lifecycle

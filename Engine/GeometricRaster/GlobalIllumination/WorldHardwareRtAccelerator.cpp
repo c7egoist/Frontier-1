@@ -36,7 +36,10 @@ void WorldHardwareRtAccelerator::ReleaseResources() noexcept
     if (DeviceOwner != nullptr && DeviceOwner->Ready())
     {
         VkDevice DeviceHandle = DeviceOwner->AccessDevice();
-        vkDeviceWaitIdle(DeviceHandle);
+        if (!DeviceOwner->QueryDeviceLost())
+        {
+            vkDeviceWaitIdle(DeviceHandle);
+        }
 
         if (TopLevelAccel != VK_NULL_HANDLE && vkDestroyAccelerationStructureKHR != nullptr)
         {

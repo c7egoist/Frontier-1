@@ -1695,8 +1695,10 @@ SurfelDirectEvalPair EvaluateSurfelLuminaireUnoccluded(
     }
 
     float LumaDiff = dot(Out.DiffuseIrradiance, float3(0.2126, 0.7152, 0.0722));
-    float LumaSpec = dot(Out.SpecularRadiance,  float3(0.2126, 0.7152, 0.0722));
-    Out.Importance = LumaDiff + LumaSpec * 0.85;
+    // Rank shadow-casting luminaires strictly by view-independent physical incident irradiance (Li * NdotL).
+    // Including view-dependent LumaSpec caused Top-4 shadow slot ownership to flip between lights at different
+    // azimuths (e.g. 30 deg vs 120 deg) as the camera moved across glossy/metallic receivers.
+    Out.Importance = LumaDiff;
     return Out;
 }
 

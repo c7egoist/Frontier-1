@@ -17,7 +17,15 @@
 #include <cstring>
 #include <fstream>
 
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__unix__) || defined(__APPLE__)
 #include <dlfcn.h>
 #endif
 
@@ -626,7 +634,24 @@ void VulkanInterchange::InitializeSharedPipelineCache() noexcept
     CacheSpec.pInitialData    = InitialBlob.empty() ? nullptr : InitialBlob.data();
     if (vkCreatePipelineCache(LogicalDevice, &CacheSpec, nullptr, &SharedPipelineCache) != VK_SUCCESS)
     {
-        SharedPipelineCache = VK_NULL_HANDLE;
+        SharedPipelineCache     = VK_NULL_HANDLE;
+        LastPersistedCacheBytes = 0u;
+        WarmPipelineCacheLoaded = false;
+    }
+    else
+    {
+        LastPersistedCacheBytes = InitialBlob.size();
+        WarmPipelineCacheLoaded = (InitialBlob.size() > sizeof(VkPipelineCacheHeaderVersionOne) + 1024u);
+    }
+}
+
+void VulkanInterchange::NotifyDeviceLost(const char* OptionalContextTag) const noexcept
+{
+    LastSubmitResult.store(VK_ERROR_DEVICE_LOST, std::memory_order_relaxed);
+    const bool AlreadyLost = DeviceLostObserved.exchange(true, std::memory_order_relaxed);
+    if (!AlreadyLost && OptionalContextTag != nullptr)
+    {
+        std::fprintf(stderr, "[VulkanInterchange] ERROR: VK_ERROR_DEVICE_LOST latched (%s)\n", OptionalContextTag);
     }
 }
 
@@ -668,7 +693,8 @@ void VulkanInterchange::MergeExternalIsaRepository(VkPipelineCache ExternalRepos
 
 void VulkanInterchange::PersistSharedPipelineCache() const noexcept
 {
-    if (LogicalDevice == VK_NULL_HANDLE || SharedPipelineCache == VK_NULL_HANDLE || SharedPipelineCachePath.empty())
+    if (LogicalDevice == VK_NULL_HANDLE || SharedPipelineCache == VK_NULL_HANDLE || SharedPipelineCachePath.empty() ||
+        DeviceLostObserved.load(std::memory_order_relaxed))
     {
         return;
     }
@@ -676,6 +702,12 @@ void VulkanInterchange::PersistSharedPipelineCache() const noexcept
     std::size_t CacheBytes = 0u;
     if (vkGetPipelineCacheData(LogicalDevice, SharedPipelineCache, &CacheBytes, nullptr) != VK_SUCCESS ||
         CacheBytes < sizeof(VkPipelineCacheHeaderVersionOne))
+    {
+        return;
+    }
+
+    // Skip redundant synchronous multi-MB disk rewrites on warm 2nd+ launches when no new ISA binaries were added!
+    if (LastPersistedCacheBytes > 0u && CacheBytes <= LastPersistedCacheBytes + 256u)
     {
         return;
     }
@@ -701,13 +733,27 @@ void VulkanInterchange::PersistSharedPipelineCache() const noexcept
             return;
         }
     }
+#if defined(_WIN32)
+    if (MoveFileExW(TempPath.c_str(), SharedPipelineCachePath.c_str(), MOVEFILE_REPLACE_EXISTING))
+    {
+        LastPersistedCacheBytes = CacheBytes;
+        return;
+    }
+#endif
     std::filesystem::rename(TempPath, SharedPipelineCachePath, FsErr);
     if (FsErr)
     {
-        // Windows rename fails if destination already exists; fall back to copy-overwrite + remove tmp
         std::error_code CopyErr {};
         std::filesystem::copy_file(TempPath, SharedPipelineCachePath, std::filesystem::copy_options::overwrite_existing, CopyErr);
         std::filesystem::remove(TempPath, FsErr);
+        if (!CopyErr)
+        {
+            LastPersistedCacheBytes = CacheBytes;
+        }
+    }
+    else
+    {
+        LastPersistedCacheBytes = CacheBytes;
     }
 }
 
@@ -715,17 +761,20 @@ void VulkanInterchange::TeardownInterchange() noexcept
 {
     if (LogicalDevice != VK_NULL_HANDLE)
     {
-        if (!DeviceLostObserved.load(std::memory_order_relaxed))
+        const bool DeviceHealthy = !DeviceLostObserved.load(std::memory_order_relaxed);
+        if (DeviceHealthy)
         {
             vkDeviceWaitIdle(LogicalDevice);
+            PersistSharedPipelineCache();
         }
-        PersistSharedPipelineCache();
         if (SharedPipelineCache != VK_NULL_HANDLE)
         {
             vkDestroyPipelineCache(LogicalDevice, SharedPipelineCache, nullptr);
             SharedPipelineCache = VK_NULL_HANDLE;
         }
         SharedPipelineCachePath.clear();
+        LastPersistedCacheBytes = 0u;
+        WarmPipelineCacheLoaded = false;
         if (TimelineSyncHandle != VK_NULL_HANDLE)
         {
             vkDestroySemaphore(LogicalDevice, TimelineSyncHandle, nullptr);

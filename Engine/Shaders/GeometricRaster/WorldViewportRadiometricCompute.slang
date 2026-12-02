@@ -6148,19 +6148,21 @@ float3 ApplyExposureAndPostProcessGpu(float3 FinalHdr, float2 PixelUv)
 [numthreads(8, 8, 1)]
 void ViewportPathTraceEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 {
-    uint Width  = uint(WorldUniforms.CameraUpWidth.w + 0.5);
-    uint Height = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
-    if (DispatchThreadID.x >= Width || DispatchThreadID.y >= Height)
+    uint  Width      = uint(WorldUniforms.CameraUpWidth.w + 0.5);
+    uint  Height     = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
+    uint  TileYStart = WorldUniforms.DenoiseStepParams.x;
+    uint2 PixelCoord = uint2(DispatchThreadID.x, DispatchThreadID.y + TileYStart);
+    if (PixelCoord.x >= Width || PixelCoord.y >= Height)
     {
         return;
     }
 
-    uint   PixelIdx   = DispatchThreadID.y * Width + DispatchThreadID.x;
+    uint   PixelIdx   = PixelCoord.y * Width + PixelCoord.x;
     uint   EngineMode = WorldUniforms.EngineShadowReflPad.x;
     uint   SampleIdx  = WorldUniforms.EngineShadowReflPad.w;
     float3 CamOrigin  = WorldUniforms.CameraOriginTanX.xyz;
 
-    float2 PixelUv = (float2(DispatchThreadID.xy) + float2(0.5, 0.5)) / float2(float(Width), float(Height));
+    float2 PixelUv = (float2(PixelCoord) + float2(0.5, 0.5)) / float2(float(Width), float(Height));
     float  NdcX    = PixelUv.x * 2.0 - 1.0;
     float  NdcY    = 1.0 - PixelUv.y * 2.0;
     float3 RayDir  = normalize(
@@ -6168,7 +6170,7 @@ void ViewportPathTraceEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         WorldUniforms.CameraRightTanY.xyz * (NdcX * WorldUniforms.CameraOriginTanX.w) +
         WorldUniforms.CameraUpWidth.xyz   * (NdcY * WorldUniforms.CameraRightTanY.w));
 
-    float3 SampleHdr = EvaluateProgressiveViewportPath(CamOrigin, RayDir, DispatchThreadID.xy, SampleIdx, EngineMode);
+    float3 SampleHdr = EvaluateProgressiveViewportPath(CamOrigin, RayDir, PixelCoord, SampleIdx, EngineMode);
     float3 NextAccum = (SampleIdx == 0u)
         ? SampleHdr
         : lerp(AccumulationHdrBuffer[PixelIdx].xyz, SampleHdr, 1.0 / float(SampleIdx + 1u));
@@ -6190,7 +6192,7 @@ void ViewportPathTraceEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     {
         PongShadowAo[PixelIdx] = float4(DisplayLinear, 1.0);
     }
-    OutDisplayRgba8[PixelIdx] = PackLinearToSrgb8Rgba(DisplayLinear, DispatchThreadID.xy);
+    OutDisplayRgba8[PixelIdx] = PackLinearToSrgb8Rgba(DisplayLinear, PixelCoord);
 }
 
 // Hi-Z GTAO ground-truth ambient occlusion: multi-slice horizon search over the G-buffer.

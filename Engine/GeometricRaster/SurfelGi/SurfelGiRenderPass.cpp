@@ -1508,7 +1508,11 @@ void SurfelGiRenderPass::PopulateSharedSceneUniforms(
     const bool     ClipmapReady   = StaticClipmapActive && FourTierActive && StaticClipmap.QueryInitialized();
     const uint32_t ClipBit        = ClipmapReady ? (1u << 12u) : 0u;
     const uint32_t SunBit         = ((Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f) ? (1u << 13u) : 0u;
-    const uint32_t RayBudgetBits  = ((Configuration.SurfelGiTier == SurfelGiQualityTier::LowStaticBaked) ? 2u : 4u) << 16u;
+    const uint32_t BaseLocalBudget =
+        (Configuration.SurfelGiTier == SurfelGiQualityTier::LowStaticBaked && UploadedLumCount > 16u) ? 2u : 4u;
+    const uint32_t EffectiveLocalBudget = std::clamp<uint32_t>(
+        std::max(BaseLocalBudget, Configuration.EmissiveShadowRayBudget), 1u, 4u);
+    const uint32_t RayBudgetBits  = EffectiveLocalBudget << 16u;
     U.SunIrradianceAndMode[3]     = std::bit_cast<float>(DirectModeBits | PodBits | ClipBit | SunBit | RayBudgetBits);
 
     if (ClipmapReady)
@@ -1642,8 +1646,17 @@ void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
         }
     }
 
+    // Deterministic ASLR-invariant pack signature: hash pure geometry ContentHashes (never raw heap pointers!)
+    // so sequential .fslhpack files hit 100% across application launches on HDD & SSD.
+    uint64_t DeterministicPackSig = 14695981039346656037ull;
+    DeterministicPackSig = MixHash64(DeterministicPackSig, std::bit_cast<uint32_t>(BaseSpacingM));
+    DeterministicPackSig = MixHash64(DeterministicPackSig, SceneUniqueHashes.size());
+    for (const uint64_t UniqueHash : SceneUniqueHashes)
+    {
+        DeterministicPackSig = MixHash64(DeterministicPackSig, UniqueHash);
+    }
     char PackFileName[48] {};
-    std::snprintf(PackFileName, sizeof(PackFileName), "scene_%016llx.fslhpack", static_cast<unsigned long long>(TopoSig));
+    std::snprintf(PackFileName, sizeof(PackFileName), "scene_%016llx.fslhpack", static_cast<unsigned long long>(DeterministicPackSig));
     const std::filesystem::path ScenePackPath = CacheRootDir / PackFileName;
     if (HwProfile.PreferSequentialBakePack)
     {
@@ -1787,6 +1800,26 @@ void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
     if (HwProfile.PreferSequentialBakePack && (BakedNewColdAssets || !std::filesystem::exists(ScenePackPath)))
     {
         SaveSurfelPackFromHashes(ScenePackPath, SceneUniqueHashes);
+        std::error_code PruneEc {};
+        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> PackFiles {};
+        for (const auto& DirEnt : std::filesystem::directory_iterator(CacheRootDir, PruneEc))
+        {
+            if (!PruneEc && DirEnt.is_regular_file(PruneEc) && DirEnt.path().extension() == ".fslhpack")
+            {
+                PackFiles.emplace_back(DirEnt.last_write_time(PruneEc), DirEnt.path());
+            }
+        }
+        if (PackFiles.size() > 8u)
+        {
+            std::sort(PackFiles.begin(), PackFiles.end(), [](const auto& A, const auto& B) { return A.first > B.first; });
+            for (std::size_t PIdx = 8u; PIdx < PackFiles.size(); ++PIdx)
+            {
+                if (PackFiles[PIdx].second != ScenePackPath)
+                {
+                    std::filesystem::remove(PackFiles[PIdx].second, PruneEc);
+                }
+            }
+        }
     }
 
     std::vector<SurfelForestEntry> Entries {};

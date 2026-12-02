@@ -461,8 +461,11 @@ void WorldGizmoOverlayRasterization::TeardownOverlay()
     if (DeviceInterchange != nullptr && DeviceInterchange->Ready())
     {
         VkDevice DeviceHandle = DeviceInterchange->AccessDevice();
-        FlushPreviousCompositeCmd();
-        vkDeviceWaitIdle(DeviceHandle);
+        if (!DeviceInterchange->QueryDeviceLost())
+        {
+            FlushPreviousCompositeCmd();
+            vkDeviceWaitIdle(DeviceHandle);
+        }
         ReapRetiredRenderTargets(true);
         ReleaseRenderTargets();
         for (AsyncCompositeSlot& Slot : CompositeSlots)

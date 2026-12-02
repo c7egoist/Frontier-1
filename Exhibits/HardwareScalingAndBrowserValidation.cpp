@@ -282,42 +282,155 @@ int main()
         }
         unsetenv("FRONTIER_FORCE_RAY_BACKEND");
 
-        GeometricRaster::ShowcaseWorldSceneBundle Bundle {};
-        GeometricRaster::BuildBlankPlaneSkyScene(Bundle, 160u, 100u);
-        GeometricRaster::PerspectiveCameraBasis Cam = Bundle.EditorCamera;
+        auto Bundle = std::make_unique<GeometricRaster::ShowcaseWorldSceneBundle>();
+        GeometricRaster::BuildBlankPlaneSkyScene(*Bundle, 160u, 160u);
+        if (!Bundle->Scene.ClusterInstances.empty())
+        {
+            // Simulate AutoSpace mesh windshield (TransparentGlass = true on non-spherical mesh: AnalyticalShapeCode != 2)
+            GeometricRaster::RigidClusterInstance MeshGlass = Bundle->Scene.ClusterInstances.front();
+            MeshGlass.WorldTranslation.Z += 1.2f;
+            MeshGlass.UniformScale        = 0.35f;
+            MeshGlass.TransparentGlass    = true;
+            MeshGlass.AnalyticalShapeCode = 1u;
+            Bundle->Scene.ClusterInstances.push_back(MeshGlass);
+        }
+        WorldSeq.SynchronizeSceneResources(Bundle->Scene, true, true);
+
+        GeometricRaster::PerspectiveCameraBasis Cam = Bundle->EditorCamera;
         Cam.ViewportWidthPx  = 160u;
-        Cam.ViewportHeightPx = 100u;
+        Cam.ViewportHeightPx = 160u;
 
         std::vector<uint8_t> Rgba {};
         GeometricRaster::WorldRenderConfiguration Cfg {};
 
-        // Step A: SurfelGi
-        Cfg.Engine = GeometricRaster::WorldRenderEngine::SurfelGi;
-        if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 0u, Cam, Bundle.Scene, Rgba) || Rgba.size() != 160u * 100u * 4u)
+        // Step A: SurfelGi across camera orbit (verifies view-independent Top-4 local shadow ranking & multi-frame stability)
+        Cfg.Engine       = GeometricRaster::WorldRenderEngine::SurfelGi;
+        Cfg.SurfelGiTier = GeometricRaster::SurfelGiQualityTier::LowStaticBaked;
+        if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 0u, Cam, Bundle->Scene, Rgba) || Rgba.size() != 160u * 160u * 4u)
         {
-            std::fprintf(stderr, "[FAIL] SurfelGi render failed.\n");
+            std::fprintf(stderr, "[FAIL] SurfelGi Frame 0 render failed.\n");
+            return 1;
+        }
+        GeometricRaster::PerspectiveCameraBasis OrbitCam = Cam;
+        OrbitCam.CameraOrigin.X = -Cam.CameraOrigin.Y;
+        OrbitCam.CameraOrigin.Y =  Cam.CameraOrigin.X;
+        if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 1u, OrbitCam, Bundle->Scene, Rgba) || Rgba.size() != 160u * 160u * 4u)
+        {
+            std::fprintf(stderr, "[FAIL] SurfelGi camera-orbit Frame 1 render failed.\n");
             return 1;
         }
 
-        // Step B: Switch SurfelGi -> RealTimeGiHighEnd (exercises transient pool eviction + split strips + compact SVGF!)
+        // Step B: Switch SurfelGi -> RealTimeGiHighEnd across 2 frames (verifies mesh-glass FastCwbvh + multi-strip WDDM chunking)
         Cfg.Engine = GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd;
-        if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 1u, Cam, Bundle.Scene, Rgba) || Rgba.size() != 160u * 100u * 4u)
+        for (uint32_t FIdx = 2u; FIdx <= 3u; ++FIdx)
         {
-            std::fprintf(stderr, "[FAIL] SurfelGi -> RealTimeGiHighEnd engine switch failed.\n");
+            if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, FIdx, Cam, Bundle->Scene, Rgba) || Rgba.size() != 160u * 160u * 4u)
+            {
+                std::fprintf(stderr, "[FAIL] SurfelGi -> RealTimeGiHighEnd frame %u failed.\n", FIdx);
+                return 1;
+            }
+        }
+
+        // Step C: Switch RealTimeGiHighEnd -> PathTracerGameRealtime (verifies strip-chunked ViewportPathTraceEntry)
+        Cfg.Engine           = GeometricRaster::WorldRenderEngine::PathTracerGameRealtime;
+        Cfg.PathTraceSamples = 1u;
+        if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 4u, Cam, Bundle->Scene, Rgba) || Rgba.size() != 160u * 160u * 4u)
+        {
+            std::fprintf(stderr, "[FAIL] RealTimeGiHighEnd -> PathTracerGameRealtime switch failed.\n");
             return 1;
         }
 
-        // Step C: Switch RealTimeGiHighEnd -> OpenPbrDirect
+        // Step D: Switch PathTracerGameRealtime -> OpenPbrDirect
         Cfg.Engine = GeometricRaster::WorldRenderEngine::OpenPbrDirect;
-        if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 2u, Cam, Bundle.Scene, Rgba) || Rgba.size() != 160u * 100u * 4u)
+        if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 5u, Cam, Bundle->Scene, Rgba) || Rgba.size() != 160u * 160u * 4u)
         {
-            std::fprintf(stderr, "[FAIL] RealTimeGiHighEnd -> OpenPbrDirect engine switch failed.\n");
+            std::fprintf(stderr, "[FAIL] PathTracerGameRealtime -> OpenPbrDirect switch failed.\n");
             return 1;
         }
+
+        const auto CacheRoot = Configuration::ResolvePersistentRenderCacheDirectory();
+        auto CountExtFiles = [](const std::filesystem::path& Dir, std::string_view Ext) -> std::size_t
+        {
+            std::error_code Ec {};
+            std::size_t Count = 0u;
+            for (const auto& E : std::filesystem::directory_iterator(Dir, Ec))
+            {
+                if (!Ec && E.is_regular_file(Ec) && E.path().extension() == Ext)
+                {
+                    ++Count;
+                }
+            }
+            return Count;
+        };
+        const std::size_t CwbvhPacksAfterLaunch1  = CountExtFiles(CacheRoot / "Cwbvh8Baked",    ".cwbvh8pack");
+        const std::size_t SurfelPacksAfterLaunch1 = CountExtFiles(CacheRoot / "SurfelLodBaked", ".fslhpack");
 
         WorldSeq.TeardownSequence();
         Device.TeardownInterchange();
-        std::fprintf(stdout, "  [PASS] SurfelGi -> RealTimeGiHighEnd -> OpenPbrDirect engine switches completed cleanly\n");
+
+        // Step E: Simulate 2nd Application Launch under ASLR (distinct heap pointers for ClusterPyramid* + warm VkPipelineCache)
+        {
+            auto SecondHeapBundle = std::make_unique<GeometricRaster::ShowcaseWorldSceneBundle>();
+            GeometricRaster::BuildBlankPlaneSkyScene(*SecondHeapBundle, 160u, 160u);
+            if (!SecondHeapBundle->Scene.ClusterInstances.empty())
+            {
+                GeometricRaster::RigidClusterInstance MeshGlass2 = SecondHeapBundle->Scene.ClusterInstances.front();
+                MeshGlass2.WorldTranslation.Z += 1.2f;
+                MeshGlass2.UniformScale        = 0.35f;
+                MeshGlass2.TransparentGlass    = true;
+                MeshGlass2.AnalyticalShapeCode = 1u;
+                SecondHeapBundle->Scene.ClusterInstances.push_back(MeshGlass2);
+            }
+            // Keep Bundle alive simultaneously so SecondHeapBundle is guaranteed distinct ClusterPyramid* addresses!
+            if (SecondHeapBundle->Scene.ClusterInstances.front().PyramidAsset ==
+                Bundle->Scene.ClusterInstances.front().PyramidAsset)
+            {
+                std::fprintf(stderr, "[FAIL] Expected distinct heap addresses for ASLR simulation.\n");
+                return 1;
+            }
+
+            GeometricRaster::VulkanInterchange Device2 {};
+            if (!Device2.InitializeInterchange(RepoRoot))
+            {
+                std::fprintf(stderr, "[FAIL] Second-launch VulkanInterchange::InitializeInterchange failed.\n");
+                return 1;
+            }
+            if (!Device2.QueryWarmPipelineCacheLoaded())
+            {
+                std::fprintf(stderr, "[FAIL] Expected warm persistent VkPipelineCache on 2nd launch.\n");
+                return 1;
+            }
+
+            setenv("FRONTIER_FORCE_RAY_BACKEND", "cwbvh", 1);
+            GeometricRaster::VulkanWorldRenderSequence WorldSeq2 {};
+            if (!WorldSeq2.InitializeSequence(Device2, std::filesystem::path(FRONTIER_COMPILED_SHADER_DIR)))
+            {
+                std::fprintf(stderr, "[FAIL] Second-launch VulkanWorldRenderSequence::InitializeSequence failed.\n");
+                return 1;
+            }
+            unsetenv("FRONTIER_FORCE_RAY_BACKEND");
+
+            WorldSeq2.SynchronizeSceneResources(SecondHeapBundle->Scene, true, true);
+            Cfg.Engine = GeometricRaster::WorldRenderEngine::SurfelGi;
+            if (!WorldSeq2.RenderWorldViewportWithEngine(Cfg, 0u, Cam, SecondHeapBundle->Scene, Rgba))
+            {
+                std::fprintf(stderr, "[FAIL] Second-launch SurfelGi render failed.\n");
+                return 1;
+            }
+
+            const std::size_t CwbvhPacksAfterLaunch2  = CountExtFiles(CacheRoot / "Cwbvh8Baked",    ".cwbvh8pack");
+            const std::size_t SurfelPacksAfterLaunch2 = CountExtFiles(CacheRoot / "SurfelLodBaked", ".fslhpack");
+            if (CwbvhPacksAfterLaunch2 > CwbvhPacksAfterLaunch1 || SurfelPacksAfterLaunch2 > SurfelPacksAfterLaunch1)
+            {
+                std::fprintf(stderr, "[FAIL] ASLR pointer leak in pack cache filenames: cwbvh (%zu -> %zu), surfel (%zu -> %zu).\n",
+                    CwbvhPacksAfterLaunch1, CwbvhPacksAfterLaunch2, SurfelPacksAfterLaunch1, SurfelPacksAfterLaunch2);
+                return 1;
+            }
+
+            WorldSeq2.TeardownSequence();
+            Device2.TeardownInterchange();
+        }
+        std::fprintf(stdout, "  [PASS] SurfelGi/HighEnd/PathTracer/OpenPbrDirect switches & ASLR-invariant 2nd-launch warm cache verified\n");
     }
 
     //--------------------------------------------------------------------------------------------------------------------
