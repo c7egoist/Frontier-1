@@ -4053,6 +4053,9 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 DisplayCfg.EmissiveShadowRayBudget != LastEmissiveShadowRays ||
                 DisplayCfg.GizmoCoordinateSpaceIndex != LastGizmoSpaceIndex ||
                 DisplayCfg.MatcapChannelIndex != LastMatcapChannel ||
+                DisplayCfg.MatcapShadowIndex != LastMatcapShadowIdx ||
+                DisplayCfg.MatcapCavityEnabled != LastMatcapCavityOn ||
+                std::abs(DisplayCfg.MatcapCavityStrength - LastMatcapCavityStr) > 0.001f ||
                 std::abs(DisplayCfg.MatcapRimGain - LastMatcapRimGain) > 0.001f ||
                 std::abs(DisplayCfg.CameraFocalLengthMm - LastCameraFocalMm) > 0.01f ||
                 std::abs(DisplayCfg.CameraSensorWidthMm - LastCameraSensorMm) > 0.01f ||
@@ -4120,6 +4123,9 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             LastEmissiveShadowRays = DisplayCfg.EmissiveShadowRayBudget;
             LastGizmoSpaceIndex    = DisplayCfg.GizmoCoordinateSpaceIndex;
             LastMatcapChannel      = DisplayCfg.MatcapChannelIndex;
+            LastMatcapShadowIdx    = DisplayCfg.MatcapShadowIndex;
+            LastMatcapCavityOn     = DisplayCfg.MatcapCavityEnabled;
+            LastMatcapCavityStr    = DisplayCfg.MatcapCavityStrength;
             LastMatcapRimGain      = DisplayCfg.MatcapRimGain;
             LastCameraFocalMm      = DisplayCfg.CameraFocalLengthMm;
             LastCameraSensorMm     = DisplayCfg.CameraSensorWidthMm;
@@ -4766,7 +4772,17 @@ bool EditorLifecycle::CaptureAndSaveActiveLevelScreenshot()
     uint32_t RawW = 0u;
     uint32_t RawH = 0u;
 
-    if (GpuReady && Panes != nullptr)
+    // A level switch/finalize is a teardown boundary, not a new rendering workload. Reuse the most
+    // recent completed viewport pixels; never nest another HighEnd/path-trace submission in navigation.
+    if (CachedWorldWidthPx >= 16u && CachedWorldHeightPx >= 16u &&
+        CachedWorldRgba8.size() >= static_cast<std::size_t>(CachedWorldWidthPx) * CachedWorldHeightPx * 4u)
+    {
+        RawW    = CachedWorldWidthPx;
+        RawH    = CachedWorldHeightPx;
+        RawRgba = CachedWorldRgba8;
+    }
+
+    if (RawRgba.empty() && GpuReady && Panes != nullptr)
     {
         const auto& DisplayCfg = Panes->Viewport.QueryDisplaySettings();
         GeometricRaster::PerspectiveCameraBasis ShotCam = ShowcaseBundle->EditorCamera;
@@ -4789,6 +4805,11 @@ bool EditorLifecycle::CaptureAndSaveActiveLevelScreenshot()
             static_cast<GeometricRaster::SurfelDirectLightingMode>(DisplayCfg.SurfelDirectLightingIndex % 3u);
         RenderConfig.DebugChannel = 0u;
         RenderConfig.QualityTier  = std::min(4u, DisplayCfg.QualityTier);
+        RenderConfig.MatcapChannelIndex    = std::min(3u, DisplayCfg.MatcapChannelIndex);
+        RenderConfig.MatcapShadowIndex     = std::min(2u, DisplayCfg.MatcapShadowIndex);
+        RenderConfig.MatcapCavityEnabled   = DisplayCfg.MatcapCavityEnabled;
+        RenderConfig.MatcapCavityStrength  = std::clamp(DisplayCfg.MatcapCavityStrength, 0.0f, 2.0f);
+        RenderConfig.MatcapRimGain         = std::clamp(DisplayCfg.MatcapRimGain, 0.0f, 1.0f);
         RenderConfig.ExposureGain = DisplayCfg.ExposureGain;
         RenderConfig.LightingMode = ActiveSceneLightingMode;
 
@@ -4801,6 +4822,9 @@ bool EditorLifecycle::CaptureAndSaveActiveLevelScreenshot()
         {
             RawW = ShotCam.ViewportWidthPx;
             RawH = ShotCam.ViewportHeightPx;
+            CachedWorldRgba8    = RawRgba;
+            CachedWorldWidthPx  = RawW;
+            CachedWorldHeightPx = RawH;
         }
     }
 

@@ -1522,7 +1522,10 @@ void VulkanInterchange::FreeCommandBuffer(VkCommandBuffer CmdBuffer) const noexc
     }
 }
 
-uint64_t VulkanInterchange::DispatchCommandBufferAsync(VkCommandBuffer CmdBuffer)
+uint64_t VulkanInterchange::DispatchCommandBufferAsync(
+    VkCommandBuffer      CmdBuffer,
+    uint64_t             WaitTimelineTick,
+    VkPipelineStageFlags WaitDestinationStages)
 {
     if (LogicalDevice == VK_NULL_HANDLE || PrimaryQueue == VK_NULL_HANDLE || CmdBuffer == VK_NULL_HANDLE ||
         DeviceLostObserved.load(std::memory_order_relaxed))
@@ -1544,10 +1547,21 @@ uint64_t VulkanInterchange::DispatchCommandBufferAsync(VkCommandBuffer CmdBuffer
     TimelineSpec.sType                     = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
     TimelineSpec.signalSemaphoreValueCount = 1u;
     TimelineSpec.pSignalSemaphoreValues    = &SignalTick;
+    if (WaitTimelineTick != 0ull)
+    {
+        TimelineSpec.waitSemaphoreValueCount = 1u;
+        TimelineSpec.pWaitSemaphoreValues    = &WaitTimelineTick;
+    }
 
     VkSubmitInfo QueueDispatch {};
     QueueDispatch.sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     QueueDispatch.pNext                = &TimelineSpec;
+    if (WaitTimelineTick != 0ull)
+    {
+        QueueDispatch.waitSemaphoreCount = 1u;
+        QueueDispatch.pWaitSemaphores    = &TimelineSyncHandle;
+        QueueDispatch.pWaitDstStageMask  = &WaitDestinationStages;
+    }
     QueueDispatch.commandBufferCount   = 1u;
     QueueDispatch.pCommandBuffers      = &CmdBuffer;
     QueueDispatch.signalSemaphoreCount = 1u;

@@ -176,7 +176,10 @@ public:
 
     [[nodiscard]] VkCommandBuffer BeginSingleTimeCommands() const;
     void                          FreeCommandBuffer(VkCommandBuffer CmdBuffer) const noexcept;
-    [[nodiscard]] uint64_t        DispatchCommandBufferAsync(VkCommandBuffer CmdBuffer);
+    [[nodiscard]] uint64_t        DispatchCommandBufferAsync(
+        VkCommandBuffer CmdBuffer,
+        uint64_t        WaitTimelineTick = 0ull,
+        VkPipelineStageFlags WaitDestinationStages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     [[nodiscard]] bool            QueryTimelineReached(uint64_t TargetTimelineTick) const noexcept;
     [[nodiscard]] bool            AwaitTimelineTick(uint64_t TargetTimelineTick, uint64_t TimeoutNanoseconds = 5000000000ull) const noexcept;
     [[nodiscard]] uint64_t        QueryCurrentTimelineTick() const noexcept { return (NextTimelineTick > 1ull) ? (NextTimelineTick - 1ull) : 0ull; }

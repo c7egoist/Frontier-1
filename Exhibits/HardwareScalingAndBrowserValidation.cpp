@@ -8,7 +8,9 @@
 #include "Engine/GeometricRaster/GlobalIllumination/ShowcaseGalleryScene.h"
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/WorldHardwareRtAccelerator.h"
+#include "Engine/GeometricRaster/ComponentEditor/ComponentViewportRenderer.h"
 #include "Engine/GeometricRaster/VulkanInterchange.h"
+#include "Engine/GeometrySpace/Primitives/AnalyticPrimitives.h"
 #include "Engine/SpatialAcceleration/ClusterPyramid.h"
 #include "Engine/SpatialAcceleration/CompressedBvh8Accelerator.h"
 #include "Source/Editor/AutoSpaceEditorSceneAdapter.h"
@@ -19,6 +21,7 @@
 #endif
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -287,12 +290,33 @@ int main()
         if (!Bundle->Scene.ClusterInstances.empty())
         {
             // Simulate AutoSpace mesh windshield (TransparentGlass = true on non-spherical mesh: AnalyticalShapeCode != 2)
+            auto CubeAsset = std::make_unique<GeometricRaster::ShowcaseGeometryAsset>();
+            GeometrySpace::AppendBoxPrimitive(
+                CubeAsset->Network, { 0.0f, 0.0f, 0.0f }, { 0.90f, 0.90f, 0.90f }, {}, {});
+            for (auto& Face : CubeAsset->Network.Faces)
+            {
+                Face.PartGroupOrdinal = Bundle->Scene.ClusterInstances.front().MaterialSlot;
+            }
+            (void)CubeAsset->Pyramid.BuildFromPolygonNetwork(CubeAsset->Network, 3u);
+            const SpatialAcceleration::ClusterPyramid* CubePyramid = &CubeAsset->Pyramid;
+            Bundle->DynamicGeometryAssets.push_back(std::move(CubeAsset));
+
             GeometricRaster::RigidClusterInstance MeshGlass = Bundle->Scene.ClusterInstances.front();
-            MeshGlass.WorldTranslation.Z += 1.2f;
-            MeshGlass.UniformScale        = 0.35f;
-            MeshGlass.TransparentGlass    = true;
-            MeshGlass.AnalyticalShapeCode = 1u;
+            MeshGlass.PyramidAsset          = CubePyramid;
+            MeshGlass.WorldTranslation      = { -1.5f, 0.0f, 1.0f };
+            MeshGlass.PreviousTranslation   = MeshGlass.WorldTranslation;
+            MeshGlass.UniformScale          = 1.0f;
+            MeshGlass.NonUniformScale       = { 1.0f, 1.0f, 1.0f };
+            MeshGlass.LocalHalfExtents      = { 0.90f, 0.90f, 0.90f };
+            MeshGlass.TransparentGlass      = true;
+            MeshGlass.AnalyticalShapeCode   = 1u;
             Bundle->Scene.ClusterInstances.push_back(MeshGlass);
+
+            GeometricRaster::RigidClusterInstance ShadowCaster = MeshGlass;
+            ShadowCaster.WorldTranslation    = { 1.5f, 0.0f, 1.0f };
+            ShadowCaster.PreviousTranslation = ShadowCaster.WorldTranslation;
+            ShadowCaster.TransparentGlass    = false;
+            Bundle->Scene.ClusterInstances.push_back(ShadowCaster);
         }
         WorldSeq.SynchronizeSceneResources(Bundle->Scene, true, true);
 
@@ -320,6 +344,7 @@ int main()
             return 1;
         }
 
+        std::fprintf(stdout, "  [INFO] Vulkan engine-switch stage A (SurfelGi) complete\n");
         // Step B: Switch SurfelGi -> RealTimeGiHighEnd across 2 frames (verifies mesh-glass FastCwbvh + multi-strip WDDM chunking)
         Cfg.Engine = GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd;
         for (uint32_t FIdx = 2u; FIdx <= 3u; ++FIdx)
@@ -331,6 +356,7 @@ int main()
             }
         }
 
+        std::fprintf(stdout, "  [INFO] Vulkan engine-switch stage B (HighEnd) complete\n");
         // Step C: Switch RealTimeGiHighEnd -> PathTracerGameRealtime (verifies strip-chunked ViewportPathTraceEntry)
         Cfg.Engine           = GeometricRaster::WorldRenderEngine::PathTracerGameRealtime;
         Cfg.PathTraceSamples = 1u;
@@ -340,6 +366,7 @@ int main()
             return 1;
         }
 
+        std::fprintf(stdout, "  [INFO] Vulkan engine-switch stage C (PathTracer) complete\n");
         // Step D: Switch PathTracerGameRealtime -> OpenPbrDirect
         Cfg.Engine = GeometricRaster::WorldRenderEngine::OpenPbrDirect;
         if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 5u, Cam, Bundle->Scene, Rgba) || Rgba.size() != 160u * 160u * 4u)
@@ -347,6 +374,60 @@ int main()
             std::fprintf(stderr, "[FAIL] PathTracerGameRealtime -> OpenPbrDirect switch failed.\n");
             return 1;
         }
+
+        std::fprintf(stdout, "  [INFO] Vulkan engine-switch stage D (OpenPBR) complete\n");
+        // Step E: MatCap controls must alter the shaded result independently, without stochastic temporal residue.
+        auto RenderMatcap = [&](uint32_t ShadowMode, bool CavityEnabled, float CavityStrength,
+                                std::vector<uint8_t>& OutPixels, const char* ShotName) -> bool
+        {
+            Cfg.Engine                = GeometricRaster::WorldRenderEngine::MatCap;
+            Cfg.MatcapShadowIndex     = ShadowMode;
+            Cfg.MatcapCavityEnabled   = CavityEnabled;
+            Cfg.MatcapCavityStrength  = CavityStrength;
+            Cfg.MatcapRimGain         = 0.35f;
+            if (!WorldSeq.RenderWorldViewportWithEngine(Cfg, 6u, Cam, Bundle->Scene, OutPixels) ||
+                OutPixels.size() != 160u * 160u * 4u)
+            {
+                return false;
+            }
+            std::fprintf(stdout, "  [INFO] MatCap render complete: %s\n", ShotName);
+            const std::filesystem::path ShotDir = RepoRoot / "Exhibits" / "Images" / "VulkanSubmissionLifetime";
+            std::error_code ShotEc {};
+            std::filesystem::create_directories(ShotDir, ShotEc);
+            return GeometricRaster::ComponentEditor::ComponentViewportRenderer::WritePngFile(
+                ShotDir / ShotName, 160u, 160u, OutPixels);
+        };
+        auto MeanRgbDelta = [](const std::vector<uint8_t>& A, const std::vector<uint8_t>& B) -> double
+        {
+            if (A.size() != B.size() || A.empty()) return 1.0e9;
+            uint64_t Sum = 0u;
+            for (std::size_t P = 0u; P < A.size(); P += 4u)
+            {
+                Sum += static_cast<uint64_t>(std::abs(static_cast<int>(A[P + 0u]) - static_cast<int>(B[P + 0u])));
+                Sum += static_cast<uint64_t>(std::abs(static_cast<int>(A[P + 1u]) - static_cast<int>(B[P + 1u])));
+                Sum += static_cast<uint64_t>(std::abs(static_cast<int>(A[P + 2u]) - static_cast<int>(B[P + 2u])));
+            }
+            return static_cast<double>(Sum) / static_cast<double>((A.size() / 4u) * 3u);
+        };
+        std::vector<uint8_t> MatcapUnshadowed {}, MatcapSoft {}, MatcapNoCavity {}, MatcapCavity {};
+        if (!RenderMatcap(0u, false, 0.0f, MatcapUnshadowed, "MatCap-Unshadowed.png") ||
+            !RenderMatcap(2u, false, 0.0f, MatcapSoft,        "MatCap-SoftShadow.png") ||
+            !RenderMatcap(2u, false, 0.0f, MatcapNoCavity,    "MatCap-NoCavity.png") ||
+            !RenderMatcap(2u, true,  2.0f, MatcapCavity,      "MatCap-Cavity.png"))
+        {
+            std::fprintf(stderr, "[FAIL] MatCap shadow/cavity control renders failed.\n");
+            return 1;
+        }
+        const double ShadowDelta = MeanRgbDelta(MatcapUnshadowed, MatcapSoft);
+        const double CavityDelta = MeanRgbDelta(MatcapNoCavity, MatcapCavity);
+        if (ShadowDelta < 0.05 || CavityDelta < 0.005)
+        {
+            std::fprintf(stderr, "[FAIL] MatCap controls are visually ineffective (shadow delta=%.6f, cavity delta=%.6f).\n",
+                ShadowDelta, CavityDelta);
+            return 1;
+        }
+        std::fprintf(stdout, "  [PASS] MatCap shadow/cavity controls verified (shadow delta=%.4f, cavity delta=%.4f)\n",
+            ShadowDelta, CavityDelta);
 
         const auto CacheRoot = Configuration::ResolvePersistentRenderCacheDirectory();
         auto CountExtFiles = [](const std::filesystem::path& Dir, std::string_view Ext) -> std::size_t
@@ -368,7 +449,7 @@ int main()
         WorldSeq.TeardownSequence();
         Device.TeardownInterchange();
 
-        // Step E: Simulate 2nd Application Launch under ASLR (distinct heap pointers for ClusterPyramid* + warm VkPipelineCache)
+        // Step F: Simulate 2nd Application Launch under ASLR (distinct heap pointers for ClusterPyramid* + warm VkPipelineCache)
         {
             auto SecondHeapBundle = std::make_unique<GeometricRaster::ShowcaseWorldSceneBundle>();
             GeometricRaster::BuildBlankPlaneSkyScene(*SecondHeapBundle, 160u, 160u);
@@ -395,10 +476,15 @@ int main()
                 std::fprintf(stderr, "[FAIL] Second-launch VulkanInterchange::InitializeInterchange failed.\n");
                 return 1;
             }
-            if (!Device2.QueryWarmPipelineCacheLoaded())
+            if (Device2.QueryHardwareAccelerated() && !Device2.QueryWarmPipelineCacheLoaded())
             {
-                std::fprintf(stderr, "[FAIL] Expected warm persistent VkPipelineCache on 2nd launch.\n");
+                std::fprintf(stderr, "[FAIL] Expected warm persistent VkPipelineCache on 2nd hardware launch.\n");
                 return 1;
+            }
+            if (!Device2.QueryHardwareAccelerated() && !Device2.QueryWarmPipelineCacheLoaded())
+            {
+                // SwiftShader is allowed to expose a header-only cache with no serializable ISA payload.
+                std::fprintf(stdout, "  [INFO] Software Vulkan ICD has no persistent ISA payload; warm-cache check is hardware-only\n");
             }
 
             setenv("FRONTIER_FORCE_RAY_BACKEND", "cwbvh", 1);
@@ -430,7 +516,7 @@ int main()
             WorldSeq2.TeardownSequence();
             Device2.TeardownInterchange();
         }
-        std::fprintf(stdout, "  [PASS] SurfelGi/HighEnd/PathTracer/OpenPbrDirect switches & ASLR-invariant 2nd-launch warm cache verified\n");
+        std::fprintf(stdout, "  [PASS] SurfelGi/HighEnd/PathTracer/OpenPbrDirect switches & ASLR-invariant 2nd-launch cache behavior verified\n");
     }
 
     //--------------------------------------------------------------------------------------------------------------------
@@ -449,10 +535,18 @@ int main()
             Out << "[Project]\nName = \"ShotTest\"\n";
         }
 
+        GeometricRaster::VulkanInterchange EditorDevice {};
+        if (!EditorDevice.InitializeInterchange(RepoRoot))
+        {
+            std::fprintf(stderr, "[FAIL] Editor VulkanInterchange::InitializeInterchange failed.\n");
+            return 1;
+        }
         Lifecycle::EditorStartupConfiguration StartCfg {};
         StartCfg.ProjectSpacePath           = TmpProjFile;
         StartCfg.ProjectSceneVariantIndex   = 0u;
         StartCfg.PopulateBlankPlaneSkyScene = true;
+        StartCfg.VulkanDevice               = &EditorDevice;
+        StartCfg.CompiledShaderDirectory    = std::filesystem::path(FRONTIER_COMPILED_SHADER_DIR);
 
         Lifecycle::EditorLifecycle EditorSession {};
         if (!EditorSession.Initialize(StartCfg))
@@ -460,7 +554,46 @@ int main()
             std::fprintf(stderr, "[FAIL] EditorLifecycle::Initialize failed.\n");
             return 1;
         }
+
+        // Exercise the actual editor invalidation path, not just direct renderer configuration.
+        for (uint32_t Settle = 0u; Settle < 3u; ++Settle)
+        {
+            (void)EditorSession.ExecuteExternalDesktopTick(1.0 / 60.0);
+        }
+        auto VerifyMatcapEditorRefresh = [&](uint32_t ShadowMode, bool CavityOn, float CavityStrength,
+                                             const char* Label) -> bool
+        {
+            auto* ActivePanes = EditorSession.AccessWorkspaces().AccessActivePanes();
+            if (ActivePanes == nullptr) return false;
+            auto& Display = ActivePanes->Viewport.AccessDisplaySettings();
+            Display.RenderEngineIndex     = static_cast<uint32_t>(GeometricRaster::WorldRenderEngine::MatCap);
+            Display.MatcapShadowIndex     = ShadowMode;
+            Display.MatcapCavityEnabled   = CavityOn;
+            Display.MatcapCavityStrength  = CavityStrength;
+            if (!EditorSession.ExecuteExternalDesktopTick(1.0 / 60.0) ||
+                !EditorSession.QueryLatestViewportTiming().WorldDispatched)
+            {
+                std::fprintf(stderr, "[FAIL] Editor did not refresh after %s.\n", Label);
+                return false;
+            }
+            return true;
+        };
+        if (!VerifyMatcapEditorRefresh(0u, true, 1.0f, "MatCap shadow disable") ||
+            !VerifyMatcapEditorRefresh(2u, true, 1.0f, "MatCap soft shadow enable") ||
+            !VerifyMatcapEditorRefresh(2u, false, 1.0f, "MatCap cavity disable") ||
+            !VerifyMatcapEditorRefresh(2u, true, 1.75f, "MatCap cavity strength edit"))
+        {
+            return 1;
+        }
+        std::fprintf(stdout, "  [PASS] Editor MatCap shadow/cavity changes invalidate the viewport\n");
+
+        // Repeated Project Browser-style level replacement must preserve a valid screenshot without
+        // recursively rendering the outgoing HighEnd scene during teardown/navigation.
+        EditorSession.PopulateBlankPlaneSkySession(160u, 100u);
+        EditorSession.OpenProjectSpaceSession(TmpProjFile, 160u, 100u, 0u);
+        EditorSession.PopulateBlankPlaneSkySession(160u, 100u);
         EditorSession.Finalize();
+        EditorDevice.TeardownInterchange();
 
         if (!std::filesystem::exists(ExpectedPng, Ec) || std::filesystem::file_size(ExpectedPng, Ec) < 128u)
         {

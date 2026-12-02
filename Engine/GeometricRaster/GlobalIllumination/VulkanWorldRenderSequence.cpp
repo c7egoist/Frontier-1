@@ -1254,6 +1254,12 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
                 Slot.TimestampQueryPool = VK_NULL_HANDLE;
             }
             BoundDevice->ReleaseBuffer(Slot.UniformBuffer);
+            for (VkCommandBuffer ExtraCmd : Slot.ExtraChunkCmds)
+            {
+                BoundDevice->FreeCommandBuffer(ExtraCmd);
+            }
+            Slot.ExtraChunkCmds.clear();
+            BoundDevice->FreeCommandBuffer(Slot.CommandBuffer);
             Slot.CommandBuffer    = VK_NULL_HANDLE;
             Slot.TimelineSignal   = 0ull;
             Slot.HasGpuTimestamps = false;
@@ -1603,20 +1609,26 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
         return;
     }
     AsyncLiveFrameSlot& Slot = LiveFrameSlots[SlotIndex];
-    if (Slot.CommandBuffer == VK_NULL_HANDLE)
+    if (Slot.CommandBuffer == VK_NULL_HANDLE && Slot.ExtraChunkCmds.empty())
     {
         return;
     }
-    if (Slot.TimelineSignal != 0ull && !BoundDevice->QueryTimelineReached(Slot.TimelineSignal))
+    const bool DeviceLost = BoundDevice->QueryDeviceLost();
+    if (!DeviceLost && Slot.TimelineSignal != 0ull && !BoundDevice->QueryTimelineReached(Slot.TimelineSignal))
     {
         if (!BlockIfBusy)
         {
             return;
         }
-        (void)BoundDevice->AwaitTimelineTick(Slot.TimelineSignal, 60000000000ull);
+        if (!BoundDevice->AwaitTimelineTick(Slot.TimelineSignal, 60000000000ull) && !BoundDevice->QueryDeviceLost())
+        {
+            // A timeout is not completion. Keep every handle so a later frame/teardown can retry;
+            // freeing here would invalidate commands that may still be executing on the GPU.
+            return;
+        }
     }
 
-    if (Slot.HasGpuTimestamps && Slot.TimestampQueryPool != VK_NULL_HANDLE)
+    if (!BoundDevice->QueryDeviceLost() && Slot.HasGpuTimestamps && Slot.TimestampQueryPool != VK_NULL_HANDLE)
     {
         uint64_t Stamps[10u]{};
         const uint32_t QueryCount = Slot.UsedSurfelGi ? 9u : 10u;
@@ -1686,13 +1698,17 @@ void VulkanWorldRenderSequence::RetirePendingPrecompute(bool BlockIfBusy) noexce
     {
         return;
     }
-    if (PendingPrecomputeSignal != 0ull && !BoundDevice->QueryTimelineReached(PendingPrecomputeSignal))
+    if (!BoundDevice->QueryDeviceLost() && PendingPrecomputeSignal != 0ull &&
+        !BoundDevice->QueryTimelineReached(PendingPrecomputeSignal))
     {
         if (!BlockIfBusy)
         {
             return;
         }
-        (void)BoundDevice->AwaitTimelineTick(PendingPrecomputeSignal, 60000000000ull);
+        if (!BoundDevice->AwaitTimelineTick(PendingPrecomputeSignal, 60000000000ull) && !BoundDevice->QueryDeviceLost())
+        {
+            return;
+        }
     }
     BoundDevice->FreeCommandBuffer(PendingPrecomputeCmd);
     PendingPrecomputeCmd    = VK_NULL_HANDLE;
@@ -1705,13 +1721,17 @@ void VulkanWorldRenderSequence::RetirePendingTransform(bool BlockIfBusy) noexcep
     {
         return;
     }
-    if (PendingTransformSignal != 0ull && !BoundDevice->QueryTimelineReached(PendingTransformSignal))
+    if (!BoundDevice->QueryDeviceLost() && PendingTransformSignal != 0ull &&
+        !BoundDevice->QueryTimelineReached(PendingTransformSignal))
     {
         if (!BlockIfBusy)
         {
             return;
         }
-        (void)BoundDevice->AwaitTimelineTick(PendingTransformSignal, 60000000000ull);
+        if (!BoundDevice->AwaitTimelineTick(PendingTransformSignal, 60000000000ull) && !BoundDevice->QueryDeviceLost())
+        {
+            return;
+        }
     }
     BoundDevice->FreeCommandBuffer(PendingTransformCmd);
     PendingTransformCmd    = VK_NULL_HANDLE;
@@ -9932,7 +9952,20 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         RetireLiveFrameSlot(SlotIdx, true);
     }
     AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
-    EnsureBufferCapacity(ActiveSlot.UniformBuffer, UniformStrideBytes * 64ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    if (ActiveSlot.CommandBuffer != VK_NULL_HANDLE || !ActiveSlot.ExtraChunkCmds.empty())
+    {
+        std::fprintf(stderr, "[VulkanWorldRenderSequence] Refusing to reuse an unfinished frame slot (Engine=%u).\n",
+            static_cast<unsigned>(Config.Engine));
+        return false;
+    }
+    // Reserve a distinct immutable uniform block for every possible 8-row strip. The old 64-block
+    // cap folded later strips onto one offset, overwriting row origins while earlier submits were queued.
+    const uint64_t MaximumStripUniformCount =
+        64ull + static_cast<uint64_t>((HeightPx + 7u) / 8u) * std::max(1u, ProgressiveBatchSpp);
+    EnsureBufferCapacity(
+        ActiveSlot.UniformBuffer,
+        UniformStrideBytes * MaximumStripUniformCount,
+        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (ActiveSlot.UniformBuffer.HostAddress == nullptr)
     {
         return false;
@@ -10566,6 +10599,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             nullptr);
     };
 
+    uint64_t PreviousChunkSignal = 0ull;
     auto SubmitPreemptibleChunkAndReopen = [&]() -> bool
     {
         VkMemoryBarrier FlushBarrier {};
@@ -10578,13 +10612,17 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
             0u, 1u, &FlushBarrier, 0u, nullptr, 0u, nullptr);
 
-        const uint64_t ChunkSignal = BoundDevice->DispatchCommandBufferAsync(Cmd);
+        const uint64_t ChunkSignal = BoundDevice->DispatchCommandBufferAsync(Cmd, PreviousChunkSignal);
         if (ChunkSignal == 0ull)
         {
             BoundDevice->FreeCommandBuffer(Cmd);
             return false;
         }
         ActiveSlot.ExtraChunkCmds.push_back(Cmd);
+        // If a later encode/final submit fails, this is still a valid completion point for every
+        // chunk submitted so far. Do not strand submitted buffers with a null primary handle.
+        ActiveSlot.TimelineSignal = ChunkSignal;
+        PreviousChunkSignal        = ChunkSignal;
         Cmd = BoundDevice->BeginSingleTimeCommands();
         if (Cmd == VK_NULL_HANDLE)
         {
@@ -10631,8 +10669,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         const bool SplitPtStrips = WillSplitHighEndSubmits && !ActivePathTraceUsesRtx;
         if (SplitPtStrips)
         {
-            const uint32_t PtRowsPerChunk = LowVramBudgetAdapter ? 96u : 128u;
-            uint32_t       UniCursor      = 14u;
+            const uint32_t PtTargetRows    = LowVramBudgetAdapter ? 96u : 128u;
+            const uint32_t PtBoundedRows   = std::max(8u, 65536u / std::max(1u, WidthPx));
+            const uint32_t PtRowsPerChunk  = std::max(8u, (std::min(PtTargetRows, PtBoundedRows) + 7u) & ~7u);
+            uint32_t       UniCursor       = 14u;
             for (uint32_t BatchIdx = 0u; BatchIdx < ProgressiveBatchSpp; ++BatchIdx)
             {
                 for (uint32_t StripY = 0u; StripY < HeightPx; StripY += PtRowsPerChunk)
@@ -10640,7 +10680,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                     const uint32_t ChunkRows    = std::min(PtRowsPerChunk, HeightPx - StripY);
                     const uint32_t ChunkGroupsY = (ChunkRows + 7u) / 8u;
                     const bool     MoreStrips   = (StripY + ChunkRows < HeightPx) || (BatchIdx + 1u < ProgressiveBatchSpp);
-                    const uint64_t StripUniOffs = static_cast<uint64_t>(std::min(UniCursor++, 63u)) * UniformStrideBytes;
+                    const uint64_t StripUniOffs = static_cast<uint64_t>(UniCursor++) * UniformStrideBytes;
                     WorldViewportUniformBlockStd140 StripUni = Uniforms;
                     StripUni.DenoiseStepParams[0]   = StripY;
                     StripUni.EngineShadowReflPad[3] = EffectiveTickOrSample + BatchIdx;
@@ -10779,7 +10819,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             const uint32_t TargetRows = (PrimaryProgramHandle == HighEndBvhProgramHandle)
                 ? (LowVramBudgetAdapter ? 80u : 112u)
                 : (LowVramBudgetAdapter ? 128u : 192u);
-            const uint32_t RowsPerChunk = std::max(64u, (TargetRows + 7u) & ~7u);
+            const uint32_t TargetPixels = (PrimaryProgramHandle == HighEndBvhProgramHandle) ? 32768u : 65536u;
+            const uint32_t PixelBoundedRows = std::max(8u, TargetPixels / std::max(1u, WidthPx));
+            const uint32_t RowsPerChunk = std::max(8u, (std::min(TargetRows, PixelBoundedRows) + 7u) & ~7u);
             uint32_t       StripIdx     = 0u;
             for (uint32_t StripY = 0u; StripY < HeightPx; StripY += RowsPerChunk, ++StripIdx)
             {
@@ -10789,7 +10831,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 auto           StripSlots   = PrimaryInitialSlots;
                 if (StripIdx > 0u)
                 {
-                    const uint64_t StripUniOffs = static_cast<uint64_t>(14u + std::min(StripIdx, 47u)) * UniformStrideBytes;
+                    const uint64_t StripUniOffs = static_cast<uint64_t>(14u + StripIdx) * UniformStrideBytes;
                     WorldViewportUniformBlockStd140 StripUni = Uniforms;
                     StripUni.DenoiseStepParams[0] = StripY;
                     std::memcpy(UniformBytes + StripUniOffs, &StripUni, sizeof(StripUni));
@@ -11127,14 +11169,14 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     }
     WriteStamp(9u, VK_PIPELINE_STAGE_TRANSFER_BIT);
 
-    const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd);
+    const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd, PreviousChunkSignal);
     if (SyncPoint == 0ull)
     {
         std::fprintf(stderr, "[VulkanWorldRenderSequence] DispatchCommandBufferAsync failed (Engine=%u, %ux%u, DeviceLost=%d)\n",
                      static_cast<unsigned>(Config.Engine), WidthPx, HeightPx, BoundDevice->QueryDeviceLost() ? 1 : 0);
         BoundDevice->FreeCommandBuffer(Cmd);
         ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
-        ActiveSlot.TimelineSignal   = 0ull;
+        // Keep the last successful chunk signal; RetireLiveFrameSlot still owns ExtraChunkCmds.
         ActiveSlot.HasGpuTimestamps = false;
         return false;
     }
@@ -11151,10 +11193,12 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         {
             std::fprintf(stderr, "[VulkanWorldRenderSequence] AwaitTimelineTick timed out (Engine=%u, %ux%u)\n",
                          static_cast<unsigned>(Config.Engine), WidthPx, HeightPx);
-            BoundDevice->FreeCommandBuffer(Cmd);
-            ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
-            ActiveSlot.TimelineSignal   = 0ull;
-            ActiveSlot.HasGpuTimestamps = false;
+            // The GPU may still be reading uniforms and writing the readback target. Leave the slot
+            // intact for a later retirement attempt instead of freeing live commands or copying stale pixels.
+            if (BoundDevice->QueryDeviceLost())
+            {
+                RetireLiveFrameSlot(SlotIdx, false);
+            }
             return false;
         }
         RetireLiveFrameSlot(SlotIdx, false);
@@ -11410,6 +11454,10 @@ bool VulkanWorldRenderSequence::ExecuteSurfelGiDispatch(
     }
     RetireLiveFrameSlot(SlotIdx, true);
     AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
+    if (ActiveSlot.CommandBuffer != VK_NULL_HANDLE || !ActiveSlot.ExtraChunkCmds.empty())
+    {
+        return false;
+    }
 
     // Ensure CWBVH8 TLAS is live ONLY before split warmup traces hemisphere rays;
     // normal live drags record the TLAS copy inline inside Cmd with ZERO GPU queue drain!
@@ -11716,11 +11764,10 @@ bool VulkanWorldRenderSequence::ExecuteSurfelGiDispatch(
         if (!BoundDevice->AwaitTimelineTick(SyncPoint, ReadbackTimeoutNs))
         {
             std::fprintf(stderr, "[VulkanWorldRenderSequence] SurfelGi AwaitTimelineTick timed out (%ux%u)\n", WidthPx, HeightPx);
-            BoundDevice->FreeCommandBuffer(Cmd);
-            ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
-            ActiveSlot.TimelineSignal   = 0ull;
-            ActiveSlot.HasGpuTimestamps = false;
-            ActiveSlot.UsedSurfelGi     = false;
+            if (BoundDevice->QueryDeviceLost())
+            {
+                RetireLiveFrameSlot(SlotIdx, false);
+            }
             return false;
         }
         RetireLiveFrameSlot(SlotIdx, false);
