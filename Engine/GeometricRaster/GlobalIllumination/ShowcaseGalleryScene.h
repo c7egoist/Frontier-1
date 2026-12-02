@@ -64,9 +64,10 @@ struct CachedLocalSmoothTriangle
 
 struct ShowcaseWorldAssetEntry
 {
-    std::string            Title                {};                          // [-]   - Outliner & scene entry title
-    std::string            StableIdentifier     {};                          // [-]   - Stable scene outliner row identifier
-    std::string            MaterialTitle        {};                          // [-]   - Assigned OpenPBR material identifier
+    std::string            Title                  {};                        // [-]   - Outliner & scene entry title
+    std::string            StableIdentifier       {};                        // [-]   - Stable scene outliner row identifier
+    std::string            ParentStableIdentifier {};                        // [-]   - Optional parent StableIdentifier for hierarchy
+    std::string            MaterialTitle          {};                        // [-]   - Assigned OpenPBR material identifier
     std::string            Subtitle             {};                          // [-]   - Outliner secondary summary caption
     std::string            AuthorNotes          {};                          // [-]   - Authored inspector documentation
     Mathematics::Axis3D    CenterWorld          {};                          // [m]   - World-space center coordinate
@@ -103,6 +104,14 @@ struct ShowcasePhotometricLightLink
     bool                   DiffuserSuppressedByLight  = false;                   // [-]   - True while lamp hide/delete suppressed the coupled fixture
 };
 
+struct ShowcaseHierarchyPoseSnapshot
+{
+    OutlinerSlotToken   Token       {};
+    Mathematics::Axis3D Position    { 0.0f, 0.0f, 0.0f };
+    Mathematics::Axis3D RotationDeg { 0.0f, 0.0f, 0.0f };
+    Mathematics::Axis3D Scale       { 1.0f, 1.0f, 1.0f };
+};
+
 struct ShowcaseWorldSceneBundle
 {
     std::array<ShowcaseGeometryAsset, 8u>                  GeometryAssets          {}; // [-] - Persistent canonical cluster pyramid owners
@@ -112,6 +121,7 @@ struct ShowcaseWorldSceneBundle
     std::vector<ShowcaseWorldAssetEntry>                   Objects                 {}; // [-] - Registered gallery & constructed geometry
     std::vector<ShowcaseAreaLightLink>                     AreaLightBindings       {}; // [-] - Registered LTC polygonal area lights
     std::vector<ShowcasePhotometricLightLink>              PhotometricLightBindings{}; // [-] - Registered IES photometric radiators
+    std::vector<ShowcaseHierarchyPoseSnapshot>             HierarchyPoseSnapshots  {}; // [-] - Cached Outliner transforms for fast child propagation
 
     OutlinerSlotToken                                      ShowcaseFolderToken  {}; // [id] - "Showcase" collection folder token
     OutlinerSlotToken                                      CamerasFolderToken   {}; // [id] - "Cameras" collection folder token
@@ -163,12 +173,24 @@ bool SynchronizeShowcaseGalleryFromOutliner(
     ShowcaseWorldSceneBundle& InOutBundle,
     bool                      DeferCpuAcceleration = false);
 
+// Propagates parent Outliner transform deltas (3D rotation, scale, translation) top-down to nested children.
+// When `PhysicsOwnsRigidGeometry` is true, only non-rigid children (lights/cameras) inherit parent motion unless
+// `GizmoDraggedRoot` is an ancestor of the child.
+bool PropagateShowcaseOutlinerHierarchyPoses(
+    OutlinerPanel&            InOutOutliner,
+    ShowcaseWorldSceneBundle& InOutBundle,
+    bool                      PhysicsOwnsRigidGeometry = false,
+    OutlinerSlotToken         GizmoDraggedRoot         = {},
+    std::vector<OutlinerSlotToken>* OptionalOutMovedSlots = nullptr);
+
 // Live bidirectional sync: adopts newly constructed Outliner entries, prunes deleted entries, and reports BVH rebuild need
 bool SynchronizeShowcaseGallerySceneLive(
     OutlinerPanel&            InOutOutliner,
     ShowcaseWorldSceneBundle& InOutBundle,
     bool&                     OutRequiresAccelerationRebuild,
-    bool                      DeferCpuAccelerationForGpuDynamic = false);
+    bool                      DeferCpuAccelerationForGpuDynamic = false,
+    bool                      PhysicsOwnsRigidGeometry          = false,
+    OutlinerSlotToken         GizmoDraggedRoot                  = {});
 
 // Rebuilds SceneTree (WideBoundingTree) across all visible opaque geometry
 void RebuildShowcaseSceneAcceleration(ShowcaseWorldSceneBundle& InOutBundle);

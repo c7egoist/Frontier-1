@@ -639,29 +639,52 @@ VehicleRigSpecification VehiclePhysicsRig::ConstructSpecificationFromControlVehi
     const float InitialFuelMassKg = Spec.FuelDelivery.InitialFuelLiters * Spec.FuelDelivery.Fuel.DensityKgPerLiter;
     Spec.DryChassisMassKg = std::max(AuthoredTotalMassKg - InitialFuelMassKg, 500.0f);
 
-    // Apply GT3/sport suspension architectures & street-super-sticky Pacejka MF6.1 tires
+    // Apply SultanAladin/GRIT LoadGT3Preset (Nissan GT-R Nismo) suspension architectures & Pacejka MF6.1 tires
     for (uint32_t I = 0u; I < MaxVehicleWheelCorners; ++I)
     {
+        const float AuthoredFreqHz   = Spec.Corners[I].Suspension.NaturalFrequencyHz;
+        const float AuthoredBumpZeta = Spec.Corners[I].Suspension.DampingRatioBump;
+        const float AuthoredRebZeta  = Spec.Corners[I].Suspension.DampingRatioRebound;
+        const float AuthoredMaxBump  = Spec.Corners[I].Suspension.MaxBumpMeters;
+        const float AuthoredMaxDroop = Spec.Corners[I].Suspension.MaxDroopMeters;
+
         VehicleRigSpecification::ApplySuspensionArchitectureDefaults(
             Spec.Corners[I].Suspension,
             Spec.Corners[I].FrontAxle
                 ? SuspensionArchitectureCategory::DoubleWishbone
                 : SuspensionArchitectureCategory::MultiLink);
-        Spec.Corners[I].Suspension.CurveCategory = SpringCurveCategory::Progressive;
+        Spec.Corners[I].Suspension.CurveCategory       = SpringCurveCategory::Progressive;
+        Spec.Corners[I].Suspension.NaturalFrequencyHz  = AuthoredFreqHz;
+        Spec.Corners[I].Suspension.DampingRatioBump    = AuthoredBumpZeta;
+        Spec.Corners[I].Suspension.DampingRatioRebound = AuthoredRebZeta;
+        Spec.Corners[I].Suspension.MaxBumpMeters       = AuthoredMaxBump;
+        Spec.Corners[I].Suspension.MaxDroopMeters      = AuthoredMaxDroop;
+        Spec.Corners[I].Suspension.HardeningFactor     = Spec.Corners[I].FrontAxle ? 1.10f : 1.60f;
         VehicleRigSpecification::ApplyTirePreset(Spec.Corners[I].Tire, TirePresetCategory::Gt3SlickDry);
         Spec.Corners[I].Tire.OuterRadiusMeters = AuthoredTyreRadius;
         Spec.Corners[I].Tire.WheelInertiaKgM2  = 0.5f * Spec.Corners[I].Tire.WheelMassKg * AuthoredTyreRadius * AuthoredTyreRadius * 0.55f;
         Spec.Corners[I].Tire.CompileCoefficients();
     }
 
-    // Center & axle differentials (AWD 40/60 sport bias with rear LSD)
-    Spec.DrivetrainLayout              = DrivetrainLayoutCategory::AllWheelDrive;
-    Spec.CenterDifferential.Category   = DifferentialCategory::LimitedSlip;
-    Spec.CenterDifferential.BiasSplit  = 0.40f; // 40% front / 60% rear
-    Spec.FrontDifferential.Category    = DifferentialCategory::LimitedSlip;
+    // GRIT LoadGT3Preset anti-roll bars (60 kN/m front / 95 kN/m rear) & ATTESA E-TS AWD (38/62 rear-biased LSD)
+    Spec.FrontAntiRollbar.Enabled        = true;
+    Spec.FrontAntiRollbar.StiffnessNPerM = 60000.0f;
+    Spec.FrontAntiRollbar.DampingNsPerM  = 1800.0f;
+    Spec.RearAntiRollbar.Enabled         = true;
+    Spec.RearAntiRollbar.StiffnessNPerM  = 95000.0f;
+    Spec.RearAntiRollbar.DampingNsPerM   = 2000.0f;
+
+    Spec.DrivetrainLayout                  = DrivetrainLayoutCategory::AllWheelDrive;
+    Spec.CenterDifferential.Category       = DifferentialCategory::LimitedSlip;
+    Spec.CenterDifferential.BiasSplit      = 0.38f;
+    Spec.FrontDifferential.Category        = DifferentialCategory::LimitedSlip;
     Spec.FrontDifferential.PowerLockFactor = 0.30f;
-    Spec.RearDifferential.Category     = DifferentialCategory::LimitedSlip;
+    Spec.RearDifferential.Category         = DifferentialCategory::LimitedSlip;
     Spec.RearDifferential.PowerLockFactor  = 0.55f;
+
+    // Scale ventilated Brembo 6-piston rotor radii proportionally to authored wheel/rim diameter
+    Spec.Braking.DiskOuterRadiusM = std::max(0.185f, AuthoredTyreRadius * 0.56f);
+    Spec.Braking.DiskInnerRadiusM = std::max(0.105f, AuthoredTyreRadius * 0.32f);
 
     VehicleRigSpecification::PopulateDefaultCurves(Spec);
     return Spec;

@@ -4469,6 +4469,8 @@ uint64_t VulkanWorldRenderSequence::ComputeResidentClusterTransformSignature(
         Mix(static_cast<uint64_t>(Inst.MaterialSlot));
         Mix(Inst.VisibilityEnabled ? 1u : 0u);
         Mix(Inst.CastShadows ? 1u : 0u);
+        Mix(static_cast<uint64_t>(std::lround(Inst.RotationXDegrees * 100.0f)));
+        Mix(static_cast<uint64_t>(std::lround(Inst.RotationYDegrees * 100.0f)));
         Mix(static_cast<uint64_t>(std::lround(Inst.RotationZDegrees * 100.0f)));
         Mix(static_cast<uint64_t>(std::lround(ScaleX * 1000.0f)));
         Mix(static_cast<uint64_t>(std::lround(ScaleY * 1000.0f)));
@@ -6165,16 +6167,18 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
 
     auto TransformPointByInst = [](const RigidClusterInstance& Inst, const Mathematics::Axis3D& LocalP) noexcept -> Mathematics::Axis3D
     {
-        const float Rad  = Inst.RotationZDegrees * Constants::DegToRadFloat;
-        const float CosZ = std::cos(Rad);
-        const float SinZ = std::sin(Rad);
-        const float SX   = LocalP.X * Inst.UniformScale;
-        const float SY   = LocalP.Y * Inst.UniformScale;
-        const float SZ   = LocalP.Z * Inst.UniformScale;
+        Mathematics::Axis3D Bx {}, By {}, Bz {};
+        Mathematics::EvaluateEulerZyxBasisDegrees(
+            { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees },
+            Bx, By, Bz);
+        const float ScaleU = Inst.UniformScale;
+        const float SX     = LocalP.X * ScaleU * ((Inst.NonUniformScale.X > 1.0e-4f) ? Inst.NonUniformScale.X : 1.0f);
+        const float SY     = LocalP.Y * ScaleU * ((Inst.NonUniformScale.Y > 1.0e-4f) ? Inst.NonUniformScale.Y : 1.0f);
+        const float SZ     = LocalP.Z * ScaleU * ((Inst.NonUniformScale.Z > 1.0e-4f) ? Inst.NonUniformScale.Z : 1.0f);
         return {
-            Inst.WorldTranslation.X + (SX * CosZ - SY * SinZ),
-            Inst.WorldTranslation.Y + (SX * SinZ + SY * CosZ),
-            Inst.WorldTranslation.Z + SZ
+            Inst.WorldTranslation.X + Bx.X * SX + By.X * SY + Bz.X * SZ,
+            Inst.WorldTranslation.Y + Bx.Y * SX + By.Y * SY + Bz.Y * SZ,
+            Inst.WorldTranslation.Z + Bx.Z * SX + By.Z * SY + Bz.Z * SZ
         };
     };
 
@@ -6231,8 +6235,11 @@ void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
         EmissiveInputSig = HashBytes64(&Inst.MaterialSlot, sizeof(Inst.MaterialSlot), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&PyrAddr, sizeof(PyrAddr), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Inst.WorldTranslation, sizeof(Inst.WorldTranslation), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.RotationXDegrees, sizeof(Inst.RotationXDegrees), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.RotationYDegrees, sizeof(Inst.RotationYDegrees), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Inst.RotationZDegrees, sizeof(Inst.RotationZDegrees), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Inst.UniformScale, sizeof(Inst.UniformScale), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.NonUniformScale, sizeof(Inst.NonUniformScale), EmissiveInputSig);
         EmissiveInputSig = HashBytes64(&Inst.LocalHalfExtents, sizeof(Inst.LocalHalfExtents), EmissiveInputSig);
     }
     for (const auto& Quad : Scene.AreaLights)
@@ -7994,13 +8001,13 @@ void VulkanWorldRenderSequence::RefreshNaniteLodGeometry(
             continue;
         }
         const float ScaleU = std::max(1.0e-4f, Inst.UniformScale);
-        const float ScaleX = (Inst.NonUniformScale.X > 1.0e-4f) ? Inst.NonUniformScale.X : ScaleU;
-        const float ScaleY = (Inst.NonUniformScale.Y > 1.0e-4f) ? Inst.NonUniformScale.Y : ScaleU;
-        const float ScaleZ = (Inst.NonUniformScale.Z > 1.0e-4f) ? Inst.NonUniformScale.Z : ScaleU;
-        const float YawRad     = Inst.RotationZDegrees * Constants::DegToRadFloat;
-        const bool  YawRotated = std::fabs(YawRad) > 1.0e-5f;
-        const float CosZ       = YawRotated ? std::cos(YawRad) : 1.0f;
-        const float SinZ       = YawRotated ? std::sin(YawRad) : 0.0f;
+        const float ScaleX = (Inst.NonUniformScale.X > 1.0e-4f) ? (ScaleU * Inst.NonUniformScale.X) : ScaleU;
+        const float ScaleY = (Inst.NonUniformScale.Y > 1.0e-4f) ? (ScaleU * Inst.NonUniformScale.Y) : ScaleU;
+        const float ScaleZ = (Inst.NonUniformScale.Z > 1.0e-4f) ? (ScaleU * Inst.NonUniformScale.Z) : ScaleU;
+        Mathematics::Axis3D Bx {}, By {}, Bz {};
+        Mathematics::EvaluateEulerZyxBasisDegrees(
+            { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees },
+            Bx, By, Bz);
         Mathematics::Axis3D RelWorld = Camera.CameraOrigin - Inst.WorldTranslation;
         if (AllowAsyncHysteresis && !ViewportMaskHoldsFinestOnly)
         {
@@ -8010,9 +8017,11 @@ void VulkanWorldRenderSequence::RefreshNaniteLodGeometry(
             RelWorld.Y = std::round(RelWorld.Y / StepM) * StepM;
             RelWorld.Z = std::round(RelWorld.Z / StepM) * StepM;
         }
-        const Mathematics::Axis3D Unrotated = YawRotated
-            ? Mathematics::Axis3D{ RelWorld.X * CosZ + RelWorld.Y * SinZ, -RelWorld.X * SinZ + RelWorld.Y * CosZ, RelWorld.Z }
-            : RelWorld;
+        const Mathematics::Axis3D Unrotated {
+            Mathematics::EvaluateDot(RelWorld, Bx),
+            Mathematics::EvaluateDot(RelWorld, By),
+            Mathematics::EvaluateDot(RelWorld, Bz)
+        };
         const Mathematics::Axis3D LocalCamera { Unrotated.X / ScaleX, Unrotated.Y / ScaleY, Unrotated.Z / ScaleZ };
 
         InstanceCut Cut {};
@@ -9602,7 +9611,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     const bool     UseHalfResIndirect    =
         !PathTracePre &&
         HalfResProgramReady &&
-        (EngIdxPre == DirectPbrOrdinalPre || EngIdxPre == SurfelGiOrdinalPre || EngIdxPre == HighEndBvhOrdinalPre) &&
+        (EngIdxPre == SurfelGiOrdinalPre || EngIdxPre == HighEndBvhOrdinalPre) &&
         NeedsHalfResGiDebug;
     const bool     NeedsTemporalSvgfDebug =
         (Config.DebugChannel == DebugChannelShadedLit) ||

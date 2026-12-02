@@ -35,7 +35,8 @@ struct SurfelInstancePose
     uint32_t            InstanceIdx      = 0u;
     Mathematics::Axis3D WorldTranslation { 0.0f, 0.0f, 0.0f };
     Mathematics::Axis3D Scale            { 1.0f, 1.0f, 1.0f };
-    float               YawRadians       = 0.0f; // Z-up rotation in radians
+    float               YawRadians       = 0.0f;                 // Z-up rotation in radians
+    Mathematics::Axis3D EulerDegrees     { 0.0f, 0.0f, 0.0f };   // Full 3D ZYX Euler degrees (Roll X, Pitch Y, Yaw Z)
     uint16_t            DefaultMatSlot   = 0u;
     bool                Visible          = true;
 };

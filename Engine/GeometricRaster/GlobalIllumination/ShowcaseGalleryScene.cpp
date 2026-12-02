@@ -1393,6 +1393,8 @@ void BuildVehicleClearSkyDefaultScene(
         VehicleInst.UniformScale        = 1.0f;
         VehicleInst.MaterialSlot        = VehicleEntry.MaterialSlot;
         VehicleInst.TransparentGlass    = false;
+        VehicleInst.RotationXDegrees    = VehicleEntry.RotationXDegrees;
+        VehicleInst.RotationYDegrees    = VehicleEntry.RotationYDegrees;
         VehicleInst.RotationZDegrees    = VehicleEntry.RotationZDegrees;
         VehicleInst.NonUniformScale     = { 1.0f, 1.0f, 1.0f };
         VehicleInst.LocalHalfExtents    = {
@@ -1530,12 +1532,19 @@ void RegisterShowcaseGalleryInOutliner(
         }
     }
 
+    std::unordered_map<std::string, OutlinerSlotToken> SlotByStableId {};
+    SlotByStableId.reserve(InOutBundle.Objects.size());
+
     for (ShowcaseWorldAssetEntry& Obj : InOutBundle.Objects)
     {
         const OutlinerSlotToken Slot = TargetOutliner.ConstructFromTemplate(
             Obj.SphericalPrimitive ? SphereTemplateOrd : BoxTemplateOrd,
             InOutBundle.ShowcaseFolderToken);
         Obj.SlotToken = Slot;
+        if (!Obj.StableIdentifier.empty() && Slot.Valid())
+        {
+            SlotByStableId.emplace(Obj.StableIdentifier, Slot);
+        }
 
         if (OutlinerRecordEntry* Entry = TargetOutliner.AccessEntry(Slot))
         {
@@ -1557,6 +1566,91 @@ void RegisterShowcaseGalleryInOutliner(
             Entry->VisibilityEnabled           = true;
             Entry->CastShadows                 = !Obj.GlassShell;
             Entry->BoundClusterInstanceOrdinal = Obj.ClusterInstanceIndex;
+        }
+    }
+
+    // Restore authored ParentStableIdentifier links (and smart rig/chassis fallbacks for legacy scenes)
+    for (std::size_t ObjIdx = 0u; ObjIdx < InOutBundle.Objects.size(); ++ObjIdx)
+    {
+        const ShowcaseWorldAssetEntry& Obj = InOutBundle.Objects[ObjIdx];
+        if (!Obj.SlotToken.Valid())
+        {
+            continue;
+        }
+        if (!Obj.ParentStableIdentifier.empty())
+        {
+            if (auto It = SlotByStableId.find(Obj.ParentStableIdentifier); It != SlotByStableId.end() && It->second.Valid())
+            {
+                (void)TargetOutliner.AttachToEnclosure(Obj.SlotToken, It->second);
+                continue;
+            }
+        }
+        // Fallback auto-assembly for scenes loaded from older .WorldSpace files before ParentStableIdentifier
+        const bool IsWheel = ContainsCaseInsensitive(Obj.Title, "Wheel FL") ||
+                             ContainsCaseInsensitive(Obj.Title, "Wheel FR") ||
+                             ContainsCaseInsensitive(Obj.Title, "Wheel RL") ||
+                             ContainsCaseInsensitive(Obj.Title, "Wheel RR") ||
+                             ContainsCaseInsensitive(Obj.Title, "_Wheel");
+        if (IsWheel)
+        {
+            float BestDist = 3.2f;
+            OutlinerSlotToken BestParent {};
+            for (std::size_t CandIdx = 0u; CandIdx < InOutBundle.Objects.size(); ++CandIdx)
+            {
+                if (CandIdx == ObjIdx) continue;
+                const auto& Cand = InOutBundle.Objects[CandIdx];
+                if (ContainsCaseInsensitive(Cand.Title, "Wheel")) continue;
+                const float Dist = Mathematics::EvaluateLength(Cand.CenterWorld - Obj.CenterWorld);
+                if (Dist < BestDist &&
+                    (ContainsCaseInsensitive(Cand.Title, "Hero") ||
+                     ContainsCaseInsensitive(Cand.Title, "Coupe") ||
+                     ContainsCaseInsensitive(Cand.Title, "GT") ||
+                     ContainsCaseInsensitive(Cand.Title, "Tourer") ||
+                     ContainsCaseInsensitive(Cand.Title, "Vehicle")))
+                {
+                    BestDist   = Dist;
+                    BestParent = Cand.SlotToken;
+                }
+            }
+            if (BestParent.Valid())
+            {
+                (void)TargetOutliner.AttachToEnclosure(Obj.SlotToken, BestParent);
+            }
+            continue;
+        }
+
+        const bool IsMountedHead =
+            (Obj.CenterWorld.Z > 0.70f && Obj.CenterWorld.Z < 3.20f) &&
+            !ContainsCaseInsensitive(Obj.Title, "Tripod") &&
+            !ContainsCaseInsensitive(Obj.Title, "Stand") &&
+            (ContainsCaseInsensitive(Obj.Title, "Fixture") ||
+             ContainsCaseInsensitive(Obj.Title, "Modifier") ||
+             ContainsCaseInsensitive(Obj.Title, "Camera") ||
+             ContainsCaseInsensitive(Obj.Title, "Umbrella"));
+        if (IsMountedHead)
+        {
+            float BestHoriz = 0.42f;
+            OutlinerSlotToken BestStand {};
+            for (std::size_t CandIdx = 0u; CandIdx < InOutBundle.Objects.size(); ++CandIdx)
+            {
+                if (CandIdx == ObjIdx) continue;
+                const auto& Cand = InOutBundle.Objects[CandIdx];
+                if (!ContainsCaseInsensitive(Cand.Title, "Tripod") &&
+                    !ContainsCaseInsensitive(Cand.Title, "Stand"))
+                {
+                    continue;
+                }
+                const float Horiz = std::hypot(Cand.CenterWorld.X - Obj.CenterWorld.X, Cand.CenterWorld.Y - Obj.CenterWorld.Y);
+                if (Horiz < BestHoriz && Cand.CenterWorld.Z < 0.35f)
+                {
+                    BestHoriz = Horiz;
+                    BestStand = Cand.SlotToken;
+                }
+            }
+            if (BestStand.Valid())
+            {
+                (void)TargetOutliner.AttachToEnclosure(Obj.SlotToken, BestStand);
+            }
         }
     }
 
@@ -1762,6 +1856,40 @@ void RegisterShowcaseGalleryInOutliner(
     InOutBundle.AreaLightBindings.clear();
     InOutBundle.PhotometricLightBindings.clear();
     InOutBundle.CeilingSoftboxToken = {};
+    auto FindEnclosingFixtureSlotForLight = [&](const Mathematics::Axis3D& LightPos) -> OutlinerSlotToken
+    {
+        OutlinerSlotToken BestSlot {};
+        float             BestDist = 0.98f;
+        for (const auto& Obj : InOutBundle.Objects)
+        {
+            if (!Obj.SlotToken.Valid())
+            {
+                continue;
+            }
+            const bool FixtureLike =
+                ContainsCaseInsensitive(Obj.Title, "fixture") ||
+                ContainsCaseInsensitive(Obj.Title, "modifier") ||
+                ContainsCaseInsensitive(Obj.Title, "fresnel") ||
+                ContainsCaseInsensitive(Obj.Title, "umbrella") ||
+                ContainsCaseInsensitive(Obj.Title, "panel") ||
+                ContainsCaseInsensitive(Obj.Title, "strobe") ||
+                ContainsCaseInsensitive(Obj.Title, "softbox") ||
+                ContainsCaseInsensitive(Obj.Title, "diffuser") ||
+                ContainsCaseInsensitive(Obj.Title, "light bank");
+            if (!FixtureLike || ContainsCaseInsensitive(Obj.Title, "tripod"))
+            {
+                continue;
+            }
+            const float Dist = Mathematics::EvaluateLength(Obj.CenterWorld - LightPos);
+            if (Dist < BestDist)
+            {
+                BestDist = Dist;
+                BestSlot = Obj.SlotToken;
+            }
+        }
+        return BestSlot;
+    };
+
     if (!InOutBundle.Scene.AreaLights.empty() || !InOutBundle.Scene.PhotometricRadiators.empty())
     {
         InOutBundle.LightingFolderToken = TargetOutliner.ConstructFolder("Lighting");
@@ -1776,8 +1904,11 @@ void RegisterShowcaseGalleryInOutliner(
         for (uint32_t LightIdx = 0u; LightIdx < static_cast<uint32_t>(InOutBundle.Scene.AreaLights.size()); ++LightIdx)
         {
             const auto& Softbox = InOutBundle.Scene.AreaLights[LightIdx];
+            const OutlinerSlotToken FixtureParent = FindEnclosingFixtureSlotForLight(Softbox.CenterWorld);
             const OutlinerSlotToken LightSlot =
-                TargetOutliner.ConstructFromTemplate(LightTemplateOrd, InOutBundle.LightingFolderToken);
+                TargetOutliner.ConstructFromTemplate(
+                    LightTemplateOrd,
+                    FixtureParent.Valid() ? FixtureParent : InOutBundle.LightingFolderToken);
             if (LightIdx == 0u)
             {
                 InOutBundle.CeilingSoftboxToken = LightSlot;
@@ -1826,8 +1957,11 @@ void RegisterShowcaseGalleryInOutliner(
         for (uint32_t RadIdx = 0u; RadIdx < static_cast<uint32_t>(InOutBundle.Scene.PhotometricRadiators.size()); ++RadIdx)
         {
             const auto& Radiator = InOutBundle.Scene.PhotometricRadiators[RadIdx];
+            const OutlinerSlotToken FixtureParent = FindEnclosingFixtureSlotForLight(Radiator.PositionWorld);
             const OutlinerSlotToken RadSlot =
-                TargetOutliner.ConstructFromTemplate(LightTemplateOrd, InOutBundle.LightingFolderToken);
+                TargetOutliner.ConstructFromTemplate(
+                    LightTemplateOrd,
+                    FixtureParent.Valid() ? FixtureParent : InOutBundle.LightingFolderToken);
             if (OutlinerRecordEntry* RadEntry = TargetOutliner.AccessEntry(RadSlot))
             {
                 RadEntry->Category          = ConstructSlotCategory::PointLuminaire;
@@ -1880,6 +2014,23 @@ void RegisterShowcaseGalleryInOutliner(
         InOutBundle.EditorCamera.CameraOrigin.Z);
     Footer.CameraText = CamBuffer;
     TargetOutliner.ConfigureFooterReadings(Footer);
+
+    InOutBundle.HierarchyPoseSnapshots.clear();
+    for (const OutlinerRecordEntry& Rec : TargetOutliner.QueryEntries())
+    {
+        if (Rec.Category == ConstructSlotCategory::Folder ||
+            Rec.Category == ConstructSlotCategory::LayerGroup ||
+            !Rec.Token.Valid())
+        {
+            continue;
+        }
+        InOutBundle.HierarchyPoseSnapshots.push_back(ShowcaseHierarchyPoseSnapshot {
+            Rec.Token,
+            { Rec.PositionX, Rec.PositionY, Rec.PositionZ },
+            { Rec.RotationX, Rec.RotationY, Rec.RotationZ },
+            { std::max(0.02f, Rec.ScaleX), std::max(0.02f, Rec.ScaleY), std::max(0.02f, Rec.ScaleZ) },
+        });
+    }
 
     if (InOutBundle.Objects.size() > 6u && InOutBundle.Objects[6u].SlotToken.Valid())
     {
@@ -2072,7 +2223,10 @@ bool SynchronizeShowcaseGalleryFromOutliner(
         if (Entry != nullptr)
         {
             const Mathematics::Axis3D NextPos{ Entry->PositionX, Entry->PositionY, Entry->PositionZ };
-            if (!NearlyEqualFloat(Inst.WorldTranslation.X, NextPos.X) ||
+            if (!NearlyEqualFloat(Obj.CenterWorld.X, NextPos.X) ||
+                !NearlyEqualFloat(Obj.CenterWorld.Y, NextPos.Y) ||
+                !NearlyEqualFloat(Obj.CenterWorld.Z, NextPos.Z) ||
+                !NearlyEqualFloat(Inst.WorldTranslation.X, NextPos.X) ||
                 !NearlyEqualFloat(Inst.WorldTranslation.Y, NextPos.Y) ||
                 !NearlyEqualFloat(Inst.WorldTranslation.Z, NextPos.Z))
             {
@@ -2452,14 +2606,239 @@ bool SynchronizeShowcaseGalleryFromOutliner(
     return Changed;
 }
 
+bool PropagateShowcaseOutlinerHierarchyPoses(
+    OutlinerPanel&                  InOutOutliner,
+    ShowcaseWorldSceneBundle&       InOutBundle,
+    bool                            PhysicsOwnsRigidGeometry,
+    OutlinerSlotToken               GizmoDraggedRoot,
+    std::vector<OutlinerSlotToken>* OptionalOutMovedSlots)
+{
+    bool AnyChildMoved = false;
+
+    const auto EntriesView = InOutOutliner.QueryEntries();
+    if (EntriesView.empty())
+    {
+        InOutBundle.HierarchyPoseSnapshots.clear();
+        return false;
+    }
+
+    auto ComputeTreeDepth = [&](OutlinerSlotToken Tok) noexcept -> uint32_t
+    {
+        uint32_t Depth = 0u;
+        OutlinerSlotToken Cur = Tok;
+        while (Cur.Valid() && Depth < 16u)
+        {
+            const OutlinerRecordEntry* Rec = InOutOutliner.FindEntry(Cur);
+            if (Rec == nullptr || !Rec->EnclosingToken.Valid())
+            {
+                break;
+            }
+            Cur = Rec->EnclosingToken;
+            ++Depth;
+        }
+        return Depth;
+    };
+
+    auto HasAncestor = [&](OutlinerSlotToken Tok, OutlinerSlotToken Ancestor) noexcept -> bool
+    {
+        if (!Ancestor.Valid() || !Tok.Valid())
+        {
+            return false;
+        }
+        OutlinerSlotToken Cur = Tok;
+        uint32_t Guard = 0u;
+        while (Cur.Valid() && Guard++ < 16u)
+        {
+            if (Cur == Ancestor)
+            {
+                return true;
+            }
+            const OutlinerRecordEntry* Rec = InOutOutliner.FindEntry(Cur);
+            if (Rec == nullptr)
+            {
+                break;
+            }
+            Cur = Rec->EnclosingToken;
+        }
+        return false;
+    };
+
+    std::vector<OutlinerSlotToken> OrderedTokens {};
+    OrderedTokens.reserve(EntriesView.size());
+    for (const OutlinerRecordEntry& Rec : EntriesView)
+    {
+        if (Rec.Category == ConstructSlotCategory::Folder ||
+            Rec.Category == ConstructSlotCategory::LayerGroup ||
+            !Rec.Token.Valid())
+        {
+            continue;
+        }
+        OrderedTokens.push_back(Rec.Token);
+    }
+
+    std::sort(OrderedTokens.begin(), OrderedTokens.end(), [&](OutlinerSlotToken A, OutlinerSlotToken B) noexcept
+    {
+        const uint32_t Da = ComputeTreeDepth(A);
+        const uint32_t Db = ComputeTreeDepth(B);
+        return (Da != Db) ? (Da < Db) : (A.Identifier < B.Identifier);
+    });
+
+    auto FindSnapshot = [&](OutlinerSlotToken Tok) noexcept -> ShowcaseHierarchyPoseSnapshot*
+    {
+        for (ShowcaseHierarchyPoseSnapshot& Snap : InOutBundle.HierarchyPoseSnapshots)
+        {
+            if (Snap.Token == Tok)
+            {
+                return &Snap;
+            }
+        }
+        return nullptr;
+    };
+
+    for (const OutlinerSlotToken ParentTok : OrderedTokens)
+    {
+        const OutlinerRecordEntry* ParentRec = InOutOutliner.FindEntry(ParentTok);
+        if (ParentRec == nullptr)
+        {
+            continue;
+        }
+        const Mathematics::Axis3D CurPos { ParentRec->PositionX, ParentRec->PositionY, ParentRec->PositionZ };
+        const Mathematics::Axis3D CurRot { ParentRec->RotationX, ParentRec->RotationY, ParentRec->RotationZ };
+        const Mathematics::Axis3D CurScl {
+            std::max(0.02f, ParentRec->ScaleX),
+            std::max(0.02f, ParentRec->ScaleY),
+            std::max(0.02f, ParentRec->ScaleZ),
+        };
+
+        ShowcaseHierarchyPoseSnapshot* Snap = FindSnapshot(ParentTok);
+        if (Snap == nullptr)
+        {
+            InOutBundle.HierarchyPoseSnapshots.push_back(ShowcaseHierarchyPoseSnapshot {
+                ParentTok, CurPos, CurRot, CurScl,
+            });
+            continue;
+        }
+
+        const bool PosChanged =
+            !NearlyEqualFloat(Snap->Position.X, CurPos.X) ||
+            !NearlyEqualFloat(Snap->Position.Y, CurPos.Y) ||
+            !NearlyEqualFloat(Snap->Position.Z, CurPos.Z);
+        const bool RotChanged =
+            !NearlyEqualFloat(Snap->RotationDeg.X, CurRot.X) ||
+            !NearlyEqualFloat(Snap->RotationDeg.Y, CurRot.Y) ||
+            !NearlyEqualFloat(Snap->RotationDeg.Z, CurRot.Z);
+        const bool SclChanged =
+            !NearlyEqualFloat(Snap->Scale.X, CurScl.X) ||
+            !NearlyEqualFloat(Snap->Scale.Y, CurScl.Y) ||
+            !NearlyEqualFloat(Snap->Scale.Z, CurScl.Z);
+
+        if (!PosChanged && !RotChanged && !SclChanged)
+        {
+            continue;
+        }
+
+        const ShowcaseHierarchyPoseSnapshot OldParent = *Snap;
+        Snap->Position    = CurPos;
+        Snap->RotationDeg = CurRot;
+        Snap->Scale       = CurScl;
+
+        Mathematics::Axis3D OldX {}, OldY {}, OldZ {};
+        Mathematics::Axis3D NewX {}, NewY {}, NewZ {};
+        Mathematics::EvaluateEulerZyxBasisDegrees(OldParent.RotationDeg, OldX, OldY, OldZ);
+        Mathematics::EvaluateEulerZyxBasisDegrees(CurRot, NewX, NewY, NewZ);
+
+        const Mathematics::Axis3D ScaleRatio {
+            CurScl.X / std::max(0.02f, OldParent.Scale.X),
+            CurScl.Y / std::max(0.02f, OldParent.Scale.Y),
+            CurScl.Z / std::max(0.02f, OldParent.Scale.Z),
+        };
+        const float UniformRatio = std::cbrt(std::max(1.0e-4f, ScaleRatio.X * ScaleRatio.Y * ScaleRatio.Z));
+        const bool  GizmoOwnsSubtree = GizmoDraggedRoot.Valid() && HasAncestor(ParentTok, GizmoDraggedRoot);
+
+        for (const OutlinerSlotToken ChildTok : OrderedTokens)
+        {
+            OutlinerRecordEntry* ChildRec = InOutOutliner.AccessEntry(ChildTok);
+            if (ChildRec == nullptr || ChildRec->EnclosingToken != ParentTok)
+            {
+                continue;
+            }
+            if (PhysicsOwnsRigidGeometry && !GizmoOwnsSubtree &&
+                ChildRec->Category == ConstructSlotCategory::GeometryVolume)
+            {
+                continue;
+            }
+
+            const ShowcaseHierarchyPoseSnapshot* ChildSnap = FindSnapshot(ChildTok);
+            const Mathematics::Axis3D ChildOldPos = (ChildSnap != nullptr)
+                ? ChildSnap->Position
+                : Mathematics::Axis3D{ ChildRec->PositionX, ChildRec->PositionY, ChildRec->PositionZ };
+            const Mathematics::Axis3D ChildOldRot = (ChildSnap != nullptr)
+                ? ChildSnap->RotationDeg
+                : Mathematics::Axis3D{ ChildRec->RotationX, ChildRec->RotationY, ChildRec->RotationZ };
+
+            // Transform child offset: P_child_new = P_parent_new + R_new * diag(ScaleRatio) * R_old^T * (P_child_old - P_parent_old)
+            const Mathematics::Axis3D RelWorld = ChildOldPos - OldParent.Position;
+            const Mathematics::Axis3D LocalPos {
+                Mathematics::EvaluateDot(OldX, RelWorld) * ScaleRatio.X,
+                Mathematics::EvaluateDot(OldY, RelWorld) * ScaleRatio.Y,
+                Mathematics::EvaluateDot(OldZ, RelWorld) * ScaleRatio.Z,
+            };
+            const Mathematics::Axis3D ChildNewPos =
+                CurPos + NewX * LocalPos.X + NewY * LocalPos.Y + NewZ * LocalPos.Z;
+
+            // Compose child 3x3 orientation: R_child_new = R_parent_new * R_parent_old^T * R_child_old
+            Mathematics::Axis3D ChildOldX {}, ChildOldY {}, ChildOldZ {};
+            Mathematics::EvaluateEulerZyxBasisDegrees(ChildOldRot, ChildOldX, ChildOldY, ChildOldZ);
+            auto ReprojectBasisCol = [&](Mathematics::Axis3D Col) noexcept -> Mathematics::Axis3D
+            {
+                const float Lx = Mathematics::EvaluateDot(OldX, Col);
+                const float Ly = Mathematics::EvaluateDot(OldY, Col);
+                const float Lz = Mathematics::EvaluateDot(OldZ, Col);
+                return NewX * Lx + NewY * Ly + NewZ * Lz;
+            };
+            const Mathematics::Axis3D ChildNewRot = Mathematics::ExtractEulerZyxDegreesFromBasis(
+                ReprojectBasisCol(ChildOldX),
+                ReprojectBasisCol(ChildOldY),
+                ReprojectBasisCol(ChildOldZ));
+
+            ChildRec->PositionX = ChildNewPos.X;
+            ChildRec->PositionY = ChildNewPos.Y;
+            ChildRec->PositionZ = ChildNewPos.Z;
+            ChildRec->RotationX = ChildNewRot.X;
+            ChildRec->RotationY = ChildNewRot.Y;
+            ChildRec->RotationZ = ChildNewRot.Z;
+            if (SclChanged && std::fabs(UniformRatio - 1.0f) > 1.0e-4f)
+            {
+                ChildRec->ScaleX = std::max(0.02f, ChildRec->ScaleX * UniformRatio);
+                ChildRec->ScaleY = std::max(0.02f, ChildRec->ScaleY * UniformRatio);
+                ChildRec->ScaleZ = std::max(0.02f, ChildRec->ScaleZ * UniformRatio);
+            }
+            if (OptionalOutMovedSlots != nullptr)
+            {
+                OptionalOutMovedSlots->push_back(ChildTok);
+            }
+            AnyChildMoved = true;
+        }
+    }
+
+    return AnyChildMoved;
+}
+
 bool SynchronizeShowcaseGallerySceneLive(
     OutlinerPanel&            InOutOutliner,
     ShowcaseWorldSceneBundle& InOutBundle,
     bool&                     OutRequiresAccelerationRebuild,
-    bool                      DeferCpuAccelerationForGpuDynamic)
+    bool                      DeferCpuAccelerationForGpuDynamic,
+    bool                      PhysicsOwnsRigidGeometry,
+    OutlinerSlotToken         GizmoDraggedRoot)
 {
     OutRequiresAccelerationRebuild = false;
-    bool Changed                   = false;
+    bool Changed = PropagateShowcaseOutlinerHierarchyPoses(
+        InOutOutliner,
+        InOutBundle,
+        PhysicsOwnsRigidGeometry,
+        GizmoDraggedRoot,
+        nullptr);
 
     // 1. Adopt newly constructed geometry (CategoryOne) and LTC area lights (CategoryThree) from OutlinerPanel
     for (const OutlinerRecordEntry& Entry : InOutOutliner.QueryEntries())
@@ -2669,7 +3048,10 @@ bool SynchronizeShowcaseGallerySceneLive(
         if (Entry != nullptr)
         {
             const Mathematics::Axis3D NextPos{ Entry->PositionX, Entry->PositionY, Entry->PositionZ };
-            if (!NearlyEqualFloat(Inst.WorldTranslation.X, NextPos.X) ||
+            if (!NearlyEqualFloat(Obj.CenterWorld.X, NextPos.X) ||
+                !NearlyEqualFloat(Obj.CenterWorld.Y, NextPos.Y) ||
+                !NearlyEqualFloat(Obj.CenterWorld.Z, NextPos.Z) ||
+                !NearlyEqualFloat(Inst.WorldTranslation.X, NextPos.X) ||
                 !NearlyEqualFloat(Inst.WorldTranslation.Y, NextPos.Y) ||
                 !NearlyEqualFloat(Inst.WorldTranslation.Z, NextPos.Z))
             {

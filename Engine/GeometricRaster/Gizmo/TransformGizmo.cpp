@@ -258,22 +258,26 @@ void AppendRotationArcHandle(
     float                        ArcRadius,
     float                        HalfBand,
     Mathematics::Scalar3D        Color,
-    GizmoHandleOrdinal           Handle)
+    GizmoHandleOrdinal           Handle,
+    bool                         FullGimbalRing = false)
 {
-    // Slate Gizmo.html: 31° sweep centered at 45° (pi/4) bisector between +AxisU and +AxisV
-    constexpr uint32_t Segments   = 24u;
-    constexpr float    CenterAng  = Constants::PiFloat * 0.25f;
-    constexpr float    HalfSweep  = 15.5f * Constants::DegToRadFloat;
-    const float        InnerR     = ArcRadius - HalfBand;
-    const float        OuterR     = ArcRadius + HalfBand;
+    const uint32_t Segments  = FullGimbalRing ? 64u : 24u;
+    const float    StartAng  = FullGimbalRing ? 0.0f : (Constants::PiFloat * 0.25f - 15.5f * Constants::DegToRadFloat);
+    const float    TotalSpan = FullGimbalRing ? Constants::TauFloat : (31.0f * Constants::DegToRadFloat);
+    const float    Band      = FullGimbalRing ? (HalfBand * 0.52f) : HalfBand;
+    const float    InnerR    = std::max(0.01f, ArcRadius - Band);
+    const float    OuterR    = ArcRadius + Band;
     const Mathematics::Axis3D Normal = Mathematics::NormalizeAxis(Mathematics::EvaluateCross(AxisU, AxisV));
+
+    // Also add a subtle 3D tube rim when drawing full gimbal rings so edge-on rings remain visible from 90 deg grazing views!
+    const Mathematics::Axis3D AxialHalf = Normal * (FullGimbalRing ? (Band * 0.65f) : 0.0f);
 
     for (uint32_t Seg = 0u; Seg < Segments; ++Seg)
     {
         const float T0 = static_cast<float>(Seg) / static_cast<float>(Segments);
         const float T1 = static_cast<float>(Seg + 1u) / static_cast<float>(Segments);
-        const float A0 = (CenterAng - HalfSweep) + T0 * (2.0f * HalfSweep);
-        const float A1 = (CenterAng - HalfSweep) + T1 * (2.0f * HalfSweep);
+        const float A0 = StartAng + T0 * TotalSpan;
+        const float A1 = StartAng + T1 * TotalSpan;
 
         const Mathematics::Axis3D Dir0 = AxisU * std::cos(A0) + AxisV * std::sin(A0);
         const Mathematics::Axis3D Dir1 = AxisU * std::cos(A1) + AxisV * std::sin(A1);
@@ -287,6 +291,19 @@ void AppendRotationArcHandle(
         AppendTriangle(OutStream, I0, O1, I1, Normal, Color, 1.0f, 0.0f, Handle);
         AppendTriangle(OutStream, I0, O1, O0, Normal * -1.0f, Color, 1.0f, 0.0f, Handle);
         AppendTriangle(OutStream, I0, I1, O1, Normal * -1.0f, Color, 1.0f, 0.0f, Handle);
+
+        if (FullGimbalRing)
+        {
+            const Mathematics::Axis3D Mid0A = Pivot + Dir0 * ArcRadius - AxialHalf;
+            const Mathematics::Axis3D Mid0B = Pivot + Dir0 * ArcRadius + AxialHalf;
+            const Mathematics::Axis3D Mid1B = Pivot + Dir1 * ArcRadius + AxialHalf;
+            const Mathematics::Axis3D Mid1A = Pivot + Dir1 * ArcRadius - AxialHalf;
+            const Mathematics::Axis3D OutN  = Mathematics::NormalizeAxis(Dir0 + Dir1);
+            AppendTriangle(OutStream, Mid0A, Mid1A, Mid1B, OutN, Color, 1.0f, 0.0f, Handle);
+            AppendTriangle(OutStream, Mid0A, Mid1B, Mid0B, OutN, Color, 1.0f, 0.0f, Handle);
+            AppendTriangle(OutStream, Mid0A, Mid1B, Mid1A, OutN * -1.0f, Color, 1.0f, 0.0f, Handle);
+            AppendTriangle(OutStream, Mid0A, Mid0B, Mid1B, OutN * -1.0f, Color, 1.0f, 0.0f, Handle);
+        }
     }
 }
 
@@ -366,12 +383,16 @@ void TransformGizmo::ConfigureAnchor(
 void TransformGizmo::ConfigureAnchor(
     Mathematics::Axis3D PivotOrigin,
     float               ConstantWorldRadius,
-    Mathematics::Axis3D NewAnchorEulerDegrees) noexcept
+    Mathematics::Axis3D NewAnchorEulerDegrees,
+    Mathematics::Axis3D NewParentEulerDegrees) noexcept
 {
-    PivotPosition         = PivotOrigin;
-    WorldRadius           = std::max(0.01f, ConstantWorldRadius);
-    AnchorRotationDegrees = (DimensionMode == GizmoDimensionMode::Spatial3D)
+    PivotPosition               = PivotOrigin;
+    WorldRadius                 = std::max(0.01f, ConstantWorldRadius);
+    AnchorRotationDegrees       = (DimensionMode == GizmoDimensionMode::Spatial3D)
         ? NewAnchorEulerDegrees
+        : Mathematics::Axis3D{ 0.0f, 0.0f, 0.0f };
+    ParentAnchorRotationDegrees = (DimensionMode == GizmoDimensionMode::Spatial3D)
+        ? NewParentEulerDegrees
         : Mathematics::Axis3D{ 0.0f, 0.0f, 0.0f };
 }
 
@@ -383,6 +404,10 @@ void TransformGizmo::EvaluateOrientedAxes(
     if (DimensionMode == GizmoDimensionMode::Spatial3D && CoordinateSpace == GizmoCoordinateSpace::Local)
     {
         Mathematics::EvaluateEulerZyxBasisDegrees(AnchorRotationDegrees, OutAxisX, OutAxisY, OutAxisZ);
+    }
+    else if (DimensionMode == GizmoDimensionMode::Spatial3D && CoordinateSpace == GizmoCoordinateSpace::Global)
+    {
+        Mathematics::EvaluateEulerZyxBasisDegrees(ParentAnchorRotationDegrees, OutAxisX, OutAxisY, OutAxisZ);
     }
     else
     {
@@ -466,9 +491,12 @@ std::vector<GizmoGPUVertex> TransformGizmo::BuildTriangleStream(
         AppendCylinderHandle(Stream, PivotPosition + UnitX * CylDist, UnitX, 0.048f * L, 0.12f * L, ColorAxisX, GizmoHandleOrdinal::ScaleX);
         AppendCylinderHandle(Stream, PivotPosition + UnitY * CylDist, UnitY, 0.048f * L, 0.12f * L, ColorAxisY, GizmoHandleOrdinal::ScaleY);
     }
+    const bool FullGimbal = (HandleFilter == GizmoHandleFilter::RotateOnly && DimensionMode == GizmoDimensionMode::Spatial3D);
+    const float RotRingRadius = FullGimbal ? (0.78f * L) : (TipDist * 0.62f);
+
     if (EmitRotate)
     {
-        AppendRotationArcHandle(Stream, PivotPosition, UnitX, UnitY, TipDist * 0.62f, 0.034f * L, ColorAxisZ, GizmoHandleOrdinal::RotateZ);
+        AppendRotationArcHandle(Stream, PivotPosition, UnitX, UnitY, RotRingRadius, 0.034f * L, ColorAxisZ, GizmoHandleOrdinal::RotateZ, FullGimbal);
     }
 
     if (DimensionMode == GizmoDimensionMode::Spatial3D)
@@ -490,8 +518,8 @@ std::vector<GizmoGPUVertex> TransformGizmo::BuildTriangleStream(
         }
         if (EmitRotate)
         {
-            AppendRotationArcHandle(Stream, PivotPosition, UnitY, UnitZ, TipDist * 0.62f, 0.034f * L, ColorAxisX, GizmoHandleOrdinal::RotateX);
-            AppendRotationArcHandle(Stream, PivotPosition, UnitZ, UnitX, TipDist * 0.62f, 0.034f * L, ColorAxisY, GizmoHandleOrdinal::RotateY);
+            AppendRotationArcHandle(Stream, PivotPosition, UnitY, UnitZ, RotRingRadius, 0.034f * L, ColorAxisX, GizmoHandleOrdinal::RotateX, FullGimbal);
+            AppendRotationArcHandle(Stream, PivotPosition, UnitZ, UnitX, RotRingRadius, 0.034f * L, ColorAxisY, GizmoHandleOrdinal::RotateY, FullGimbal);
         }
     }
 
@@ -510,7 +538,7 @@ std::vector<GizmoGPUVertex> TransformGizmo::BuildTriangleStream(
             DragStartPivotPosition,
             DragAxisPrimary,
             DragAxisSecondary,
-            TipDist * 0.62f,
+            RotRingRadius,
             0.175f * L,
             0.015f * L,
             DragInitialAngleRad,
@@ -683,7 +711,7 @@ GizmoHandleOrdinal TransformGizmo::EvaluateRayHover(
         }
     }
 
-    // Rotation arcs: ray-plane hit near the 0.589L arc radius, within the 45 deg +/- 15.5 deg sweep.
+    // Rotation arcs / 360-degree gimbal rings:
     if (EmitRotate)
     {
         struct ArcCandidate
@@ -697,12 +725,50 @@ GizmoHandleOrdinal TransformGizmo::EvaluateRayHover(
             { UnitAxes[2], UnitAxes[0], GizmoHandleOrdinal::RotateY },
             { UnitAxes[0], UnitAxes[1], GizmoHandleOrdinal::RotateZ },
         };
-        const uint32_t ArcCount = Spatial ? 3u : 1u;
+        const bool     FullGimbal = (HandleFilter == GizmoHandleFilter::RotateOnly && Spatial);
+        const float    RingR      = FullGimbal ? (0.78f * L) : (0.589f * L);
+        const uint32_t ArcCount   = Spatial ? 3u : 1u;
         for (uint32_t ArcIdx = 0u; ArcIdx < ArcCount; ++ArcIdx)
         {
             const ArcCandidate& Candidate = Arcs[Spatial ? ArcIdx : 2u];
             const Mathematics::Axis3D Normal = Mathematics::NormalizeAxis(
                 Mathematics::EvaluateCross(Candidate.U, Candidate.V), { 0.0f, 0.0f, 1.0f });
+
+            if (FullGimbal)
+            {
+                // 3D ray-to-circle closest distance (works at ALL camera angles including 90-degree edge-on rings!)
+                float MinRingDist = 1.0e30f;
+                constexpr uint32_t Segs = 48u;
+                Mathematics::Axis3D PrevPt = PivotPosition + Candidate.U * RingR;
+                for (uint32_t S = 1u; S <= Segs; ++S)
+                {
+                    const float Ang = (static_cast<float>(S) / static_cast<float>(Segs)) * Constants::TauFloat;
+                    const Mathematics::Axis3D CurPt = PivotPosition + Candidate.U * (std::cos(Ang) * RingR) + Candidate.V * (std::sin(Ang) * RingR);
+                    const Mathematics::Axis3D SegDir = CurPt - PrevPt;
+                    const float SegLen = Mathematics::EvaluateLength(SegDir);
+                    if (SegLen > 1.0e-6f)
+                    {
+                        const Mathematics::Axis3D UnitSeg = SegDir * (1.0f / SegLen);
+                        const float TSeg = std::clamp(EvaluateAxisRayParameter(PrevPt, UnitSeg, Ray), 0.0f, SegLen);
+                        const Mathematics::Axis3D PtOnCircle = PrevPt + UnitSeg * TSeg;
+                        const float TRay = Mathematics::EvaluateDot(PtOnCircle - Ray.Origin, Ray.Direction);
+                        if (TRay > 0.0f)
+                        {
+                            const Mathematics::Axis3D ClosestRay = Ray.Origin + Ray.Direction * TRay;
+                            MinRingDist = std::min(MinRingDist, Mathematics::EvaluateDistance(PtOnCircle, ClosestRay));
+                        }
+                    }
+                    PrevPt = CurPt;
+                }
+                const float RingScore = MinRingDist / (0.068f * L);
+                if (RingScore < BestScore)
+                {
+                    BestHandle = Candidate.Ordinal;
+                    BestScore  = RingScore;
+                }
+                continue;
+            }
+
             Mathematics::Axis3D HitPoint {};
             if (!EvaluatePlaneRayIntersection(PivotPosition, Normal, Ray, HitPoint))
             {
@@ -710,7 +776,7 @@ GizmoHandleOrdinal TransformGizmo::EvaluateRayHover(
             }
             const Mathematics::Axis3D Local  = HitPoint - PivotPosition;
             const float Radius  = std::sqrt(Mathematics::EvaluateDot(Local, Local));
-            const float RadialScore = std::abs(Radius - 0.589f * L) / (0.075f * L);
+            const float RadialScore = std::abs(Radius - RingR) / (0.075f * L);
             if (RadialScore >= 1.0f)
             {
                 continue;
@@ -835,16 +901,46 @@ bool TransformGizmo::BeginDragInteraction(
             return false;
     }
 
-    if (!EvaluatePlaneRayIntersection(PivotPosition, DragPlaneNormal, InitialRay, DragInitialPlaneHit))
+    const bool IsRotationHandle =
+        (PickedHandle == GizmoHandleOrdinal::RotateX ||
+         PickedHandle == GizmoHandleOrdinal::RotateY ||
+         PickedHandle == GizmoHandleOrdinal::RotateZ);
+    const float PlaneCos = std::fabs(Mathematics::EvaluateDot(DragPlaneNormal, InitialRay.Direction));
+
+    DragGrazingLinearMode = false;
+    DragUnwrappedDeltaRad = 0.0f;
+
+    if (IsRotationHandle && PlaneCos < 0.16f)
     {
-        ActiveDragHandle = GizmoHandleOrdinal::None;
-        return false;
+        // Grazing / edge-on rotation ring: the ring projects onto screen along Cross(ViewDir, PlaneNormal),
+        // which is strictly orthogonal to ViewDir (condition number 1.0 everywhere along the projected line).
+        DragGrazingLinearMode = true;
+        DragGrazingTangent    = Mathematics::NormalizeAxis(
+            Mathematics::EvaluateCross(InitialRay.Direction, DragPlaneNormal),
+            DragAxisSecondary);
+        const Mathematics::Axis3D Radial = Mathematics::NormalizeAxis(
+            Mathematics::EvaluateCross(DragGrazingTangent, DragPlaneNormal),
+            DragAxisPrimary);
+        DragInitialAngleRad  = std::atan2(
+            Mathematics::EvaluateDot(Radial, DragAxisSecondary),
+            Mathematics::EvaluateDot(Radial, DragAxisPrimary));
+        DragPrevRawAngleRad  = DragInitialAngleRad;
+        DragInitialAxisParam = EvaluateAxisRayParameter(PivotPosition, DragGrazingTangent, InitialRay);
+    }
+    else
+    {
+        if (!EvaluatePlaneRayIntersection(PivotPosition, DragPlaneNormal, InitialRay, DragInitialPlaneHit))
+        {
+            ActiveDragHandle = GizmoHandleOrdinal::None;
+            return false;
+        }
+        const Mathematics::Axis3D LocalVec = DragInitialPlaneHit - PivotPosition;
+        DragInitialAngleRad = std::atan2(
+            Mathematics::EvaluateDot(LocalVec, DragAxisSecondary),
+            Mathematics::EvaluateDot(LocalVec, DragAxisPrimary));
+        DragPrevRawAngleRad = DragInitialAngleRad;
     }
 
-    const Mathematics::Axis3D LocalVec = DragInitialPlaneHit - PivotPosition;
-    DragInitialAngleRad = std::atan2(
-        Mathematics::EvaluateDot(LocalVec, DragAxisSecondary),
-        Mathematics::EvaluateDot(LocalVec, DragAxisPrimary));
     if (PickedHandle == GizmoHandleOrdinal::RotateX)      { DragActiveHudReadout = "X  +0.0 deg"; }
     else if (PickedHandle == GizmoHandleOrdinal::RotateY) { DragActiveHudReadout = "Y  +0.0 deg"; }
     else if (PickedHandle == GizmoHandleOrdinal::RotateZ) { DragActiveHudReadout = DimensionMode == GizmoDimensionMode::Planar2D ? "UV  +0.0 deg" : "Z  +0.0 deg"; }
@@ -933,17 +1029,16 @@ GizmoInteractionDelta TransformGizmo::EvaluateDragInteraction(
         return Out;
     }
 
-    Mathematics::Axis3D CurrentHit {};
-    if (!EvaluatePlaneRayIntersection(DragStartPivotPosition, DragPlaneNormal, CurrentRay, CurrentHit))
-    {
-        return Out;
-    }
-
     if (ActiveDragHandle == GizmoHandleOrdinal::PlaneYZ ||
         ActiveDragHandle == GizmoHandleOrdinal::PlaneXZ ||
         ActiveDragHandle == GizmoHandleOrdinal::PlaneXY ||
         ActiveDragHandle == GizmoHandleOrdinal::CenterRing)
     {
+        Mathematics::Axis3D CurrentHit {};
+        if (!EvaluatePlaneRayIntersection(DragStartPivotPosition, DragPlaneNormal, CurrentRay, CurrentHit))
+        {
+            return Out;
+        }
         Mathematics::Axis3D Offset = CurrentHit - DragInitialPlaneHit;
         if (SnapModifierActive)
         {
@@ -969,15 +1064,38 @@ GizmoInteractionDelta TransformGizmo::EvaluateDragInteraction(
         return Out;
     }
 
-    // Rotation Arc Bar drag (atan2 around PivotPosition)
-    const Mathematics::Axis3D LocalVec = CurrentHit - DragStartPivotPosition;
-    const float CurrentAngleRad = std::atan2(
-        Mathematics::EvaluateDot(LocalVec, DragAxisSecondary),
-        Mathematics::EvaluateDot(LocalVec, DragAxisPrimary));
+    // Rotation Arc / 360° Gimbal Ring drag (continuous unwrapped angle + grazing tangent fallback)
+    float DeltaDeg = 0.0f;
+    if (DragGrazingLinearMode)
+    {
+        const float RingR = std::max(0.05f, ((HandleFilter == GizmoHandleFilter::RotateOnly && DimensionMode == GizmoDimensionMode::Spatial3D) ? 0.78f : 0.589f) * WorldRadius);
+        const float LinearDisp = EvaluateAxisRayParameter(DragStartPivotPosition, DragGrazingTangent, CurrentRay) - DragInitialAxisParam;
+        DragUnwrappedDeltaRad  = LinearDisp / RingR;
+        DeltaDeg               = DragUnwrappedDeltaRad * Constants::RadToDegFloat;
+    }
+    else
+    {
+        Mathematics::Axis3D CurrentHit {};
+        if (!EvaluatePlaneRayIntersection(DragStartPivotPosition, DragPlaneNormal, CurrentRay, CurrentHit))
+        {
+            return Out;
+        }
+        const Mathematics::Axis3D LocalVec = CurrentHit - DragStartPivotPosition;
+        if (Mathematics::EvaluateLengthSquared(LocalVec) < 1.0e-8f)
+        {
+            return Out;
+        }
+        const float CurrentAngleRad = std::atan2(
+            Mathematics::EvaluateDot(LocalVec, DragAxisSecondary),
+            Mathematics::EvaluateDot(LocalVec, DragAxisPrimary));
+        float StepRad = CurrentAngleRad - DragPrevRawAngleRad;
+        while (StepRad > Constants::PiFloat)  { StepRad -= Constants::TauFloat; }
+        while (StepRad < -Constants::PiFloat) { StepRad += Constants::TauFloat; }
+        DragPrevRawAngleRad    = CurrentAngleRad;
+        DragUnwrappedDeltaRad += StepRad;
+        DeltaDeg               = DragUnwrappedDeltaRad * Constants::RadToDegFloat;
+    }
 
-    float DeltaDeg = (CurrentAngleRad - DragInitialAngleRad) * Constants::RadToDegFloat;
-    while (DeltaDeg > 180.0f)  { DeltaDeg -= 360.0f; }
-    while (DeltaDeg < -180.0f) { DeltaDeg += 360.0f; }
     if (SnapModifierActive)
     {
         DeltaDeg = SnapIncrement(DeltaDeg, SnapSettings.RotationStepDegrees);
@@ -1000,19 +1118,16 @@ GizmoInteractionDelta TransformGizmo::EvaluateDragInteraction(
         RotTag = DimensionMode == GizmoDimensionMode::Planar2D ? "UV" : "Z";
     }
 
-    if (DimensionMode == GizmoDimensionMode::Planar2D || std::fabs(DragPlaneNormal.Z) > 0.9999f)
+    if (DimensionMode == GizmoDimensionMode::Planar2D)
     {
         const float SignZ         = (DragPlaneNormal.Z >= 0.0f) ? 1.0f : -1.0f;
         InOutTransform.Rotation   = DragStartTransform.Rotation;
         InOutTransform.Rotation.Z = DragStartTransform.Rotation.Z + SignZ * DeltaDeg;
     }
-    else if (CoordinateSpace == GizmoCoordinateSpace::Local && ActiveDragHandle == GizmoHandleOrdinal::RotateX)
-    {
-        InOutTransform.Rotation   = DragStartTransform.Rotation;
-        InOutTransform.Rotation.X = DragStartTransform.Rotation.X + DeltaDeg;
-    }
     else
     {
+        // Exact 3x3 SO(3) rotation composition on DragStartTransform basis around DragPlaneNormal:
+        // works identically and gimbal-lock-free across X, Y, and Z in both Local and World spaces!
         Mathematics::Axis3D StartX {}, StartY {}, StartZ {};
         Mathematics::EvaluateEulerZyxBasisDegrees(DragStartTransform.Rotation, StartX, StartY, StartZ);
         const Mathematics::Axis3D NextX = Mathematics::RotateVectorAroundAxisDegrees(StartX, DragPlaneNormal, DeltaDeg);
@@ -1039,6 +1154,8 @@ void TransformGizmo::EndDragInteraction() noexcept
     ActiveDragHandle         = GizmoHandleOrdinal::None;
     DragCurrentAngleDeltaDeg = 0.0f;
     DragCurrentLinearDelta   = 0.0f;
+    DragUnwrappedDeltaRad    = 0.0f;
+    DragGrazingLinearMode    = false;
     DragActiveHudReadout.clear();
 }
 

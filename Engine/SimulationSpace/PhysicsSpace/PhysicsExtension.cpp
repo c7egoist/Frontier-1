@@ -62,12 +62,27 @@ namespace
 std::mutex        GlobalJoltInitMutex;
 uint32_t          GlobalJoltRefCount = 0u;
 
+void NoOpJoltTrace(const char*, ...) noexcept
+{
+}
+
+#if defined(JPH_ENABLE_ASSERTS)
+bool NoTrapJoltAssertFailed(const char*, const char*, const char*, JPH::uint) noexcept
+{
+    return false;
+}
+#endif
+
 void AcquireJoltGlobals() noexcept
 {
     std::lock_guard<std::mutex> Lock(GlobalJoltInitMutex);
     if (GlobalJoltRefCount == 0u)
     {
         JPH::RegisterDefaultAllocator();
+        JPH::Trace = &NoOpJoltTrace;
+#if defined(JPH_ENABLE_ASSERTS)
+        JPH::AssertFailed = &NoTrapJoltAssertFailed;
+#endif
         JPH::Factory::sInstance = new JPH::Factory();
         JPH::RegisterTypes();
     }
@@ -1930,6 +1945,9 @@ RigidBodyToken PhysicsExtension::IssueRigidBody(const RigidBodyDescriptor& Descr
 
     Entry.JoltId           = CreatedId;
     Entry.Descriptor       = Descriptor;
+    Entry.Descriptor.Shape.ConvexVertices           = {};
+    Entry.Descriptor.Shape.CompoundHullVertexCounts = {};
+    Entry.Descriptor.Shape.MeshTriangles            = {};
     Entry.Generation       = Generation;
     Entry.EffectiveMassKg  = MassKg;
     Entry.PeakImpulseNs    = 0.0f;

@@ -70,6 +70,131 @@ constexpr std::array<WheelAxleMount, 4u> CanonicalAxleMounts {{
     }
 }
 
+void RecomputeStreamSmoothCornerNormals(DecodedFaceStream& InOutStream, float CreaseAngleDegrees)
+{
+    const float CreaseCosine = std::cos(CreaseAngleDegrees * Constants::DegToRadFloat);
+    std::vector<Mathematics::Axis3D>   AreaWeightedNormals(InOutStream.FaceCount);
+    std::vector<std::vector<uint32_t>> VertexIncidence(InOutStream.VertexCount);
+
+    for (uint32_t F = 0u; F < InOutStream.FaceCount; ++F)
+    {
+        const uint32_t Ia = InOutStream.Indices[F * 3u + 0u];
+        const uint32_t Ib = InOutStream.Indices[F * 3u + 1u];
+        const uint32_t Ic = InOutStream.Indices[F * 3u + 2u];
+        if (Ia >= InOutStream.VertexCount || Ib >= InOutStream.VertexCount || Ic >= InOutStream.VertexCount)
+        {
+            continue;
+        }
+        const Mathematics::Axis3D Pa { InOutStream.Positions[Ia * 3u + 0u], InOutStream.Positions[Ia * 3u + 1u], InOutStream.Positions[Ia * 3u + 2u] };
+        const Mathematics::Axis3D Pb { InOutStream.Positions[Ib * 3u + 0u], InOutStream.Positions[Ib * 3u + 1u], InOutStream.Positions[Ib * 3u + 2u] };
+        const Mathematics::Axis3D Pc { InOutStream.Positions[Ic * 3u + 0u], InOutStream.Positions[Ic * 3u + 1u], InOutStream.Positions[Ic * 3u + 2u] };
+        AreaWeightedNormals[F] = Mathematics::EvaluateCross(Pb - Pa, Pc - Pa);
+        VertexIncidence[Ia].push_back(F);
+        VertexIncidence[Ib].push_back(F);
+        VertexIncidence[Ic].push_back(F);
+    }
+
+    InOutStream.CornerNormals.assign(static_cast<std::size_t>(InOutStream.FaceCount) * 9u, 0.0f);
+    for (uint32_t F = 0u; F < InOutStream.FaceCount; ++F)
+    {
+        const Mathematics::Axis3D Fn   = AreaWeightedNormals[F];
+        const float               FLen = std::sqrt(Mathematics::EvaluateLengthSquared(Fn));
+        const float               InvF = (FLen > 1.0e-10f) ? (1.0f / FLen) : 1.0f;
+
+        for (uint32_t C = 0u; C < 3u; ++C)
+        {
+            const uint32_t Vidx = InOutStream.Indices[F * 3u + C];
+            Mathematics::Axis3D Sum { 0.0f, 0.0f, 0.0f };
+            if (Vidx < InOutStream.VertexCount)
+            {
+                for (uint32_t Adj : VertexIncidence[Vidx])
+                {
+                    const Mathematics::Axis3D An   = AreaWeightedNormals[Adj];
+                    const float               ALen = std::sqrt(Mathematics::EvaluateLengthSquared(An));
+                    if (ALen <= 1.0e-10f)
+                    {
+                        continue;
+                    }
+                    const float CosAngle = Mathematics::EvaluateDot(Fn, An) * InvF / ALen;
+                    if (CosAngle >= CreaseCosine)
+                    {
+                        Sum = Sum + An;
+                    }
+                }
+            }
+            const Mathematics::Axis3D Unit = Mathematics::NormalizeAxis(Sum, { 0.0f, 0.0f, 1.0f });
+            const std::size_t OutOrigin = static_cast<std::size_t>(F) * 9u + static_cast<std::size_t>(C) * 3u;
+            InOutStream.CornerNormals[OutOrigin + 0u] = Unit.X;
+            InOutStream.CornerNormals[OutOrigin + 1u] = Unit.Y;
+            InOutStream.CornerNormals[OutOrigin + 2u] = Unit.Z;
+        }
+    }
+}
+
+void RecessInnerWheelHouseLinerForSteeredTyreClearance(DecodedFaceStream& InOutBody, float CreaseAngleDegrees = 38.0f)
+{
+    if (InOutBody.VertexCount == 0u || InOutBody.FaceCount == 0u)
+    {
+        return;
+    }
+
+    // Mark vertices shared with exterior body paint, glass, trim, or lamps so exterior fender lips remain 100% untouched.
+    std::vector<uint8_t> ExteriorLocked(InOutBody.VertexCount, 0u);
+    for (uint32_t F = 0u; F < InOutBody.FaceCount; ++F)
+    {
+        const uint32_t Fam = InOutBody.PartGroupCodes[F];
+        if (Fam != 8u && Fam != 9u)
+        {
+            for (uint32_t K = 0u; K < 3u; ++K)
+            {
+                const uint32_t Vi = InOutBody.Indices[F * 3u + K];
+                if (Vi < InOutBody.VertexCount)
+                {
+                    ExteriorLocked[Vi] = 1u;
+                }
+            }
+        }
+    }
+
+    // Front tyres (R=0.5086 m, half-width=0.1979 m at |Y|=1.0475 m) sweep inboard to |Y|≈0.62 m at 30° steering lock.
+    // Recessing inner plastic/underbody wheel-tub bulkhead vertices (originally at |Y|=0.832..0.890 m) inboard prevents
+    // static inner arch triangles from slicing through the steered or jounced tyre tread.
+    bool AnyModified = false;
+    for (uint32_t Vi = 0u; Vi < InOutBody.VertexCount; ++Vi)
+    {
+        if (ExteriorLocked[Vi] != 0u)
+        {
+            continue;
+        }
+        const float X    = InOutBody.Positions[Vi * 3u + 0u];
+        const float Y    = InOutBody.Positions[Vi * 3u + 1u];
+        const float Z    = InOutBody.Positions[Vi * 3u + 2u];
+        const float AbsY = std::fabs(Y);
+        if (AbsY <= 0.56f || AbsY >= 0.96f)
+        {
+            continue;
+        }
+
+        const float FrontR = std::hypot(X - 1.7274f, Z - 0.0914f);
+        const float RearR  = std::hypot(X - (-1.6686f), Z - 0.0914f);
+        if (FrontR < 0.60f)
+        {
+            InOutBody.Positions[Vi * 3u + 1u] = (Y >= 0.0f) ? 0.56f : -0.56f;
+            AnyModified = true;
+        }
+        else if (RearR < 0.60f && AbsY > 0.68f)
+        {
+            InOutBody.Positions[Vi * 3u + 1u] = (Y >= 0.0f) ? 0.68f : -0.68f;
+            AnyModified = true;
+        }
+    }
+
+    if (AnyModified)
+    {
+        RecomputeStreamSmoothCornerNormals(InOutBody, CreaseAngleDegrees);
+    }
+}
+
 [[nodiscard]] Mathematics::Axis3D ConvertAuthoredPosition(
     float                       AuthX,
     float                       AuthYLeft,
@@ -369,7 +494,15 @@ bool ControlVehicleSurfaceDecoder::DecodeFaceFile(
         OutDiagnostic = "Failed reading FCT1 binary: " + FilePath.generic_string();
         return false;
     }
-    return DecodeFaceBytes(Bytes, OutStream, OutDiagnostic, CreaseAngleDegrees);
+    if (!DecodeFaceBytes(Bytes, OutStream, OutDiagnostic, CreaseAngleDegrees))
+    {
+        return false;
+    }
+    if (FilePath.stem().generic_string() == "ControlVehicleBody")
+    {
+        RecessInnerWheelHouseLinerForSteeredTyreClearance(OutStream, CreaseAngleDegrees);
+    }
+    return true;
 }
 
 bool ControlVehicleSurfaceDecoder::DecodeAssembledVehicle(

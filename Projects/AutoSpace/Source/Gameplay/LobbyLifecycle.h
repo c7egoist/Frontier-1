@@ -51,11 +51,13 @@ namespace AutoSpace
 
 struct LobbyGeometryAsset
 {
-    std::string                                   StableId     {};
-    std::string                                   DisplayTitle {};
-    std::string                                   Subtitle     {};
-    Frontier::GeometrySpace::PolygonNetwork       Network      {};
-    Frontier::SpatialAcceleration::ClusterPyramid Pyramid      {};
+    std::string                                   StableId       {};
+    std::string                                   ParentStableId {};
+    std::string                                   DisplayTitle   {};
+    std::string                                   Subtitle       {};
+    Frontier::World::InstanceToken                SurfaceToken   {};
+    Frontier::GeometrySpace::PolygonNetwork       Network        {};
+    Frontier::SpatialAcceleration::ClusterPyramid Pyramid        {};
 };
 
 struct LobbyLifecycleTelemetry
@@ -239,13 +241,15 @@ private:
     std::array<uint32_t, 4u>                                             HeroPortalCloneWheelClusterIndices { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
     std::array<Frontier::Mathematics::Axis3D, 4u>                        HeroWheelLocalHubsZUp       {};
     std::array<float, 4u>                                                HeroSettledWheelCompM       { 0.0f, 0.0f, 0.0f, 0.0f };
-    std::array<float, 4u>                                                HeroWheelLastRollDeg        { 0.0f, 0.0f, 0.0f, 0.0f };
-    std::array<float, 4u>                                                HeroWheelLastPitchDeg       { 0.0f, 0.0f, 0.0f, 0.0f };
-    std::array<float, 4u>                                                HeroWheelLastSteerOffsetDeg { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastSteerRad       { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastCamberRad      { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastSpinRad        { 0.0f, 0.0f, 0.0f, 0.0f };
     std::array<float, 4u>                                                HeroWheelLastSuspDeltaZ     { 0.0f, 0.0f, 0.0f, 0.0f };
     float                                                                HeroVehicleBakedYawDeg      = 0.0f;
     Frontier::Mathematics::Axis3D                                        HeroVehicleSpawnZUp         {};
+    Frontier::Mathematics::Axis3D                                        HeroVehicleSpawnEulerZUp    {};
     Frontier::Mathematics::Axis3D                                        HeroCurrentPositionZUp      {};
+    Frontier::Mathematics::Axis3D                                        HeroCurrentEulerZUpDegrees  {};
     float                                                                HeroCurrentYawZUpDegrees    = 0.0f;
     float                                                                HeroSettledChassisHeightY   = 0.41715f;
     Frontier::SimulationSpace::PhysicsSpace::VehicleRigSpecification     HeroVehicleSpec             {};

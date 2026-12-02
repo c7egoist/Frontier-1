@@ -492,9 +492,10 @@ bool AutoSpaceSpaceResourceArchive::BakeLobbyToDisk(
         };
 
         WorldGeometryPlacementEntry Place {};
-        Place.PlacementTitle      = DisplayTitle;
-        Place.StableIdentifier    = SrcGeo->StableId;
-        Place.Subtitle            = SrcGeo->Subtitle.empty() ? "AutoSpace Native .GeometrySpace Asset" : SrcGeo->Subtitle;
+        Place.PlacementTitle         = DisplayTitle;
+        Place.StableIdentifier       = SrcGeo->StableId;
+        Place.ParentStableIdentifier = SrcGeo->ParentStableId;
+        Place.Subtitle               = SrcGeo->Subtitle.empty() ? "AutoSpace Native .GeometrySpace Asset" : SrcGeo->Subtitle;
         Place.AuthorNotes         = "Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.";
         Place.GeometrySpacePath   = GeoRelPath;
         Place.PrimaryMaterialPath = (Inst.MaterialSlot < SlotRelPaths.size()) ? SlotRelPaths[Inst.MaterialSlot] : std::string{};
@@ -719,9 +720,10 @@ bool AutoSpaceSpaceResourceArchive::LoadLobbyFromDisk(
         OutBundle.Scene.ClusterInstances.push_back(Inst);
 
         ShowcaseWorldAssetEntry AssetEntry {};
-        AssetEntry.Title                = Place.PlacementTitle;
-        AssetEntry.StableIdentifier     = Place.StableIdentifier;
-        AssetEntry.Subtitle             = Place.Subtitle;
+        AssetEntry.Title                  = Place.PlacementTitle;
+        AssetEntry.StableIdentifier       = Place.StableIdentifier;
+        AssetEntry.ParentStableIdentifier = Place.ParentStableIdentifier;
+        AssetEntry.Subtitle               = Place.Subtitle;
         AssetEntry.AuthorNotes          = Place.AuthorNotes;
         AssetEntry.CenterWorld          = Place.CenterWorld;
         AssetEntry.DimensionsMeters     = Place.DimensionsMeters;

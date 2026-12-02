@@ -87,7 +87,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 0.34999999403953552, -0.25, 0.0 ]
 DimensionsMeters = [ 4.8517403602600098, 1.9497034549713135, 1.1367876529693604 ]
-GeometrySpacePath = 'Content/Geometry/Hero_GT_Pit_Bay_Center_5d01863f.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Hero_GT_Pit_Bay_Center_98bb6971.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Hero GT Â· Pit Bay Center'
@@ -111,6 +111,7 @@ DimensionsMeters = [ 0.79334580898284912, 0.30871617794036865, 0.793345689773559
 GeometrySpacePath = 'Content/Geometry/Hero_GT_Pit_Bay_Center_Wheel_FL_f7f40578.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-hero'
 PlacementTitle = 'Hero GT Â· Pit Bay Center Wheel FL'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -132,6 +133,7 @@ DimensionsMeters = [ 0.79334580898284912, 0.30871617794036865, 0.793345689773559
 GeometrySpacePath = 'Content/Geometry/Hero_GT_Pit_Bay_Center_Wheel_FR_d634d9b8.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-hero'
 PlacementTitle = 'Hero GT Â· Pit Bay Center Wheel FR'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -153,6 +155,7 @@ DimensionsMeters = [ 0.7933458685874939, 0.30871617794036865, 0.7933456897735595
 GeometrySpacePath = 'Content/Geometry/Hero_GT_Pit_Bay_Center_Wheel_RL_e22f6c14.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-hero'
 PlacementTitle = 'Hero GT Â· Pit Bay Center Wheel RL'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -174,6 +177,7 @@ DimensionsMeters = [ 0.7933458685874939, 0.30871617794036865, 0.7933456897735595
 GeometrySpacePath = 'Content/Geometry/Hero_GT_Pit_Bay_Center_Wheel_RR_8530ad2c.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-hero'
 PlacementTitle = 'Hero GT Â· Pit Bay Center Wheel RR'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -192,7 +196,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ 5.4499998092651367, -8.6499996185302734, 0.0 ]
 DimensionsMeters = [ 4.6651349067687988, 1.8747149705886841, 1.0930650234222412 ]
-GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Pit_Bay_5e6528db.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Pit_Bay_52a0bf4f.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Alpine GT Â· Right Pit Bay'
@@ -216,6 +220,7 @@ DimensionsMeters = [ 0.76283258199691772, 0.29684251546859741, 0.762832403182983
 GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Pit_Bay_Wheel_FL_991fcf33.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-gt3'
 PlacementTitle = 'Alpine GT Â· Right Pit Bay Wheel FL'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -237,6 +242,7 @@ DimensionsMeters = [ 0.76283258199691772, 0.29684251546859741, 0.762832403182983
 GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Pit_Bay_Wheel_FR_6eb4d6e0.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-gt3'
 PlacementTitle = 'Alpine GT Â· Right Pit Bay Wheel FR'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -258,6 +264,7 @@ DimensionsMeters = [ 0.7628326416015625, 0.29684251546859741, 0.7628324031829834
 GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Pit_Bay_Wheel_RL_dc874c3c.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-gt3'
 PlacementTitle = 'Alpine GT Â· Right Pit Bay Wheel RL'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -279,6 +286,7 @@ DimensionsMeters = [ 0.7628326416015625, 0.29684251546859741, 0.7628324031829834
 GeometrySpacePath = 'Content/Geometry/Alpine_GT_Right_Pit_Bay_Wheel_RR_1531a083.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-gt3'
 PlacementTitle = 'Alpine GT Â· Right Pit Bay Wheel RR'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -297,7 +305,7 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -5.3499999046325684, -8.75, 0.0 ]
 DimensionsMeters = [ 4.6651349067687988, 1.8747149705886841, 1.0930650234222412 ]
-GeometrySpacePath = 'Content/Geometry/Midnight_Cobalt_Outer_Paddock_8f604f77.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Midnight_Cobalt_Outer_Paddock_5b3fceb1.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Midnight Cobalt Â· Outer Paddock'
@@ -321,6 +329,7 @@ DimensionsMeters = [ 0.76283258199691772, 0.29684251546859741, 0.762832403182983
 GeometrySpacePath = 'Content/Geometry/Midnight_Cobalt_Outer_Paddock_Wheel_FL_c59c4215.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-tourer'
 PlacementTitle = 'Midnight Cobalt Â· Outer Paddock Wheel FL'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -342,6 +351,7 @@ DimensionsMeters = [ 0.76283258199691772, 0.29684251546859741, 0.762832403182983
 GeometrySpacePath = 'Content/Geometry/Midnight_Cobalt_Outer_Paddock_Wheel_FR_dc0b957e.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-tourer'
 PlacementTitle = 'Midnight Cobalt Â· Outer Paddock Wheel FR'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -363,6 +373,7 @@ DimensionsMeters = [ 0.7628326416015625, 0.29684251546859741, 0.7628324031829834
 GeometrySpacePath = 'Content/Geometry/Midnight_Cobalt_Outer_Paddock_Wheel_RL_c485b268.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-tourer'
 PlacementTitle = 'Midnight Cobalt Â· Outer Paddock Wheel RL'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -384,6 +395,7 @@ DimensionsMeters = [ 0.7628326416015625, 0.29684251546859741, 0.7628324031829834
 GeometrySpacePath = 'Content/Geometry/Midnight_Cobalt_Outer_Paddock_Wheel_RR_9ecf82f4.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-tourer'
 PlacementTitle = 'Midnight Cobalt Â· Outer Paddock Wheel RR'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -465,9 +477,10 @@ AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace res
 CastShadows = true
 CenterWorld = [ -5.5500001907348633, 1.5499999523162842, 2.119999885559082 ]
 DimensionsMeters = [ 4.602933406829834, 1.8497188091278076, 1.0784908533096313 ]
-GeometrySpacePath = 'Content/Geometry/Track_Coupe_On_Hydraulic_Lift_1b1766c3.GeometrySpace'
+GeometrySpacePath = 'Content/Geometry/Track_Coupe_On_Hydraulic_Lift_31575231.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'l3-car-lift'
 PlacementTitle = 'Track Coupe Â· On Hydraulic Lift'
 PrimaryMaterialPath = 'Content/Materials/ObsidianGloss_0da03e11.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -489,6 +502,7 @@ DimensionsMeters = [ 0.75266152620315552, 0.29288458824157715, 0.752661287784576
 GeometrySpacePath = 'Content/Geometry/Track_Coupe_On_Hydraulic_Lift_Wheel_FL_dc652235.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-lift'
 PlacementTitle = 'Track Coupe Â· On Hydraulic Lift Wheel FL'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -510,6 +524,7 @@ DimensionsMeters = [ 0.75266152620315552, 0.29288458824157715, 0.752661287784576
 GeometrySpacePath = 'Content/Geometry/Track_Coupe_On_Hydraulic_Lift_Wheel_FR_f6693700.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-lift'
 PlacementTitle = 'Track Coupe Â· On Hydraulic Lift Wheel FR'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -531,6 +546,7 @@ DimensionsMeters = [ 0.75266146659851074, 0.29288458824157715, 0.752661287784576
 GeometrySpacePath = 'Content/Geometry/Track_Coupe_On_Hydraulic_Lift_Wheel_RL_cd6859f7.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-lift'
 PlacementTitle = 'Track Coupe Â· On Hydraulic Lift Wheel RL'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -552,6 +568,7 @@ DimensionsMeters = [ 0.75266146659851074, 0.29288458824157715, 0.752661287784576
 GeometrySpacePath = 'Content/Geometry/Track_Coupe_On_Hydraulic_Lift_Wheel_RR_b1c090cb.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-lift'
 PlacementTitle = 'Track Coupe Â· On Hydraulic Lift Wheel RR'
 PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
 PrimitiveShapeOrdinal = 0
@@ -785,7 +802,7 @@ RadiusMeters = 0.11999999731779099
 RangeMeters = 22.0
 ZeroAzimuthAxis = [ -0.21159294247627258, -0.97735786437988281, 0.0 ]
 # === FRONTIER_BINARY_BOUNDARY ===
-                                   33³>  €¾    ÿÿÃuA›@âù?B‚‘?   ãÉž¾é#×¿´Ë>ÿÿÃ¶K?ž>´K?   k¨œ¿¸ô¦¾´Ë>ÿÿÃ¶K?ž>´K?   ¹dñ?HVL¾´Ë>ÿÿÃ·K?ž>´K?   ŒÝx?òÛ“?´Ë>ÿÿÃ·K?ž>´K?   ff®@ff
+                                                        33³>  €¾    ÿÿÃuA›@âù?B‚‘?   ãÉž¾é#×¿´Ë>ÿÿÃ¶K?ž>´K?   k¨œ¿¸ô¦¾´Ë>ÿÿÃ¶K?ž>´K?   ¹dñ?HVL¾´Ë>ÿÿÃ·K?ž>´K?   ŒÝx?òÛ“?´Ë>ÿÿÃ·K?ž>´K?   ff®@ff
 Á      ÃÉH•@©öï?Žé‹?   g5@!ÁüHÃ>  ÃÿHC?¾û—>üHC?   ý|@ºAÁüHÃ>  ÃÿHC?¾û—>üHC?   DoÝ@9úÁüHÃ>  Ã IC?¾û—>üHC?   Üz¾@ªUèÀüHÃ>  Ã IC?¾û—>üHC?   33«À  Á      ÂÉH•@©öï?Žé‹?   „ÄuÀÏÁüHÃ>  ÂÿHC?¾û—>üHC?   Üo˜ÀcZ"ÁüHÃ>  ÂÿHC?¾û—>üHC?   jÒ¼ÀvìÀüHÃ>  Â IC?¾û—>üHC?   `ÚÀPf
 ÁüHÃ>  Â IC?¾û—>üHC?          €          ÜCõœÖCƒ¦cC          €        ÍÌ´A  ØA	Ðë@   š™±ÀffÆ?      ´B?µ·@õÛW@®w@   š™±ÀffÆ?®@  ´B;K“@–Ãì?ýŠ?   {gÊÀJ5@áÃ@  ´Bm®@?øô•>i®@?   ºË˜ÀJ5@áÃ@  ´Bm®@?øô•>i®@?   zgÊÀ(e¡>áÃ@  ´Bl®@?øô•>i®@?   ¹Ë˜À(e¡>áÃ@  ´Bl®@?øô•>i®@?       ffÆÀ          0BffÆAÍÌL=   33ã@š™@    ÿÿ©ÂºIü?€78?Ì§Î?   33«@ÍÌÀ    ÿÿÿÁ @Év>?¤p½?     A33³>      ´Âff>@…ëQ?\@   ffÁffvÀ      ´B
 ×Ã?{.?Â@   š™@š™‘@        e¨%@¤ÂÐ?

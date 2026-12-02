@@ -48,6 +48,82 @@ namespace
     return std::string(Fallback);
 }
 
+[[nodiscard]] std::string NormalizeGritBlockFormatToToml(std::string_view RawSource)
+{
+    if (RawSource.find("## ") == std::string_view::npos)
+    {
+        return std::string(RawSource);
+    }
+
+    auto TrimView = [](std::string_view S) noexcept -> std::string_view
+    {
+        while (!S.empty() && (S.front() == ' ' || S.front() == '\t' || S.front() == '\r')) S.remove_prefix(1u);
+        while (!S.empty() && (S.back() == ' ' || S.back() == '\t' || S.back() == '\r')) S.remove_suffix(1u);
+        return S;
+    };
+
+    std::ostringstream Out {};
+    std::size_t Pos = 0u;
+    while (Pos < RawSource.size())
+    {
+        const std::size_t End = RawSource.find('\n', Pos);
+        std::string_view Line = (End == std::string_view::npos) ? RawSource.substr(Pos) : RawSource.substr(Pos, End - Pos);
+        Pos = (End == std::string_view::npos) ? RawSource.size() : (End + 1u);
+
+        Line = TrimView(Line);
+        if (Line.empty())
+        {
+            Out << '\n';
+            continue;
+        }
+        if (Line.rfind("## ", 0u) == 0u)
+        {
+            const std::string_view Block = TrimView(Line.substr(3u));
+            if (Block == "TYRE_IDENTITY" || Block == "METADATA" || Block == "Metadata") Out << "[Metadata]\n";
+            else if (Block == "GEOMETRY" || Block == "DIMENSION" || Block == "Dimension") Out << "[Dimension]\n";
+            else if (Block == "INFLATION" || Block == "INFLATION_AND_LOAD" || Block == "Inflation") Out << "[Inflation]\n";
+            else if (Block == "STRUCTURAL" || Block == "Structural") Out << "[Structural]\n";
+            else if (Block == "THERMAL" || Block == "Thermal") Out << "[Thermal]\n";
+            else if (Block == "PACEJKA_MF61" || Block == "PacejkaMF61") Out << "[PacejkaMF61]\n";
+            else Out << "[" << Block << "]\n";
+            continue;
+        }
+        if (Line.front() == '#' || Line.front() == '[')
+        {
+            Out << Line << '\n';
+            continue;
+        }
+
+        // Strip trailing inline comment outside quotes
+        bool InQuotes = false;
+        std::size_t CommentAt = std::string_view::npos;
+        for (std::size_t I = 0u; I < Line.size(); ++I)
+        {
+            if (Line[I] == '"') InQuotes = !InQuotes;
+            else if (!InQuotes && Line[I] == '#') { CommentAt = I; break; }
+        }
+        std::string_view Clean = TrimView((CommentAt == std::string_view::npos) ? Line : Line.substr(0u, CommentAt));
+        const std::size_t Colon = Clean.find(':');
+        const std::size_t Equal = Clean.find('=');
+        if (Colon != std::string_view::npos && (Equal == std::string_view::npos || Colon < Equal))
+        {
+            const std::string_view Key = TrimView(Clean.substr(0u, Colon));
+            const std::string_view Val = TrimView(Clean.substr(Colon + 1u));
+            if (!Key.empty() && !Val.empty())
+            {
+                const bool NumericOrQuoted =
+                    Val.front() == '"' || Val.front() == '\'' || Val.front() == '-' || Val.front() == '+' ||
+                    (Val.front() >= '0' && Val.front() <= '9') || Val == "true" || Val == "false";
+                if (NumericOrQuoted) Out << Key << " = " << Val << '\n';
+                else Out << Key << " = \"" << Val << "\"\n";
+                continue;
+            }
+        }
+        Out << Line << '\n';
+    }
+    return Out.str();
+}
+
 } // namespace
 
 GritTyrxSpecification GritTyrxCodec::ConstructDefaultPilotSportCup2() noexcept
@@ -61,10 +137,11 @@ bool GritTyrxCodec::DecodeFromText(
     std::string&           OutDiagnostic)
 {
     OutSpec = ConstructDefaultPilotSportCup2();
+    const std::string NormalizedSource = NormalizeGritBlockFormatToToml(TomlSource);
     toml::table Root {};
     try
     {
-        Root = toml::parse(TomlSource);
+        Root = toml::parse(NormalizedSource);
     }
     catch (const toml::parse_error& Err)
     {

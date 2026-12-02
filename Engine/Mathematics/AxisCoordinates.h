@@ -305,7 +305,7 @@ inline Axis3D ExtractEulerZyxDegreesFromBasis(Axis3D AxisX, Axis3D AxisY, Axis3D
     float       RollRad  = 0.0f;
     float       YawRad   = 0.0f;
 
-    if (std::fabs(UnitX.Z) < 0.99985f)
+    if (std::fabs(UnitX.Z) < 0.999999f)
     {
         RollRad = std::atan2(UnitY.Z, UnitZ.Z);
         YawRad  = std::atan2(UnitX.Y, UnitX.X);
@@ -348,6 +348,41 @@ inline Axis3D RotateVectorAroundAxisDegrees(Axis3D Vector, Axis3D UnitAxis, floa
     const float  C   = std::cos(Rad);
     const float  S   = std::sin(Rad);
     return Vector * C + EvaluateCross(K, Vector) * S + K * (EvaluateDot(K, Vector) * (1.0f - C));
+}
+
+/// Composes exact physical wheel 3x3 orientation R_wheel = R_chassis * Rz(-SteerRad) * Rx(SignedCamberRad) * Ry(SpinRad)
+/// in RightHandedZUp (+X forward, +Y left axle, +Z up) so spin occurs strictly around the wheel's local Y-axle BEFORE
+/// camber tilt and steering yaw — eliminating camber-into-toe precession wobble across full 360° wheel revolutions.
+inline Axis3D ComposeArticulatedWheelEulerZyxDegrees(
+    Axis3D ChassisEulerDegreesZUp,
+    float  SteerAngleRad,
+    float  SignedCamberRad,
+    float  SpinAngleRad) noexcept
+{
+    const float Cp = std::cos(SpinAngleRad),    Sp = std::sin(SpinAngleRad);
+    const float Cc = std::cos(SignedCamberRad), Sc = std::sin(SignedCamberRad);
+    const float Cs = std::cos(-SteerAngleRad),  Ss = std::sin(-SteerAngleRad);
+
+    // 1. Ry(SpinAngleRad) columns in local wheel space
+    //    Col0 = ( Cp, 0, -Sp), Col1 = (0, 1, 0), Col2 = ( Sp, 0, Cp)
+    // 2. Rx(SignedCamberRad) * Ry(SpinAngleRad)
+    const Axis3D Cam0 {  Cp,  Sp * Sc, -Sp * Cc };
+    const Axis3D Cam1 { 0.0f, Cc,       Sc      };
+    const Axis3D Cam2 {  Sp, -Cp * Sc,  Cp * Cc };
+
+    // 3. Rz(-SteerAngleRad) * Rx(SignedCamberRad) * Ry(SpinAngleRad) in chassis local space
+    const Axis3D Loc0 { Cs * Cam0.X - Ss * Cam0.Y, Ss * Cam0.X + Cs * Cam0.Y, Cam0.Z };
+    const Axis3D Loc1 { Cs * Cam1.X - Ss * Cam1.Y, Ss * Cam1.X + Cs * Cam1.Y, Cam1.Z };
+    const Axis3D Loc2 { Cs * Cam2.X - Ss * Cam2.Y, Ss * Cam2.X + Cs * Cam2.Y, Cam2.Z };
+
+    // 4. R_chassis * Loc
+    Axis3D ChassisX {}, ChassisY {}, ChassisZ {};
+    EvaluateEulerZyxBasisDegrees(ChassisEulerDegreesZUp, ChassisX, ChassisY, ChassisZ);
+    const Axis3D World0 = ChassisX * Loc0.X + ChassisY * Loc0.Y + ChassisZ * Loc0.Z;
+    const Axis3D World1 = ChassisX * Loc1.X + ChassisY * Loc1.Y + ChassisZ * Loc1.Z;
+    const Axis3D World2 = ChassisX * Loc2.X + ChassisY * Loc2.Y + ChassisZ * Loc2.Z;
+
+    return ExtractEulerZyxDegreesFromBasis(World0, World1, World2);
 }
 
 constexpr GPUAxis4 PackGPUAxis4(Axis3D XYZ, float W) noexcept

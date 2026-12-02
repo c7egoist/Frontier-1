@@ -39,6 +39,9 @@ constexpr uint32_t kKindMerge               = 2u;
            std::abs(A.Scale.Y - B.Scale.Y) > 1.0e-5f ||
            std::abs(A.Scale.Z - B.Scale.Z) > 1.0e-5f ||
            std::abs(A.YawRadians - B.YawRadians) > 1.0e-5f ||
+           std::abs(A.EulerDegrees.X - B.EulerDegrees.X) > 1.0e-4f ||
+           std::abs(A.EulerDegrees.Y - B.EulerDegrees.Y) > 1.0e-4f ||
+           std::abs(A.EulerDegrees.Z - B.EulerDegrees.Z) > 1.0e-4f ||
            A.DefaultMatSlot != B.DefaultMatSlot;
 }
 
@@ -219,17 +222,17 @@ void AdaptiveSurfelField::NodeWorldTransform(
     const float    Sx  = P.Scale.X;
     const float    Sy  = P.Scale.Y;
     const float    Sz  = P.Scale.Z;
-    const float    C   = std::cos(P.YawRadians);
-    const float    S   = std::sin(P.YawRadians);
+
+    Mathematics::Axis3D Bx {}, By {}, Bz {};
+    Mathematics::EvaluateEulerZyxBasisDegrees(P.EulerDegrees, Bx, By, Bz);
 
     const float Lx = F.Px[N] * Sx;
     const float Ly = F.Py[N] * Sy;
     const float Lz = F.Pz[N] * Sz;
 
-    // Frontier Z-up rigid yaw: Rx = C*Lx - S*Ly, Ry = S*Lx + C*Ly, Rz = Lz
-    OutPos[0] = P.WorldTranslation.X + Lx * C - Ly * S;
-    OutPos[1] = P.WorldTranslation.Y + Lx * S + Ly * C;
-    OutPos[2] = P.WorldTranslation.Z + Lz;
+    OutPos[0] = P.WorldTranslation.X + Bx.X * Lx + By.X * Ly + Bz.X * Lz;
+    OutPos[1] = P.WorldTranslation.Y + Bx.Y * Lx + By.Y * Ly + Bz.Y * Lz;
+    OutPos[2] = P.WorldTranslation.Z + Bx.Z * Lx + By.Z * Ly + Bz.Z * Lz;
 
     const float InvSx = (std::abs(Sx) > 1.0e-5f) ? (1.0f / Sx) : 1.0f;
     const float InvSy = (std::abs(Sy) > 1.0e-5f) ? (1.0f / Sy) : 1.0f;
@@ -238,9 +241,9 @@ void AdaptiveSurfelField::NodeWorldTransform(
     const float Nly   = F.Ny[N] * InvSy;
     const float Nlz   = F.Nz[N] * InvSz;
 
-    float Wnx = Nlx * C - Nly * S;
-    float Wny = Nlx * S + Nly * C;
-    float Wnz = Nlz;
+    float Wnx = Bx.X * Nlx + By.X * Nly + Bz.X * Nlz;
+    float Wny = Bx.Y * Nlx + By.Y * Nly + Bz.Y * Nlz;
+    float Wnz = Bx.Z * Nlx + By.Z * Nly + Bz.Z * Nlz;
     const float Nl = std::sqrt(Wnx * Wnx + Wny * Wny + Wnz * Wnz);
     if (Nl > 1.0e-6f)
     {
@@ -340,8 +343,8 @@ void AdaptiveSurfelField::SelectForest(ForestState& Fs, uint32_t EpochVal, float
     const float Sx       = P.Scale.X;
     const float Sy       = P.Scale.Y;
     const float Sz       = P.Scale.Z;
-    const float CosY     = std::cos(P.YawRadians);
-    const float SinY     = std::sin(P.YawRadians);
+    Mathematics::Axis3D Bx {}, By {}, Bz {};
+    Mathematics::EvaluateEulerZyxBasisDegrees(P.EulerDegrees, Bx, By, Bz);
     const float MaxScale = std::max({ std::abs(Sx), std::abs(Sy), std::abs(Sz), 1.0e-4f });
     const float Tx       = P.WorldTranslation.X;
     const float Ty       = P.WorldTranslation.Y;
@@ -357,9 +360,10 @@ void AdaptiveSurfelField::SelectForest(ForestState& Fs, uint32_t EpochVal, float
 
         const float Lx = F.Px[Nu] * Sx;
         const float Ly = F.Py[Nu] * Sy;
-        const float Wx = Tx + Lx * CosY - Ly * SinY;
-        const float Wy = Ty + Lx * SinY + Ly * CosY;
-        const float Wz = Tz + F.Pz[Nu] * Sz;
+        const float Lz = F.Pz[Nu] * Sz;
+        const float Wx = Tx + Bx.X * Lx + By.X * Ly + Bz.X * Lz;
+        const float Wy = Ty + Bx.Y * Lx + By.Y * Ly + Bz.Y * Lz;
+        const float Wz = Tz + Bx.Z * Lx + By.Z * Ly + Bz.Z * Lz;
 
         int32_t Ring = RingOfPoint(Wx, Wy, Wz);
         if (Ring < 0)
@@ -928,8 +932,8 @@ bool AdaptiveSurfelField::Update(
             }
             const auto& F        = *Fs.Forest;
             const auto& P        = Fs.Pose;
-            const float CosY     = std::cos(P.YawRadians);
-            const float SinY     = std::sin(P.YawRadians);
+            Mathematics::Axis3D Bx {}, By {}, Bz {};
+            Mathematics::EvaluateEulerZyxBasisDegrees(P.EulerDegrees, Bx, By, Bz);
             const float MaxScale = std::max({ std::abs(P.Scale.X), std::abs(P.Scale.Y), std::abs(P.Scale.Z), 1.0e-4f });
             bool TouchesShifted  = false;
             for (int32_t RootIdx : F.Roots)
@@ -937,9 +941,10 @@ bool AdaptiveSurfelField::Update(
                 const uint32_t Ru = static_cast<uint32_t>(RootIdx);
                 const float    Lx = F.Px[Ru] * P.Scale.X;
                 const float    Ly = F.Py[Ru] * P.Scale.Y;
-                const float    Wx = P.WorldTranslation.X + Lx * CosY - Ly * SinY;
-                const float    Wy = P.WorldTranslation.Y + Lx * SinY + Ly * CosY;
-                const float    Wz = P.WorldTranslation.Z + F.Pz[Ru] * P.Scale.Z;
+                const float    Lz = F.Pz[Ru] * P.Scale.Z;
+                const float    Wx = P.WorldTranslation.X + Bx.X * Lx + By.X * Ly + Bz.X * Lz;
+                const float    Wy = P.WorldTranslation.Y + Bx.Y * Lx + By.Y * Ly + Bz.Y * Lz;
+                const float    Wz = P.WorldTranslation.Z + Bx.Z * Lx + By.Z * Ly + Bz.Z * Lz;
                 const double   R  = static_cast<double>(F.Bound[Ru] * MaxScale) + ShiftGuardMargin;
                 if (SphereBoxDist2(Wx, Wy, Wz, GuardWindowLevel) <= R * R)
                 {

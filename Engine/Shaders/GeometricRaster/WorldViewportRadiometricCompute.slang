@@ -3307,7 +3307,7 @@ float EvaluateExactEmissiveVisibility(
     }
     float3 DirC = ToC / DistC;
 
-    bool UseJitter = !SingleRayMode && (LightRadius > 0.03);
+    bool UseJitter = !SingleRayMode && (LightRadius > 0.03) && (EngineMode != 1u || IsTemporalSvgfActive());
     uint TapCount  = 1u;
     if (UseJitter && EngineMode >= 2u && EngineMode <= 3u && !IsTemporalSvgfActive())
     {
@@ -4042,7 +4042,9 @@ void ShadePrimarySurfaceDemod(
     [loop]
     for (uint L = 0u; L < LightCnt; ++L)
     {
-        float ShadowJitter01 = EvaluateInterleavedGradientNoise01(uint2(PixelXY.x + L * 17u, PixelXY.y + L * 31u));
+        float ShadowJitter01 = IsTemporalSvgfActive()
+            ? EvaluateInterleavedGradientNoise01(uint2(PixelXY.x + L * 17u, PixelXY.y + L * 31u))
+            : 0.5;
         float3 AreaDiffIrrad, AreaSpecHdr, AreaRawSpec;
         EvaluateAreaQuadLightSplit(
             WorldUniforms.AreaLights[L], SafePrimaryPos, Hit.GeomNormal, N, ViewDir, Mat, PixelSalt + L * 7919u, ShadowJitter01, AreaDiffIrrad, AreaSpecHdr, AreaRawSpec);

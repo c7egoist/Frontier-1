@@ -449,6 +449,7 @@ private:
     std::vector<GpuSurfelInstanceMotion32> ScratchMotionRecs       {};
     std::vector<GpuSurfelMaterial80>       MaterialUploadScratch   {};
     std::vector<uint8_t>                   EmissiveSlotMaskScratch {};
+    std::vector<GpuSurfelLuminaire64>      PrevUploadedLuminaires  {};
     SurfelResidencyDelta                   ResidencyDeltaScratch   {};
 };
 

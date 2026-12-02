@@ -457,11 +457,11 @@ bool ControlVehicleClassBuilder::ConstructFromControlledIntegrator(
         {
             C->Form                = PhysicsConstraintCategory::Spring;
             C->Axis                = ConstraintAxis::AxisY;
-            C->NaturalFrequencyHz  = 2.00f;
-            C->DampingRatioZeta    = 0.42f;
+            C->NaturalFrequencyHz  = Steerable ? 2.50f : 2.30f; // GRIT LoadGT3Preset (Nissan GT-R Nismo: 2.5 Hz front / 2.3 Hz rear)
+            C->DampingRatioZeta    = Steerable ? 0.70f : 0.65f; // GRIT LoadGT3Preset (0.70 front / 0.65 rear)
             C->TravelEachWayMeters = 0.090f;
-            C->MinTravelMeters     = -0.090f;
-            C->MaxTravelMeters     = 0.090f;
+            C->MinTravelMeters     = -0.060f;
+            C->MaxTravelMeters     = 0.150f;
         }
 
         ComponentInstanceToken WheelMount = Spring;
@@ -614,7 +614,7 @@ bool ControlVehicleClassBuilder::ConstructFromControlledIntegrator(
     if (RigidBodyComponentSettings* Rb = Def.Storage.ResolveRigidBody(ChassisBodyComp))
     {
         Rb->MotionKind        = RigidBodyMotionKind::Dynamic;
-        Rb->ExplicitMassKg    = 1300.0f;
+        Rb->ExplicitMassKg    = 1300.0f; // FIA GT3 Nissan GT-R Nismo GT3 homologated race mass
         Rb->LinearDamping     = 0.01f;
         Rb->AngularDamping    = 0.08f;
         Rb->CollisionChannel  = 2u;
@@ -623,7 +623,7 @@ bool ControlVehicleClassBuilder::ConstructFromControlledIntegrator(
         Rb->AllowSleep        = false;
     }
 
-    // VehicleDynamics behaviour
+    // VehicleDynamics behaviour (SultanAladin/GRIT Nissan GT-R Nismo VR38DETT + GR6 DCT parity)
     const ComponentInstanceToken Vehicle = Def.Storage.AppendInstance(
         ComponentCategory::VehicleDynamics,
         "VehicleMovement",
@@ -632,21 +632,21 @@ bool ControlVehicleClassBuilder::ConstructFromControlledIntegrator(
     {
         V->ChassisMassKg     = 1300.0f;
         V->WheelRadiusMeters = ExtractedTyreRadius;
-        V->IdleRpm           = 700.0f;
+        V->IdleRpm           = 800.0f;
         V->RedlineRpm        = 7200.0f;
-        V->DragCoefficient   = 0.34f;
-        V->FrontalAreaM2     = 2.15f;
-        V->AeroLiftAreaM2    = 1.10f;
-        V->FinalDriveRatio   = 3.55f;
-        V->GearRatios        = { 4.2f, 3.1f, 2.5f, 1.9f, 1.5f, 1.2f };
+        V->DragCoefficient   = 0.35f;
+        V->FrontalAreaM2     = 2.18f;
+        V->AeroLiftAreaM2    = 1.25f;
+        V->FinalDriveRatio   = 4.55f; // Matched to 0.5086 m mesh tyre radius (GT3 top speeds: 69/121/175/224/279/315 km/h)
+        V->GearRatios        = { 4.056f, 2.301f, 1.595f, 1.248f, 1.001f, 0.793f };
         V->Interpolation     = CurveInterpolationForm::SmoothSpline;
         V->BoundWheelTokens  = std::move(WheelTokens);
         V->TorqueCurve       = {
-            {  800.0f, 234.0f }, { 1200.0f, 300.0f }, { 1600.0f, 352.0f }, { 2000.0f, 392.0f },
-            { 2400.0f, 428.0f }, { 2800.0f, 460.0f }, { 3200.0f, 486.0f }, { 3600.0f, 504.0f },
-            { 4000.0f, 514.0f }, { 4400.0f, 518.0f }, { 4800.0f, 520.0f }, { 5200.0f, 520.0f },
-            { 5800.0f, 520.0f }, { 6200.0f, 506.0f }, { 6600.0f, 486.0f }, { 7000.0f, 462.0f },
-            { 7600.0f, 448.0f }, { 8500.0f, 442.0f },
+            {  800.0f, 234.0f }, { 1000.0f, 270.0f }, { 1500.0f, 322.0f }, { 2000.0f, 374.0f },
+            { 2500.0f, 408.0f }, { 3000.0f, 442.0f }, { 3500.0f, 463.0f }, { 4000.0f, 483.0f },
+            { 4500.0f, 496.0f }, { 5000.0f, 509.0f }, { 5400.0f, 517.0f }, { 5800.0f, 520.0f },
+            { 6200.0f, 518.0f }, { 6500.0f, 515.0f }, { 7000.0f, 505.0f }, { 7500.0f, 490.0f },
+            { 8000.0f, 468.0f }, { 8500.0f, 442.0f },
         };
     }
 

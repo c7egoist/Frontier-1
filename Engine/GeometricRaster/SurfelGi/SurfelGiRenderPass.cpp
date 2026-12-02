@@ -1479,6 +1479,7 @@ void SurfelGiRenderPass::RebuildSceneFieldIfNeeded(
             Inst.WorldTranslation,
             { Sx, Sy, Sz },
             Inst.RotationZDegrees * Constants::DegToRadFloat,
+            { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees },
             Inst.MaterialSlot,
             Inst.VisibilityEnabled,
         };
@@ -1739,6 +1740,8 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
                 LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.WorldTranslation.X));
                 LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.WorldTranslation.Y));
                 LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.WorldTranslation.Z));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.RotationXDegrees));
+                LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.RotationYDegrees));
                 LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.RotationZDegrees));
                 LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.NonUniformScale.X));
                 LumSig = MixHash64(LumSig, std::bit_cast<uint32_t>(Inst.NonUniformScale.Y));
@@ -1755,6 +1758,24 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
         CachedLuminaireSig = LumSig;
         OutLightsChanged   = !Force;
         PackedSurfelLuminaires Packed = PackUnifiedSurfelLuminaires(Scene);
+        bool PoseJumpChanged = false;
+        if (!Force && PrevUploadedLuminaires.size() == Packed.Luminaires.size())
+        {
+            for (std::size_t Li = 0u; Li < Packed.Luminaires.size(); ++Li)
+            {
+                const auto& PrevL = PrevUploadedLuminaires[Li];
+                const auto& CurrL = Packed.Luminaires[Li];
+                const float Dx = CurrL.CenterAndCategory[0] - PrevL.CenterAndCategory[0];
+                const float Dy = CurrL.CenterAndCategory[1] - PrevL.CenterAndCategory[1];
+                const float Dz = CurrL.CenterAndCategory[2] - PrevL.CenterAndCategory[2];
+                if (Dx * Dx + Dy * Dy + Dz * Dz > 0.35f * 0.35f)
+                {
+                    PoseJumpChanged = true;
+                    break;
+                }
+            }
+        }
+        PrevUploadedLuminaires = Packed.Luminaires;
         const bool FluxStepChanged =
             !Force && (CachedTotalLumFlux >= 0.0f) &&
             ((CachedTotalLumFlux > 1.0e-3f && Packed.TotalFluxPower < CachedTotalLumFlux * 0.65f) ||
@@ -1762,7 +1783,7 @@ void SurfelGiRenderPass::UploadMaterialsAndLuminairesIfNeeded(
              (CachedTotalLumFlux > 1.0e-3f && Packed.TotalFluxPower <= 1.0e-3f));
         OutLumTopologyChanged =
             !Force &&
-            (((CachedLumTopologySig != 0ull) && (Packed.TopologyHash != CachedLumTopologySig)) || FluxStepChanged);
+            (((CachedLumTopologySig != 0ull) && (Packed.TopologyHash != CachedLumTopologySig)) || FluxStepChanged || PoseJumpChanged);
         CachedLumTopologySig  = Packed.TopologyHash;
         CachedTotalLumFlux    = Packed.TotalFluxPower;
         UploadedLumCount      = static_cast<uint32_t>(Packed.Luminaires.size());
@@ -1920,6 +1941,7 @@ void SurfelGiRenderPass::PopulateCurrentInstancePoses(const WorldSceneSpecificat
                 Inst.UniformScale * Inst.NonUniformScale.Z,
             },
             Inst.RotationZDegrees * Constants::DegToRadFloat,
+            { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees },
             Inst.MaterialSlot,
             Inst.VisibilityEnabled,
         };
@@ -2266,7 +2288,9 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
             (std::abs(PrevP.WorldTranslation.X - CurrP.WorldTranslation.X) > 1.0e-5f ||
              std::abs(PrevP.WorldTranslation.Y - CurrP.WorldTranslation.Y) > 1.0e-5f ||
              std::abs(PrevP.WorldTranslation.Z - CurrP.WorldTranslation.Z) > 1.0e-5f ||
-             std::abs(PrevP.YawRadians - CurrP.YawRadians) > 1.0e-5f))
+             std::abs(PrevP.YawRadians - CurrP.YawRadians) > 1.0e-5f ||
+             std::abs(PrevP.EulerDegrees.X - CurrP.EulerDegrees.X) > 1.0e-4f ||
+             std::abs(PrevP.EulerDegrees.Y - CurrP.EulerDegrees.Y) > 1.0e-4f))
         {
             AnyInstanceMoved = true;
         }
@@ -2355,9 +2379,10 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                 const float Sx   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.X);
                 const float Sy   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.Y);
                 const float Sz   = std::max(1.0e-4f, SelInst.UniformScale * SelInst.NonUniformScale.Z);
-                const float YawR = SelInst.RotationZDegrees * Constants::DegToRadFloat;
-                const float CosY = std::cos(YawR);
-                const float SinY = std::sin(YawR);
+                Mathematics::Axis3D SelBx {}, SelBy {}, SelBz {};
+                Mathematics::EvaluateEulerZyxBasisDegrees(
+                    { SelInst.RotationXDegrees, SelInst.RotationYDegrees, SelInst.RotationZDegrees },
+                    SelBx, SelBy, SelBz);
                 const float* Mn  = CacheIt->second.LocalMin;
                 const float* Mx  = CacheIt->second.LocalMax;
                 float ScMinX = static_cast<float>(W), ScMinY = static_cast<float>(H);
@@ -2368,9 +2393,9 @@ bool SurfelGiRenderPass::RecordSurfelGiFrame(
                     const float Lx = ((Corner & 1) ? Mx[0] : Mn[0]) * Sx;
                     const float Ly = ((Corner & 2) ? Mx[1] : Mn[1]) * Sy;
                     const float Lz = ((Corner & 4) ? Mx[2] : Mn[2]) * Sz;
-                    const float Wx = SelInst.WorldTranslation.X + (CosY * Lx - SinY * Ly);
-                    const float Wy = SelInst.WorldTranslation.Y + (SinY * Lx + CosY * Ly);
-                    const float Wz = SelInst.WorldTranslation.Z + Lz;
+                    const float Wx = SelInst.WorldTranslation.X + SelBx.X * Lx + SelBy.X * Ly + SelBz.X * Lz;
+                    const float Wy = SelInst.WorldTranslation.Y + SelBx.Y * Lx + SelBy.Y * Ly + SelBz.Y * Lz;
+                    const float Wz = SelInst.WorldTranslation.Z + SelBx.Z * Lx + SelBy.Z * Ly + SelBz.Z * Lz;
                     const float Rx = Wx - Camera.CameraOrigin.X;
                     const float Ry = Wy - Camera.CameraOrigin.Y;
                     const float Rz = Wz - Camera.CameraOrigin.Z;

@@ -129,6 +129,10 @@ SpaceContainerPayload WorldSpaceEncoder::BuildPayload(
             toml::table Tbl{};
             Tbl.insert_or_assign("PlacementTitle", Entry.PlacementTitle);
             Tbl.insert_or_assign("StableIdentifier", Entry.StableIdentifier);
+            if (!Entry.ParentStableIdentifier.empty())
+            {
+                Tbl.insert_or_assign("ParentStableIdentifier", Entry.ParentStableIdentifier);
+            }
             Tbl.insert_or_assign("Subtitle", Entry.Subtitle);
             Tbl.insert_or_assign("AuthorNotes", Entry.AuthorNotes);
             Tbl.insert_or_assign("GeometrySpacePath", Entry.GeometrySpacePath);
@@ -336,9 +340,10 @@ bool WorldSpaceDecoder::ExtractModel(
                 continue;
             }
             WorldGeometryPlacementEntry Entry{};
-            Entry.PlacementTitle        = (*Tbl)["PlacementTitle"].value_or(std::string{ "Placement" });
-            Entry.StableIdentifier      = (*Tbl)["StableIdentifier"].value_or(std::string{});
-            Entry.Subtitle              = (*Tbl)["Subtitle"].value_or(std::string{});
+            Entry.PlacementTitle         = (*Tbl)["PlacementTitle"].value_or(std::string{ "Placement" });
+            Entry.StableIdentifier       = (*Tbl)["StableIdentifier"].value_or(std::string{});
+            Entry.ParentStableIdentifier = (*Tbl)["ParentStableIdentifier"].value_or(std::string{});
+            Entry.Subtitle               = (*Tbl)["Subtitle"].value_or(std::string{});
             Entry.AuthorNotes           = (*Tbl)["AuthorNotes"].value_or(std::string{});
             Entry.GeometrySpacePath     = (*Tbl)["GeometrySpacePath"].value_or(std::string{});
             Entry.ComponentSpacePath    = (*Tbl)["ComponentSpacePath"].value_or(std::string{});

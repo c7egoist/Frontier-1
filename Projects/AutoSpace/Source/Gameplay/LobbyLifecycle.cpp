@@ -70,13 +70,15 @@ void LobbyLifecycle::ClearLobbyObjects() noexcept
     HeroPortalCloneWheelClusterIndices = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
     HeroWheelLocalHubsZUp        = {};
     HeroSettledWheelCompM        = { 0.0f, 0.0f, 0.0f, 0.0f };
-    HeroWheelLastRollDeg         = { 0.0f, 0.0f, 0.0f, 0.0f };
-    HeroWheelLastPitchDeg        = { 0.0f, 0.0f, 0.0f, 0.0f };
-    HeroWheelLastSteerOffsetDeg  = { 0.0f, 0.0f, 0.0f, 0.0f };
+    HeroWheelLastSteerRad        = { 0.0f, 0.0f, 0.0f, 0.0f };
+    HeroWheelLastCamberRad       = { 0.0f, 0.0f, 0.0f, 0.0f };
+    HeroWheelLastSpinRad         = { 0.0f, 0.0f, 0.0f, 0.0f };
     HeroWheelLastSuspDeltaZ      = { 0.0f, 0.0f, 0.0f, 0.0f };
     HeroVehicleBakedYawDeg       = 0.0f;
     HeroVehicleSpawnZUp          = {};
+    HeroVehicleSpawnEulerZUp     = {};
     HeroCurrentPositionZUp       = {};
+    HeroCurrentEulerZUpDegrees   = {};
     HeroCurrentYawZUpDegrees     = 0.0f;
     HeroSettledChassisHeightY    = 0.41715f;
     HeroVehicleSpec              = {};
@@ -259,8 +261,9 @@ bool LobbyLifecycle::InitializeAndBuild(
     (void)SceneSyncBridge.FlushRebuiltTransformsToScene(WorldRegister, WorldScene);
     FinalizeWorldSceneAcceleration();
 
-    HeroCurrentPositionZUp      = HeroVehicleSpawnZUp;
-    HeroCurrentYawZUpDegrees    = 0.0f;
+    HeroCurrentPositionZUp     = HeroVehicleSpawnZUp;
+    HeroCurrentEulerZUpDegrees = HeroVehicleSpawnEulerZUp;
+    HeroCurrentYawZUpDegrees   = HeroVehicleSpawnEulerZUp.Z;
 
     InitializeHeroVehicleSimulation();
 
@@ -367,6 +370,17 @@ InstanceToken LobbyLifecycle::AppendSurfaceEntity(
     Asset->StableId     = std::string(StableId);
     Asset->DisplayTitle = std::string(OutlinerTitle);
     Asset->Subtitle     = std::string(Subtitle);
+    if (EnclosingToken.QueryValid())
+    {
+        for (const auto& ExistingGeo : GeometryAssets)
+        {
+            if (ExistingGeo && ExistingGeo->SurfaceToken == EnclosingToken)
+            {
+                Asset->ParentStableId = ExistingGeo->StableId;
+                break;
+            }
+        }
+    }
     Asset->Network      = std::move(BuiltMesh.Network);
     TotalMeshTriangles += static_cast<uint32_t>(Asset->Network.Faces.size());
 
@@ -406,6 +420,10 @@ InstanceToken LobbyLifecycle::AppendSurfaceEntity(
     SurfaceInstance Handle(WorldRegister, Params);
 #endif
     const InstanceToken Tok = Handle.QueryToken();
+    if (!GeometryAssets.empty() && GeometryAssets.back())
+    {
+        GeometryAssets.back()->SurfaceToken = Tok;
+    }
     if (EnclosingToken.QueryValid())
     {
         (void)WorldRegister.AttachNestedSlot(EnclosingToken, Tok);
@@ -432,9 +450,11 @@ InstanceToken LobbyLifecycle::AppendSurfaceEntity(
 #endif
     if (StableId == "vehicle-hero")
     {
-        HeroVehicleEntityToken = Tok;
-        HeroVehicleClusterIdx  = ClusterIdx;
-        HeroVehicleSpawnZUp    = WorldTranslation;
+        HeroVehicleEntityToken   = Tok;
+        HeroVehicleClusterIdx    = ClusterIdx;
+        HeroVehicleSpawnZUp      = WorldTranslation;
+        HeroVehicleSpawnEulerZUp = WorldRotationDegrees;
+        HeroVehicleBakedYawDeg   = WorldRotationDegrees.Z;
     }
     else if (StableId == "vehicle-hero-portal-clone")
     {
@@ -730,14 +750,7 @@ void LobbyLifecycle::InitializeHeroVehicleSimulation() noexcept
         (void)HeroPhysics->IssueRigidBody(WorldBDeck);
     }
 
-    switch (ActivePolicy.SelectedLobby)
-    {
-        case StudioLobbyId::StudioLobby1Cyclorama:     HeroVehicleBakedYawDeg = -16.0f;  break;
-        case StudioLobbyId::StudioLobby2ForestStage:   HeroVehicleBakedYawDeg = -22.0f;  break;
-        case StudioLobbyId::StudioLobby3RacingGarage:  HeroVehicleBakedYawDeg = -146.0f; break;
-        case StudioLobbyId::StudioLobby4TrainingGround:
-        default:                                       HeroVehicleBakedYawDeg = 0.0f;    break;
-    }
+    HeroVehicleBakedYawDeg = HeroVehicleSpawnEulerZUp.Z;
 
     HeroVehicleSpec =
         VehiclePhysicsRig::ConstructSpecificationFromControlVehicle(ControlVehicleClass.ClassDefinition);
@@ -759,10 +772,13 @@ void LobbyLifecycle::InitializeHeroVehicleSimulation() noexcept
         WorldCoordinateBasis::RightHandedZUp,
         WorldCoordinateBasis::RightHandedYUp);
     constexpr float InitialChassisOffsetY = 0.41715f;
+    const float SpawnHalfYawRad = 0.5f * HeroVehicleBakedYawDeg * Frontier::Constants::DegToRadFloat;
+    const RigidOrientationQuaternion SpawnYawQ { 0.0f, std::sin(SpawnHalfYawRad), 0.0f, std::cos(SpawnHalfYawRad) };
     HeroVehiclePhysicsActive = HeroVehicleRig->Initialize(
         *HeroPhysics,
         HeroVehicleSpec,
-        { SpawnYUp.X, SpawnYUp.Y + InitialChassisOffsetY, SpawnYUp.Z });
+        { SpawnYUp.X, SpawnYUp.Y + InitialChassisOffsetY, SpawnYUp.Z },
+        SpawnYawQ);
 
     if (!HeroVehiclePhysicsActive)
     {
@@ -771,17 +787,6 @@ void LobbyLifecycle::InitializeHeroVehicleSimulation() noexcept
 
     // Bind live multi-world portals to split-portal Jolt suspension & center-of-mass transit
     HeroVehicleRig->AssignActivePortals(WorldScene.Portals);
-
-    // Orient Jolt chassis body to match showcase baked heading in Lobbies 1..3 so W drives forward along the hood
-    if (std::fabs(HeroVehicleBakedYawDeg) > 1.0e-3f)
-    {
-        const float HalfRad = 0.5f * HeroVehicleBakedYawDeg * Frontier::Constants::DegToRadFloat;
-        const RigidOrientationQuaternion YawQ { 0.0f, std::sin(HalfRad), 0.0f, std::cos(HalfRad) };
-        HeroPhysics->TeleportBody(
-            HeroVehicleRig->QueryChassisBodyToken(),
-            { SpawnYUp.X, SpawnYUp.Y + InitialChassisOffsetY, SpawnYUp.Z },
-            YawQ);
-    }
 
     // Settle suspension cleanly onto deck so tyres rest flush at startup
     VehicleControlDirective SettleBrake {};
@@ -810,16 +815,17 @@ void LobbyLifecycle::InitializeHeroVehicleSimulation() noexcept
         }
     }
 
-    HeroCurrentPositionZUp   = HeroVehicleSpawnZUp;
-    HeroCurrentYawZUpDegrees = HeroVehicleBakedYawDeg;
+    HeroCurrentPositionZUp     = HeroVehicleSpawnZUp;
+    HeroCurrentEulerZUpDegrees = HeroVehicleSpawnEulerZUp;
+    HeroCurrentYawZUpDegrees   = HeroVehicleSpawnEulerZUp.Z;
     (void)WorldRegister.AssignWorldTransform(
         HeroVehicleEntityToken,
         HeroVehicleSpawnZUp.X,
         HeroVehicleSpawnZUp.Y,
         HeroVehicleSpawnZUp.Z,
-        0.0f,
-        0.0f,
-        HeroCurrentYawZUpDegrees);
+        HeroCurrentEulerZUpDegrees.X,
+        HeroCurrentEulerZUpDegrees.Y,
+        HeroCurrentEulerZUpDegrees.Z);
     if (const auto SettledReading = HeroVehicleRig->AcquireVehicleReading(); SettledReading.Valid())
     {
         SyncHeroWheelTransforms(&(*SettledReading));
@@ -923,10 +929,7 @@ void LobbyLifecycle::CycleActivePortalShape() noexcept
 void LobbyLifecycle::SyncHeroWheelTransforms(
     const Frontier::SimulationSpace::PhysicsSpace::VehicleReading* Reading) noexcept
 {
-    const float VisualDeltaYaw = HeroCurrentYawZUpDegrees;
-    const float YawRad         = VisualDeltaYaw * Frontier::Constants::DegToRadFloat;
-    const float CosZ           = std::cos(YawRad);
-    const float SinZ           = std::sin(YawRad);
+    const Axis3D ChassisEulerDeg = HeroCurrentEulerZUpDegrees;
 
     for (uint32_t C = 0u; C < 4u; ++C)
     {
@@ -934,9 +937,9 @@ void LobbyLifecycle::SyncHeroWheelTransforms(
         {
             continue;
         }
-        float SteerRad  = 0.0f;
-        float SpinRad   = 0.0f;
-        float CamberRad = 0.0f;
+        float SteerRad   = 0.0f;
+        float SpinRad    = 0.0f;
+        float CamberRad  = 0.0f;
         float SuspDeltaZ = 0.0f;
         if (Reading != nullptr)
         {
@@ -947,34 +950,34 @@ void LobbyLifecycle::SyncHeroWheelTransforms(
             SuspDeltaZ = std::clamp(Corner.SuspensionCompressionM - HeroSettledWheelCompM[C], -0.10f, 0.10f);
         }
 
-        const Axis3D& Hub = HeroWheelLocalHubsZUp[C];
-        const float WorldX = HeroCurrentPositionZUp.X + (CosZ * Hub.X - SinZ * Hub.Y);
-        const float WorldY = HeroCurrentPositionZUp.Y + (SinZ * Hub.X + CosZ * Hub.Y);
-        const float WorldZ = HeroCurrentPositionZUp.Z + Hub.Z + SuspDeltaZ;
+        Axis3D LocalHub = HeroWheelLocalHubsZUp[C];
+        LocalHub.Z += SuspDeltaZ;
+        const Axis3D WorldHub = HeroCurrentPositionZUp +
+                                Frontier::Mathematics::RotateVectorByEulerZyxDegrees(LocalHub, ChassisEulerDeg);
 
-        // R = Rz(Yaw) * Ry(Pitch) * Rx(Roll):
-        // 1) Roll (X) applies physical camber tilt,
-        // 2) Pitch (Y) spins the tyre/rim concentrically around its local axle (+SpinAngleRad = forward roll!),
-        // 3) Yaw (Z) steers the wheel around world +Z (Jolt +SteerAngleRad = steer right -> -Z yaw in RH Z-up!).
-        const float CamberSign = ((C & 1u) == 0u) ? -1.0f : 1.0f;
-        const float RollXDeg   = CamberSign * CamberRad * Frontier::Constants::RadToDegFloat;
-        const float PitchYDeg  = SpinRad * Frontier::Constants::RadToDegFloat;
-        const float SteerOffDeg = -SteerRad * Frontier::Constants::RadToDegFloat;
-        const float YawZDeg    = VisualDeltaYaw + SteerOffDeg;
+        // Exact knuckle hierarchy R_wheel = R_chassis * Rz(-Steer) * Rx(SignedCamber) * Ry(Spin) so the
+        // wheel spins around its own axle FIRST before camber/steering/chassis 3D orientation (zero wobble!).
+        const float CamberSign      = ((C & 1u) == 0u) ? -1.0f : 1.0f;
+        const float SignedCamberRad = CamberSign * CamberRad;
+        const Axis3D WheelEulerDeg  = Frontier::Mathematics::ComposeArticulatedWheelEulerZyxDegrees(
+            ChassisEulerDeg,
+            SteerRad,
+            SignedCamberRad,
+            SpinRad);
 
-        HeroWheelLastRollDeg[C]        = RollXDeg;
-        HeroWheelLastPitchDeg[C]       = PitchYDeg;
-        HeroWheelLastSteerOffsetDeg[C] = SteerOffDeg;
-        HeroWheelLastSuspDeltaZ[C]     = SuspDeltaZ;
+        HeroWheelLastSteerRad[C]   = SteerRad;
+        HeroWheelLastCamberRad[C]  = SignedCamberRad;
+        HeroWheelLastSpinRad[C]    = SpinRad;
+        HeroWheelLastSuspDeltaZ[C] = SuspDeltaZ;
 
         (void)WorldRegister.AssignWorldTransform(
             HeroWheelEntityTokens[C],
-            WorldX,
-            WorldY,
-            WorldZ,
-            RollXDeg,
-            PitchYDeg,
-            YawZDeg);
+            WorldHub.X,
+            WorldHub.Y,
+            WorldHub.Z,
+            WheelEulerDeg.X,
+            WheelEulerDeg.Y,
+            WheelEulerDeg.Z);
     }
 }
 
@@ -1053,18 +1056,20 @@ void LobbyLifecycle::SyncHeroPortalStraddlingProjection() noexcept
                 CloneInst.ClipPlaneWorld[K] = Overlap.ClipPlaneClone[K];
             }
             const float CloneDeltaYaw = Overlap.CloneYawZUpDegrees;
+            const Axis3D CloneChassisEuler {
+                HeroCurrentEulerZUpDegrees.X,
+                HeroCurrentEulerZUpDegrees.Y,
+                CloneDeltaYaw,
+            };
             (void)WorldRegister.AssignWorldTransform(
                 HeroPortalCloneEntityToken,
                 Overlap.ClonePositionWorld.X,
                 Overlap.ClonePositionWorld.Y,
                 Overlap.ClonePositionWorld.Z,
-                0.0f,
-                0.0f,
-                CloneDeltaYaw);
+                CloneChassisEuler.X,
+                CloneChassisEuler.Y,
+                CloneChassisEuler.Z);
 
-            const float CloneYawRad = CloneDeltaYaw * Frontier::Constants::DegToRadFloat;
-            const float CloneCosZ   = std::cos(CloneYawRad);
-            const float CloneSinZ   = std::sin(CloneYawRad);
             for (uint32_t C = 0u; C < 4u; ++C)
             {
                 if (HeroPortalCloneWheelClusterIndices[C] < WorldScene.ClusterInstances.size() &&
@@ -1077,18 +1082,23 @@ void LobbyLifecycle::SyncHeroPortalStraddlingProjection() noexcept
                     {
                         CloneWheel.ClipPlaneWorld[K] = Overlap.ClipPlaneClone[K];
                     }
-                    const Axis3D& Hub = HeroWheelLocalHubsZUp[C];
-                    const float Wx = Overlap.ClonePositionWorld.X + (CloneCosZ * Hub.X - CloneSinZ * Hub.Y);
-                    const float Wy = Overlap.ClonePositionWorld.Y + (CloneSinZ * Hub.X + CloneCosZ * Hub.Y);
-                    const float Wz = Overlap.ClonePositionWorld.Z + Hub.Z + HeroWheelLastSuspDeltaZ[C];
+                    Axis3D LocalHub = HeroWheelLocalHubsZUp[C];
+                    LocalHub.Z += HeroWheelLastSuspDeltaZ[C];
+                    const Axis3D CloneHubWorld = Overlap.ClonePositionWorld +
+                        Frontier::Mathematics::RotateVectorByEulerZyxDegrees(LocalHub, CloneChassisEuler);
+                    const Axis3D CloneWheelEuler = Frontier::Mathematics::ComposeArticulatedWheelEulerZyxDegrees(
+                        CloneChassisEuler,
+                        HeroWheelLastSteerRad[C],
+                        HeroWheelLastCamberRad[C],
+                        HeroWheelLastSpinRad[C]);
                     (void)WorldRegister.AssignWorldTransform(
                         HeroPortalCloneWheelTokens[C],
-                        Wx,
-                        Wy,
-                        Wz,
-                        HeroWheelLastRollDeg[C],
-                        HeroWheelLastPitchDeg[C],
-                        CloneDeltaYaw + HeroWheelLastSteerOffsetDeg[C]);
+                        CloneHubWorld.X,
+                        CloneHubWorld.Y,
+                        CloneHubWorld.Z,
+                        CloneWheelEuler.X,
+                        CloneWheelEuler.Y,
+                        CloneWheelEuler.Z);
                 }
             }
         }
@@ -1140,8 +1150,9 @@ void LobbyLifecycle::PlaceHeroVehicleForPortalStraddleTest(float PenetrationMete
         HeroPhysics->Tick(1.0 / 120.0);
     }
 
-    HeroCurrentPositionZUp   = TargetZUp;
-    HeroCurrentYawZUpDegrees = 0.0f;
+    HeroCurrentPositionZUp     = TargetZUp;
+    HeroCurrentEulerZUpDegrees = { 0.0f, 0.0f, 0.0f };
+    HeroCurrentYawZUpDegrees   = 0.0f;
     (void)WorldRegister.AssignWorldTransform(
         HeroVehicleEntityToken, TargetZUp.X, TargetZUp.Y, TargetZUp.Z, 0.0f, 0.0f, 0.0f);
     if (const auto StraddleReading = HeroVehicleRig->AcquireVehicleReading(); StraddleReading.Valid())
@@ -1237,8 +1248,9 @@ void LobbyLifecycle::TickSimulation(double FixedDeltaSeconds) noexcept
                 WorldCoordinateBasis::RightHandedZUp);
             const Axis3D ChassisEulerDeg = ExtractEulerZyxDegreesFromBasis(UnitXZUp, UnitYZUp, UnitZZUp);
 
-            HeroCurrentPositionZUp   = WorldZUp;
-            HeroCurrentYawZUpDegrees = ChassisEulerDeg.Z;
+            HeroCurrentPositionZUp     = WorldZUp;
+            HeroCurrentEulerZUpDegrees = ChassisEulerDeg;
+            HeroCurrentYawZUpDegrees   = ChassisEulerDeg.Z;
 
             (void)WorldRegister.AssignWorldTransform(
                 HeroVehicleEntityToken,

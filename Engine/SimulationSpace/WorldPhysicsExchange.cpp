@@ -147,19 +147,27 @@ using namespace Frontier::SimulationSpace::PhysicsSpace;
     {
         return -1;
     }
-    if (ContainsToken(LowerTitle, "wheel fl") || ContainsToken(LowerTitle, "front left") || ContainsToken(LowerTitle, "-wheel-fl"))
+    if (ContainsToken(LowerTitle, "wheel fl") || ContainsToken(LowerTitle, "wheel_fl") ||
+        ContainsToken(LowerTitle, "wheelfl")  || ContainsToken(LowerTitle, "front left") ||
+        ContainsToken(LowerTitle, "-wheel-fl"))
     {
         return 0;
     }
-    if (ContainsToken(LowerTitle, "wheel fr") || ContainsToken(LowerTitle, "front right") || ContainsToken(LowerTitle, "-wheel-fr"))
+    if (ContainsToken(LowerTitle, "wheel fr") || ContainsToken(LowerTitle, "wheel_fr") ||
+        ContainsToken(LowerTitle, "wheelfr")  || ContainsToken(LowerTitle, "front right") ||
+        ContainsToken(LowerTitle, "-wheel-fr"))
     {
         return 1;
     }
-    if (ContainsToken(LowerTitle, "wheel rl") || ContainsToken(LowerTitle, "rear left") || ContainsToken(LowerTitle, "-wheel-rl"))
+    if (ContainsToken(LowerTitle, "wheel rl") || ContainsToken(LowerTitle, "wheel_rl") ||
+        ContainsToken(LowerTitle, "wheelrl")  || ContainsToken(LowerTitle, "rear left") ||
+        ContainsToken(LowerTitle, "-wheel-rl"))
     {
         return 2;
     }
-    if (ContainsToken(LowerTitle, "wheel rr") || ContainsToken(LowerTitle, "rear right") || ContainsToken(LowerTitle, "-wheel-rr"))
+    if (ContainsToken(LowerTitle, "wheel rr") || ContainsToken(LowerTitle, "wheel_rr") ||
+        ContainsToken(LowerTitle, "wheelrr")  || ContainsToken(LowerTitle, "rear right") ||
+        ContainsToken(LowerTitle, "-wheel-rr"))
     {
         return 3;
     }
@@ -340,6 +348,64 @@ bool WorldPhysicsExchange::StartSession(
     JointEntries_.clear();
     ClusterToBodyEntry_.assign(Scene.ClusterInstances.size(), -1);
 
+    // 4. Identify Hero Coupe Chassis + 4 Articulated Wheel Corners (works across all 4 Lobbies both procedural & disk-loaded)
+    HeroVehicleActive_  = false;
+    HeroChassisCluster_ = UINT32_MAX;
+    HeroWheelClusters_  = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    HeroChassisSlot_    = {};
+    HeroWheelSlots_     = {};
+
+    for (uint32_t I = 0u; I < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++I)
+    {
+        const auto& Inst = Scene.ClusterInstances[I];
+        if (!Inst.VisibilityEnabled || Inst.PyramidAsset == nullptr)
+        {
+            continue;
+        }
+        const std::string& Title = ClusterLowerTitles[I];
+        if (ContainsToken(Title, "portal") || ContainsToken(Title, "clone"))
+        {
+            continue;
+        }
+        const int32_t WheelCorner = IdentifyWheelCornerIndex(Title);
+        if (WheelCorner >= 0 && WheelCorner < 4)
+        {
+            if ((ContainsToken(Title, "hero") || ContainsToken(Title, "training")) &&
+                HeroWheelClusters_[static_cast<size_t>(WheelCorner)] == UINT32_MAX)
+            {
+                HeroWheelClusters_[static_cast<size_t>(WheelCorner)] = I;
+                HeroWheelSlots_[static_cast<size_t>(WheelCorner)]    = ClusterToOutliner[I];
+            }
+            continue;
+        }
+        if (HeroChassisCluster_ == UINT32_MAX &&
+            (Title.rfind("hero ", 0u) == 0u ||
+             Title.rfind("hero_", 0u) == 0u ||
+             ContainsToken(Title, "hero coupe") ||
+             ContainsToken(Title, "hero_coupe") ||
+             ContainsToken(Title, "hero vehicle") ||
+             ContainsToken(Title, "hero_vehicle") ||
+             ContainsToken(Title, "hero gt") ||
+             ContainsToken(Title, "hero_gt") ||
+             ContainsToken(Title, "training hero") ||
+             ContainsToken(Title, "training_hero") ||
+             ContainsToken(Title, "vehicle-hero") ||
+             ContainsToken(Title, "herocoupe")))
+        {
+            HeroChassisCluster_ = I;
+            HeroChassisSlot_    = ClusterToOutliner[I];
+        }
+    }
+
+    if (HeroChassisCluster_ < Scene.ClusterInstances.size())
+    {
+        const float ChassisRestZ = Scene.ClusterInstances[HeroChassisCluster_].WorldTranslation.Z;
+        if (std::fabs(ChassisRestZ - ActiveConfiguration_.FloorPlaneZMeters) < 0.25f)
+        {
+            ActiveConfiguration_.FloorPlaneZMeters = ChassisRestZ;
+        }
+    }
+
     // Analytical studio / proving-ground floor collider flush at FloorPlaneZMeters
     {
         RigidBodyDescriptor FloorDesc {};
@@ -367,46 +433,6 @@ bool WorldPhysicsExchange::StartSession(
         if (PhysicsWorld_->IssueRigidBody(WorldBDeck).Valid())
         {
             ++StaticBodyCount_;
-        }
-    }
-
-    // 4. Identify Hero Coupe Chassis + 4 Articulated Wheel Corners (works across all 4 Lobbies both procedural & disk-loaded)
-    HeroVehicleActive_  = false;
-    HeroChassisCluster_ = UINT32_MAX;
-    HeroWheelClusters_  = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
-    HeroChassisSlot_    = {};
-    HeroWheelSlots_     = {};
-
-    for (uint32_t I = 0u; I < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++I)
-    {
-        const auto& Inst = Scene.ClusterInstances[I];
-        if (!Inst.VisibilityEnabled || Inst.PyramidAsset == nullptr)
-        {
-            continue;
-        }
-        const std::string& Title = ClusterLowerTitles[I];
-        if (ContainsToken(Title, "portal") || ContainsToken(Title, "clone"))
-        {
-            continue;
-        }
-        const int32_t WheelCorner = IdentifyWheelCornerIndex(Title);
-        if (WheelCorner >= 0 && WheelCorner < 4)
-        {
-            if (ContainsToken(Title, "hero") && HeroWheelClusters_[static_cast<size_t>(WheelCorner)] == UINT32_MAX)
-            {
-                HeroWheelClusters_[static_cast<size_t>(WheelCorner)] = I;
-                HeroWheelSlots_[static_cast<size_t>(WheelCorner)]    = ClusterToOutliner[I];
-            }
-            continue;
-        }
-        if (HeroChassisCluster_ == UINT32_MAX &&
-            (Title.rfind("hero ", 0u) == 0u ||
-             ContainsToken(Title, "hero coupe") ||
-             ContainsToken(Title, "vehicle-hero") ||
-             ContainsToken(Title, "herocoupe")))
-        {
-            HeroChassisCluster_ = I;
-            HeroChassisSlot_    = ClusterToOutliner[I];
         }
     }
 
@@ -551,6 +577,7 @@ bool WorldPhysicsExchange::StartSession(
             ExplicitMassKg = 3.5f;
         }
         else if (ContainsToken(Title, "case") || ContainsToken(Title, "cart") ||
+                 ContainsToken(Title, "chest") || ContainsToken(Title, "cabinet") ||
                  ContainsToken(Title, "jack") || ContainsToken(Title, "creeper") ||
                  ContainsToken(Title, "stool") || ContainsToken(Title, "cone") ||
                  ContainsToken(Title, "barrel") || ContainsToken(Title, "crate") ||
@@ -580,7 +607,8 @@ bool WorldPhysicsExchange::StartSession(
                 : CollisionLayerChannel::DynamicSolid);
 
         bool UsedHull = false;
-        std::vector<Axis3D> HullVertsYUp {};
+        std::vector<Axis3D> HullVertsYUp   {};
+        std::vector<Axis3D> ConcaveTrisYUp {};
         if (Inst.AnalyticalShapeCode == 2u &&
             std::fabs(Sx - Sy) < 1.0e-3f && std::fabs(Sx - Sz) < 1.0e-3f)
         {
@@ -616,7 +644,7 @@ bool WorldPhysicsExchange::StartSession(
 
             if (ConcaveArchitecture)
             {
-                std::vector<Axis3D> ConcaveTrisYUp {};
+                ConcaveTrisYUp.clear();
                 const auto& Pyr = *Inst.PyramidAsset;
                 uint32_t Level0TriCount = 0u;
                 for (const auto& Cl : Pyr.Clusters)
@@ -697,7 +725,7 @@ bool WorldPhysicsExchange::StartSession(
                 if (ConcaveTrisYUp.size() >= 3u)
                 {
                     BodyDesc.Shape.ShapeCategory = CollisionShapeCategory::TriangleMesh;
-                    BodyDesc.Shape.MeshTriangles = std::move(ConcaveTrisYUp);
+                    BodyDesc.Shape.MeshTriangles = ConcaveTrisYUp;
                 }
                 else
                 {
@@ -825,10 +853,18 @@ bool WorldPhysicsExchange::StartSession(
     for (uint32_t C = 0u; C < 4u; ++C)
     {
         RestWheelPositions_[C].clear();
+        OriginalWheelPyramids_[C] = nullptr;
+        if (OwnedHeroWheelPyramids_[C])
+        {
+            RetiredHeroWheelPyramids_.push_back(std::move(OwnedHeroWheelPyramids_[C]));
+        }
         if (HeroWheelClusters_[C] < Scene.ClusterInstances.size() &&
             Scene.ClusterInstances[HeroWheelClusters_[C]].PyramidAsset != nullptr)
         {
-            RestWheelPositions_[C] = Scene.ClusterInstances[HeroWheelClusters_[C]].PyramidAsset->Positions;
+            OriginalWheelPyramids_[C]  = Scene.ClusterInstances[HeroWheelClusters_[C]].PyramidAsset;
+            RestWheelPositions_[C]     = OriginalWheelPyramids_[C]->Positions;
+            OwnedHeroWheelPyramids_[C] = std::make_unique<SpatialAcceleration::ClusterPyramid>(*OriginalWheelPyramids_[C]);
+            Scene.ClusterInstances[HeroWheelClusters_[C]].PyramidAsset = OwnedHeroWheelPyramids_[C].get();
         }
     }
     if (ActiveConfiguration_.EnableVisualFemTyres)
@@ -889,18 +925,36 @@ void WorldPhysicsExchange::StopSession(
         JointEntries_.clear();
     }
 
-    if (RestoreEditPoses && SceneToRestore != nullptr)
+    if (SceneToRestore != nullptr)
     {
         for (uint32_t C = 0u; C < 4u; ++C)
         {
             if (HeroWheelClusters_[C] < SceneToRestore->ClusterInstances.size() &&
-                !RestWheelPositions_[C].empty() &&
-                SceneToRestore->ClusterInstances[HeroWheelClusters_[C]].PyramidAsset != nullptr)
+                OriginalWheelPyramids_[C] != nullptr)
             {
-                const_cast<SpatialAcceleration::ClusterPyramid*>(
-                    SceneToRestore->ClusterInstances[HeroWheelClusters_[C]].PyramidAsset)->Positions = RestWheelPositions_[C];
+                SceneToRestore->ClusterInstances[HeroWheelClusters_[C]].PyramidAsset = OriginalWheelPyramids_[C];
+            }
+            OriginalWheelPyramids_[C] = nullptr;
+            if (OwnedHeroWheelPyramids_[C])
+            {
+                RetiredHeroWheelPyramids_.push_back(std::move(OwnedHeroWheelPyramids_[C]));
             }
         }
+    }
+    else
+    {
+        for (uint32_t C = 0u; C < 4u; ++C)
+        {
+            OriginalWheelPyramids_[C] = nullptr;
+            if (OwnedHeroWheelPyramids_[C])
+            {
+                RetiredHeroWheelPyramids_.push_back(std::move(OwnedHeroWheelPyramids_[C]));
+            }
+        }
+    }
+
+    if (RestoreEditPoses && SceneToRestore != nullptr)
+    {
         for (const SavedEditClusterTransform& Saved : SavedClusters_)
         {
             if (Saved.ClusterOrdinal < SceneToRestore->ClusterInstances.size())
@@ -1262,7 +1316,9 @@ void WorldPhysicsExchange::PublishReadingOnOwnerThread() noexcept
         Out.HeroVehicle                       = {};
         Out.HeroVehicle.Active                = HeroVehicleActive_;
         Out.HeroVehicle.ChassisClusterOrdinal = HeroChassisCluster_;
+        Out.HeroVehicle.ChassisOutlinerSlot   = HeroChassisSlot_;
         Out.HeroVehicle.WheelClusterOrdinals  = HeroWheelClusters_;
+        Out.HeroVehicle.WheelOutlinerSlots    = HeroWheelSlots_;
 
         if (HeroVehicleActive_ && HeroVehicleRig_)
         {
@@ -1296,10 +1352,11 @@ void WorldPhysicsExchange::PublishReadingOnOwnerThread() noexcept
                         ChassisZUp + RotateVectorByEulerZyxDegrees(LocalWheel, ChassisEuler);
 
                     const float CamberSign = ((C & 1u) == 0u) ? -1.0f : 1.0f;
-                    const float RollXDeg   = ChassisEuler.X + CamberSign * Corner.DynamicCamberRad * Constants::RadToDegFloat;
-                    const float PitchYDeg  = Corner.SpinAngleRad * Constants::RadToDegFloat;
-                    const float YawZDeg    = ChassisEuler.Z - Corner.SteerAngleRad * Constants::RadToDegFloat;
-                    Out.HeroVehicle.WheelEulerDegreesZUp[C] = { RollXDeg, PitchYDeg, YawZDeg };
+                    Out.HeroVehicle.WheelEulerDegreesZUp[C] = Mathematics::ComposeArticulatedWheelEulerZyxDegrees(
+                        ChassisEuler,
+                        Corner.SteerAngleRad,
+                        CamberSign * Corner.DynamicCamberRad,
+                        Corner.SpinAngleRad);
                 }
             }
         }
@@ -1319,6 +1376,7 @@ void WorldPhysicsExchange::PublishReadingOnOwnerThread() noexcept
             }
             Out.ClusterPoses.push_back(WorldClusterPoseReading {
                 Entry.ClusterOrdinal,
+                Entry.OutlinerSlot,
                 Entry.CurrentMotion,
                 ConvertJoltYUpToZUp(BodySnap.PositionMeters),
                 ConvertJoltQuatYUpToEulerZUp(BodySnap.Orientation),
@@ -1439,31 +1497,28 @@ bool WorldPhysicsExchange::SynchronizeVisualScene(
     {
         ApplyClusterPose(
             Reading.HeroVehicle.ChassisClusterOrdinal,
-            HeroChassisSlot_,
+            Reading.HeroVehicle.ChassisOutlinerSlot,
             Reading.HeroVehicle.ChassisPositionZUp,
             Reading.HeroVehicle.ChassisEulerDegreesZUp);
 
+        const Axis3D ChassisUpWorld = RotateVectorByEulerZyxDegrees(
+            { 0.0f, 0.0f, 1.0f },
+            Reading.HeroVehicle.ChassisEulerDegreesZUp);
         for (uint32_t C = 0u; C < 4u; ++C)
         {
-            Axis3D WheelPos = Reading.HeroVehicle.WheelPositionsZUp[C];
-            WheelPos.Z -= FemRadialSquishM[C];
+            const Axis3D WheelPos = Reading.HeroVehicle.WheelPositionsZUp[C] - ChassisUpWorld * FemRadialSquishM[C];
             ApplyClusterPose(
                 Reading.HeroVehicle.WheelClusterOrdinals[C],
-                HeroWheelSlots_[C],
+                Reading.HeroVehicle.WheelOutlinerSlots[C],
                 WheelPos,
                 Reading.HeroVehicle.WheelEulerDegreesZUp[C]);
         }
     }
 
-    // 3. Apply Dynamic & Kinematic Rigid Body Poses
+    // 3. Apply Dynamic & Kinematic Rigid Body Poses (wait-free from published snapshot — zero cross-thread vector access!)
     for (const WorldClusterPoseReading& Pose : Reading.ClusterPoses)
     {
-        OutlinerSlotToken Slot {};
-        if (Pose.ClusterOrdinal < ClusterToBodyEntry_.size() && ClusterToBodyEntry_[Pose.ClusterOrdinal] >= 0)
-        {
-            Slot = ClusterBodies_[static_cast<size_t>(ClusterToBodyEntry_[Pose.ClusterOrdinal])].OutlinerSlot;
-        }
-        ApplyClusterPose(Pose.ClusterOrdinal, Slot, Pose.PositionZUp, Pose.EulerDegreesZUp);
+        ApplyClusterPose(Pose.ClusterOrdinal, Pose.OutlinerSlot, Pose.PositionZUp, Pose.EulerDegreesZUp);
     }
 
     if (AnyVisualChanged)

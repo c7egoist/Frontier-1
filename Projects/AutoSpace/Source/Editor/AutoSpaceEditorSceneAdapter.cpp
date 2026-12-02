@@ -235,15 +235,18 @@ namespace
         OutBundle.Scene.ClusterInstances.push_back(Inst);
 
         ShowcaseWorldAssetEntry ObjEntry {};
-        ObjEntry.Title                = SrcGeometry->DisplayTitle.empty() ? SrcGeometry->StableId : SrcGeometry->DisplayTitle;
-        ObjEntry.StableIdentifier     = SrcGeometry->StableId;
-        ObjEntry.Subtitle             = SrcGeometry->Subtitle.empty() ? "AutoSpace Lobby Geometry" : SrcGeometry->Subtitle;
-        ObjEntry.AuthorNotes          = "Constructed by AutoSpace LobbyLifecycle inside MainWorld.WorldSpace.";
-        ObjEntry.CenterWorld          = Inst.WorldTranslation;
-        ObjEntry.DimensionsMeters     = Extents;
-        ObjEntry.AuthoredDimensions   = Extents;
-        ObjEntry.RotationZDegrees     = Inst.RotationZDegrees;
-        ObjEntry.MaterialSlot         = Inst.MaterialSlot;
+        ObjEntry.Title                  = SrcGeometry->DisplayTitle.empty() ? SrcGeometry->StableId : SrcGeometry->DisplayTitle;
+        ObjEntry.StableIdentifier       = SrcGeometry->StableId;
+        ObjEntry.ParentStableIdentifier = SrcGeometry->ParentStableId;
+        ObjEntry.Subtitle               = SrcGeometry->Subtitle.empty() ? "AutoSpace Lobby Geometry" : SrcGeometry->Subtitle;
+        ObjEntry.AuthorNotes            = "Constructed by AutoSpace LobbyLifecycle inside MainWorld.WorldSpace.";
+        ObjEntry.CenterWorld            = Inst.WorldTranslation;
+        ObjEntry.DimensionsMeters       = Extents;
+        ObjEntry.AuthoredDimensions     = Extents;
+        ObjEntry.RotationXDegrees       = Inst.RotationXDegrees;
+        ObjEntry.RotationYDegrees       = Inst.RotationYDegrees;
+        ObjEntry.RotationZDegrees       = Inst.RotationZDegrees;
+        ObjEntry.MaterialSlot           = Inst.MaterialSlot;
         ObjEntry.ClusterInstanceIndex = ClusterIdx;
         ObjEntry.MaterialTitle        =
             OutBundle.Scene.MaterialRegister.InspectAuthoredMaterial(Inst.MaterialSlot).MaterialName;

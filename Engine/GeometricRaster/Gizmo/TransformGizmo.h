@@ -101,7 +101,11 @@ public:
     void ConfigureCoordinateSpace(GizmoCoordinateSpace Space) noexcept;
     [[nodiscard]] GizmoCoordinateSpace QueryCoordinateSpace() const noexcept { return CoordinateSpace; }
     void ConfigureAnchor(Mathematics::Axis3D PivotOrigin, float ConstantWorldRadius = 1.0f, float AnchorYawDegrees = 0.0f) noexcept;
-    void ConfigureAnchor(Mathematics::Axis3D PivotOrigin, float ConstantWorldRadius, Mathematics::Axis3D AnchorEulerDegrees) noexcept;
+    void ConfigureAnchor(
+        Mathematics::Axis3D PivotOrigin,
+        float               ConstantWorldRadius,
+        Mathematics::Axis3D AnchorEulerDegrees,
+        Mathematics::Axis3D ParentEulerDegrees = { 0.0f, 0.0f, 0.0f }) noexcept;
     void AssignHoveredHandle(GizmoHandleOrdinal Handle) noexcept;
 
     [[nodiscard]] std::vector<GizmoGPUVertex> BuildTriangleStream(
@@ -166,9 +170,10 @@ private:
     GizmoDimensionMode            DimensionMode            = GizmoDimensionMode::Spatial3D;
     GizmoHandleFilter             HandleFilter             = GizmoHandleFilter::Universal;
     GizmoCoordinateSpace          CoordinateSpace          = GizmoCoordinateSpace::Local;
-    Mathematics::Axis3D           PivotPosition            { 0.0f, 0.0f, 0.0f };
-    float                         WorldRadius              = 1.0f;
-    Mathematics::Axis3D           AnchorRotationDegrees    { 0.0f, 0.0f, 0.0f };
+    Mathematics::Axis3D           PivotPosition               { 0.0f, 0.0f, 0.0f };
+    float                         WorldRadius                 = 1.0f;
+    Mathematics::Axis3D           AnchorRotationDegrees       { 0.0f, 0.0f, 0.0f };
+    Mathematics::Axis3D           ParentAnchorRotationDegrees { 0.0f, 0.0f, 0.0f };
     GizmoHandleOrdinal            HoveredHandle            = GizmoHandleOrdinal::None;
     GizmoHandleOrdinal            ActiveDragHandle         = GizmoHandleOrdinal::None;
     Mathematics::SpatialTransform DragStartTransform       {};
@@ -177,8 +182,12 @@ private:
     Mathematics::Axis3D           DragAxisSecondary        { 0.0f, 1.0f, 0.0f };
     Mathematics::Axis3D           DragPlaneNormal          { 0.0f, 0.0f, 1.0f };
     Mathematics::Axis3D           DragInitialPlaneHit      {};
+    Mathematics::Axis3D           DragGrazingTangent       { 0.0f, 1.0f, 0.0f };
     float                         DragInitialAxisParam     = 0.0f;
     float                         DragInitialAngleRad      = 0.0f;
+    float                         DragPrevRawAngleRad      = 0.0f;
+    float                         DragUnwrappedDeltaRad    = 0.0f;
+    bool                          DragGrazingLinearMode    = false;
     float                         DragCurrentAngleDeltaDeg = 0.0f;
     float                         DragCurrentLinearDelta   = 0.0f;
     std::string                   DragActiveHudReadout     {};

@@ -29,9 +29,10 @@ namespace Frontier::Codecs
 
 struct WorldGeometryPlacementEntry
 {
-    std::string           PlacementTitle        {};                     // [-]   - Outliner & world hierarchy title (e.g. "ControlVehicle")
-    std::string           StableIdentifier      {};                     // [-]   - Stable scene row identifier
-    std::string           Subtitle              {};                     // [-]   - Outliner caption
+    std::string           PlacementTitle         {};                     // [-]   - Outliner & world hierarchy title (e.g. "ControlVehicle")
+    std::string           StableIdentifier       {};                     // [-]   - Stable scene row identifier
+    std::string           ParentStableIdentifier {};                     // [-]   - Optional parent StableIdentifier for Outliner hierarchy
+    std::string           Subtitle               {};                     // [-]   - Outliner caption
     std::string           AuthorNotes           {};                     // [-]   - Inspector authored notes
     std::string           GeometrySpacePath     {};                     // [-]   - Relative .GeometrySpace asset path
     std::string           ComponentSpacePath    {};                     // [-]   - Optional .ComponentSpace rig path

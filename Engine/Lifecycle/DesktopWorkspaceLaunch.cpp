@@ -223,12 +223,67 @@ int LaunchDesktopWorkspace(
     SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* Info) -> LONG
     {
         const unsigned long Code = (Info && Info->ExceptionRecord) ? Info->ExceptionRecord->ExceptionCode : 0ul;
-        const void* Addr = (Info && Info->ExceptionRecord) ? Info->ExceptionRecord->ExceptionAddress : nullptr;
-        std::fprintf(stderr, "[FrontierHost] Windows unhandled exception 0x%08lX at %p\n", Code, Addr);
-        std::fflush(stderr);
+        const void*         Addr = (Info && Info->ExceptionRecord) ? Info->ExceptionRecord->ExceptionAddress : nullptr;
+
+        HMODULE ExeBase = GetModuleHandleW(nullptr);
+        HMODULE FaultMod = nullptr;
+        wchar_t FaultModNameW[MAX_PATH] = {};
+        if (Addr != nullptr &&
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(Addr),
+                &FaultMod) &&
+            FaultMod != nullptr)
+        {
+            (void)GetModuleFileNameW(FaultMod, FaultModNameW, MAX_PATH);
+        }
+        const uintptr_t AddrVal     = reinterpret_cast<uintptr_t>(Addr);
+        const uintptr_t ExeBaseVal  = reinterpret_cast<uintptr_t>(ExeBase);
+        const uintptr_t ModBaseVal  = reinterpret_cast<uintptr_t>(FaultMod);
+        const uintptr_t FaultModRva = (ModBaseVal != 0u && AddrVal >= ModBaseVal) ? (AddrVal - ModBaseVal) : 0u;
+
+        void*          Frames[32] = {};
+        const USHORT   Captured   = CaptureStackBackTrace(0, 28, Frames, nullptr);
+
+        auto EmitDiagnostic = [&](std::FILE* Out) noexcept
+        {
+            if (Out == nullptr)
+            {
+                return;
+            }
+            std::fprintf(
+                Out,
+                "[FrontierHost] Windows unhandled exception 0x%08lX at %p (exeBase=%p modBase=%p rva=+0x%llX)\n",
+                Code,
+                Addr,
+                reinterpret_cast<const void*>(ExeBase),
+                reinterpret_cast<const void*>(FaultMod),
+                static_cast<unsigned long long>(FaultModRva));
+            for (USHORT I = 0; I < Captured; ++I)
+            {
+                HMODULE FrameMod = nullptr;
+                (void)GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCWSTR>(Frames[I]),
+                    &FrameMod);
+                const uintptr_t FrameVal = reinterpret_cast<uintptr_t>(Frames[I]);
+                const uintptr_t FBaseVal = reinterpret_cast<uintptr_t>(FrameMod);
+                const uintptr_t FrameRva = (FBaseVal != 0u && FrameVal >= FBaseVal) ? (FrameVal - FBaseVal) : 0u;
+                std::fprintf(
+                    Out,
+                    "  [frame %02u] %p (mod=%p +0x%llX)\n",
+                    static_cast<unsigned>(I),
+                    Frames[I],
+                    reinterpret_cast<const void*>(FrameMod),
+                    static_cast<unsigned long long>(FrameRva));
+            }
+            std::fflush(Out);
+        };
+
+        EmitDiagnostic(stderr);
         if (std::FILE* Log = std::fopen("FrontierCrash.log", "a"))
         {
-            std::fprintf(Log, "[FrontierHost] Windows unhandled exception 0x%08lX at %p\n", Code, Addr);
+            EmitDiagnostic(Log);
             std::fclose(Log);
         }
         return EXCEPTION_EXECUTE_HANDLER;

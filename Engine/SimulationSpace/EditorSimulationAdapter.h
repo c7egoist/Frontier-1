@@ -80,6 +80,13 @@ public:
         const EditorSimulationToolbarState& toolbarState,
         const std::function<bool()>&       beginPlayCallback);
 
+    /// Cleanly stops any active Play / Simulate session before tearing down or replacing the bound WorldScene.
+    void StopActiveSession(
+        WorldSimulationSession&                   worldSession,
+        GeometricRaster::WorldSceneSpecification* sceneToRestore,
+        OutlinerPanel*                            outlinerToRestore,
+        bool                                      restoreEditPoses) noexcept;
+
     void Teardown() noexcept;
 
     [[nodiscard]] bool QueryOverlayReady() const noexcept { return OverlayPass_.QueryReady(); }

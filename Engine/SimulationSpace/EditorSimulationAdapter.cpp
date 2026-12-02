@@ -225,9 +225,6 @@ bool EditorSimulationAdapter::SynchronizeToolbarControls(
 
     if (toolbarState.PlayOrSimulateActive)
     {
-#if FRONTIER_SIM_OVERLAY_HAS_VULKAN
-        (void)EnsureVulkanAttached(worldSession);
-#endif
         // Play / Simulate started from Edit mode
         if (!LastToolbarActive_)
         {
@@ -236,6 +233,12 @@ bool EditorSimulationAdapter::SynchronizeToolbarControls(
                 (void)beginPlayCallback();
                 HeroSurfaceUploaded_ = false;
             }
+#if FRONTIER_SIM_OVERLAY_HAS_VULKAN
+            if (worldSession.QueryStatus() != PreviewRunStatus::Idle)
+            {
+                (void)EnsureVulkanAttached(worldSession);
+            }
+#endif
             if (toolbarState.BoundWorldScene != nullptr && !WorldExchange_.QueryActive())
             {
                 WorldPhysicsExchangeConfiguration ExchangeCfg {};
@@ -337,6 +340,25 @@ bool EditorSimulationAdapter::SynchronizeToolbarControls(
     LastToolbarActive_ = toolbarState.PlayOrSimulateActive;
     LastToolbarPaused_ = toolbarState.Paused;
     return stepped;
+}
+
+void EditorSimulationAdapter::StopActiveSession(
+    WorldSimulationSession&                   worldSession,
+    GeometricRaster::WorldSceneSpecification* sceneToRestore,
+    OutlinerPanel*                            outlinerToRestore,
+    bool                                      restoreEditPoses) noexcept
+{
+    if (WorldExchange_.QueryActive())
+    {
+        WorldExchange_.StopSession(sceneToRestore, outlinerToRestore, restoreEditPoses);
+    }
+    if (worldSession.QueryStatus() != PreviewRunStatus::Idle)
+    {
+        worldSession.Stop();
+    }
+    HeroSurfaceUploaded_ = false;
+    LastToolbarActive_   = false;
+    LastToolbarPaused_   = false;
 }
 
 void EditorSimulationAdapter::Teardown() noexcept

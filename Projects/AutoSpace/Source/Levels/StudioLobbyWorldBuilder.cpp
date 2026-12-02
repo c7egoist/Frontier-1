@@ -136,7 +136,7 @@ void AppendSplitControlVehicleToLobby(
     const StudioMeshBakeTransform LocalUnrotated { HtmlTransform.UniformScale, 0.0f, 0.0f, 0.0f };
     const Axis3D VehicleEulerDeg = ConvertHtmlBakeRotationToWorldEulerDegrees(HtmlTransform);
 
-    (void)Ctx.AppendSurfaceEntity(
+    const Frontier::World::InstanceToken ChassisTok = Ctx.AppendSurfaceEntity(
         StableIdPrefix,
         DisplayTitlePrefix,
         ChassisSubtitle,
@@ -179,7 +179,7 @@ void AppendSplitControlVehicleToLobby(
             std::move(WheelMesh),
             WorldHubPos,
             TyreSlot,
-            EnclosingFolder,
+            ChassisTok.QueryValid() ? ChassisTok : EnclosingFolder,
             true,
             VehicleEulerDeg);
     }

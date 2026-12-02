@@ -6,6 +6,7 @@
 #include "Engine/GeometricRaster/SurfelGi/UnifiedLuminairePacker.h"
 #include "Engine/Constants/MathConstants.h"
 #include "Engine/MaterialSpace/Scattering/BlackbodyEmission.h"
+#include "Engine/Mathematics/AxisCoordinates.h"
 #include "Engine/Mathematics/LinearColors.h"
 
 #include <algorithm>
@@ -543,12 +544,12 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
 
                     if (HExt[2] >= 0.15f && HExt[2] >= HExt[1] * 2.8f)
                     {
-                        const float RadYaw = Inst.RotationZDegrees * Constants::DegToRadFloat;
-                        const float CosZ   = std::cos(RadYaw), SinZ = std::sin(RadYaw);
-                        float Ax = 0.0f, Ay = 0.0f, Az = 0.0f;
-                        if (HOrd[2] == 0u)      { Ax =  CosZ; Ay = SinZ; Az = 0.0f; }
-                        else if (HOrd[2] == 1u) { Ax = -SinZ; Ay = CosZ; Az = 0.0f; }
-                        else                    { Ax =  0.0f; Ay = 0.0f; Az = 1.0f; }
+                        Mathematics::Axis3D Bx {}, By {}, Bz {};
+                        Mathematics::EvaluateEulerZyxBasisDegrees(
+                            { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees },
+                            Bx, By, Bz);
+                        const Mathematics::Axis3D MajorAxis = (HOrd[2] == 0u) ? Bx : ((HOrd[2] == 1u) ? By : Bz);
+                        const float Ax = MajorAxis.X, Ay = MajorAxis.Y, Az = MajorAxis.Z;
 
                         const float HalfLen = std::clamp(HExt[2], 0.15f, 8.0f);
                         const float TubeRad = std::clamp(0.5f * (HExt[0] + HExt[1]), 0.015f, 0.60f);
@@ -752,19 +753,21 @@ PackedSurfelLuminaires PackUnifiedSurfelLuminaires(const WorldSceneSpecification
             const auto& Groups = LookupIt->second;
             if (Groups.empty()) continue;
 
-            const float YawRad = Inst.RotationZDegrees * Constants::DegToRadFloat;
-            const float Cy = std::cos(YawRad), Syaw = std::sin(YawRad);
+            Mathematics::Axis3D InstBx {}, InstBy {}, InstBz {};
+            Mathematics::EvaluateEulerZyxBasisDegrees(
+                { Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees },
+                InstBx, InstBy, InstBz);
             auto LocalToWorldPos = [&](float Lx, float Ly, float Lz, float& Wx, float& Wy, float& Wz) noexcept
             {
-                Wx = Inst.WorldTranslation.X + Lx * Cy - Ly * Syaw;
-                Wy = Inst.WorldTranslation.Y + Lx * Syaw + Ly * Cy;
-                Wz = Inst.WorldTranslation.Z + Lz;
+                Wx = Inst.WorldTranslation.X + InstBx.X * Lx + InstBy.X * Ly + InstBz.X * Lz;
+                Wy = Inst.WorldTranslation.Y + InstBx.Y * Lx + InstBy.Y * Ly + InstBz.Y * Lz;
+                Wz = Inst.WorldTranslation.Z + InstBx.Z * Lx + InstBy.Z * Ly + InstBz.Z * Lz;
             };
             auto LocalToWorldDir = [&](float Lx, float Ly, float Lz, float& Wx, float& Wy, float& Wz) noexcept
             {
-                Wx = Lx * Cy - Ly * Syaw;
-                Wy = Lx * Syaw + Ly * Cy;
-                Wz = Lz;
+                Wx = InstBx.X * Lx + InstBy.X * Ly + InstBz.X * Lz;
+                Wy = InstBx.Y * Lx + InstBy.Y * Ly + InstBz.Y * Lz;
+                Wz = InstBx.Z * Lx + InstBy.Z * Ly + InstBz.Z * Lz;
             };
 
             for (const auto& Grp : Groups)

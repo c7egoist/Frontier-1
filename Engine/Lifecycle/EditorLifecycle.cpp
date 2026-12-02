@@ -406,6 +406,15 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
         return;
     }
 
+    // Stop any live Play/Simulate 120 Hz Jolt physics thread BEFORE tearing down ShowcaseBundle & Outliner!
+    SimulationAdapter.StopActiveSession(WorldSimulation, nullptr, nullptr, false);
+    Panes->Viewport.ConfigureExecutionMode(ViewportExecutionMode::Edit, false);
+    if (WorldTransformGizmo.QueryDragging())
+    {
+        WorldTransformGizmo.EndDragInteraction();
+    }
+    LastGizmoSlot = {};
+
     // Destroy prior scene's RAII handles, Outliner/Inspector bindings & stale per-entry state before loading the new scene!
     EnvironmentRegistry.Reset();
     EnvironmentRegistry.BindWorldRegister(nullptr);
@@ -849,7 +858,30 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
     Panes->Inspector.ConfigureOverrideSignatureCallback(
         [this]() noexcept -> uint64_t
         {
-            return Inspectors.QueryActiveSignature();
+            uint64_t Sig = Inspectors.QueryActiveSignature();
+            if (const WorkspaceSessionPanes* ActivePanes = Workspaces.AccessActivePanes())
+            {
+                const OutlinerSlotToken Sel = ActivePanes->Outliner.QueryPrimarySelection();
+                if (const OutlinerRecordEntry* Rec = Sel.Valid() ? ActivePanes->Outliner.FindEntry(Sel) : nullptr)
+                {
+                    auto MixFloat = [&](float V) noexcept
+                    {
+                        uint32_t Bits = 0u;
+                        std::memcpy(&Bits, &V, sizeof(uint32_t));
+                        Sig ^= static_cast<uint64_t>(Bits) + 0x9E3779B97F4A7C15ull + (Sig << 6u) + (Sig >> 2u);
+                    };
+                    MixFloat(Rec->PositionX);
+                    MixFloat(Rec->PositionY);
+                    MixFloat(Rec->PositionZ);
+                    MixFloat(Rec->RotationX);
+                    MixFloat(Rec->RotationY);
+                    MixFloat(Rec->RotationZ);
+                    MixFloat(Rec->ScaleX);
+                    MixFloat(Rec->ScaleY);
+                    MixFloat(Rec->ScaleZ);
+                }
+            }
+            return Sig;
         });
 
     Panes->Outliner.ConfigureFocusViewportCallback(
@@ -1101,6 +1133,17 @@ void EditorLifecycle::SynchronizeShowcaseGizmoAnchor() noexcept
         return;
     }
 
+    // Play mode presents a clean runtime viewport (WASD drives Hero vehicle); Edit & Simulate modes keep the 3D Gizmo live!
+    if (Panes->Viewport.QueryExecutionMode() == ViewportExecutionMode::Play)
+    {
+        if (WorldTransformGizmo.QueryDragging())
+        {
+            WorldTransformGizmo.EndDragInteraction();
+        }
+        LastGizmoSlot = {};
+        return;
+    }
+
     const OutlinerSlotToken PrimarySlot = Panes->Outliner.QueryPrimarySelection();
     const OutlinerRecordEntry* Entry    = PrimarySlot.Valid() ? Panes->Outliner.FindEntry(PrimarySlot) : nullptr;
     if (Entry == nullptr ||
@@ -1124,10 +1167,22 @@ void EditorLifecycle::SynchronizeShowcaseGizmoAnchor() noexcept
     const float WorldRad   = std::max(0.18f, DistToCam * TanHalfFov * 0.48f);
     const uint32_t SpaceIdx = Panes->Viewport.QueryDisplaySettings().GizmoCoordinateSpaceIndex % 3u;
     WorldTransformGizmo.ConfigureCoordinateSpace(static_cast<Editor::GizmoCoordinateSpace>(SpaceIdx));
+    Mathematics::Axis3D ParentEuler { 0.0f, 0.0f, 0.0f };
+    if (Entry->EnclosingToken.Valid())
+    {
+        if (const OutlinerRecordEntry* ParEntry = Panes->Outliner.FindEntry(Entry->EnclosingToken))
+        {
+            if (ParEntry->Category != ConstructSlotCategory::Folder)
+            {
+                ParentEuler = { ParEntry->RotationX, ParEntry->RotationY, ParEntry->RotationZ };
+            }
+        }
+    }
     WorldTransformGizmo.ConfigureAnchor(
         Pivot,
         WorldRad,
-        Mathematics::Axis3D{ Entry->RotationX, Entry->RotationY, Entry->RotationZ });
+        Mathematics::Axis3D{ Entry->RotationX, Entry->RotationY, Entry->RotationZ },
+        ParentEuler);
     LastGizmoSlot = PrimarySlot;
 }
 
@@ -1650,19 +1705,58 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
                     SelectedEntry->RotationX = GizmoActiveTransform.Rotation.X;
                     SelectedEntry->RotationY = GizmoActiveTransform.Rotation.Y;
                     SelectedEntry->RotationZ = GizmoActiveTransform.Rotation.Z;
+                    Mathematics::Axis3D DragParentEuler { 0.0f, 0.0f, 0.0f };
+                    if (SelectedEntry->EnclosingToken.Valid())
+                    {
+                        if (const OutlinerRecordEntry* ParEntry = Panes->Outliner.FindEntry(SelectedEntry->EnclosingToken))
+                        {
+                            if (ParEntry->Category != ConstructSlotCategory::Folder)
+                            {
+                                DragParentEuler = { ParEntry->RotationX, ParEntry->RotationY, ParEntry->RotationZ };
+                            }
+                        }
+                    }
                     WorldTransformGizmo.ConfigureAnchor(
                         GizmoActiveTransform.Position,
                         WorldTransformGizmo.QueryWorldRadius(),
-                        Mathematics::Axis3D{ SelectedEntry->RotationX, SelectedEntry->RotationY, SelectedEntry->RotationZ });
-                    if (SimulationAdapter.InspectWorldExchange().QueryActive() &&
-                        ShowcaseBundle != nullptr &&
-                        SelectedEntry->BoundClusterInstanceOrdinal < ShowcaseBundle->Scene.ClusterInstances.size())
+                        Mathematics::Axis3D{ SelectedEntry->RotationX, SelectedEntry->RotationY, SelectedEntry->RotationZ },
+                        DragParentEuler);
+
+                    // Immediately propagate parent transform delta to all nested Outliner children (wheels, fixtures, IES/LTC lights)
+                    std::vector<OutlinerSlotToken> MovedChildren {};
+                    if (ShowcaseBundle != nullptr)
                     {
-                        (void)SimulationAdapter.AccessWorldExchange().SubmitGizmoClusterPose(
-                            SelectedEntry->BoundClusterInstanceOrdinal,
-                            GizmoActiveTransform.Position,
-                            Mathematics::Axis3D{ SelectedEntry->RotationX, SelectedEntry->RotationY, SelectedEntry->RotationZ },
-                            true);
+                        (void)GeometricRaster::PropagateShowcaseOutlinerHierarchyPoses(
+                            Panes->Outliner,
+                            *ShowcaseBundle,
+                            SimulationAdapter.InspectWorldExchange().QueryActive(),
+                            LastGizmoSlot,
+                            &MovedChildren);
+                    }
+
+                    if (SimulationAdapter.InspectWorldExchange().QueryActive() && ShowcaseBundle != nullptr)
+                    {
+                        if (SelectedEntry->BoundClusterInstanceOrdinal < ShowcaseBundle->Scene.ClusterInstances.size())
+                        {
+                            (void)SimulationAdapter.AccessWorldExchange().SubmitGizmoClusterPose(
+                                SelectedEntry->BoundClusterInstanceOrdinal,
+                                GizmoActiveTransform.Position,
+                                Mathematics::Axis3D{ SelectedEntry->RotationX, SelectedEntry->RotationY, SelectedEntry->RotationZ },
+                                true);
+                        }
+                        for (const OutlinerSlotToken ChildTok : MovedChildren)
+                        {
+                            if (const OutlinerRecordEntry* ChildEntry = Panes->Outliner.FindEntry(ChildTok);
+                                ChildEntry != nullptr &&
+                                ChildEntry->BoundClusterInstanceOrdinal < ShowcaseBundle->Scene.ClusterInstances.size())
+                            {
+                                (void)SimulationAdapter.AccessWorldExchange().SubmitGizmoClusterPose(
+                                    ChildEntry->BoundClusterInstanceOrdinal,
+                                    { ChildEntry->PositionX, ChildEntry->PositionY, ChildEntry->PositionZ },
+                                    { ChildEntry->RotationX, ChildEntry->RotationY, ChildEntry->RotationZ },
+                                    true);
+                            }
+                        }
                     }
                     SceneChanged = true;
                 }
@@ -3475,7 +3569,32 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
         if (WorldSimStepped)
         {
             PendingInteractionWorldRefresh = true;
+            PendingInteractionSceneSync    = true;
+            PendingInteractionFastDrag     = true;
             SynchronizeShowcaseGizmoAnchor();
+
+            // In Play mode (not Simulate), smoothly track the driven Hero vehicle once it is moving unless user is flying camera
+            if (WorkspaceSessionPanes* ActivePanes = Workspaces.AccessActivePanes();
+                ActivePanes != nullptr &&
+                ShowcaseBundle != nullptr &&
+                ActivePanes->Viewport.QueryExecutionMode() == ViewportExecutionMode::Play &&
+                !RightMouseFlyActive &&
+                !CameraInteractiveDrag)
+            {
+                const auto Lease = SimulationAdapter.InspectWorldExchange().AcquireLatestReading();
+                if (Lease.Valid() && Lease->HeroVehicle.Active && Lease->HeroVehicle.SpeedKph > 1.2f)
+                {
+                    const Mathematics::Axis3D CarPos   = Lease->HeroVehicle.ChassisPositionZUp;
+                    const Mathematics::Axis3D CarEuler = Lease->HeroVehicle.ChassisEulerDegreesZUp;
+                    const Mathematics::Axis3D CarFwd   = Mathematics::RotateVectorByEulerZyxDegrees({ 1.0f, 0.0f, 0.0f }, CarEuler);
+                    const Mathematics::Axis3D ChaseEye = CarPos - CarFwd * 6.4f + Mathematics::Axis3D{ 0.0f, 0.0f, 2.05f };
+                    const Mathematics::Axis3D ChaseTgt = CarPos + CarFwd * 1.6f + Mathematics::Axis3D{ 0.0f, 0.0f, 0.72f };
+                    const float Alpha = std::clamp(static_cast<float>(SafeStep) * 4.5f, 0.02f, 0.35f);
+                    DesiredCameraOrigin = Mathematics::InterpolateLinear(DesiredCameraOrigin, ChaseEye, Alpha);
+                    DesiredCameraTarget = Mathematics::InterpolateLinear(DesiredCameraTarget, ChaseTgt, Alpha);
+                    DesiredCameraValid  = true;
+                }
+            }
         }
     }
     if (ShowcaseBundle != nullptr)
@@ -3938,15 +4057,35 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                     ProjectSceneSimSeconds,
                     *ShowcaseBundle,
                     ProjectAdapterMaterialsDirty);
+                if (ProjectAdapterMutated)
+                {
+                    for (const auto& Obj : ShowcaseBundle->Objects)
+                    {
+                        if (Obj.Title == "Dynamic Emissive Orb" && Obj.SlotToken.Valid())
+                        {
+                            if (OutlinerRecordEntry* OrbEntry = Panes->Outliner.AccessEntry(Obj.SlotToken))
+                            {
+                                OrbEntry->PositionX = Obj.CenterWorld.X;
+                                OrbEntry->PositionY = Obj.CenterWorld.Y;
+                                OrbEntry->PositionZ = Obj.CenterWorld.Z;
+                            }
+                            break;
+                        }
+                    }
+                }
             }
 
             bool       NeedsPrep = false;
             const bool UseGpuDynamicSync = GpuReady;
+            const bool PhysicsOwnsRigid  = SimulationAdapter.InspectWorldExchange().QueryActive();
+            const OutlinerSlotToken DragRoot = WorldTransformGizmo.QueryDragging() ? LastGizmoSlot : OutlinerSlotToken{};
             const bool SceneMutated = GeometricRaster::SynchronizeShowcaseGallerySceneLive(
                 Panes->Outliner,
                 *ShowcaseBundle,
                 NeedsPrep,
-                UseGpuDynamicSync) || ApocalypticSimMutated || WorldRegisterMutated || ProjectAdapterMutated;
+                UseGpuDynamicSync,
+                PhysicsOwnsRigid,
+                DragRoot) || WorldSimStepped || ApocalypticSimMutated || WorldRegisterMutated || ProjectAdapterMutated;
             if (SceneMutated && !NeedsPrep && GpuReady && GpuWorldRenderer != nullptr)
             {
                 if (ProjectAdapterMaterialsDirty)
@@ -4494,6 +4633,10 @@ void EditorLifecycle::Finalize() noexcept
 
 bool EditorLifecycle::BeginWorldSimulationPlay(std::string* OutError)
 {
+    if (WorldPlacements.QueryLivePlacementCount() == 0u)
+    {
+        return false;
+    }
 #if FRONTIER_SIM_OVERLAY_HAS_VULKAN
     (void)SimulationAdapter.EnsureVulkanAttached(WorldSimulation);
 #endif

@@ -92,6 +92,7 @@ struct WorldPhysicsDirective
 struct WorldClusterPoseReading
 {
     uint32_t                          ClusterOrdinal    = UINT32_MAX;
+    OutlinerSlotToken                 OutlinerSlot      {};
     PhysicsSpace::RigidMotionCategory MotionCategory    = PhysicsSpace::RigidMotionCategory::Static;
     Mathematics::Axis3D               PositionZUp       { 0.0f, 0.0f, 0.0f };
     Mathematics::Axis3D               EulerDegreesZUp   { 0.0f, 0.0f, 0.0f };
@@ -103,7 +104,9 @@ struct WorldHeroVehicleReading
 {
     bool                                                  Active                 = false;
     uint32_t                                              ChassisClusterOrdinal  = UINT32_MAX;
+    OutlinerSlotToken                                     ChassisOutlinerSlot    {};
     std::array<uint32_t, 4u>                              WheelClusterOrdinals   { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    std::array<OutlinerSlotToken, 4u>                     WheelOutlinerSlots     {};
     Mathematics::Axis3D                                   ChassisPositionZUp     { 0.0f, 0.0f, 0.0f };
     Mathematics::Axis3D                                   ChassisEulerDegreesZUp { 0.0f, 0.0f, 0.0f };
     std::array<Mathematics::Axis3D, 4u>                   WheelPositionsZUp      {};
@@ -306,9 +309,12 @@ private:
     double                                                                          SimulatedSeconds_    = 0.0;
 
     // Visual-only Step 4 Neo-Hookean 1,080-tet FEM tyre state (main/render thread only — zero force feedback into Jolt!)
-    Deformable::VehicleTireDeformBridge                                             VisualFemTyres_      {};
-    std::array<std::vector<Mathematics::Axis3D>, 4u>                                RestWheelPositions_  {};
-    float                                                                           VisualSimClockSec_   = 0.0f;
+    Deformable::VehicleTireDeformBridge                                                 VisualFemTyres_            {};
+    std::array<std::vector<Mathematics::Axis3D>, 4u>                                    RestWheelPositions_        {};
+    std::array<const SpatialAcceleration::ClusterPyramid*, 4u>                          OriginalWheelPyramids_     { nullptr, nullptr, nullptr, nullptr };
+    std::array<std::unique_ptr<SpatialAcceleration::ClusterPyramid>, 4u>                OwnedHeroWheelPyramids_    {};
+    std::vector<std::unique_ptr<SpatialAcceleration::ClusterPyramid>>                   RetiredHeroWheelPyramids_  {};
+    float                                                                               VisualSimClockSec_         = 0.0f;
     uint64_t                                                                        LastSyncedStep_      = 0ull;
 
     // Pre-Play Edit-mode state restored on StopSession
