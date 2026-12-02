@@ -123,6 +123,9 @@ struct ViewportDisplaySettings
     uint32_t EmissiveShadowRayBudget = 2u;   // [cnt] - Emissive shadow/visibility ray budget [1..8]
     uint32_t GizmoCoordinateSpaceIndex = 0u; // [idx] - 0=Local (default), 1=Global, 2=World
     uint32_t MatcapChannelIndex    = 0u;     // [idx] - 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
+    uint32_t MatcapShadowIndex     = 1u;     // [0..2]- 0=None, 1=Contact, 2=Soft BVH shadow
+    bool     MatcapCavityEnabled   = true;   // [-]   - Studio crevice & ridge cavity shading toggle
+    float    MatcapCavityStrength  = 1.0f;   // [0-2] - Cavity contrast multiplier
     float    MatcapRimGain         = 0.35f;  // [0-1] - MatCap silhouette rim boost
     float    CameraFocalLengthMm   = 35.0f;  // [mm]  - Active viewport camera focal length [12..200]
     float    CameraSensorWidthMm   = 36.0f;  // [mm]  - Active viewport camera sensor width [12..70]

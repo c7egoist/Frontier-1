@@ -50,8 +50,9 @@ float CelestialPhaseHG(float CosTheta, float AnisotropyG)
 
 float CelestialPixelJitter(float2 PixelCoord, float TimeSeconds)
 {
-    float Temporal = frac(TimeSeconds * 3.0);
-    return CelestialHash13(float3(PixelCoord, Temporal));
+    (void)PixelCoord;
+    (void)TimeSeconds;
+    return 0.5;
 }
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -103,14 +104,8 @@ float4 SampleCloudErosion(float3 Coordinate, float FootprintM, float PeriodM)
 
 float CloudBlueJitter(float2 Pixel)
 {
-    if (Pixel.x < 0.0)
-    {
-        return clamp(Pixel.y, 0.0, 0.9999);
-    }
-    uint X = uint(floor(Pixel.x)) & 3u;
-    uint Y = uint(floor(Pixel.y)) & 3u;
-    uint B = ((X ^ Y) & 1u) * 8u + (Y & 1u) * 4u + (((X ^ Y) >> 1u) & 1u) * 2u + ((Y >> 1u) & 1u);
-    return (float(B) + 0.5) * 0.0625;
+    (void)Pixel;
+    return 0.5;
 }
 
 #endif

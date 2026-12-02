@@ -179,6 +179,7 @@ namespace
     OutBundle.Scene.Atmosphere           = SrcScene.Atmosphere;
     OutBundle.Scene.Sun                  = SrcScene.Sun;
     OutBundle.Scene.SkyRadiance          = SrcScene.SkyRadiance;
+    OutBundle.Scene.Portals              = SrcScene.Portals;
 
     const std::size_t InstanceCount = std::min(SrcGeometries.size(), SrcScene.ClusterInstances.size());
     OutBundle.DynamicGeometryAssets.reserve(InstanceCount);

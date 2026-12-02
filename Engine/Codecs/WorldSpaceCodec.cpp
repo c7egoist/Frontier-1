@@ -215,6 +215,57 @@ SpaceContainerPayload WorldSpaceEncoder::BuildPayload(
         Payload.DomainManifest.insert_or_assign("MeasuredLuminaires", std::move(MeasArr));
     }
 
+    if (!Model.Portals.empty())
+    {
+        auto PackEndpoint = [&](const World::PortalEndpointPose& Ep) -> toml::table
+        {
+            toml::table T{};
+            T.insert_or_assign("CenterWorld", PackWorldVec3(Ep.CenterWorld.X, Ep.CenterWorld.Y, Ep.CenterWorld.Z));
+            T.insert_or_assign("RightAxisWorld", PackWorldVec3(Ep.RightAxisWorld.X, Ep.RightAxisWorld.Y, Ep.RightAxisWorld.Z));
+            T.insert_or_assign("UpAxisWorld", PackWorldVec3(Ep.UpAxisWorld.X, Ep.UpAxisWorld.Y, Ep.UpAxisWorld.Z));
+            T.insert_or_assign("NormalAxisWorld", PackWorldVec3(Ep.NormalAxisWorld.X, Ep.NormalAxisWorld.Y, Ep.NormalAxisWorld.Z));
+            T.insert_or_assign("WorldRegionOrdinal", static_cast<int64_t>(Ep.WorldRegionOrdinal));
+            T.insert_or_assign("SkyUpperRgb", PackWorldVec3(Ep.SkyUpperRgb.R, Ep.SkyUpperRgb.G, Ep.SkyUpperRgb.B));
+            T.insert_or_assign("SkyLowerRgb", PackWorldVec3(Ep.SkyLowerRgb.R, Ep.SkyLowerRgb.G, Ep.SkyLowerRgb.B));
+            T.insert_or_assign("SunDirectionWorld", PackWorldVec3(Ep.SunDirectionWorld.X, Ep.SunDirectionWorld.Y, Ep.SunDirectionWorld.Z));
+            T.insert_or_assign("SunRadianceRgb", PackWorldVec3(Ep.SunRadianceRgb.R, Ep.SunRadianceRgb.G, Ep.SunRadianceRgb.B));
+            T.insert_or_assign("SurfaceFrictionMultiplier", static_cast<double>(Ep.SurfaceFrictionMultiplier));
+            T.insert_or_assign("GravityScale", static_cast<double>(Ep.GravityScale));
+            return T;
+        };
+
+        toml::array PortalArr{};
+        for (const World::PortalPairSpecification& P : Model.Portals)
+        {
+            toml::table Tbl{};
+            Tbl.insert_or_assign("Enabled", P.Enabled);
+            Tbl.insert_or_assign("Bidirectional", P.Bidirectional);
+            Tbl.insert_or_assign("Shape", static_cast<int64_t>(P.Shape));
+            Tbl.insert_or_assign("HalfWidthMeters", static_cast<double>(P.HalfWidthMeters));
+            Tbl.insert_or_assign("HalfHeightMeters", static_cast<double>(P.HalfHeightMeters));
+            Tbl.insert_or_assign("PolygonSides", static_cast<int64_t>(P.PolygonSides));
+            Tbl.insert_or_assign("RimThicknessMeters", static_cast<double>(P.RimThicknessMeters));
+            Tbl.insert_or_assign("RimColorEntryRgb", PackWorldVec3(P.RimColorEntryRgb.R, P.RimColorEntryRgb.G, P.RimColorEntryRgb.B));
+            Tbl.insert_or_assign("RimColorExitRgb", PackWorldVec3(P.RimColorExitRgb.R, P.RimColorExitRgb.G, P.RimColorExitRgb.B));
+            if (!P.CustomPolygonUv.empty())
+            {
+                toml::array UvArr{};
+                for (const auto& Uv : P.CustomPolygonUv)
+                {
+                    toml::array Pair{};
+                    Pair.push_back(static_cast<double>(Uv.X));
+                    Pair.push_back(static_cast<double>(Uv.Y));
+                    UvArr.push_back(std::move(Pair));
+                }
+                Tbl.insert_or_assign("CustomPolygonUv", std::move(UvArr));
+            }
+            Tbl.insert_or_assign("Entry", PackEndpoint(P.Entry));
+            Tbl.insert_or_assign("Exit", PackEndpoint(P.Exit));
+            PortalArr.push_back(std::move(Tbl));
+        }
+        Payload.DomainManifest.insert_or_assign("Portals", std::move(PortalArr));
+    }
+
     if (OptionalRevision != nullptr)
     {
         RevisionEncoder::AttachRevisionSections(*OptionalRevision, Payload);
@@ -397,6 +448,62 @@ bool WorldSpaceDecoder::ExtractModel(
                 Lum.RangeMeters  = static_cast<float>((*Tbl)["RangeMeters"].value_or(24.0));
                 Lum.RadiusMeters = static_cast<float>((*Tbl)["RadiusMeters"].value_or(0.06));
                 OutModel.MeasuredLuminairePlacements.push_back(std::move(Lum));
+            }
+        }
+    }
+
+    if (const auto* PortalArr = Payload.DomainManifest["Portals"].as_array())
+    {
+        auto UnpackEndpoint = [&](const toml::table* T, World::PortalEndpointPose& Ep)
+        {
+            if (T == nullptr)
+            {
+                return;
+            }
+            UnpackWorldVec3((*T)["CenterWorld"], Ep.CenterWorld.X, Ep.CenterWorld.Y, Ep.CenterWorld.Z);
+            UnpackWorldVec3((*T)["RightAxisWorld"], Ep.RightAxisWorld.X, Ep.RightAxisWorld.Y, Ep.RightAxisWorld.Z);
+            UnpackWorldVec3((*T)["UpAxisWorld"], Ep.UpAxisWorld.X, Ep.UpAxisWorld.Y, Ep.UpAxisWorld.Z);
+            UnpackWorldVec3((*T)["NormalAxisWorld"], Ep.NormalAxisWorld.X, Ep.NormalAxisWorld.Y, Ep.NormalAxisWorld.Z);
+            Ep.WorldRegionOrdinal = static_cast<uint32_t>((*T)["WorldRegionOrdinal"].value_or(int64_t{ 0 }));
+            UnpackWorldVec3((*T)["SkyUpperRgb"], Ep.SkyUpperRgb.R, Ep.SkyUpperRgb.G, Ep.SkyUpperRgb.B);
+            UnpackWorldVec3((*T)["SkyLowerRgb"], Ep.SkyLowerRgb.R, Ep.SkyLowerRgb.G, Ep.SkyLowerRgb.B);
+            UnpackWorldVec3((*T)["SunDirectionWorld"], Ep.SunDirectionWorld.X, Ep.SunDirectionWorld.Y, Ep.SunDirectionWorld.Z);
+            UnpackWorldVec3((*T)["SunRadianceRgb"], Ep.SunRadianceRgb.R, Ep.SunRadianceRgb.G, Ep.SunRadianceRgb.B);
+            Ep.SurfaceFrictionMultiplier = static_cast<float>((*T)["SurfaceFrictionMultiplier"].value_or(1.0));
+            Ep.GravityScale              = static_cast<float>((*T)["GravityScale"].value_or(1.0));
+        };
+
+        for (const toml::node& Elem : *PortalArr)
+        {
+            if (const auto* Tbl = Elem.as_table())
+            {
+                World::PortalPairSpecification P{};
+                P.Enabled            = (*Tbl)["Enabled"].value_or(true);
+                P.Bidirectional      = (*Tbl)["Bidirectional"].value_or(true);
+                P.Shape              = static_cast<World::PortalApertureShapeCategory>((*Tbl)["Shape"].value_or(int64_t{ 0 }));
+                P.HalfWidthMeters    = static_cast<float>((*Tbl)["HalfWidthMeters"].value_or(2.60));
+                P.HalfHeightMeters   = static_cast<float>((*Tbl)["HalfHeightMeters"].value_or(1.65));
+                P.PolygonSides       = static_cast<uint32_t>((*Tbl)["PolygonSides"].value_or(int64_t{ 6 }));
+                P.RimThicknessMeters = static_cast<float>((*Tbl)["RimThicknessMeters"].value_or(0.12));
+                UnpackWorldVec3((*Tbl)["RimColorEntryRgb"], P.RimColorEntryRgb.R, P.RimColorEntryRgb.G, P.RimColorEntryRgb.B);
+                UnpackWorldVec3((*Tbl)["RimColorExitRgb"], P.RimColorExitRgb.R, P.RimColorExitRgb.G, P.RimColorExitRgb.B);
+                if (const auto* UvArr = (*Tbl)["CustomPolygonUv"].as_array())
+                {
+                    for (const toml::node& UvElem : *UvArr)
+                    {
+                        if (const auto* Pair = UvElem.as_array(); Pair != nullptr && Pair->size() >= 2u)
+                        {
+                            P.CustomPolygonUv.push_back({
+                                static_cast<float>((*Pair)[0].value_or(0.0)),
+                                static_cast<float>((*Pair)[1].value_or(0.0)),
+                            });
+                        }
+                    }
+                }
+                UnpackEndpoint((*Tbl)["Entry"].as_table(), P.Entry);
+                UnpackEndpoint((*Tbl)["Exit"].as_table(), P.Exit);
+                P.NormalizeAxes();
+                OutModel.Portals.push_back(std::move(P));
             }
         }
     }

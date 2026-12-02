@@ -208,10 +208,8 @@ uint RayMedium(TransportPathRay Ray)        { return (Ray.PackedCounters >> 16u)
 
 uint2 ResolveBlueNoiseShift(uint PairIndex)
 {
-    uint2 Offset = uint2((PairIndex * 3242174890u) >> 26u, (PairIndex * 2447445413u) >> 26u);
-    int2  Texel  = int2((gBlueNoiseOrigin + Offset) & uint2(63u, 63u));
-    uint  Ranks  = BlueNoiseRanks.Load(int3(Texel, 0));
-    return uint2((Ranks & 0xfffu) << 20u, ((Ranks >> 16u) & 0xfffu) << 20u);
+    (void)PairIndex;
+    return uint2(0u, 0u);
 }
 
 float2 QuadraturePair(uint SampleIndex, uint PairIndex)

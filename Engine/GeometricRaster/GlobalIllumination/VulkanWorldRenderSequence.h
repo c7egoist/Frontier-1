@@ -206,6 +206,8 @@ private:
         float                    CachedScaleX              = 1.0f;
         float                    CachedScaleY              = 1.0f;
         float                    CachedScaleZ              = 1.0f;
+        float                    CachedRollDeg             = 0.0f;
+        float                    CachedPitchDeg            = 0.0f;
         float                    CachedYawDeg              = 0.0f;
         Mathematics::Axis3D      CachedTranslation         { 0.0f, 0.0f, 0.0f };
         uint32_t                 CachedMaterialSlot        = 0u;

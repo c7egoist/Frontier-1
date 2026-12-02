@@ -470,12 +470,12 @@ struct SteeringRackSpecification
     float AckermannBlend            = 0.85f;   // [-]    - 0 = parallel, 1 = pure kinematic Ackermann
     float RackRateRadPerSec         = 4.8f;    // [rad/s]- Column actuation slew rate
     bool  EnableVariableRatio       = true;
-    float VariableRatioStartMps     = 10.0f;   // [m/s]  - ~36 km/h
-    float VariableRatioMaxMps       = 55.0f;   // [m/s]  - ~198 km/h
-    float VariableRatioMinScale     = 0.36f;   // [-]    - High-speed steering authority scale
-    bool  EnableStabilityLimiter    = true;
-    float CriticalBodySlipRad       = 0.19f;   // [rad]  - ~11 deg body slip threshold
-    float StabilityMinAuthority     = 0.40f;   // [-]    - Minimum counter-steer authority floor
+    float VariableRatioStartMps     = 18.0f;   // [m/s]  - ~65 km/h
+    float VariableRatioMaxMps       = 65.0f;   // [m/s]  - ~234 km/h
+    float VariableRatioMinScale     = 0.68f;   // [-]    - High-speed steering authority scale
+    bool  EnableStabilityLimiter    = false;
+    float CriticalBodySlipRad       = 0.35f;   // [rad]  - ~20 deg severe spin-out threshold
+    float StabilityMinAuthority     = 0.85f;   // [-]    - Minimum authority floor
 };
 
 //------------------------------------------------------------------------------------------------------------------------

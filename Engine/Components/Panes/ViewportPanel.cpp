@@ -1884,7 +1884,7 @@ void ViewportPanel::RenderSettingsSheet(
     const float SheetW = 286.0f;
     // Dedicated Render Settings panel: height adapts cleanly to both active section and active render engine.
     const uint32_t ActiveEngine = DisplaySettings.RenderEngineIndex;
-    const float RenderSecH = (ActiveEngine == 0u) ? 356.0f
+    const float RenderSecH = (ActiveEngine == 0u) ? 420.0f
                            : (ActiveEngine >= 4u) ? 344.0f
                            : (ActiveEngine == 2u) ? 592.0f
                            : 560.0f;
@@ -1991,7 +1991,6 @@ void ViewportPanel::RenderSettingsSheet(
 
     if (IsMatCap)
     {
-        // MatCap only uses studio clay/ceramic/metallic/normal shading (no lighting/shadows/GI/GTAO/reflections)
         WorkspaceAppearance::ConstructWeightedText(
             Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
             WorkspaceSurfaceColors::SecondaryInk, "MatCap");
@@ -2015,6 +2014,13 @@ void ViewportPanel::RenderSettingsSheet(
             }
         }
         RowY += 32.0f;
+
+        bool ShadowsOn = (DisplaySettings.MatcapShadowIndex != 0u);
+        ConstructToggleRow("Shadows", ShadowsOn);
+        DisplaySettings.MatcapShadowIndex = ShadowsOn
+            ? (DisplaySettings.MatcapShadowIndex == 0u ? 1u : DisplaySettings.MatcapShadowIndex)
+            : 0u;
+        ConstructToggleRow("Cavity", DisplaySettings.MatcapCavityEnabled);
     }
     else if (IsSurfelGi)
     {

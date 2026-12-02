@@ -294,6 +294,7 @@ bool AutoSpaceSpaceResourceArchive::BakeLobbyToDisk(
     WorldDoc.SolarAtmosphereEnabled  = SrcScene.Atmosphere.Solar.SolarEnabled;
     WorldDoc.SkyAtmosphereEnabled    = SrcScene.Atmosphere.Medium.AtmosphereEnabled;
     WorldDoc.VolumetricCloudsEnabled = SrcScene.Atmosphere.Clouds.CloudsEnabled;
+    WorldDoc.Portals                 = SrcScene.Portals;
 
     if (!SrcCameras.empty())
     {
@@ -634,6 +635,7 @@ bool AutoSpaceSpaceResourceArchive::LoadLobbyFromDisk(
     OutBundle.Scene.Atmosphere.Solar.SolarEnabled        = WorldDoc.SolarAtmosphereEnabled;
     OutBundle.Scene.Atmosphere.Medium.AtmosphereEnabled  = WorldDoc.SkyAtmosphereEnabled;
     OutBundle.Scene.Atmosphere.Clouds.CloudsEnabled      = WorldDoc.VolumetricCloudsEnabled;
+    OutBundle.Scene.Portals                              = WorldDoc.Portals;
 
     // 3. Load Area Luminaires from .PhotometrySpace
     for (const auto& AreaPlace : WorldDoc.AreaLuminairePlacements)

@@ -174,14 +174,14 @@ bool EditorLifecycle::Initialize(const EditorStartupConfiguration& Configuration
     {
         std::vector<OutlinerConstructTemplate> Templates;
         Templates.reserve(15u);
-        Templates.push_back({ "Add Box Geometry",      "Box Specimen",      "Geometry",    "Box · OpenPBR Surface",      ConstructSlotCategory::GeometryVolume, "geom:primitive"     });
-        Templates.push_back({ "Add Sphere Geometry",   "Sphere Specimen",   "Geometry",    "Sphere · OpenPBR Surface",   ConstructSlotCategory::GeometryVolume, "geom:primitive"     });
-        Templates.push_back({ "Add Cylinder Geometry", "Cylinder Specimen", "Geometry",    "Cylinder · OpenPBR Surface", ConstructSlotCategory::GeometryVolume, "geom:primitive"     });
-        Templates.push_back({ "Add Cone Geometry",     "Cone Specimen",     "Geometry",    "Cone · OpenPBR Surface",     ConstructSlotCategory::GeometryVolume, "geom:primitive"     });
-        Templates.push_back({ "Add Torus Geometry",    "Torus Specimen",    "Geometry",    "Torus · OpenPBR Surface",    ConstructSlotCategory::GeometryVolume, "geom:primitive"     });
-        Templates.push_back({ "Add Point Light",       "Point Light",       "Lighting",    "Omnidirectional Luminaire",  ConstructSlotCategory::PointLuminaire, "light:point"        });
-        Templates.push_back({ "Add Spot Light",        "Spot Light",        "Lighting",    "Focused Cone Spotlight",     ConstructSlotCategory::PointLuminaire, "light:spot"         });
-        Templates.push_back({ "Add Area Light",        "Area Quad Light",   "Lighting",    "LTC Polygonal Quad Light",   ConstructSlotCategory::PointLuminaire, "light:area"         });
+        Templates.push_back({ "Add Box Geometry",      "Box Specimen",      "Geometry",    "Box · OpenPBR Surface",      ConstructSlotCategory::GeometryVolume, "geometry:box"       });
+        Templates.push_back({ "Add Sphere Geometry",   "Sphere Specimen",   "Geometry",    "Sphere · OpenPBR Surface",   ConstructSlotCategory::GeometryVolume, "geometry:sphere"    });
+        Templates.push_back({ "Add Cylinder Geometry", "Cylinder Specimen", "Geometry",    "Cylinder · OpenPBR Surface", ConstructSlotCategory::GeometryVolume, "geometry:cylinder"  });
+        Templates.push_back({ "Add Cone Geometry",     "Cone Specimen",     "Geometry",    "Cone · OpenPBR Surface",     ConstructSlotCategory::GeometryVolume, "geometry:cone"      });
+        Templates.push_back({ "Add Torus Geometry",    "Torus Specimen",    "Geometry",    "Torus · OpenPBR Surface",    ConstructSlotCategory::GeometryVolume, "geometry:torus"     });
+        Templates.push_back({ "Add Point Light",       "Point Light",       "Lights",      "Omnidirectional Luminaire",  ConstructSlotCategory::PointLuminaire, "light:point"        });
+        Templates.push_back({ "Add Spot Light",        "Spot Light",        "Lights",      "Focused Cone Spotlight",     ConstructSlotCategory::PointLuminaire, "light:spot"         });
+        Templates.push_back({ "Add Area Light",        "Area Quad Light",   "Lights",      "LTC Polygonal Quad Light",   ConstructSlotCategory::PointLuminaire, "light:area"         });
         Templates.push_back({ "Add Scene Camera",      "Scene Camera",      "Camera",      "Perspective Optical Camera", ConstructSlotCategory::OpticsCamera,   "camera:perspective" });
         Templates.push_back({ "Add Atmosphere",        "Atmosphere",        "Environment", "Rayleigh / Mie / Ozone Sky", ConstructSlotCategory::LayerGroup,     "env:atmosphere"     });
         Templates.push_back({ "Add Sun",               "Sun",               "Environment", "Solar Ephemeris & Direct",   ConstructSlotCategory::PointLuminaire, "env:sun"            });
@@ -439,7 +439,7 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
     ProjectEditorSceneResult AdapterSceneResult {};
     bool                     AdapterSceneLoaded = false;
 
-    const bool LoadedWorldFileAuthoritative = (!ApocalypticCitySessionActive && !BlankPlaneSkySessionActive);
+    const bool LoadedWorldFileAuthoritative = !ApocalypticCitySessionActive;
     if (ApocalypticCitySessionActive)
     {
         GeometricRaster::BuildApocalypticCityRacingScene(*ShowcaseBundle, ApocalypticCitySim, RenderWidthPx, RenderHeightPx);
@@ -702,6 +702,11 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
                     ActivePanes->Outliner,
                     ShowcaseBundle->Scene,
                     &ActivePanes->Viewport.AccessDisplaySettings());
+                bool NeedsRebuild = false;
+                if (GeometricRaster::SynchronizeShowcaseGallerySceneLive(ActivePanes->Outliner, *ShowcaseBundle, NeedsRebuild))
+                {
+                    SynchronizeShowcaseRendererAfterEdit(NeedsRebuild);
+                }
                 Inspectors.NotifyExternalMutation();
                 PendingInteractionWorldRefresh = true;
                 PendingInteractionSceneSync    = true;
@@ -3170,6 +3175,9 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     RenderConfig.SurfelBaseSpacingM       = std::clamp(DisplayCfg.SurfelBaseSpacingM, 0.10f, 0.60f);
     RenderConfig.EmissiveShadowRayBudget = std::clamp(DisplayCfg.EmissiveShadowRayBudget, 1u, 8u);
     RenderConfig.MatcapChannelIndex     = std::min(3u, DisplayCfg.MatcapChannelIndex);
+    RenderConfig.MatcapShadowIndex      = std::min(2u, DisplayCfg.MatcapShadowIndex);
+    RenderConfig.MatcapCavityEnabled    = DisplayCfg.MatcapCavityEnabled;
+    RenderConfig.MatcapCavityStrength   = std::clamp(DisplayCfg.MatcapCavityStrength, 0.0f, 2.0f);
     RenderConfig.MatcapRimGain          = std::clamp(DisplayCfg.MatcapRimGain, 0.0f, 1.0f);
     RenderConfig.PathTraceSamples       = std::clamp(DisplayCfg.PathTraceBatchSpp, 1u, 8u);
     RenderConfig.PathTraceTargetSpp     = DisplayCfg.PathTraceTargetSpp;
@@ -3836,14 +3844,16 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             {
                 ShowcaseRenderer->SynchronizeWorldAtmosphere(ShowcaseBundle->Scene);
             }
-            else if (Atmo.Medium.AtmosphereEnabled && (AtmoChanged || DisplayCfg.DayCyclePlaying))
+            else if ((Atmo.Medium.AtmosphereEnabled || Atmo.Solar.SolarEnabled) && (AtmoChanged || DisplayCfg.DayCyclePlaying))
             {
                 const auto Solved = GeometricRaster::CelestialEphemerisSolver::SolveSolarEphemeris(Atmo.Solar);
                 const float ObsAlt = Atmo.Medium.ObserverAltitudeMeters;
-                const auto Trans = GeometricRaster::AtmosphericSkySequence::ComputeSolarTransmittance(
-                    Solved.WorldDirectionToSun,
-                    Atmo.Medium,
-                    ObsAlt);
+                const auto Trans = Atmo.Medium.AtmosphereEnabled
+                    ? GeometricRaster::AtmosphericSkySequence::ComputeSolarTransmittance(
+                          Solved.WorldDirectionToSun,
+                          Atmo.Medium,
+                          ObsAlt)
+                    : Mathematics::LinearRGB{ 1.0f, 1.0f, 1.0f };
                 const bool IsOrbital = Atmo.Medium.OrbitalViewEnabled || (ObsAlt > Atmo.Medium.AtmosphereThicknessMeters);
                 const float SunVis = IsOrbital ? 1.0f : std::clamp((Solved.ElevationDegrees + 4.0f) / 10.0f, 0.0f, 1.0f);
                 ShowcaseBundle->Scene.Sun.DirectionToSun = Solved.WorldDirectionToSun;

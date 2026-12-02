@@ -4,9 +4,14 @@
 // 🧩 Automated verification of 2D multi-world portal math, half-through-portal vehicle straddle & clip planes,
 //    all-lobby live vehicle driving (including Lobby 1 -> Lobby 4 hot-switch), and World A -> World B Jolt portal transit.
 
+#include "Engine/Editor/Inspectors/InspectorInstanceRegister.h"
+#include "Engine/Editor/WorldEnvironmentRegistry.h"
+#include "Engine/GeometricRaster/GlobalIllumination/ShowcaseGalleryScene.h"
+#include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
 #include "Engine/World/PortalSystem.h"
 #include "Source/Gameplay/AutoSpaceLifecycle.h"
 #include "Source/Gameplay/LobbyLifecycle.h"
+#include "Source/Serialization/AutoSpaceSpaceResourceArchive.h"
 
 #include <cmath>
 #include <filesystem>
@@ -213,14 +218,19 @@ bool VerifyLobbySwitchDrivingTransit()
         Cmd.Category           = VehicleDirectiveCategory::DriverInput;
         Cmd.ThrottleNormalized = 1.0f;
         (void)Lobby.SubmitHeroVehicleDirective(Cmd);
-        bool ObservedStraddle = false;
-        bool ObservedSplitWheelWorlds = false;
+        bool  ObservedStraddle = false;
+        bool  ObservedSplitWheelWorlds = false;
+        float MaxPostTransitZ = -100.0f;
         for (int Step = 0; Step < 140; ++Step)
         {
             Lobby.TickSimulation(1.0 / 60.0);
             Axis3D CurPos {};
             float  CurYaw = 0.0f;
             Lobby.QueryHeroVehicleWorldPose(CurPos, CurYaw);
+            if (Lobby.QueryHeroPortalTransitCount() >= 1u)
+            {
+                MaxPostTransitZ = std::max(MaxPostTransitZ, CurPos.Z);
+            }
             const auto Ov = Frontier::World::EvaluateVehiclePortalOverlap(
                 Lobby.InspectWorldScene().Portals, CurPos, CurYaw, 2.35f, 0.96f, 0.65f);
             if (Ov.OverlapActive)
@@ -242,61 +252,269 @@ bool VerifyLobbySwitchDrivingTransit()
             return false;
         }
         if (Lobby.QueryHeroPortalTransitCount() < 1u ||
-            !(FinalPos.Y < -600.0f && FinalPos.Z > -1.0f && FinalPos.Z < 3.0f))
+            !(FinalPos.Y < -600.0f && FinalPos.Z > -0.15f && FinalPos.Z < 0.22f && MaxPostTransitZ < 0.22f))
         {
-            std::cerr << "[FAIL] Vehicle did not cleanly transit onto World B deck (transits="
-                      << Lobby.QueryHeroPortalTransitCount() << ", pos=("
-                      << FinalPos.X << ", " << FinalPos.Y << ", " << FinalPos.Z << "))\n";
+            std::cerr << "[FAIL] Vehicle did not cleanly transit onto World B deck without midair launch (transits="
+                      << Lobby.QueryHeroPortalTransitCount() << ", maxPostTransitZ=" << MaxPostTransitZ
+                      << ", pos=(" << FinalPos.X << ", " << FinalPos.Y << ", " << FinalPos.Z << "))\n";
             return false;
         }
-        std::cout << "[OK] Lobby 1 -> Lobby 4 hot-switch driving + split-wheel dual-world physics + World A -> World B transit: transits="
+        std::cout << "[OK] Lobby 1 -> Lobby 4 hot-switch driving + split-wheel dual-world physics + grounded World A -> World B transit: transits="
                   << Lobby.QueryHeroPortalTransitCount()
+                  << " maxZ=" << MaxPostTransitZ
                   << " final=(" << FinalPos.X << ", " << FinalPos.Y << ", " << FinalPos.Z << ") m\n";
 
-        // 4. Verify articulated 4-wheel rolling spin (RotationYDegrees) & Ackermann front steering (RotationZDegrees)!
+        // 4. Verify full 3D articulated 4-wheel rolling spin + non-pulsing held steering while accelerating!
         const auto& Instances = Lobby.InspectWorldScene().ClusterInstances;
         if (Instances.size() < 5u)
         {
             std::cerr << "[FAIL] Expected articulated chassis + 4 wheel instances in Lobby 4, got " << Instances.size() << "\n";
             return false;
         }
-        // ClusterInstances[0] = chassis, ClusterInstances[1..4] = FL, FR, RL, RR wheels
-        const float SpinFL = Instances[1u].RotationYDegrees;
-        const float SpinFR = Instances[2u].RotationYDegrees;
-        const float SpinRL = Instances[3u].RotationYDegrees;
-        const float SpinRR = Instances[4u].RotationYDegrees;
-        if (!(SpinFL > 180.0f && SpinFR > 180.0f && SpinRL > 180.0f && SpinRR > 180.0f))
-        {
-            std::cerr << "[FAIL] Wheels did not spin forward while driving: FL=" << SpinFL
-                      << " FR=" << SpinFR << " RL=" << SpinRL << " RR=" << SpinRR << " deg\n";
-            return false;
-        }
 
-        // Apply right steering input and verify front wheels (FL/FR) steer relative to chassis & rear wheels!
+        auto MeasureWheelSteerDeg = [&](std::size_t WheelInstIdx) -> float
+        {
+            Axis3D CX {}, CY {}, CZ {};
+            EvaluateEulerZyxBasisDegrees(
+                { Instances[0u].RotationXDegrees, Instances[0u].RotationYDegrees, Instances[0u].RotationZDegrees },
+                CX, CY, CZ);
+            Axis3D WX {}, WY {}, WZ {};
+            EvaluateEulerZyxBasisDegrees(
+                { Instances[WheelInstIdx].RotationXDegrees, Instances[WheelInstIdx].RotationYDegrees, Instances[WheelInstIdx].RotationZDegrees },
+                WX, WY, WZ);
+            // Wheel local Y is its spin axle! Project axle onto chassis horizontal plane (Fwd = CX, Left = CY).
+            const float AxleFwd  = EvaluateDot(WY, CX);
+            const float AxleLeft = EvaluateDot(WY, CY);
+            return std::atan2(AxleFwd, AxleLeft) * Frontier::Constants::RadToDegFloat;
+        };
+
+        auto MeasureWheelSpokeAngleRad = [&](std::size_t WheelInstIdx) -> float
+        {
+            Axis3D WX {}, WY {}, WZ {};
+            EvaluateEulerZyxBasisDegrees(
+                { Instances[WheelInstIdx].RotationXDegrees, Instances[WheelInstIdx].RotationYDegrees, Instances[WheelInstIdx].RotationZDegrees },
+                WX, WY, WZ);
+            const Axis3D Axle   = NormalizeAxis(WY, { 0.0f, 1.0f, 0.0f });
+            const Axis3D UpRef  { 0.0f, 0.0f, 1.0f };
+            const Axis3D RimFwd = NormalizeAxis(EvaluateCross(Axle, UpRef), { 1.0f, 0.0f, 0.0f });
+            const Axis3D RimUp  = EvaluateCross(RimFwd, Axle);
+            return std::atan2(EvaluateDot(WZ, RimFwd), EvaluateDot(WZ, RimUp));
+        };
+
         VehicleControlDirective SteerCmd {};
         SteerCmd.Category           = VehicleDirectiveCategory::DriverInput;
-        SteerCmd.ThrottleNormalized = 0.35f;
-        SteerCmd.SteeringNormalized = 0.90f;
+        SteerCmd.ThrottleNormalized = 1.0f;
+        SteerCmd.SteeringNormalized = 1.0f; // Full right lock + full throttle held simultaneously!
         (void)Lobby.SubmitHeroVehicleDirective(SteerCmd);
-        for (int Step = 0; Step < 24; ++Step)
+
+        float PrevSpokeRad[4] {};
+        float CumulativeSpinDeg[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+        for (int W = 0; W < 4; ++W)
+        {
+            PrevSpokeRad[W] = MeasureWheelSpokeAngleRad(static_cast<std::size_t>(1 + W));
+        }
+
+        float MinSettledSteerDeg =  999.0f;
+        float MaxSettledSteerDeg = -999.0f;
+        float MaxAxleVerticalLeak = 0.0f;
+        const float TwoPi = 2.0f * Frontier::Constants::PiFloat;
+        for (int Step = 0; Step < 90; ++Step)
         {
             Lobby.TickSimulation(1.0 / 60.0);
+            for (int W = 0; W < 4; ++W)
+            {
+                const float CurRad = MeasureWheelSpokeAngleRad(static_cast<std::size_t>(1 + W));
+                float Delta = CurRad - PrevSpokeRad[W];
+                while (Delta >  Frontier::Constants::PiFloat) Delta -= TwoPi;
+                while (Delta < -Frontier::Constants::PiFloat) Delta += TwoPi;
+                CumulativeSpinDeg[W] += Delta * Frontier::Constants::RadToDegFloat;
+                PrevSpokeRad[W] = CurRad;
+
+                Axis3D WX {}, WY {}, WZ {};
+                const auto& WI = Instances[static_cast<std::size_t>(1 + W)];
+                EvaluateEulerZyxBasisDegrees({ WI.RotationXDegrees, WI.RotationYDegrees, WI.RotationZDegrees }, WX, WY, WZ);
+                MaxAxleVerticalLeak = std::max(MaxAxleVerticalLeak, std::fabs(WY.Z));
+            }
+            if (Step >= 30)
+            {
+                const float FlSteer = MeasureWheelSteerDeg(1u);
+                MinSettledSteerDeg = std::min(MinSettledSteerDeg, FlSteer);
+                MaxSettledSteerDeg = std::max(MaxSettledSteerDeg, FlSteer);
+            }
         }
-        const float ChassisYaw = Instances[0u].RotationZDegrees;
-        const float SteerRelFL = Instances[1u].RotationZDegrees - ChassisYaw;
-        const float SteerRelFR = Instances[2u].RotationZDegrees - ChassisYaw;
-        const float SteerRelRL = Instances[3u].RotationZDegrees - ChassisYaw;
-        if (!(SteerRelFL < -10.0f && SteerRelFR < -10.0f && std::fabs(SteerRelRL) < 0.5f))
+
+        const float SteerPulseSpanDeg = MaxSettledSteerDeg - MinSettledSteerDeg;
+        const float RearSteerDeg      = std::fabs(MeasureWheelSteerDeg(3u));
+        if (MinSettledSteerDeg < 18.0f || SteerPulseSpanDeg > 2.5f || RearSteerDeg > 1.0f || MaxAxleVerticalLeak > 0.25f)
         {
-            std::cerr << "[FAIL] Front Ackermann steering mismatch: relFL=" << SteerRelFL
-                      << " relFR=" << SteerRelFR << " relRL=" << SteerRelRL << " deg\n";
+            std::cerr << "[FAIL] Steering pulsing or 90-deg wheel flip detected while accelerating! minSteer="
+                      << MinSettledSteerDeg << " deg, maxSteer=" << MaxSettledSteerDeg
+                      << " deg, pulseSpan=" << SteerPulseSpanDeg
+                      << " deg, rearSteer=" << RearSteerDeg
+                      << " deg, maxAxleVerticalLeak=" << MaxAxleVerticalLeak << "\n";
             return false;
         }
-        std::cout << "[OK] Articulated 3D wheels verified: rolling spin=(" << SpinFL << ", " << SpinRL
-                  << ") deg, front Ackermann steer=(" << SteerRelFL << ", " << SteerRelFR << ") deg\n";
+        for (int W = 0; W < 4; ++W)
+        {
+            if (CumulativeSpinDeg[W] < 360.0f)
+            {
+                std::cerr << "[FAIL] Wheel " << W << " stopped spinning or locked up during full-throttle cornering! cumulativeSpin="
+                          << CumulativeSpinDeg[W] << " deg\n";
+                return false;
+            }
+        }
+        std::cout << "[OK] Full 3D articulated wheels: spin=("
+                  << CumulativeSpinDeg[0] << ", " << CumulativeSpinDeg[1] << ", "
+                  << CumulativeSpinDeg[2] << ", " << CumulativeSpinDeg[3]
+                  << ") deg, settledSteer=[" << MinSettledSteerDeg << ", " << MaxSettledSteerDeg
+                  << "] deg (pulse=" << SteerPulseSpanDeg << " deg, axleVert=" << MaxAxleVerticalLeak << ")\n";
     }
 
     Session.Finalize();
+    return true;
+}
+
+bool VerifyWorldSpacePortalArchiveAndDefaultLevel()
+{
+    using namespace AutoSpace;
+    using namespace Frontier;
+
+    const std::filesystem::path RepoRoot    = std::filesystem::path(FRONTIER_REPO_ROOT_DIR);
+    const std::filesystem::path ProjectRoot = RepoRoot / "Projects" / "AutoSpace";
+
+    // 1. Bake Lobby 4 (.WorldSpace) with Portals and verify disk round-trip preserves Portals for PIE!
+    {
+        LobbyArchiveSummary BakeSummary {};
+        std::string         Diag        {};
+        if (!AutoSpaceSpaceResourceArchive::BakeLobbyToDisk(
+                RepoRoot, ProjectRoot, StudioLobbyId::StudioLobby4TrainingGround, BakeSummary, Diag))
+        {
+            std::cerr << "[FAIL] BakeLobbyToDisk(Lobby4) failed: " << Diag << "\n";
+            return false;
+        }
+
+        GeometricRaster::ShowcaseWorldSceneBundle LoadedBundle {};
+        std::vector<LobbyLoadedCameraPreset>      ExtraCams    {};
+        LobbyArchiveSummary                       LoadSummary  {};
+        if (!AutoSpaceSpaceResourceArchive::LoadLobbyFromDisk(
+                ProjectRoot, StudioLobbyId::StudioLobby4TrainingGround, 320u, 192u, LoadedBundle, ExtraCams, LoadSummary, Diag))
+        {
+            std::cerr << "[FAIL] LoadLobbyFromDisk(Lobby4) failed: " << Diag << "\n";
+            return false;
+        }
+        if (LoadedBundle.Scene.Portals.size() != 1u || !LoadedBundle.Scene.Portals[0].Enabled)
+        {
+            std::cerr << "[FAIL] .WorldSpace round-trip lost Lobby 4 portal! count=" << LoadedBundle.Scene.Portals.size() << "\n";
+            return false;
+        }
+        std::cout << "[OK] .WorldSpace portal persistence verified (Portals=" << LoadedBundle.Scene.Portals.size() << ")\n";
+    }
+
+    // 2. Verify Blank Default Level: adding Clouds, Lights (under "Lights" folder), and Primitives + MatCap Shadows & Cavity!
+    {
+        GeometricRaster::ShowcaseWorldSceneBundle BlankBundle {};
+        GeometricRaster::BuildBlankPlaneSkyScene(BlankBundle, 160u, 96u);
+
+        OutlinerPanel               Outliner {};
+        ViewportDisplaySettings     Display  {};
+        WorldEnvironmentRegistry    EnvReg   {};
+        InspectorInstanceRegister   InspReg  {};
+
+        Display.AtmosphereSkyEnabled    = BlankBundle.Scene.Atmosphere.Medium.AtmosphereEnabled;
+        Display.VolumetricCloudsEnabled = BlankBundle.Scene.Atmosphere.Clouds.CloudsEnabled;
+        Display.SolarTimeOfDayHours     = BlankBundle.Scene.Atmosphere.Solar.LocalHours;
+
+        GeometricRaster::RegisterShowcaseGalleryInOutliner(Outliner, BlankBundle, true);
+        EnvReg.AdoptInitialSceneState(Outliner, BlankBundle.Scene, &Display);
+
+        // Add Clouds, Point Light, Spot Light, Area Light, Box, and Sphere into the Default Blank Level!
+        const OutlinerSlotToken CloudsTok = EnvReg.RegisterFromRegistryKey("env:clouds",      "", Outliner, BlankBundle.Scene, &Display);
+        const OutlinerSlotToken PtLight   = EnvReg.RegisterFromRegistryKey("light:point",     "", Outliner, BlankBundle.Scene, &Display);
+        const OutlinerSlotToken SpLight   = EnvReg.RegisterFromRegistryKey("light:spot",      "", Outliner, BlankBundle.Scene, &Display);
+        const OutlinerSlotToken ArLight   = EnvReg.RegisterFromRegistryKey("light:area",      "", Outliner, BlankBundle.Scene, &Display);
+        const OutlinerSlotToken BoxTok    = EnvReg.RegisterFromRegistryKey("geometry:box",    "", Outliner, BlankBundle.Scene, &Display);
+        const OutlinerSlotToken SphereTok = EnvReg.RegisterFromRegistryKey("geometry:sphere", "", Outliner, BlankBundle.Scene, &Display);
+
+        if (!CloudsTok.Valid() || !PtLight.Valid() || !SpLight.Valid() || !ArLight.Valid() || !BoxTok.Valid() || !SphereTok.Valid())
+        {
+            std::cerr << "[FAIL] Failed to construct environment/lights/primitives in Blank Default Level!\n";
+            return false;
+        }
+        if (!BlankBundle.Scene.Atmosphere.Clouds.CloudsEnabled)
+        {
+            std::cerr << "[FAIL] Adding Volumetric Clouds in Blank Level did not enable Clouds!\n";
+            return false;
+        }
+
+        // Verify ALL constructed Lights are parented under the "Lights" folder!
+        for (const OutlinerSlotToken LTok : { PtLight, SpLight, ArLight })
+        {
+            const OutlinerRecordEntry* LEntry = Outliner.FindEntry(LTok);
+            const OutlinerRecordEntry* Parent = (LEntry != nullptr) ? Outliner.FindEntry(LEntry->EnclosingToken) : nullptr;
+            if (Parent == nullptr || Parent->Title != "Lights")
+            {
+                std::cerr << "[FAIL] Light was not parented under 'Lights' folder (got '"
+                          << (Parent ? Parent->Title : "<null>") << "')\n";
+                return false;
+            }
+        }
+
+        InspReg.CombineIntoScene(Outliner, BlankBundle.Scene, &Display);
+        bool NeedsRebuild = false;
+        (void)GeometricRaster::SynchronizeShowcaseGallerySceneLive(Outliner, BlankBundle, NeedsRebuild);
+
+        if (BlankBundle.Scene.ClusterInstances.size() < 3u ||
+            BlankBundle.Scene.PointLights.size() < 2u ||
+            BlankBundle.Scene.AreaLights.size() < 1u)
+        {
+            std::cerr << "[FAIL] Blank Level scene sync incomplete: clusters=" << BlankBundle.Scene.ClusterInstances.size()
+                      << " pointLights=" << BlankBundle.Scene.PointLights.size()
+                      << " areaLights=" << BlankBundle.Scene.AreaLights.size() << "\n";
+            return false;
+        }
+
+        // Render MatCap with Dynamic Shadows ON vs OFF and Cavity ON vs OFF
+        GeometricRaster::TieredWorldRenderSequence CpuRenderer {};
+        CpuRenderer.SynchronizeWorldAtmosphere(BlankBundle.Scene);
+        CpuRenderer.PrepareWorldScene(BlankBundle.Scene);
+
+        GeometricRaster::WorldRenderConfiguration CfgOn {};
+        CfgOn.Engine              = GeometricRaster::WorldRenderEngine::MatCap;
+        CfgOn.MatcapShadowIndex   = 1u;
+        CfgOn.MatcapCavityEnabled = true;
+        const auto FrameFull = CpuRenderer.RenderWorldFrameWithEngine(CfgOn, BlankBundle.EditorCamera, BlankBundle.EditorCamera, BlankBundle.Scene);
+
+        GeometricRaster::WorldRenderConfiguration CfgNoShadow = CfgOn;
+        CfgNoShadow.MatcapShadowIndex = 0u;
+        const auto FrameNoShadow = CpuRenderer.RenderWorldFrameWithEngine(CfgNoShadow, BlankBundle.EditorCamera, BlankBundle.EditorCamera, BlankBundle.Scene);
+
+        GeometricRaster::WorldRenderConfiguration CfgNoCavity = CfgOn;
+        CfgNoCavity.MatcapCavityEnabled = false;
+        const auto FrameNoCavity = CpuRenderer.RenderWorldFrameWithEngine(CfgNoCavity, BlankBundle.EditorCamera, BlankBundle.EditorCamera, BlankBundle.Scene);
+
+        std::size_t ShadowDiffPixels = 0u;
+        std::size_t CavityDiffPixels = 0u;
+        for (std::size_t I = 0u; I + 3u < FrameFull.DisplayRgba8.size(); I += 4u)
+        {
+            if (std::abs(int(FrameFull.DisplayRgba8[I]) - int(FrameNoShadow.DisplayRgba8[I])) > 2)
+            {
+                ++ShadowDiffPixels;
+            }
+            if (std::abs(int(FrameFull.DisplayRgba8[I]) - int(FrameNoCavity.DisplayRgba8[I])) > 1)
+            {
+                ++CavityDiffPixels;
+            }
+        }
+        if (ShadowDiffPixels == 0u || CavityDiffPixels == 0u)
+        {
+            std::cerr << "[FAIL] MatCap dynamic shadow or cavity toggle had zero effect! shadowDiff="
+                      << ShadowDiffPixels << " cavityDiff=" << CavityDiffPixels << "\n";
+            return false;
+        }
+        std::cout << "[OK] Default Blank Level (Clouds + 'Lights' folder + Point/Spot/Area + Box/Sphere) & MatCap Dynamic Shadows ("
+                  << ShadowDiffPixels << " px) + Cavity (" << CavityDiffPixels << " px) verified!\n";
+    }
+
     return true;
 }
 
@@ -311,6 +529,10 @@ int main()
     if (!VerifyLobbySwitchDrivingTransit())
     {
         return 2;
+    }
+    if (!VerifyWorldSpacePortalArchiveAndDefaultLevel())
+    {
+        return 3;
     }
     std::cout << "[ALL OK] PortalVehicleVerification succeeded!\n";
     return 0;

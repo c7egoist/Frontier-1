@@ -1931,15 +1931,17 @@ void VehiclePhysicsRig::ComputeSteeringRack(
         SpeedAuthority   = Frontier::Mathematics::InterpolateScalar(1.0f, Rack.VariableRatioMinScale, T);
     }
 
-    // Layer 2: Body slip-angle stability limiter (only attenuates over-steer-inducing turn-in, preserves counter-steer)
+    // Layer 2: Body slip-angle stability limiter (only attenuates severe same-sign oversteer turn-in, never collapses held lock or counter-steer)
     float StabilityAuthority = 1.0f;
-    if (Rack.EnableStabilityLimiter && SpeedAbs > 6.0f)
+    if (Rack.EnableStabilityLimiter && SpeedAbs > 12.0f && std::fabs(InputSteering) > 1.0e-3f)
     {
+        // In Jolt Y-up (X=Fwd, Y=Up, Z=Right), right-turn oversteer produces negative LateralSpeedMpsIn (tail sliding right -> nose yawing right, velocity left).
         const float BodySlipRad = std::atan2(LateralSpeedMpsIn, SpeedAbs);
-        const float SlipAbs     = std::fabs(BodySlipRad);
-        if (SlipAbs > 0.04f)
+        const bool  IsCounterSteering = (InputSteering * BodySlipRad) > 0.0f;
+        const float SlipAbs = std::fabs(BodySlipRad);
+        if (!IsCounterSteering && SlipAbs > Rack.CriticalBodySlipRad)
         {
-            const float T = VehicleFastMath::SmoothUnitStep(SlipAbs / std::max(Rack.CriticalBodySlipRad, 0.05f));
+            const float T = VehicleFastMath::SmoothUnitStep((SlipAbs - Rack.CriticalBodySlipRad) / std::max(Rack.CriticalBodySlipRad, 0.10f));
             StabilityAuthority = Frontier::Mathematics::InterpolateScalar(1.0f, Rack.StabilityMinAuthority, T);
         }
     }
@@ -2325,25 +2327,30 @@ void VehiclePhysicsRig::SolveBrakeHydraulics(
     EscIntervening = false;
 
     // ESC yaw-rate error computation (positive YawRateRadS = right turn, matching positive CurrentSteerAngleRad)
+    // Clamp kinematic bicycle DesiredYawRate to physical road-tyre lateral grip envelope so ESC only intervenes on genuine oversteer spin-out!
     float EscExtraTorque[MaxVehicleWheelCorners] { 0.0f, 0.0f, 0.0f, 0.0f };
     if (Assists.EscEnabled && std::fabs(ForwardSpeedMpsIn) > 8.0f)
     {
-        const float DesiredYawRate = (ForwardSpeedMpsIn / std::max(Specification.WheelbaseMeters, 1.5f))
+        const float MaxGripYawRate = (1.18f * Constants::StandardGravityFloat) / std::max(std::fabs(ForwardSpeedMpsIn), 4.0f);
+        const float RawDesiredYaw  = (ForwardSpeedMpsIn / std::max(Specification.WheelbaseMeters, 1.5f))
                                    * std::tan(CurrentSteerAngleRad);
-        const float YawError       = YawRateRadS - DesiredYawRate; // >0 = oversteering right (or understeering left)
-        if (std::fabs(YawError) > Assists.EscYawErrorDeadbandRadS)
+        const float DesiredYawRate = std::clamp(RawDesiredYaw, -MaxGripYawRate, MaxGripYawRate);
+        const float YawError       = YawRateRadS - DesiredYawRate;
+        const bool  Oversteering   = (std::fabs(YawRateRadS) > std::fabs(DesiredYawRate) + Assists.EscYawErrorDeadbandRadS) &&
+                                     ((YawRateRadS * DesiredYawRate >= 0.0f) || std::fabs(DesiredYawRate) < 0.08f);
+        if (Oversteering && std::fabs(YawError) > Assists.EscYawErrorDeadbandRadS)
         {
             EscIntervening = true;
             const float ExcessYaw = std::fabs(YawError) - Assists.EscYawErrorDeadbandRadS;
-            const float CorrTorque= std::clamp(ExcessYaw * Assists.EscBrakeGainNmPerRadS, 0.0f, 2200.0f);
+            const float CorrTorque= std::clamp(ExcessYaw * Assists.EscBrakeGainNmPerRadS, 0.0f, 1600.0f);
             if (YawError > 0.0f)
             {
-                // Too much rightward yaw -> brake outer-left front (FL) to produce leftward counter-moment
+                // Oversteering right -> brake outer-left front (FL) to produce leftward stabilizing yaw moment
                 EscExtraTorque[0u] = CorrTorque;
             }
             else
             {
-                // Too much leftward yaw -> brake outer-right front (FR) to produce rightward counter-moment
+                // Oversteering left -> brake outer-right front (FR) to produce rightward stabilizing yaw moment
                 EscExtraTorque[1u] = CorrTorque;
             }
         }
@@ -3522,13 +3529,56 @@ void VehiclePhysicsRig::StepOnPhysicsThread(PhysicsExtension& Physics, double Fi
                             const Mathematics::Axis3D NewRgtY = Mathematics::NormalizeAxis(TransportDirYUp(RgtY), { 0.0f, 0.0f, 1.0f });
                             const RigidOrientationQuaternion NewOrient = BuildQuaternionFromOrthonormalBasis(NewFwdY, NewUpY, NewRgtY);
 
+                            const Mathematics::Axis3D OldChassisPosY = Body.PositionMeters;
                             const Mathematics::Axis3D NewPosY = Mathematics::ConvertVectorBetweenBases(
                                 NewPosZUp, Mathematics::WorldCoordinateBasis::RightHandedZUp, Mathematics::WorldCoordinateBasis::RightHandedYUp);
                             const Mathematics::Axis3D NewLinVelY = TransportDirYUp(Body.LinearVelocity);
                             const Mathematics::Axis3D NewAngVelY = TransportDirYUp(Body.AngularVelocity);
 
+                            auto TransportWorldPointYUp = [&](const Mathematics::Axis3D& PtY) noexcept -> Mathematics::Axis3D
+                            {
+                                return NewPosY + TransportDirYUp(PtY - OldChassisPosY);
+                            };
+                            auto TeleportAttachedBody = [&](RigidBodyToken PartTok) noexcept
+                            {
+                                if (!PartTok.Valid())
+                                {
+                                    return;
+                                }
+                                const RigidBodyReading PartRead = Physics.InspectBodyReading(PartTok);
+                                if (!PartRead.Token.Valid())
+                                {
+                                    return;
+                                }
+                                const Mathematics::Axis3D NewPartPosY = TransportWorldPointYUp(PartRead.PositionMeters);
+                                const Mathematics::Axis3D PFwdY       = RotateByQuaternion(PartRead.Orientation, { 1.0f, 0.0f, 0.0f });
+                                const Mathematics::Axis3D PUpY        = RotateByQuaternion(PartRead.Orientation, { 0.0f, 1.0f, 0.0f });
+                                const Mathematics::Axis3D PRgtY       = RotateByQuaternion(PartRead.Orientation, { 0.0f, 0.0f, 1.0f });
+                                const RigidOrientationQuaternion NewPartOrient = BuildQuaternionFromOrthonormalBasis(
+                                    Mathematics::NormalizeAxis(TransportDirYUp(PFwdY), { 1.0f, 0.0f, 0.0f }),
+                                    Mathematics::NormalizeAxis(TransportDirYUp(PUpY),  { 0.0f, 1.0f, 0.0f }),
+                                    Mathematics::NormalizeAxis(TransportDirYUp(PRgtY), { 0.0f, 0.0f, 1.0f }));
+                                Physics.TeleportBody(PartTok, NewPartPosY, NewPartOrient);
+                                Physics.AssignBodyVelocity(
+                                    PartTok,
+                                    TransportDirYUp(PartRead.LinearVelocity),
+                                    TransportDirYUp(PartRead.AngularVelocity));
+                            };
+
                             Physics.TeleportBody(ChassisBody, NewPosY, NewOrient);
                             Physics.AssignBodyVelocity(ChassisBody, NewLinVelY, NewAngVelY);
+                            for (uint32_t I = 0u; I < MaxVehicleWheelCorners; ++I)
+                            {
+                                TeleportAttachedBody(Wheels[I].CarrierBody);
+                                TeleportAttachedBody(Wheels[I].SteerKnuckleBody);
+                                Wheels[I].ContactPointWorldM  = TransportWorldPointYUp(Wheels[I].ContactPointWorldM);
+                                Wheels[I].ContactNormalWorld  = Mathematics::NormalizeAxis(TransportDirYUp(Wheels[I].ContactNormalWorld), { 0.0f, 1.0f, 0.0f });
+                                Wheels[I].ConstraintAnchorW   = TransportWorldPointYUp(Wheels[I].ConstraintAnchorW);
+                                Wheels[I].ConstraintAttachedW = TransportWorldPointYUp(Wheels[I].ConstraintAttachedW);
+                            }
+                            TeleportAttachedBody(RearWingBody);
+                            RearWingWorldPosM = TransportWorldPointYUp(RearWingWorldPosM);
+
                             Body = Physics.InspectBodyReading(ChassisBody);
                             PrevChassisPosZUp      = NewPosZUp;
                             PortalTransitCooldownS = 0.25f;

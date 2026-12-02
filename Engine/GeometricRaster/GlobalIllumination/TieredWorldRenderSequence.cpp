@@ -27,15 +27,15 @@ namespace
 
 [[nodiscard]] float EvaluateTriangularSrgbDither(uint32_t PX, uint32_t PY) noexcept
 {
-    const auto Frac = [](float X) noexcept -> float { return X - std::floor(X); };
-    const float IgnA = Frac(52.9829189f * Frac(static_cast<float>(PX) * 0.06711056f + static_cast<float>(PY) * 0.00583715f));
-    const float IgnB = Frac(52.9829189f * Frac(static_cast<float>(PX + 17u) * 0.06711056f + static_cast<float>(PY + 31u) * 0.00583715f));
-    return (IgnA + IgnB - 1.0f) / 255.0f;
+    (void)PX;
+    (void)PY;
+    return 0.0f;
 }
 
 [[nodiscard]] uint8_t EncodeLinearToSrgbByteDithered(float LinearVal, float TpdfDither) noexcept
 {
-    const float S = std::clamp(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(LinearVal) + TpdfDither, 0.0f, 1.0f);
+    (void)TpdfDither;
+    const float S = std::clamp(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(LinearVal), 0.0f, 1.0f);
     return static_cast<uint8_t>(std::round(S * 255.0f));
 }
 
@@ -742,23 +742,14 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
     //====================================================================================================================
     if (Config.Engine == WorldRenderEngine::MatCap)
     {
-        SolarShadowFieldResult CheapShadow {};
-        const bool SunShadowActive =
-            Config.DebugChannel == 0u &&
-            !FineContactClip.ClosestLightDepth.empty() &&
-            std::max({ PreparedScene.Sun.SolarIrradiance.R, PreparedScene.Sun.SolarIrradiance.G, PreparedScene.Sun.SolarIrradiance.B }) > 1.0e-4f;
-        if (SunShadowActive)
-        {
-            CheapShadow = SolarShadowSequence::EvaluateSolarShadowFieldWithAlgorithm(
-                SolarShadowAlgorithm::PcfBilinear,
-                PreparedScene.Sun,
-                Result.WidthPx,
-                Result.HeightPx,
-                PrimarySamples,
-                PreparedScene.SceneTree,
-                &FineContactClip,
-                &CoarseContactClip);
-        }
+        const bool ShadowsActive = (Config.MatcapShadowIndex != 0u) && (Config.DebugChannel == 0u);
+        const bool HasSun = std::max({ PreparedScene.Sun.SolarIrradiance.R, PreparedScene.Sun.SolarIrradiance.G, PreparedScene.Sun.SolarIrradiance.B }) > 1.0e-4f;
+        const Mathematics::Axis3D StudioKeyWorld = Mathematics::NormalizeAxis(
+            CurBasis.RightAxis * 0.42f + CurBasis.UpAxis * 0.62f - CurBasis.ForwardAxis * 0.66f,
+            { 0.35f, -0.45f, 0.82f });
+        const Mathematics::Axis3D ShadowDir = HasSun
+            ? Mathematics::NormalizeAxis(PreparedScene.Sun.DirectionToSun, { 0.0f, 0.0f, 1.0f })
+            : StudioKeyWorld;
 
         for (uint32_t PY = 0u; PY < Result.HeightPx; ++PY)
         {
@@ -770,12 +761,55 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
                 if (Hit.ValidHit && Hit.MaterialSlot < MatCount)
                 {
                     const auto& Mat = PreparedScene.MaterialRegister.InspectAuthoredMaterial(Hit.MaterialSlot);
-                    const float SunVis = (SunShadowActive && Off < CheapShadow.RawVisibility.size())
-                        ? CheapShadow.RawVisibility[Off]
-                        : 1.0f;
+                    float SunVis = 1.0f;
+                    if (ShadowsActive)
+                    {
+                        if (Mathematics::EvaluateDot(Hit.TangentFrame.NormalZ, ShadowDir) <= -0.04f)
+                        {
+                            SunVis = 0.0f;
+                        }
+                        else
+                        {
+                            SpatialAcceleration::RaySegmentQuery ShQ {};
+                            ShQ.Origin          = Hit.WorldPosition + Hit.TangentFrame.NormalZ * 0.006f;
+                            ShQ.UnitDirection   = ShadowDir;
+                            ShQ.MinimumDistance = 0.004f;
+                            ShQ.MaximumDistance = 250.0f;
+                            SunVis = PreparedScene.SceneTree.TraceClosestRay(ShQ, true).HitConfirmed ? 0.0f : 1.0f;
+                        }
+                    }
+                    float CavityFactor = 1.0f;
+                    if (Config.MatcapCavityEnabled && Config.MatcapCavityStrength > 1.0e-3f && Config.DebugChannel == 0u)
+                    {
+                        float Unoccluded = 0.0f;
+                        const Mathematics::Axis3D CavOrigin = Hit.WorldPosition + Hit.TangentFrame.NormalZ * 0.005f;
+                        constexpr std::array<Mathematics::Axis3D, 4u> LocalDirs {{
+                            {  0.70710678f,  0.0f,         0.70710678f },
+                            { -0.70710678f,  0.0f,         0.70710678f },
+                            {  0.0f,         0.70710678f,  0.70710678f },
+                            {  0.0f,        -0.70710678f,  0.70710678f },
+                        }};
+                        for (const auto& LDir : LocalDirs)
+                        {
+                            SpatialAcceleration::RaySegmentQuery CavQ {};
+                            CavQ.Origin          = CavOrigin;
+                            CavQ.UnitDirection   = Hit.TangentFrame.LocalToWorld(LDir);
+                            CavQ.MinimumDistance = 0.004f;
+                            CavQ.MaximumDistance = 0.55f;
+                            Unoccluded += PreparedScene.SceneTree.TraceClosestRay(CavQ, true).HitConfirmed ? 0.0f : 1.0f;
+                        }
+                        const float CreviceVis = Unoccluded * 0.25f;
+                        float Ridge = 0.0f;
+                        if (PX + 1u < Result.WidthPx && PrimarySamples[Off + 1u].ValidHit)
+                        {
+                            Ridge += std::clamp(1.0f - Mathematics::EvaluateDot(Hit.TangentFrame.NormalZ, PrimarySamples[Off + 1u].TangentFrame.NormalZ), 0.0f, 1.0f);
+                        }
+                        const float CavS = std::clamp(Config.MatcapCavityStrength, 0.0f, 2.0f);
+                        CavityFactor = std::clamp(std::lerp(1.0f, CreviceVis, std::min(1.0f, 0.68f * CavS)) + Ridge * 0.18f * CavS, 0.15f, 1.30f);
+                    }
                     OutHdr = (Config.DebugChannel != 0u)
                         ? EvaluateDebugChannelColor(Config.DebugChannel, CurBasis.CameraOrigin, Hit, Mat, ResolveHitLodLevel(PreparedScene, Hit), Hit.InstanceOrdinal * 4096u + Hit.ClusterOrdinal)
-                        : EvaluateMatCapShading(CurBasis, Hit.TangentFrame.NormalZ, Mat, SunVis);
+                        : (EvaluateMatCapShading(CurBasis, Hit.TangentFrame.NormalZ, Mat, SunVis) * CavityFactor);
                 }
                 else if (QueryAnyEnvironmentBodyActive(PreparedScene.Atmosphere) && Config.DebugChannel == 0u)
                 {

@@ -1513,6 +1513,38 @@ bool WorldPhysicsExchange::SynchronizeVisualScene(
                 WheelPos,
                 Reading.HeroVehicle.WheelEulerDegreesZUp[C]);
         }
+
+        if (!Scene.Portals.empty() && Reading.HeroVehicle.ChassisClusterOrdinal < Scene.ClusterInstances.size())
+        {
+            const auto Overlap = World::EvaluateVehiclePortalOverlap(
+                Scene.Portals,
+                Reading.HeroVehicle.ChassisPositionZUp,
+                Reading.HeroVehicle.ChassisEulerDegreesZUp.Z,
+                2.38f,
+                0.98f,
+                0.72f);
+            auto ApplyClip = [&](uint32_t Ord) noexcept
+            {
+                if (Ord >= Scene.ClusterInstances.size())
+                {
+                    return;
+                }
+                auto& Inst = Scene.ClusterInstances[Ord];
+                Inst.ClipPlaneEnabled = Overlap.OverlapActive;
+                if (Overlap.OverlapActive)
+                {
+                    for (int K = 0; K < 4; ++K)
+                    {
+                        Inst.ClipPlaneWorld[K] = Overlap.ClipPlanePrimary[K];
+                    }
+                }
+            };
+            ApplyClip(Reading.HeroVehicle.ChassisClusterOrdinal);
+            for (uint32_t C = 0u; C < 4u; ++C)
+            {
+                ApplyClip(Reading.HeroVehicle.WheelClusterOrdinals[C]);
+            }
+        }
     }
 
     // 3. Apply Dynamic & Kinematic Rigid Body Poses (wait-free from published snapshot — zero cross-thread vector access!)

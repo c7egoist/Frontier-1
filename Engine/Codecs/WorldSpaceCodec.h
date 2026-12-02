@@ -13,6 +13,7 @@
 #include "Engine/Codecs/SpaceContainerCodec.h"
 #include "Engine/GeometricRaster/Visibility/DepthPyramidSequence.h"
 #include "Engine/Mathematics/LinearColors.h"
+#include "Engine/World/PortalSystem.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -95,6 +96,7 @@ struct WorldSpaceDocumentModel
     std::vector<WorldGeometryPlacementEntry>     GeometryPlacements          {};
     std::vector<WorldAreaLuminairePlacement>     AreaLuminairePlacements     {};
     std::vector<WorldMeasuredLuminairePlacement> MeasuredLuminairePlacements {};
+    std::vector<World::PortalPairSpecification>  Portals                     {};
 };
 
 class WorldSpaceEncoder

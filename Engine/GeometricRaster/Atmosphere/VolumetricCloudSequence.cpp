@@ -43,11 +43,9 @@ namespace
 
 [[nodiscard]] Vector<float, 2> PixelFromJitter(float PixelJitter01, const Mathematics::Axis3D& Rd) noexcept
 {
-    const float J = (PixelJitter01 >= 0.0f)
-        ? std::clamp(PixelJitter01, 0.0f, 0.9999f)
-        : Frontier::Mathematics::EvaluateFractionalPart(52.9829189f * Frontier::Mathematics::EvaluateFractionalPart(Rd.X * 193.713f + Rd.Y * 371.419f + Rd.Z * 547.823f));
-    // Direct scalar handoff to CloudBlueJitter (Pixel.x < 0 passes Pixel.y verbatim)
-    return Vector<float, 2>{ -1.0f, J };
+    (void)PixelJitter01;
+    (void)Rd;
+    return Vector<float, 2>{ -1.0f, 0.5f };
 }
 
 [[nodiscard]] CloudSpecification_0 BuildCpuCloudSpec(

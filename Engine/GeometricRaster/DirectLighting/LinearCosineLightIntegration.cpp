@@ -636,9 +636,7 @@ DirectLightingOutput LinearCosineLightIntegration::EvaluateDirectLightingFrameWi
                 Out.CombinedDiffuseAo[Off] = 1.0f;
                 continue;
             }
-            const float IgnDot    = 0.06711056f * static_cast<float>(PX) + 0.00583715f * static_cast<float>(PY);
-            const float IgnFrac   = 52.9829189f * (IgnDot - std::floor(IgnDot));
-            const float RotOffset = (IgnFrac - std::floor(IgnFrac)) * Constants::TauFloat;
+            const float RotOffset = 0.0f;
             float ContactUnoccluded   = 0.0f;
             float ChassisUnoccluded   = 0.0f;
             const Mathematics::Axis3D AoOrigin = Hit.WorldPosition + Hit.TangentFrame.NormalZ * 2.0e-3f;

@@ -24,16 +24,16 @@ namespace
 
 [[nodiscard]] float InterleavedGradientNoise(uint32_t PX, uint32_t PY) noexcept
 {
-    const float Dot = 0.06711056f * static_cast<float>(PX) + 0.00583715f * static_cast<float>(PY);
-    const float FracDot = Dot - std::floor(Dot);
-    const float Prod = 52.9829189f * FracDot;
-    return Prod - std::floor(Prod);
+    (void)PX;
+    (void)PY;
+    return 0.5f;
 }
 
 [[nodiscard]] uint32_t HashPixelSeed(uint32_t PX, uint32_t PY) noexcept
 {
-    const float Ign = InterleavedGradientNoise(PX, PY);
-    return static_cast<uint32_t>(std::clamp(Ign, 0.0f, 0.99998f) * 65536.0f);
+    (void)PX;
+    (void)PY;
+    return 0u;
 }
 
 [[nodiscard]] float SampleCascadeDepthBilinear(

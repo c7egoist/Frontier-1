@@ -303,6 +303,9 @@ private:
     uint32_t                                                         LastEmissiveShadowRays = 2u;
     uint32_t                                                         LastGizmoSpaceIndex    = 0u;
     uint32_t                                                         LastMatcapChannel    = 0u;
+    uint32_t                                                         LastMatcapShadowIdx  = 1u;
+    bool                                                             LastMatcapCavityOn   = true;
+    float                                                            LastMatcapCavityStr  = 1.0f;
     float                                                            LastMatcapRimGain    = 0.35f;
     float                                                            LastCameraFocalMm    = 35.0f;
     float                                                            LastCameraSensorMm   = 36.0f;

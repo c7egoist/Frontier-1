@@ -4615,41 +4615,62 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
         uint32_t            SubBvhRelativeNodeOff = 0u;
     };
 
+    auto BuildEulerZyxMatrix = [](
+        float RollDeg,
+        float PitchDeg,
+        float YawDeg,
+        float OutR[3][3]) noexcept
+    {
+        const float Rx = RollDeg  * Constants::DegToRadFloat;
+        const float Ry = PitchDeg * Constants::DegToRadFloat;
+        const float Rz = YawDeg   * Constants::DegToRadFloat;
+        const float Cx = std::cos(Rx), Sx = std::sin(Rx);
+        const float Cy = std::cos(Ry), Sy = std::sin(Ry);
+        const float Cz = std::cos(Rz), Sz = std::sin(Rz);
+
+        OutR[0][0] = Cz * Cy;
+        OutR[0][1] = Cz * Sy * Sx - Sz * Cx;
+        OutR[0][2] = Cz * Sy * Cx + Sz * Sx;
+        OutR[1][0] = Sz * Cy;
+        OutR[1][1] = Sz * Sy * Sx + Cz * Cx;
+        OutR[1][2] = Sz * Sy * Cx - Cz * Sx;
+        OutR[2][0] = -Sy;
+        OutR[2][1] = Cy * Sx;
+        OutR[2][2] = Cy * Cx;
+    };
+
     auto TransformAabbWorld = [](
         const Mathematics::Axis3D& LocalMin,
         const Mathematics::Axis3D& LocalMax,
         float                      ScaleX,
         float                      ScaleY,
         float                      ScaleZ,
-        float                      CosZ,
-        float                      SinZ,
+        const float                R[3][3],
         const Mathematics::Axis3D& Translation,
         Mathematics::Axis3D&       OutMin,
         Mathematics::Axis3D&       OutMax) noexcept
     {
-        const float SMinX = std::min(LocalMin.X * ScaleX, LocalMax.X * ScaleX);
-        const float SMaxX = std::max(LocalMin.X * ScaleX, LocalMax.X * ScaleX);
-        const float SMinY = std::min(LocalMin.Y * ScaleY, LocalMax.Y * ScaleY);
-        const float SMaxY = std::max(LocalMin.Y * ScaleY, LocalMax.Y * ScaleY);
-        const float SMinZ = std::min(LocalMin.Z * ScaleZ, LocalMax.Z * ScaleZ);
-        const float SMaxZ = std::max(LocalMin.Z * ScaleZ, LocalMax.Z * ScaleZ);
+        const float CenterX = 0.5f * (LocalMin.X + LocalMax.X);
+        const float CenterY = 0.5f * (LocalMin.Y + LocalMax.Y);
+        const float CenterZ = 0.5f * (LocalMin.Z + LocalMax.Z);
+        const float ExtentX = std::max(0.0f, 0.5f * std::fabs(LocalMax.X - LocalMin.X));
+        const float ExtentY = std::max(0.0f, 0.5f * std::fabs(LocalMax.Y - LocalMin.Y));
+        const float ExtentZ = std::max(0.0f, 0.5f * std::fabs(LocalMax.Z - LocalMin.Z));
 
-        const float CX0 = CosZ * SMinX;
-        const float CX1 = CosZ * SMaxX;
-        const float SX0 = -SinZ * SMinY;
-        const float SX1 = -SinZ * SMaxY;
+        const float M00 = R[0][0] * ScaleX, M01 = R[0][1] * ScaleY, M02 = R[0][2] * ScaleZ;
+        const float M10 = R[1][0] * ScaleX, M11 = R[1][1] * ScaleY, M12 = R[1][2] * ScaleZ;
+        const float M20 = R[2][0] * ScaleX, M21 = R[2][1] * ScaleY, M22 = R[2][2] * ScaleZ;
 
-        const float SY0 = SinZ * SMinX;
-        const float SY1 = SinZ * SMaxX;
-        const float CY0 = CosZ * SMinY;
-        const float CY1 = CosZ * SMaxY;
+        const float WcX = Translation.X + M00 * CenterX + M01 * CenterY + M02 * CenterZ;
+        const float WcY = Translation.Y + M10 * CenterX + M11 * CenterY + M12 * CenterZ;
+        const float WcZ = Translation.Z + M20 * CenterX + M21 * CenterY + M22 * CenterZ;
 
-        OutMin.X = Translation.X + std::min(CX0, CX1) + std::min(SX0, SX1);
-        OutMax.X = Translation.X + std::max(CX0, CX1) + std::max(SX0, SX1);
-        OutMin.Y = Translation.Y + std::min(SY0, SY1) + std::min(CY0, CY1);
-        OutMax.Y = Translation.Y + std::max(SY0, SY1) + std::max(CY0, CY1);
-        OutMin.Z = Translation.Z + SMinZ;
-        OutMax.Z = Translation.Z + SMaxZ;
+        const float WeX = std::fabs(M00) * ExtentX + std::fabs(M01) * ExtentY + std::fabs(M02) * ExtentZ;
+        const float WeY = std::fabs(M10) * ExtentX + std::fabs(M11) * ExtentY + std::fabs(M12) * ExtentZ;
+        const float WeZ = std::fabs(M20) * ExtentX + std::fabs(M21) * ExtentY + std::fabs(M22) * ExtentZ;
+
+        OutMin = { WcX - WeX, WcY - WeY, WcZ - WeZ };
+        OutMax = { WcX + WeX, WcY + WeY, WcZ + WeZ };
     };
 
     const std::vector<ResidentClusterInstanceSpan> PreviousSpans =
@@ -4725,10 +4746,8 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
         const float ScaleX = (Inst.NonUniformScale.X > 1.0e-4f) ? Inst.NonUniformScale.X : ScaleU;
         const float ScaleY = (Inst.NonUniformScale.Y > 1.0e-4f) ? Inst.NonUniformScale.Y : ScaleU;
         const float ScaleZ = (Inst.NonUniformScale.Z > 1.0e-4f) ? Inst.NonUniformScale.Z : ScaleU;
-        const float YawRad = Inst.RotationZDegrees * Constants::DegToRadFloat;
-        const bool  HasYaw = std::fabs(YawRad) > 1.0e-5f;
-        const float CosZ   = HasYaw ? std::cos(YawRad) : 1.0f;
-        const float SinZ   = HasYaw ? std::sin(YawRad) : 0.0f;
+        float InstR[3][3] {};
+        BuildEulerZyxMatrix(Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees, InstR);
 
         if (Inst.VisibilityEnabled)
         {
@@ -4758,7 +4777,7 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
             ClusterWorldBoxRecord Rec {};
             TransformAabbWorld(
                 Sub.LocalBoundsMin, Sub.LocalBoundsMax,
-                ScaleX, ScaleY, ScaleZ, CosZ, SinZ, Inst.WorldTranslation,
+                ScaleX, ScaleY, ScaleZ, InstR, Inst.WorldTranslation,
                 Rec.WorldMin, Rec.WorldMax);
             const float DX = std::max(0.0f, Rec.WorldMax.X - Rec.WorldMin.X);
             const float DY = std::max(0.0f, Rec.WorldMax.Y - Rec.WorldMin.Y);
@@ -5215,10 +5234,13 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
     {
         struct alignas(16) GpuInstanceTransformUniformStd140
         {
-            float    TranslationMaxScale[4] {};
-            float    ScaleCosYaw[4]         {};
-            float    InvScaleSinYaw[4]      {};
-            uint32_t RangeMaterialFlags[4]  {};
+            float    LocalToWorldRow0[4]  {};
+            float    LocalToWorldRow1[4]  {};
+            float    LocalToWorldRow2[4]  {};
+            float    NormalToWorldRow0[4] {};
+            float    NormalToWorldRow1[4] {};
+            float    NormalToWorldRow2[4] {};
+            uint32_t RangeMaterialFlags[4]{};
         };
 
         std::vector<uint32_t> DirtySpanIndices {};
@@ -5261,6 +5283,8 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
                 (std::fabs(ScaleX - PrevSpan.CachedScaleX) > 1.0e-5f) ||
                 (std::fabs(ScaleY - PrevSpan.CachedScaleY) > 1.0e-5f) ||
                 (std::fabs(ScaleZ - PrevSpan.CachedScaleZ) > 1.0e-5f) ||
+                (std::fabs(Inst.RotationXDegrees - PrevSpan.CachedRollDeg) > 1.0e-4f) ||
+                (std::fabs(Inst.RotationYDegrees - PrevSpan.CachedPitchDeg) > 1.0e-4f) ||
                 (std::fabs(Inst.RotationZDegrees - PrevSpan.CachedYawDeg) > 1.0e-4f) ||
                 (std::fabs(Inst.WorldTranslation.X - PrevSpan.CachedTranslation.X) > 1.0e-5f) ||
                 (std::fabs(Inst.WorldTranslation.Y - PrevSpan.CachedTranslation.Y) > 1.0e-5f) ||
@@ -5271,6 +5295,8 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
             Span.CachedScaleX       = ScaleX;
             Span.CachedScaleY       = ScaleY;
             Span.CachedScaleZ       = ScaleZ;
+            Span.CachedRollDeg      = Inst.RotationXDegrees;
+            Span.CachedPitchDeg     = Inst.RotationYDegrees;
             Span.CachedYawDeg       = Inst.RotationZDegrees;
             Span.CachedTranslation  = Inst.WorldTranslation;
             Span.CachedMaterialSlot = static_cast<uint32_t>(Inst.MaterialSlot);
@@ -5313,30 +5339,39 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
                     const float ScaleZ    = Span.CachedScaleZ;
                     const float MaxScale  = std::max({ ScaleX, ScaleY, ScaleZ });
                     const bool  NonUni    = (std::fabs(ScaleX - ScaleY) > 1.0e-4f) || (std::fabs(ScaleX - ScaleZ) > 1.0e-4f);
-                    const float YawRad    = Span.CachedYawDeg * Constants::DegToRadFloat;
-                    const bool  HasYaw    = std::fabs(YawRad) > 1.0e-5f;
-                    const float CosZ      = HasYaw ? std::cos(YawRad) : 1.0f;
-                    const float SinZ      = HasYaw ? std::sin(YawRad) : 0.0f;
+                    float SpanR[3][3] {};
+                    BuildEulerZyxMatrix(Span.CachedRollDeg, Span.CachedPitchDeg, Span.CachedYawDeg, SpanR);
                     const uint32_t Flags  =
-                        (HasYaw ? 1u : 0u) |
                         (NonUni ? 2u : 0u) |
                         (!Span.CachedCastShadows ? 4u : 0u);
 
                     GpuInstanceTransformUniformStd140 BaseUni {};
-                    BaseUni.TranslationMaxScale[0] = Span.CachedTranslation.X;
-                    BaseUni.TranslationMaxScale[1] = Span.CachedTranslation.Y;
-                    BaseUni.TranslationMaxScale[2] = Span.CachedTranslation.Z;
-                    BaseUni.TranslationMaxScale[3] = MaxScale;
-                    BaseUni.ScaleCosYaw[0]         = ScaleX;
-                    BaseUni.ScaleCosYaw[1]         = ScaleY;
-                    BaseUni.ScaleCosYaw[2]         = ScaleZ;
-                    BaseUni.ScaleCosYaw[3]         = CosZ;
-                    BaseUni.InvScaleSinYaw[0]      = 1.0f / ScaleX;
-                    BaseUni.InvScaleSinYaw[1]      = 1.0f / ScaleY;
-                    BaseUni.InvScaleSinYaw[2]      = 1.0f / ScaleZ;
-                    BaseUni.InvScaleSinYaw[3]      = SinZ;
-                    BaseUni.RangeMaterialFlags[2]  = Span.CachedMaterialSlot;
-                    BaseUni.RangeMaterialFlags[3]  = Flags;
+                    BaseUni.LocalToWorldRow0[0]   = SpanR[0][0] * ScaleX;
+                    BaseUni.LocalToWorldRow0[1]   = SpanR[0][1] * ScaleY;
+                    BaseUni.LocalToWorldRow0[2]   = SpanR[0][2] * ScaleZ;
+                    BaseUni.LocalToWorldRow0[3]   = Span.CachedTranslation.X;
+                    BaseUni.LocalToWorldRow1[0]   = SpanR[1][0] * ScaleX;
+                    BaseUni.LocalToWorldRow1[1]   = SpanR[1][1] * ScaleY;
+                    BaseUni.LocalToWorldRow1[2]   = SpanR[1][2] * ScaleZ;
+                    BaseUni.LocalToWorldRow1[3]   = Span.CachedTranslation.Y;
+                    BaseUni.LocalToWorldRow2[0]   = SpanR[2][0] * ScaleX;
+                    BaseUni.LocalToWorldRow2[1]   = SpanR[2][1] * ScaleY;
+                    BaseUni.LocalToWorldRow2[2]   = SpanR[2][2] * ScaleZ;
+                    BaseUni.LocalToWorldRow2[3]   = Span.CachedTranslation.Z;
+                    BaseUni.NormalToWorldRow0[0]  = SpanR[0][0] / ScaleX;
+                    BaseUni.NormalToWorldRow0[1]  = SpanR[0][1] / ScaleY;
+                    BaseUni.NormalToWorldRow0[2]  = SpanR[0][2] / ScaleZ;
+                    BaseUni.NormalToWorldRow0[3]  = MaxScale;
+                    BaseUni.NormalToWorldRow1[0]  = SpanR[1][0] / ScaleX;
+                    BaseUni.NormalToWorldRow1[1]  = SpanR[1][1] / ScaleY;
+                    BaseUni.NormalToWorldRow1[2]  = SpanR[1][2] / ScaleZ;
+                    BaseUni.NormalToWorldRow1[3]  = 0.0f;
+                    BaseUni.NormalToWorldRow2[0]  = SpanR[2][0] / ScaleX;
+                    BaseUni.NormalToWorldRow2[1]  = SpanR[2][1] / ScaleY;
+                    BaseUni.NormalToWorldRow2[2]  = SpanR[2][2] / ScaleZ;
+                    BaseUni.NormalToWorldRow2[3]  = 0.0f;
+                    BaseUni.RangeMaterialFlags[2] = Span.CachedMaterialSlot;
+                    BaseUni.RangeMaterialFlags[3] = Flags;
 
                     if (Span.BvhNodeCount > 0u)
                     {
@@ -5451,36 +5486,37 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
         const float InvScaleX = 1.0f / ScaleX;
         const float InvScaleY = 1.0f / ScaleY;
         const float InvScaleZ = 1.0f / ScaleZ;
-        const bool  NonUni    = (std::fabs(ScaleX - ScaleY) > 1.0e-4f) || (std::fabs(ScaleX - ScaleZ) > 1.0e-4f);
-        const float YawRad    = Inst.RotationZDegrees * Constants::DegToRadFloat;
-        const bool  HasYaw    = std::fabs(YawRad) > 1.0e-5f;
-        const float CosZ      = HasYaw ? std::cos(YawRad) : 1.0f;
-        const float SinZ      = HasYaw ? std::sin(YawRad) : 0.0f;
+        float InstR[3][3] {};
+        BuildEulerZyxMatrix(Inst.RotationXDegrees, Inst.RotationYDegrees, Inst.RotationZDegrees, InstR);
 
         Span.FirstBvhNode       = CurNodeBase;
         Span.FirstTriangle      = CurTriBase;
         Span.CachedScaleX       = ScaleX;
         Span.CachedScaleY       = ScaleY;
         Span.CachedScaleZ       = ScaleZ;
+        Span.CachedRollDeg      = Inst.RotationXDegrees;
+        Span.CachedPitchDeg     = Inst.RotationYDegrees;
         Span.CachedYawDeg       = Inst.RotationZDegrees;
         Span.CachedTranslation  = Inst.WorldTranslation;
         Span.CachedMaterialSlot = static_cast<uint32_t>(Inst.MaterialSlot);
         Span.CachedCastShadows  = Inst.CastShadows;
 
-        auto RotZ = [CosZ, SinZ](Mathematics::Axis3D V) noexcept -> Mathematics::Axis3D
+        auto Rot3D = [&InstR](Mathematics::Axis3D V) noexcept -> Mathematics::Axis3D
         {
-            return { V.X * CosZ - V.Y * SinZ, V.X * SinZ + V.Y * CosZ, V.Z };
+            return {
+                InstR[0][0] * V.X + InstR[0][1] * V.Y + InstR[0][2] * V.Z,
+                InstR[1][0] * V.X + InstR[1][1] * V.Y + InstR[1][2] * V.Z,
+                InstR[2][0] * V.X + InstR[2][1] * V.Y + InstR[2][2] * V.Z,
+            };
         };
         auto ScaleVec = [ScaleX, ScaleY, ScaleZ](Mathematics::Axis3D V) noexcept -> Mathematics::Axis3D
         {
             return { V.X * ScaleX, V.Y * ScaleY, V.Z * ScaleZ };
         };
-        auto XformNormal = [NonUni, HasYaw, InvScaleX, InvScaleY, InvScaleZ, &RotZ](Mathematics::Axis3D N) noexcept -> Mathematics::Axis3D
+        auto XformNormal = [InvScaleX, InvScaleY, InvScaleZ, &Rot3D](Mathematics::Axis3D N) noexcept -> Mathematics::Axis3D
         {
-            const Mathematics::Axis3D Sn = NonUni
-                ? Mathematics::NormalizeAxis({ N.X * InvScaleX, N.Y * InvScaleY, N.Z * InvScaleZ }, { 0.0f, 0.0f, 1.0f })
-                : N;
-            return HasYaw ? RotZ(Sn) : Sn;
+            const Mathematics::Axis3D Sn { N.X * InvScaleX, N.Y * InvScaleY, N.Z * InvScaleZ };
+            return Mathematics::NormalizeAxis(Rot3D(Sn), { 0.0f, 0.0f, 1.0f });
         };
 
         for (uint32_t Level = 0u; Level < static_cast<uint32_t>(Hierarchy.LevelSubtrees.size()) && Level < 8u; ++Level)
@@ -5514,7 +5550,7 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
                         DstNode.BranchBoundsMaxZ[Lane],
                     };
                     Mathematics::Axis3D WMin {}, WMax {};
-                    TransformAabbWorld(LMin, LMax, ScaleX, ScaleY, ScaleZ, CosZ, SinZ, Inst.WorldTranslation, WMin, WMax);
+                    TransformAabbWorld(LMin, LMax, ScaleX, ScaleY, ScaleZ, InstR, Inst.WorldTranslation, WMin, WMax);
                     DstNode.BranchBoundsMinX[Lane] = WMin.X;
                     DstNode.BranchBoundsMaxX[Lane] = WMax.X;
                     DstNode.BranchBoundsMinY[Lane] = WMin.Y;
@@ -5559,9 +5595,9 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
                 const Mathematics::Axis3D LC0  = ScaleVec({ DstTri.Corner0Pad[0], DstTri.Corner0Pad[1], DstTri.Corner0Pad[2] });
                 const Mathematics::Axis3D LE01 = ScaleVec({ DstTri.Edge01Pad[0],  DstTri.Edge01Pad[1],  DstTri.Edge01Pad[2] });
                 const Mathematics::Axis3D LE02 = ScaleVec({ DstTri.Edge02Pad[0],  DstTri.Edge02Pad[1],  DstTri.Edge02Pad[2] });
-                const Mathematics::Axis3D WC0  = Inst.WorldTranslation + (HasYaw ? RotZ(LC0)  : LC0);
-                const Mathematics::Axis3D WE01 = HasYaw ? RotZ(LE01) : LE01;
-                const Mathematics::Axis3D WE02 = HasYaw ? RotZ(LE02) : LE02;
+                const Mathematics::Axis3D WC0  = Inst.WorldTranslation + Rot3D(LC0);
+                const Mathematics::Axis3D WE01 = Rot3D(LE01);
+                const Mathematics::Axis3D WE02 = Rot3D(LE02);
                 const Mathematics::Axis3D WN0  = XformNormal({ DstTri.Normal0Pad[0], DstTri.Normal0Pad[1], DstTri.Normal0Pad[2] });
                 const Mathematics::Axis3D WN1  = XformNormal({ DstTri.Normal1Pad[0], DstTri.Normal1Pad[1], DstTri.Normal1Pad[2] });
                 const Mathematics::Axis3D WN2  = XformNormal({ DstTri.Normal2Slot[0], DstTri.Normal2Slot[1], DstTri.Normal2Slot[2] });
@@ -9351,7 +9387,14 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         return false;
     }
 
-    Uniforms.GiControlParams[0] = 0u;
+    // x: bits 0..2 = MatcapChannelIndex, bits 3..4 = MatcapShadowIndex, bit 5 = MatcapCavityEnabled,
+    //    bits 8..15 = MatcapRimGain x255, bits 16..23 = MatcapCavityStrength x127.5
+    Uniforms.GiControlParams[0] =
+        (std::min(3u, Config.MatcapChannelIndex) & 0x7u) |
+        ((std::min(2u, Config.MatcapShadowIndex) & 0x3u) << 3u) |
+        (Config.MatcapCavityEnabled ? 32u : 0u) |
+        ((static_cast<uint32_t>(std::round(std::clamp(Config.MatcapRimGain, 0.0f, 1.0f) * 255.0f)) & 0xFFu) << 8u) |
+        ((static_cast<uint32_t>(std::round(std::clamp(Config.MatcapCavityStrength, 0.0f, 2.0f) * 127.5f)) & 0xFFu) << 16u);
     Uniforms.GiControlParams[1] = 0u;
     Uniforms.GiControlParams[2] = static_cast<uint32_t>(Config.SurfelGiTier);
     // w: bit0 = Hi-Z GTAO enabled, bits 8..15 = Hi-Z GTAO strength x255/2 (0..2 range)
@@ -9882,7 +9925,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     const auto     InitialSlots = ConstructStepSlots(0ull, false);
 
     WriteStamp(2u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-    if (AtmoActive && Scene.Atmosphere.Clouds.CloudsEnabled && Config.DebugChannel == 0u && EnsureCloudLayerProgram())
+    if (Scene.Atmosphere.Clouds.CloudsEnabled && Config.DebugChannel == 0u && EnsureCloudLayerProgram())
     {
         if (!DispatchEncoder.EncodeComputeDispatch(Cmd, CloudLayerProgramHandle, InitialSlots, CloudGroupsX, CloudGroupsY, 1u, nullptr, 0u, false))
         {

@@ -118,6 +118,9 @@ struct WorldRenderConfiguration
     uint32_t                              SurfelWarmupBounces     = 8u;    // [cnt]  - Initial multi-bounce warmup sweeps on scene load [2..12]
     uint32_t                              EmissiveShadowRayBudget = 2u;   // [cnt]  - Emissive shadow/visibility ray budget [1..8]
     uint32_t                              MatcapChannelIndex     = 0u;    // [idx]  - MatCap channel: 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
+    uint32_t                              MatcapShadowIndex      = 1u;    // [0..2] - MatCap shadow mode: 0=None, 1=Contact, 2=Soft
+    bool                                  MatcapCavityEnabled    = true;  // [-]    - MatCap crevice & ridge cavity shading toggle
+    float                                 MatcapCavityStrength   = 1.0f;  // [0-2]  - MatCap cavity contrast multiplier
     float                                 MatcapRimGain          = 0.35f; // [0-1]  - MatCap grazing rim boost [0..1]
     uint32_t                              QualityTier            = 1u;    // [0..4] - Quality tier
     uint32_t                              PathTraceSamples       = 4u;    // [spp]  - Progressive/realtime sample batch when Order 3 is active

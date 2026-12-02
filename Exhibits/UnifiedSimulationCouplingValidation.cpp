@@ -324,10 +324,10 @@ int main()
     VehicleReading physVehicle {};
     physVehicle.WorldPositionMeters = { 0.35f, 0.25f, 0.39f }; // Frontier Z-up (Z=0.39m road axle height)
     physVehicle.ForwardSpeedMps     = 14.5f;
-    physVehicle.Corners[0] = { true, 0.03f, 0.0f, 0.0f, 0.0f, 0.0f, 4100.0f, -0.025f, 0.0f, 0.22f, 12.0f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 310.0f, 315.0f, 316.0f, 5.5f, FrictionRegimeCategory::Kinetic, 0u, 1.0f, 4u, { 1.72f, -0.58f, 0.0f }, {  1.37f, -0.83f, 0.0f } };
-    physVehicle.Corners[1] = { true, 0.08f, 0.2f, 0.0f, 0.0f, 0.0f, 5700.0f,  0.025f, 0.0f, 0.22f, 12.0f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 355.0f, 344.0f, 350.0f, 5.5f, FrictionRegimeCategory::Kinetic, 0u, 1.0f, 4u, { 1.88f,  1.08f, 0.14f }, {  1.37f,  0.83f, 0.0f } };
-    physVehicle.Corners[2] = { true, 0.02f, 0.0f, 0.0f, 0.0f, 0.0f, 3650.0f, -0.020f, 0.0f, 0.00f, 12.0f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 305.0f, 312.0f, 312.0f, 5.5f, FrictionRegimeCategory::Kinetic, 0u, 1.0f, 4u, { -1.02f, -0.58f, 0.0f }, { -1.37f, -0.83f, 0.0f } };
-    physVehicle.Corners[3] = { true, 0.02f, 0.0f, 0.0f, 0.0f, 0.0f, 3650.0f,  0.020f, 0.0f, 0.00f, 12.0f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 305.0f, 312.0f, 312.0f, 5.5f, FrictionRegimeCategory::Kinetic, 0u, 1.0f, 4u, { -1.02f,  1.08f, 0.0f }, { -1.37f,  0.83f, 0.0f } };
+    physVehicle.Corners[0] = { true, 0.03f, 0.0f, 0.0f, 0.0f, 0.0f, 4100.0f, -0.025f, 0.0f, 0.22f, 12.0f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 310.0f, 315.0f, 316.0f, 5.5f, FrictionRegimeCategory::Kinetic, 0u, 1.0f, 4u, 7u, { 1.72f, -0.58f, 0.0f }, {  1.37f, -0.83f, 0.0f } };
+    physVehicle.Corners[1] = { true, 0.08f, 0.2f, 0.0f, 0.0f, 0.0f, 5700.0f,  0.025f, 0.0f, 0.22f, 12.0f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 355.0f, 344.0f, 350.0f, 5.5f, FrictionRegimeCategory::Kinetic, 0u, 1.0f, 4u, 7u, { 1.88f,  1.08f, 0.14f }, {  1.37f,  0.83f, 0.0f } };
+    physVehicle.Corners[2] = { true, 0.02f, 0.0f, 0.0f, 0.0f, 0.0f, 3650.0f, -0.020f, 0.0f, 0.00f, 12.0f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 305.0f, 312.0f, 312.0f, 5.5f, FrictionRegimeCategory::Kinetic, 0u, 1.0f, 4u, 7u, { -1.02f, -0.58f, 0.0f }, { -1.37f, -0.83f, 0.0f } };
+    physVehicle.Corners[3] = { true, 0.02f, 0.0f, 0.0f, 0.0f, 0.0f, 3650.0f,  0.020f, 0.0f, 0.00f, 12.0f, 0.55f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 305.0f, 312.0f, 312.0f, 5.5f, FrictionRegimeCategory::Kinetic, 0u, 1.0f, 4u, 7u, { -1.02f,  1.08f, 0.0f }, { -1.37f,  0.83f, 0.0f } };
 
     const auto convertedCar = VehicleReadingConverter::ConvertFromPhysicsReading(physVehicle);
     Check(std::fabs(convertedCar.ChassisOriginMeters[1] - 0.39f) < 1e-4f &&

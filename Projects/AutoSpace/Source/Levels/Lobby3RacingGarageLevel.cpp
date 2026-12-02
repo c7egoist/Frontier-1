@@ -131,7 +131,7 @@ void BuildLobby3RacingGarageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lo
         "ground-dust", ConvertHtmlPositionToWorldZUp(-0.8f, 2.0f, -0.4f), 165u, 72.0f, PropsFolder);
 
     // 4. Garage & Stadium Lighting
-    const InstanceToken LightFolder = Ctx.CreateFolderEntry("Garage & Stadium Lighting", "Overhead garage linear LEDs & stadium afternoon sunlight", {});
+    const InstanceToken LightFolder = Ctx.CreateFolderEntry("Lights", "Overhead garage linear LEDs & stadium afternoon sunlight", {});
     if (Policy.EnableStudioLightingRigs)
     {
         const Axis3D OverheadPos = ConvertHtmlPositionToWorldZUp(0.0f, 6.05f, 0.35f);

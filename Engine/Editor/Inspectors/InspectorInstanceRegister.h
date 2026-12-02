@@ -289,6 +289,8 @@ struct CameraSettingsData
     float    MatcapLightAngleDeg     = 38.0f;  // [deg]  - Key light angle
     float    MatcapRimGain           = 0.35f;  // [0-1]  - Grazing silhouette rim boost
     uint32_t MatcapChannelIndex      = 0u;     // [0..3] - Clay, Ceramic, Metallic, Normal
+    bool     MatcapCavityEnabled     = true;   // [-]    - Studio crevice & ridge cavity shading
+    float    MatcapCavityStrength    = 1.00f;  // [0-2]  - Cavity contrast strength
 
     // Output & Cluster-LOD settings (shared across all 4 renderers -> ViewportDisplaySettings)
     float    RenderScalePercent      = 100.0f; // [%]    - Internal resolution scale [50..200]

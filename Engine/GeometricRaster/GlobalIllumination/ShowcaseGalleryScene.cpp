@@ -795,6 +795,7 @@ bool LoadWorldSceneFromSpaceFile(
             }
         }
     }
+    OutBundle.Scene.Portals = WorldDoc.Portals;
 
     // Geometry Placements (.GeometrySpace + .MaterialSpace + .SmoothNormals)
     for (const Codecs::WorldGeometryPlacementEntry& Placement : WorldDoc.GeometryPlacements)
@@ -1468,12 +1469,12 @@ void RegisterShowcaseGalleryInOutliner(
     if (!PreserveConstructTemplates)
     {
         const std::array<OutlinerConstructTemplate, 7u> Templates = {{
-            { "Add Box Geometry",      "Box Specimen",      "Geometry", "Box · OpenPBR Surface",      ConstructSlotCategory::GeometryVolume, "geom:primitive"     },
-            { "Add Sphere Geometry",   "Sphere Specimen",   "Geometry", "Sphere · OpenPBR Surface",   ConstructSlotCategory::GeometryVolume, "geom:primitive"     },
-            { "Add Cylinder Geometry", "Cylinder Specimen", "Geometry", "Cylinder · OpenPBR Surface", ConstructSlotCategory::GeometryVolume, "geom:primitive"     },
-            { "Add Cone Geometry",     "Cone Specimen",     "Geometry", "Cone · OpenPBR Surface",     ConstructSlotCategory::GeometryVolume, "geom:primitive"     },
-            { "Add Torus Geometry",    "Torus Specimen",    "Geometry", "Torus · OpenPBR Surface",    ConstructSlotCategory::GeometryVolume, "geom:primitive"     },
-            { "Add Area Light",        "Area Quad Light",   "Lighting", "LTC Polygonal Quad Light",   ConstructSlotCategory::PointLuminaire, "light:area"         },
+            { "Add Box Geometry",      "Box Specimen",      "Geometry", "Box · OpenPBR Surface",      ConstructSlotCategory::GeometryVolume, "geometry:box"       },
+            { "Add Sphere Geometry",   "Sphere Specimen",   "Geometry", "Sphere · OpenPBR Surface",   ConstructSlotCategory::GeometryVolume, "geometry:sphere"    },
+            { "Add Cylinder Geometry", "Cylinder Specimen", "Geometry", "Cylinder · OpenPBR Surface", ConstructSlotCategory::GeometryVolume, "geometry:cylinder"  },
+            { "Add Cone Geometry",     "Cone Specimen",     "Geometry", "Cone · OpenPBR Surface",     ConstructSlotCategory::GeometryVolume, "geometry:cone"      },
+            { "Add Torus Geometry",    "Torus Specimen",    "Geometry", "Torus · OpenPBR Surface",    ConstructSlotCategory::GeometryVolume, "geometry:torus"     },
+            { "Add Area Light",        "Area Quad Light",   "Lights",   "LTC Polygonal Quad Light",   ConstructSlotCategory::PointLuminaire, "light:area"         },
             { "Add Scene Camera",      "Scene Camera",      "Camera",   "Perspective Optical Camera", ConstructSlotCategory::OpticsCamera,   "camera:perspective" },
         }};
         TargetOutliner.ConfigureConstructTemplates(Templates);
@@ -1856,43 +1857,10 @@ void RegisterShowcaseGalleryInOutliner(
     InOutBundle.AreaLightBindings.clear();
     InOutBundle.PhotometricLightBindings.clear();
     InOutBundle.CeilingSoftboxToken = {};
-    auto FindEnclosingFixtureSlotForLight = [&](const Mathematics::Axis3D& LightPos) -> OutlinerSlotToken
-    {
-        OutlinerSlotToken BestSlot {};
-        float             BestDist = 0.98f;
-        for (const auto& Obj : InOutBundle.Objects)
-        {
-            if (!Obj.SlotToken.Valid())
-            {
-                continue;
-            }
-            const bool FixtureLike =
-                ContainsCaseInsensitive(Obj.Title, "fixture") ||
-                ContainsCaseInsensitive(Obj.Title, "modifier") ||
-                ContainsCaseInsensitive(Obj.Title, "fresnel") ||
-                ContainsCaseInsensitive(Obj.Title, "umbrella") ||
-                ContainsCaseInsensitive(Obj.Title, "panel") ||
-                ContainsCaseInsensitive(Obj.Title, "strobe") ||
-                ContainsCaseInsensitive(Obj.Title, "softbox") ||
-                ContainsCaseInsensitive(Obj.Title, "diffuser") ||
-                ContainsCaseInsensitive(Obj.Title, "light bank");
-            if (!FixtureLike || ContainsCaseInsensitive(Obj.Title, "tripod"))
-            {
-                continue;
-            }
-            const float Dist = Mathematics::EvaluateLength(Obj.CenterWorld - LightPos);
-            if (Dist < BestDist)
-            {
-                BestDist = Dist;
-                BestSlot = Obj.SlotToken;
-            }
-        }
-        return BestSlot;
-    };
 
     if (!InOutBundle.Scene.AreaLights.empty() || !InOutBundle.Scene.PhotometricRadiators.empty())
     {
-        InOutBundle.LightingFolderToken = TargetOutliner.ConstructFolder("Lighting");
+        InOutBundle.LightingFolderToken = TargetOutliner.ConstructFolder("Lights");
         if (OutlinerRecordEntry* Folder = TargetOutliner.AccessEntry(InOutBundle.LightingFolderToken))
         {
             Folder->FolderTint  = ColorRgba{ 226, 152, 128, 255 };
@@ -1904,11 +1872,10 @@ void RegisterShowcaseGalleryInOutliner(
         for (uint32_t LightIdx = 0u; LightIdx < static_cast<uint32_t>(InOutBundle.Scene.AreaLights.size()); ++LightIdx)
         {
             const auto& Softbox = InOutBundle.Scene.AreaLights[LightIdx];
-            const OutlinerSlotToken FixtureParent = FindEnclosingFixtureSlotForLight(Softbox.CenterWorld);
             const OutlinerSlotToken LightSlot =
                 TargetOutliner.ConstructFromTemplate(
                     LightTemplateOrd,
-                    FixtureParent.Valid() ? FixtureParent : InOutBundle.LightingFolderToken);
+                    InOutBundle.LightingFolderToken);
             if (LightIdx == 0u)
             {
                 InOutBundle.CeilingSoftboxToken = LightSlot;
@@ -1957,11 +1924,10 @@ void RegisterShowcaseGalleryInOutliner(
         for (uint32_t RadIdx = 0u; RadIdx < static_cast<uint32_t>(InOutBundle.Scene.PhotometricRadiators.size()); ++RadIdx)
         {
             const auto& Radiator = InOutBundle.Scene.PhotometricRadiators[RadIdx];
-            const OutlinerSlotToken FixtureParent = FindEnclosingFixtureSlotForLight(Radiator.PositionWorld);
             const OutlinerSlotToken RadSlot =
                 TargetOutliner.ConstructFromTemplate(
                     LightTemplateOrd,
-                    FixtureParent.Valid() ? FixtureParent : InOutBundle.LightingFolderToken);
+                    InOutBundle.LightingFolderToken);
             if (OutlinerRecordEntry* RadEntry = TargetOutliner.AccessEntry(RadSlot))
             {
                 RadEntry->Category          = ConstructSlotCategory::PointLuminaire;
@@ -3081,6 +3047,26 @@ bool SynchronizeShowcaseGallerySceneLive(
                 Inst.RotationZDegrees = Entry->RotationZ;
                 Changed               = true;
                 AccelInvalidated      = true;
+            }
+            if (Entry->DomainTag == "geom:primitive" && Obj.StableIdentifier.rfind("constructed-", 0u) == 0u)
+            {
+                const ShowcasePrimitiveShape DesiredShape = InferShapeFromRecord(*Entry);
+                if (DesiredShape != Obj.PrimitiveShape)
+                {
+                    const Mathematics::Scalar3D Dims = DefaultDimensionsForShape(DesiredShape);
+                    auto RebuiltAsset = std::make_unique<ShowcaseGeometryAsset>();
+                    BuildShapeGeometryAsset(*RebuiltAsset, DesiredShape, Dims);
+                    Inst.PyramidAsset        = &RebuiltAsset->Pyramid;
+                    Inst.LocalHalfExtents    = { Dims.X * 0.5f, Dims.Y * 0.5f, Dims.Z * 0.5f };
+                    Inst.AnalyticalShapeCode = EncodeAnalyticalShapeCode(DesiredShape);
+                    Obj.PrimitiveShape       = DesiredShape;
+                    Obj.SphericalPrimitive   = (DesiredShape == ShowcasePrimitiveShape::Sphere);
+                    Obj.AuthoredDimensions   = Dims;
+                    Obj.DimensionsMeters     = Dims;
+                    InOutBundle.DynamicGeometryAssets.push_back(std::move(RebuiltAsset));
+                    Changed                        = true;
+                    OutRequiresAccelerationRebuild = true;
+                }
             }
         }
     }

@@ -232,11 +232,8 @@ Mathematics::LinearRGB VolumetricFogSequence::EvaluateVolumetricGodRays(
     const float RangeM   = std::min(std::max(0.25f, MaxDistanceMeters), std::max(10.0f, GR.MaxDistanceMeters));
     const uint32_t Steps = std::clamp(GR.SampleSteps, 8u, 48u);
     const float Dt       = (RangeM - 0.15f) / static_cast<float>(Steps);
-    const auto FracGr = [](float V) noexcept -> float { return V - std::floor(V); };
-    const float Ign      = (PixelJitter01 >= 0.0f)
-        ? std::clamp(PixelJitter01, 0.0f, 1.0f)
-        : FracGr(52.9829189f * FracGr(RayDirection.X * 193.7f + RayDirection.Y * 371.4f + RayDirection.Z * 547.8f));
-    const float Jitter   = 0.5f + 0.72f * (Ign - 0.5f);
+    (void)PixelJitter01;
+    const float Jitter   = 0.5f;
 
     const float CosTheta = Mathematics::EvaluateDot(RayDirection, SunDirection);
     const float G        = std::clamp(GR.AnisotropyG, 0.0f, 0.94f);

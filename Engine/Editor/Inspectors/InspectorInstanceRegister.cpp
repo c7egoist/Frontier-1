@@ -1887,6 +1887,9 @@ void InspectorInstanceRegister::SyncCameraSettingsToDisplay(
     DisplaySettings->SurfelMaxTraceDistanceM  = std::clamp(Data.SurfelMaxTraceDistanceM, 4.0f, 64.0f);
     DisplaySettings->EmissiveShadowRayBudget = static_cast<uint32_t>(std::clamp(std::lround(Data.EmissiveShadowRayBudget), 1l, 8l));
     DisplaySettings->MatcapChannelIndex      = std::min<uint32_t>(Data.MatcapChannelIndex, 3u);
+    DisplaySettings->MatcapShadowIndex       = std::min<uint32_t>(Data.MatcapShadowIndex, 2u);
+    DisplaySettings->MatcapCavityEnabled     = Data.MatcapCavityEnabled;
+    DisplaySettings->MatcapCavityStrength    = std::clamp(Data.MatcapCavityStrength, 0.0f, 2.0f);
     DisplaySettings->MatcapRimGain           = std::clamp(Data.MatcapRimGain, 0.0f, 1.0f);
     DisplaySettings->ReflectionsEnabled      = (Data.RendererIndex == 2u) ? Data.RayReflectionsEnabled : Data.PbrReflectionsEnabled;
     DisplaySettings->ReflectionSourceIndex   = std::min<uint32_t>(Data.ReflectionSourceIndex, 1u);

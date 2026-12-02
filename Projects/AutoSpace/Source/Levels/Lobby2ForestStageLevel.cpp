@@ -109,7 +109,7 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
     }
 
     // 4. Lighting Rigs
-    const InstanceToken LightFolder = Ctx.CreateFolderEntry("Lighting Rigs", "Softbox, warm sun Fresnel & studio bounce rigs", {});
+    const InstanceToken LightFolder = Ctx.CreateFolderEntry("Lights", "Softbox, warm sun Fresnel & studio bounce rigs", {});
     if (Policy.EnableStudioLightingRigs)
     {
         const InstanceToken SbParent = Ctx.AppendSurfaceEntity(

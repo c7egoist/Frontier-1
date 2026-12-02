@@ -1154,7 +1154,7 @@ float CameraSettingsInspector::Construct(
     {
         if (ActivePage == 1u)
         {
-            const Rectangle2D S { LeftX, CursorY, InnerWidth, 278.0f };
+            const Rectangle2D S { LeftX, CursorY, InnerWidth, 434.0f };
             InspectorPrimitives::ConstructSectionSurface(Surface, S, "MatCap studio");
             float Y = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
             bool Local = false;
@@ -1162,6 +1162,12 @@ float CameraSettingsInspector::Construct(
             int32_t PickP = -1;
             Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "STUDIO SPHERE", Presets, std::min(Data.MatcapChannelIndex, 3u), Input, PickP);
             if (PickP >= 0) { Data.MatcapChannelIndex = static_cast<uint32_t>(PickP); Local = true; }
+            static constexpr std::array<const char*, 3u> ShadowModes = {{ "None", "Contact", "Soft" }};
+            int32_t PickS = -1;
+            Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "DYNAMIC SHADOWS", ShadowModes, std::min(Data.MatcapShadowIndex, 2u), Input, PickS);
+            if (PickS >= 0) { Data.MatcapShadowIndex = static_cast<uint32_t>(PickS); Local = true; }
+            Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Cavity shading", Data.MatcapCavityEnabled, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8752u, "Cavity strength", "x", "%.2f", 0.0f, 2.0f, Data.MatcapCavityStrength, ActiveDragId, Input, Local);
             Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8751u, "Rim highlight",  "x", "%.2f", 0.0f, 1.0f, Data.MatcapRimGain, ActiveDragId, Input, Local);
             (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8750u, "Exposure gain", "x", "%.2f", 0.1f, 4.0f, Data.ExposureGain,  ActiveDragId, Input, Local);
             if (Local) { OutMutated = true; SyncLiveNow(); }

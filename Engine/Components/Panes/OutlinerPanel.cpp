@@ -1933,7 +1933,14 @@ void OutlinerPanel::Render(
             const auto TemplateIdx = static_cast<std::size_t>(ChosenRow - 1);
             if (TemplateIdx < ConstructTemplates.size())
             {
-                ConstructFromTemplate(static_cast<uint32_t>(TemplateIdx));
+                if (!ConstructTemplates[TemplateIdx].DomainTag.empty() && DirectConstructCallback)
+                {
+                    DirectConstructCallback(ConstructTemplates[TemplateIdx].DomainTag);
+                }
+                else
+                {
+                    ConstructFromTemplate(static_cast<uint32_t>(TemplateIdx));
+                }
             }
             else
             {

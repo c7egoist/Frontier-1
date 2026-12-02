@@ -101,7 +101,7 @@ void BuildLobby1CycloramaLevel(IStudioLobbySceneBuilderContext& Ctx, const Lobby
     }
 
     // 3. Lighting Rigs Folder (5 physical rigs + 3 Area + 2 IES luminaires)
-    const InstanceToken LightingFolder = Ctx.CreateFolderEntry("Lighting Rigs", "Hierarchical procedural stands, modifiers & native lights", {});
+    const InstanceToken LightingFolder = Ctx.CreateFolderEntry("Lights", "Hierarchical procedural stands, modifiers & native lights", {});
     if (Policy.EnableStudioLightingRigs)
     {
         // Overhead Softbox Bank -> Rect Area Light

@@ -2246,7 +2246,8 @@ static const uint  HiZGtaoActiveBit               = 1u;         // [mask]  - Ena
 
 float EvaluateInterleavedGradientNoise01(uint2 PixelXY)
 {
-    return frac(IgnOuterMultiplier * frac(float(PixelXY.x) * IgnSpatialScaleX + float(PixelXY.y) * IgnSpatialScaleY));
+    (void)PixelXY;
+    return 0.5;
 }
 
 float3 EvaluateHemisphereSkyGi(float3 N, float3 TAxis, float3 BAxis)
@@ -3214,64 +3215,120 @@ float3 ShadeSecondaryBounce(float3 RayOrigin, float3 RayDir)
     return ShadeSecondaryHitNoTrace(Hit, RayDir);
 }
 
-// Ultra-fast single-tap 2x2 bilinear shadow-map lookup for MatCap / Phong (Engine 0):
-// Zero SDF volume traversal, zero PCSS blocker search, zero Vogel filter loop, zero BVH4 shadow ray.
-float SampleMatCapCheapShadow(float3 WorldPos, float3 GeomN, float3 ShadingN)
+// Live GPU BVH dynamic shadow ray + optional soft 4-tap cone for MatCap (Engine 0):
+// Ensures dynamic moving objects (gizmo drags, vehicles, physics bodies) cast crisp real-time shadows!
+float SampleMatCapCheapShadow(float3 WorldPos, float3 GeomN, float3 ShadingN, float3 FallbackStudioKeyWorld)
 {
-    if (max(WorldUniforms.SolarIrradiancePad.x, max(WorldUniforms.SolarIrradiancePad.y, WorldUniforms.SolarIrradiancePad.z)) <= 1.0e-4)
+    uint MatCapPacked = WorldUniforms.GiControlParams.x;
+    uint ShadowMode   = (MatCapPacked >> 3u) & 0x3u;
+    if (ShadowMode == 0u)
     {
         return 1.0;
     }
-    float3 SunDir = normalize(WorldUniforms.SunDirConeTan.xyz);
-    if (dot(ShadingN, SunDir) <= -0.04)
+    bool   HasSun    = max(WorldUniforms.SolarIrradiancePad.x, max(WorldUniforms.SolarIrradiancePad.y, WorldUniforms.SolarIrradiancePad.z)) > 1.0e-4;
+    float3 ShadowDir = HasSun ? normalize(WorldUniforms.SunDirConeTan.xyz) : FallbackStudioKeyWorld;
+    if (dot(ShadingN, ShadowDir) <= -0.04)
     {
         return 0.0;
     }
-    float2 TexelXY   = float2(0.0);
-    float  RecD      = 0.0;
-    float  TexelM    = 0.0;
-    uint   Res       = 0u;
-    uint   BufOffset = 0u;
-    float3 BiasedPos = WorldPos + GeomN * 0.008;
-    if (!ProjectBestSunCascade(BiasedPos, TexelXY, RecD, TexelM, Res, BufOffset))
+    float3 RayOrigin = WorldPos + GeomN * 0.006;
+    if (ShadowMode == 1u)
     {
-        return 1.0;
+        return TraceSceneAnyHit(RayOrigin, ShadowDir, 0.004, 250.0) ? 0.0 : 1.0;
     }
-    float CosSlope = max(0.25, abs(dot(GeomN, SunDir)));
-    float SlopeTan = min(2.5, sqrt(max(0.0, 1.0 - saturate(CosSlope * CosSlope))) / CosSlope);
-    float Bias     = TexelM * (0.90 + 0.55 * SlopeTan);
-    return SampleShadowVisBilinear(TexelXY, RecD, Bias, Res, BufOffset);
+    // Soft 4-tap deterministic cone shadow
+    float3 UpRef = (abs(ShadowDir.z) < 0.99) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    float3 T     = normalize(cross(UpRef, ShadowDir));
+    float3 B     = cross(ShadowDir, T);
+    float  ConeR = 0.022;
+    float  Vis   = 0.0;
+    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + ( T + B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
+    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + (-T + B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
+    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + ( T - B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
+    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + (-T - B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
+    return Vis;
+}
+
+float EvaluateMatCapCavityFactor(RayHitReading Hit, float CavityStrength)
+{
+    float3 N      = Hit.ShadingNormal;
+    float3 UpRef  = (abs(N.z) < 0.99) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    float3 T      = normalize(cross(UpRef, N));
+    float3 B      = cross(N, T);
+    float3 Origin = Hit.Position + Hit.GeomNormal * 0.005;
+
+    // 4 short-range crevice rays + 1 tight contact ray capture seams, panel gaps, wheel wells & floor contact
+    const float C45 = 0.70710678;
+    float Unoccluded = 0.0;
+    Unoccluded += TraceSceneAnyHit(Origin, N * C45 + T * C45, 0.004, 0.55) ? 0.0 : 1.0;
+    Unoccluded += TraceSceneAnyHit(Origin, N * C45 - T * C45, 0.004, 0.55) ? 0.0 : 1.0;
+    Unoccluded += TraceSceneAnyHit(Origin, N * C45 + B * C45, 0.004, 0.55) ? 0.0 : 1.0;
+    Unoccluded += TraceSceneAnyHit(Origin, N * C45 - B * C45, 0.004, 0.55) ? 0.0 : 1.0;
+    float TightContact = TraceSceneAnyHit(Origin, N, 0.004, 0.18) ? 0.35 : 1.0;
+    float CreviceVis   = (Unoccluded * 0.25) * TightContact;
+
+    // Analytical ridge accent from geometric-vs-smooth normal bevel curvature
+    float Ridge = saturate(1.0 - dot(Hit.GeomNormal, N));
+    return clamp(lerp(1.0, CreviceVis, saturate(0.68 * CavityStrength)) + Ridge * (0.16 * CavityStrength), 0.15, 1.30);
 }
 
 float3 EvaluateMatCapSurface(RayHitReading Hit)
 {
     uint MatCount = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
     GpuWorldMaterial80 Mat = MaterialEntries[min(Hit.MaterialSlot, MatCount - 1u)];
+    uint  MatCapPacked = WorldUniforms.GiControlParams.x;
+    uint  ChannelIdx   = MatCapPacked & 0x7u;
+    bool  CavityOn     = (MatCapPacked & 32u) != 0u;
+    float RimBoost     = (MatCapPacked != 0u) ? (float((MatCapPacked >> 8u) & 0xFFu) / 255.0) : 0.35;
+    float CavityStr    = (MatCapPacked != 0u) ? (float((MatCapPacked >> 16u) & 0xFFu) / 127.5) : 1.0;
+
     float3 N      = Hit.ShadingNormal;
     float3 CamR   = WorldUniforms.CameraRightTanY.xyz;
     float3 CamU   = WorldUniforms.CameraUpWidth.xyz;
     float3 CamFwd = WorldUniforms.CameraForwardHeight.xyz;
 
     float3 Vn = normalize(float3(dot(N, CamR), dot(N, CamU), max(0.0, dot(N, -CamFwd))));
+    if (ChannelIdx == 3u)
+    {
+        // View-space Normal inspection studio sphere
+        float3 NormColor = Vn * 0.5 + 0.5;
+        float  CavN = (CavityOn && CavityStr > 1.0e-3) ? EvaluateMatCapCavityFactor(Hit, CavityStr) : 1.0;
+        return NormColor * CavN;
+    }
+
     float3 KeyDir  = normalize(float3(0.42, 0.62, 0.66));
     float3 FillDir = normalize(float3(-0.68, 0.25, 0.68));
     float3 RimDir  = normalize(float3(0.0, 0.85, 0.52));
+    float3 StudioKeyWorld = normalize(CamR * KeyDir.x + CamU * KeyDir.y - CamFwd * KeyDir.z);
 
-    float SunVis   = SampleMatCapCheapShadow(Hit.Position, Hit.GeomNormal, N);
+    float SunVis   = SampleMatCapCheapShadow(Hit.Position, Hit.GeomNormal, N, StudioKeyWorld);
+    float Rough    = clamp(Mat.SpecParams.x, 0.02, 1.0);
+    float Metal    = saturate(Mat.SpecParams.y);
+    float3 Base    = Mat.DiffuseAlbedoRoughness.xyz;
+    if (ChannelIdx == 1u) // Ceramic glaze
+    {
+        Rough = min(Rough, 0.14);
+        Metal = 0.04;
+    }
+    else if (ChannelIdx == 2u) // Metallic studio chrome-satin
+    {
+        Rough = clamp(Rough * 0.55, 0.06, 0.38);
+        Metal = max(Metal, 0.92);
+    }
+
     float KeyDiff  = max(0.0, dot(Vn, KeyDir)) * (0.28 + 0.72 * SunVis);
     float FillDiff = max(0.0, dot(Vn, FillDir));
-    float RimGlow  = pow(saturate(1.0 - Vn.z), 2.6) * (0.35 + 0.65 * max(0.0, dot(Vn, RimDir)));
-    float SpecPow  = lerp(96.0, 6.0, clamp(Mat.SpecParams.x, 0.02, 1.0));
+    float RimGlow  = pow(saturate(1.0 - Vn.z), 2.6) * (0.35 + 0.65 * max(0.0, dot(Vn, RimDir))) * (RimBoost / 0.35);
+    float SpecPow  = lerp(96.0, 6.0, Rough);
     float KeySpec  = pow(max(0.0, dot(Vn, normalize(KeyDir + float3(0.0, 0.0, 1.0)))), SpecPow) * (0.22 + 0.78 * SunVis);
-    float SpecGain = lerp(1.45, 0.18, saturate(Mat.SpecParams.x));
-    float Metal    = saturate(Mat.SpecParams.y);
+    float SpecGain = lerp(1.45, 0.18, saturate(Rough));
     float StudioL  = 0.14 + 0.88 * KeyDiff + 0.34 * FillDiff;
+    float Cavity   = (CavityOn && CavityStr > 1.0e-3) ? EvaluateMatCapCavityFactor(Hit, CavityStr) : 1.0;
 
-    float3 Base = Mat.DiffuseAlbedoRoughness.xyz;
-    return Base * (StudioL * (1.0 - Metal * 0.78) + KeySpec * SpecGain * Metal)
-         + float3(KeySpec * SpecGain * (1.0 - Metal))
-         + float3(0.26, 0.28, 0.32) * RimGlow
-         + Mat.EmissiveRadiancePad.xyz;
+    float3 Shaded = Base * (StudioL * (1.0 - Metal * 0.78) + KeySpec * SpecGain * Metal)
+                  + float3(KeySpec * SpecGain * (1.0 - Metal))
+                  + float3(0.26, 0.28, 0.32) * RimGlow;
+    return Shaded * Cavity + Mat.EmissiveRadiancePad.xyz;
 }
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -4267,13 +4324,11 @@ float3 ApplyAcesFilmicGpu(float3 Hdr)
 
 uint PackLinearToSrgb8Rgba(float3 LinearColor, uint2 PixelXY)
 {
+    (void)PixelXY;
     float3 FiniteCol = select(isnan(LinearColor) | isinf(LinearColor), float3(0.0), LinearColor);
     float3 C         = saturate(FiniteCol);
     float3 Srgb      = select(C <= float3(0.0031308), C * 12.92, 1.055 * pow(max(C, float3(1.0e-6)), float3(1.0 / 2.4)) - 0.055);
-    float  IgnA = frac(52.9829189 * frac(float(PixelXY.x) * 0.06711056 + float(PixelXY.y) * 0.00583715));
-    float  IgnB = frac(52.9829189 * frac(float(PixelXY.x + 17u) * 0.06711056 + float(PixelXY.y + 31u) * 0.00583715));
-    float  Tpdf = (IgnA + IgnB - 1.0) / 255.0;
-    uint3  Byte = uint3(clamp(round((Srgb + float3(Tpdf)) * 255.0), float3(0.0), float3(255.0)));
+    uint3  Byte      = uint3(clamp(round(Srgb * 255.0), float3(0.0), float3(255.0)));
     return Byte.x | (Byte.y << 8u) | (Byte.z << 16u) | (255u << 24u);
 }
 
@@ -4285,6 +4340,7 @@ float3 EvaluateVolumetricGodRaysGpu(
     float3 SolarIrrad,
     float2 PixelCoord)
 {
+    (void)PixelCoord;
     if (WorldUniforms.FogParams.GodRayParams0.x < 0.5 ||
         WorldUniforms.FogParams.GodRayParams0.y <= 1.0e-4 ||
         SunDir.z <= 0.005 ||
@@ -4297,8 +4353,7 @@ float3 EvaluateVolumetricGodRaysGpu(
     float  RangeM  = min(max(0.25, MaxDistM), max(10.0, Fog.GodRayParams1.x));
     uint   Steps   = clamp(uint(Fog.GodRayParams1.y + 0.5), 8u, 48u);
     float  Dt      = (RangeM - 0.15) / float(Steps);
-    float  Ign     = frac(52.9829189 * frac(dot(PixelCoord, float2(0.06711056, 0.00583715))));
-    float  Jitter  = 0.5 + 0.72 * (Ign - 0.5);
+    float  Jitter  = 0.5;
 
     float  CosTheta   = dot(RayDir, SunDir);
     float  G          = clamp(Fog.GodRayParams0.z, 0.0, 0.94);
@@ -6002,11 +6057,8 @@ float EvaluateGroundTruthAmbientOcclusionAndBentNormal(
     float InvFalloffSpan     = 1.0 / max(1.0e-4, SearchRadiusMeters - FalloffStartM);
     float ThicknessM         = max(0.18, SearchRadiusMeters * 0.55);
 
-    uint  TempPhase  = IsTemporalSvgfActive() ? (QueryTemporalFrameSeq() & 7u) : 0u;
-    float IgnRot     = EvaluateInterleavedGradientNoise01(PixelCoord);
-    float IgnStep    = EvaluateInterleavedGradientNoise01(uint2(PixelCoord.x + 19u, PixelCoord.y + 47u));
-    float AngleJitter = frac(IgnRot + float(TempPhase) * 0.3819660113) * 0.7853981;
-    float StepJitter  = frac(IgnStep + float(TempPhase) * 0.6180339887);
+    float AngleJitter = 0.0;
+    float StepJitter  = 0.5;
 
     const uint SliceCount   = 4u;
     const uint StepsPerSide = 4u;

@@ -70,13 +70,18 @@ float AnalyticPrimitiveInspector::Construct(
         WorkspaceAppearance::ConstructWeightedText(Srf, FontWeightClass::Regular, { BX, Card.Y + 24.0f }, 15.0f, InspectorMetrics::HeadingInk, "Analytic parameters");
         float Y = Card.Y + 58.0f;
 
-        static constexpr std::array<const char*, 4u> PrimaryShapes = {{ "Sphere", "Box", "Cyl", "Torus" }};
-        static constexpr std::array<uint32_t, 4u>    PrimaryMap    = {{ 0u, 1u, 2u, 4u }};
-        uint32_t SelP = 0u;
-        for (uint32_t I = 0u; I < 4u; ++I) if (Instance.FormIndex == PrimaryMap[I]) SelP = I;
+        static constexpr std::array<const char*, 5u> PrimaryShapes = {{ "Sphere", "Box", "Cyl", "Cone", "Torus" }};
+        static constexpr std::array<uint32_t, 5u>    PrimaryMap    = {{ 0u, 1u, 2u, 3u, 4u }};
+        uint32_t SelP = 1u;
+        for (uint32_t I = 0u; I < 5u; ++I) if (Instance.FormIndex == PrimaryMap[I]) SelP = I;
         int32_t PickP = -1;
         Y = InspectorPrimitives::ConstructSegmentTrack(Srf, BX, Y, BW, "PRIMITIVE FORM", PrimaryShapes, SelP, Inp, PickP);
-        if (PickP >= 0 && PickP < 4) { Instance.FormIndex = PrimaryMap[static_cast<std::size_t>(PickP)]; Mut = true; }
+        if (PickP >= 0 && PickP < 5)
+        {
+            Instance.FormIndex = PrimaryMap[static_cast<std::size_t>(PickP)];
+            Entry.Subtitle     = std::string(ShapeNames[std::min(Instance.FormIndex, 6u)]) + " · OpenPBR Surface";
+            Mut                = true;
+        }
 
         float SegsF = static_cast<float>(Instance.RadialSegments);
         Y = InspectorPrimitives::ConstructScalarFieldRow(Srf, BX, Y, BW, 8830u, "Primary radius", "m",  "%.2f", 0.05f, 8.0f,  Instance.RadiusMeters,     DragId, Inp, Mut);

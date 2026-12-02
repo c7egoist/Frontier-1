@@ -572,7 +572,7 @@ OutlinerSlotToken WorldEnvironmentRegistry::RegisterFromRegistryKey(
         const char*           FolderName;
     };
 
-    static constexpr std::array<DirectInspectorEntrySpec, 33u> DirectSpecs = {{
+    static constexpr std::array<DirectInspectorEntrySpec, 38u> DirectSpecs = {{
         { "env:local-cloud",       "env:local-cloud",       "Local Cloud",        "World / Local Cloud",       "Bounded 3D cloud box",       ConstructSlotCategory::LayerGroup,     "World"    },
         { "env:wind",              "env:wind",              "Wind",               "World / Wind",              "Global advection field",     ConstructSlotCategory::LayerGroup,     "World"    },
         { "weather:wind",          "env:wind",              "Wind",               "World / Wind",              "Global advection field",     ConstructSlotCategory::LayerGroup,     "World"    },
@@ -587,7 +587,7 @@ OutlinerSlotToken WorldEnvironmentRegistry::RegisterFromRegistryKey(
         { "env:rainbow",           "env:rainbow",           "Rainbow",            "World / Rainbow",           "Spectral atmospheric arc",   ConstructSlotCategory::LayerGroup,     "World"    },
         { "weather:rainbow",       "env:rainbow",           "Rainbow",            "World / Rainbow",           "Spectral atmospheric arc",   ConstructSlotCategory::LayerGroup,     "World"    },
         { "env:lens-flare",        "env:lens-flare",        "Lens Flare",         "Cameras / Lens Flare",      "Optical streaks & ghosts",   ConstructSlotCategory::LayerGroup,     "Cameras"  },
-        { "env:environment-light", "env:environment-light", "Environment Light",  "Lighting / Sky Dome IBL",   "Hemisphere sky irradiance",  ConstructSlotCategory::PointLuminaire, "Lighting" },
+        { "env:environment-light", "env:environment-light", "Environment Light",  "Lights / Sky Dome IBL",     "Hemisphere sky irradiance",  ConstructSlotCategory::PointLuminaire, "Lights"   },
         { "env:post-process",      "env:post-process",      "Post Process",       "Cameras / Post Process",    "Tone map & color grade",     ConstructSlotCategory::LayerGroup,     "Cameras"  },
         { "env:exposure",          "env:exposure",          "Exposure",           "Cameras / Exposure",        "Photographic EV exposure",   ConstructSlotCategory::LayerGroup,     "Cameras"  },
         { "env:motion-blur",       "env:motion-blur",       "Motion Blur",        "Cameras / Motion Blur",     "Shutter velocity blur",      ConstructSlotCategory::LayerGroup,     "Cameras"  },
@@ -600,22 +600,27 @@ OutlinerSlotToken WorldEnvironmentRegistry::RegisterFromRegistryKey(
         { "env:sharpen",           "env:sharpen",           "Sharpen",            "Post Process / Effect",     "Unsharp-mask edge contrast", ConstructSlotCategory::LayerGroup,     "Post Process" },
         { "env:camera-settings",   "env:camera-settings",   "Camera Settings",    "Cameras / Render Engine",   "Renderer GI, AO & shadows",  ConstructSlotCategory::OpticsCamera,   "Cameras"  },
         { "camera:perspective",    "camera:perspective",    "Camera",             "Cameras / Optics",          "Perspective optical camera", ConstructSlotCategory::OpticsCamera,   "Cameras"  },
-        { "geom:primitive",        "geom:primitive",        "Primitive",          "Geometry / Analytic",       "Analytic surface primitive", ConstructSlotCategory::GeometryVolume, "Showcase" },
-        { "geometry:cube",         "geom:primitive",        "Cube",               "Geometry / Analytic",       "Analytic box primitive",     ConstructSlotCategory::GeometryVolume, "Showcase" },
+        { "geom:primitive",        "geom:primitive",        "Box Specimen",       "Geometry / Analytic",       "Box · OpenPBR Surface",      ConstructSlotCategory::GeometryVolume, "Showcase" },
+        { "geometry:cube",         "geom:primitive",        "Box Specimen",       "Geometry / Analytic",       "Box · OpenPBR Surface",      ConstructSlotCategory::GeometryVolume, "Showcase" },
+        { "geometry:box",          "geom:primitive",        "Box Specimen",       "Geometry / Analytic",       "Box · OpenPBR Surface",      ConstructSlotCategory::GeometryVolume, "Showcase" },
+        { "geometry:sphere",       "geom:primitive",        "Sphere Specimen",    "Geometry / Analytic",       "Sphere · OpenPBR Surface",   ConstructSlotCategory::GeometryVolume, "Showcase" },
+        { "geometry:cylinder",     "geom:primitive",        "Cylinder Specimen",  "Geometry / Analytic",       "Cylinder · OpenPBR Surface", ConstructSlotCategory::GeometryVolume, "Showcase" },
+        { "geometry:cone",         "geom:primitive",        "Cone Specimen",      "Geometry / Analytic",       "Cone · OpenPBR Surface",     ConstructSlotCategory::GeometryVolume, "Showcase" },
+        { "geometry:torus",        "geom:primitive",        "Torus Specimen",     "Geometry / Analytic",       "Torus · OpenPBR Surface",    ConstructSlotCategory::GeometryVolume, "Showcase" },
         { "geom:native",           "geom:native",           "Native Mesh",        "Geometry / Native",         "Native triangle mesh",       ConstructSlotCategory::GeometryVolume, "Showcase" },
         { "geom:procedural",       "geom:procedural",       "Procedural Mesh",    "Geometry / Procedural",     "Parametric procedural mesh", ConstructSlotCategory::GeometryVolume, "Showcase" },
         { "geom:imported",         "geom:imported",         "Imported Asset",     "Geometry / Imported",       "External USD / glTF mesh",   ConstructSlotCategory::GeometryVolume, "Showcase" },
-        { "light:point",           "light:point",           "Point Light",        "Lighting / Point",          "Omnidirectional luminaire",  ConstructSlotCategory::PointLuminaire, "Lighting" },
+        { "light:point",           "light:point",           "Point Light",        "Lights / Point",            "Omnidirectional luminaire",  ConstructSlotCategory::PointLuminaire, "Lights"   },
     }};
 
     static constexpr std::array<DirectInspectorEntrySpec, 7u> ExtraLightSpecs = {{
-        { "lighting:point",   "light:point",     "Point Light",  "Lighting / Point",     "Omnidirectional luminaire", ConstructSlotCategory::PointLuminaire, "Lighting" },
-        { "light:spot",       "light:spot",      "Spot Light",   "Lighting / Spot",      "Focused cone spotlight",    ConstructSlotCategory::PointLuminaire, "Lighting" },
-        { "light:area",       "light:area",      "Area Light",   "Lighting / Area",      "LTC polygonal quad light",  ConstructSlotCategory::PointLuminaire, "Lighting" },
-        { "light:ies",        "light:ies",       "IES Light",    "Lighting / IES",       "Photometric IES profile",   ConstructSlotCategory::PointLuminaire, "Lighting" },
-        { "light:tube",       "light:tube",      "Tube Light",   "Lighting / Tube",      "Linear glowing studio tube",ConstructSlotCategory::PointLuminaire, "Lighting" },
-        { "light:led",        "light:led",       "LED Light",    "Lighting / LED Panel", "LED emitter fixture",       ConstructSlotCategory::PointLuminaire, "Lighting" },
-        { "light:led-strip",  "light:led-strip", "LED Strip",    "Lighting / LED Strip", "Flexible LED light strip",  ConstructSlotCategory::PointLuminaire, "Lighting" },
+        { "lighting:point",   "light:point",     "Point Light",  "Lights / Point",       "Omnidirectional luminaire", ConstructSlotCategory::PointLuminaire, "Lights" },
+        { "light:spot",       "light:spot",      "Spot Light",   "Lights / Spot",        "Focused cone spotlight",    ConstructSlotCategory::PointLuminaire, "Lights" },
+        { "light:area",       "light:area",      "Area Light",   "Lights / Area",        "LTC polygonal quad light",  ConstructSlotCategory::PointLuminaire, "Lights" },
+        { "light:ies",        "light:ies",       "IES Light",    "Lights / IES",         "Photometric IES profile",   ConstructSlotCategory::PointLuminaire, "Lights" },
+        { "light:tube",       "light:tube",      "Tube Light",   "Lights / Tube",        "Linear glowing studio tube",ConstructSlotCategory::PointLuminaire, "Lights" },
+        { "light:led",        "light:led",       "LED Light",    "Lights / LED Panel",   "LED emitter fixture",       ConstructSlotCategory::PointLuminaire, "Lights" },
+        { "light:led-strip",  "light:led-strip", "LED Strip",    "Lights / LED Strip",   "Flexible LED light strip",  ConstructSlotCategory::PointLuminaire, "Lights" },
     }};
 
     const DirectInspectorEntrySpec* Matched = nullptr;
@@ -660,6 +665,7 @@ OutlinerSlotToken WorldEnvironmentRegistry::RegisterFromRegistryKey(
         {
             if (Entry.Category == ConstructSlotCategory::Folder &&
                 (Entry.Title == Matched->FolderName ||
+                 (std::string_view(Matched->FolderName) == "Lights" && Entry.Title == "Lighting") ||
                  (std::string_view(Matched->FolderName) == "World" && Entry.DomainTag == "env:folder")))
             {
                 ParentFolder = Entry.Token;
@@ -672,6 +678,15 @@ OutlinerSlotToken WorldEnvironmentRegistry::RegisterFromRegistryKey(
         ParentFolder = (std::string_view(Matched->FolderName) == "World")
             ? EnsureEnvironmentFolder(Outliner)
             : Outliner.ConstructFolder(Matched->FolderName);
+        if (std::string_view(Matched->FolderName) == "Lights")
+        {
+            if (OutlinerRecordEntry* Folder = Outliner.AccessEntry(ParentFolder))
+            {
+                Folder->FolderTint = ColorRgba{ 226, 152, 128, 255 };
+                Folder->Subtitle   = "Scene Luminaires";
+                Folder->Expanded   = true;
+            }
+        }
     }
 
     OutlinerRecordEntry Record{};
@@ -683,6 +698,10 @@ OutlinerSlotToken WorldEnvironmentRegistry::RegisterFromRegistryKey(
     Record.DomainTag         = Matched->DomainTag;
     Record.VisibilityEnabled = true;
     Record.Expanded          = true;
+    if (MatchedTag.rfind("light:", 0u) == 0u)
+    {
+        Record.PositionZ = 3.2f;
+    }
 
     const OutlinerSlotToken Issued = Outliner.ConstructDirectEntry(std::move(Record));
     Outliner.SelectSingle(Issued);
@@ -1515,9 +1534,9 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "light:point",
         "Point Light",
         "Point Light",
-        "Lighting",
+        "Lights",
         "Omnidirectional photometric point luminaire.",
-        "Lighting",
+        "Lights",
         ConstructCategoryRail::Lighting,
         EnvironmentSymbolCategory::PointLight,
         ConstructSlotCategory::PointLuminaire,
@@ -1530,9 +1549,9 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "light:spot",
         "Spot Light",
         "Spot Light",
-        "Lighting",
+        "Lights",
         "Focused cone spotlight with soft inner/outer beam penumbra.",
-        "Lighting",
+        "Lights",
         ConstructCategoryRail::Lighting,
         EnvironmentSymbolCategory::SpotLight,
         ConstructSlotCategory::PointLuminaire,
@@ -1545,9 +1564,9 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "light:area",
         "Area Light",
         "Area Light",
-        "Lighting",
+        "Lights",
         "Analytic LTC rectangular / disc studio softbox luminaire.",
-        "Lighting",
+        "Lights",
         ConstructCategoryRail::Lighting,
         EnvironmentSymbolCategory::AreaLight,
         ConstructSlotCategory::PointLuminaire,
@@ -1560,9 +1579,9 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "light:ies",
         "IES Light",
         "IES Light",
-        "Lighting",
+        "Lights",
         "Measured photometric IES intensity distribution luminaire.",
-        "Lighting",
+        "Lights",
         ConstructCategoryRail::Lighting,
         EnvironmentSymbolCategory::IesLight,
         ConstructSlotCategory::PointLuminaire,
@@ -1575,9 +1594,9 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "light:tube",
         "Tube Light",
         "Tube Light",
-        "Lighting",
+        "Lights",
         "Linear studio tube emitter with capsule falloff.",
-        "Lighting",
+        "Lights",
         ConstructCategoryRail::Lighting,
         EnvironmentSymbolCategory::TubeLight,
         ConstructSlotCategory::PointLuminaire,
@@ -1590,9 +1609,9 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "light:led",
         "LED Light",
         "LED Light",
-        "Lighting",
+        "Lights",
         "Directional LED diode matrix fixture.",
-        "Lighting",
+        "Lights",
         ConstructCategoryRail::Lighting,
         EnvironmentSymbolCategory::LedLight,
         ConstructSlotCategory::PointLuminaire,
@@ -1605,9 +1624,9 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "light:led-strip",
         "LED Strip",
         "LED Strip",
-        "Lighting",
+        "Lights",
         "Flexible architectural LED ribbon strip.",
-        "Lighting",
+        "Lights",
         ConstructCategoryRail::Lighting,
         EnvironmentSymbolCategory::LedStrip,
         ConstructSlotCategory::PointLuminaire,
@@ -1620,9 +1639,9 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "env:environment-light",
         "Environment Light",
         "Environment Light",
-        "Lighting",
+        "Lights",
         "Sky hemisphere IBL irradiance dome.",
-        "Lighting",
+        "Lights",
         ConstructCategoryRail::Lighting,
         EnvironmentSymbolCategory::EnvironmentLight,
         ConstructSlotCategory::PointLuminaire,

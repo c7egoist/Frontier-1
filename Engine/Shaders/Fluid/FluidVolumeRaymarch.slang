@@ -106,7 +106,8 @@ float SmokePhase(float cosTheta, float g)
 
 float StableJitter(float2 pixel)
 {
-    return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    (void)pixel;
+    return 0.5;
 }
 
 float3 FireGlowColour()
