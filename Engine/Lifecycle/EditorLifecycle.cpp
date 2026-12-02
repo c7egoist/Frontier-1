@@ -698,6 +698,11 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
             if (Issued.Valid())
             {
                 EnvironmentRegistry.RefreshViewportConstructRegistry(ActivePanes->Viewport);
+                Inspectors.AccessInstances().CombineIntoScene(
+                    ActivePanes->Outliner,
+                    ShowcaseBundle->Scene,
+                    &ActivePanes->Viewport.AccessDisplaySettings());
+                Inspectors.NotifyExternalMutation();
                 PendingInteractionWorldRefresh = true;
                 PendingInteractionSceneSync    = true;
             }
@@ -730,12 +735,19 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
                     }
                 }
             }
-            if ((RemovedEnv > 0u) || (RemovedInstances > 0u) || (RemovedDirect > 0u))
+            // Prune any child Inspector entries whose enclosing folder was deleted above
+            const uint32_t PrunedChildren = Inspectors.AccessInstances().PruneOrphanedEntries(ActivePanes->Outliner);
+            if ((RemovedEnv > 0u) || (RemovedInstances > 0u) || (RemovedDirect > 0u) || (PrunedChildren > 0u))
             {
                 if (RemovedEnv > 0u)
                 {
                     EnvironmentRegistry.RefreshViewportConstructRegistry(ActivePanes->Viewport);
                 }
+                Inspectors.AccessInstances().CombineIntoScene(
+                    ActivePanes->Outliner,
+                    ShowcaseBundle->Scene,
+                    &ActivePanes->Viewport.AccessDisplaySettings());
+                Inspectors.NotifyExternalMutation();
                 PendingInteractionWorldRefresh = true;
                 PendingInteractionSceneSync    = true;
             }
@@ -759,12 +771,22 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
             {
                 Duplicated = InstanceEditorBridge.DuplicateOutlinerBoundSlot(WorldRegister, SourceToken);
             }
+            if (!Duplicated.Valid())
+            {
+                Duplicated = ActivePanes->Outliner.DuplicateSlot(SourceToken);
+            }
             if (Duplicated.Valid())
             {
+                Inspectors.AccessInstances().CloneEntry(SourceToken, Duplicated);
                 if (DuplicatedFromEnv)
                 {
                     EnvironmentRegistry.RefreshViewportConstructRegistry(ActivePanes->Viewport);
                 }
+                Inspectors.AccessInstances().CombineIntoScene(
+                    ActivePanes->Outliner,
+                    ShowcaseBundle->Scene,
+                    &ActivePanes->Viewport.AccessDisplaySettings());
+                Inspectors.NotifyExternalMutation();
                 PendingInteractionWorldRefresh = true;
                 PendingInteractionSceneSync    = true;
             }
@@ -784,6 +806,11 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
                     &ActivePanes->Viewport.AccessDisplaySettings()))
             {
                 EnvironmentRegistry.RefreshViewportConstructRegistry(ActivePanes->Viewport);
+                Inspectors.AccessInstances().CombineIntoScene(
+                    ActivePanes->Outliner,
+                    ShowcaseBundle->Scene,
+                    &ActivePanes->Viewport.AccessDisplaySettings());
+                Inspectors.NotifyExternalMutation();
                 PendingInteractionWorldRefresh = true;
                 PendingInteractionSceneSync    = true;
                 return true;
@@ -1883,6 +1910,12 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
 
     if (!GizmoBusy)
     {
+        const auto& NavDisplayCfg = Panes->Viewport.QueryDisplaySettings();
+        const float PitchLimitRad =
+            std::clamp(NavDisplayCfg.CameraPitchLimitDeg, 30.0f, 89.5f) * Frontier::Constants::DegToRadFloat;
+        const float BaseFlySpeedMps = std::clamp(NavDisplayCfg.CameraFlySpeedMps, 0.5f, 120.0f);
+        const float SprintMult      = std::clamp(NavDisplayCfg.CameraSprintMultiplier, 1.0f, 10.0f);
+
         if (std::fabs(WheelDeltaY) > 0.01f)
         {
             CameraFlySpeedScalar = std::clamp(
@@ -1900,8 +1933,8 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
                 const float Yaw   = std::atan2(Fwd.X, Fwd.Y) + NavDeltaX * 0.0042f;
                 const float Pitch = std::clamp(
                     std::asin(std::clamp(Fwd.Z, -0.995f, 0.995f)) - NavDeltaY * 0.0042f,
-                    -1.52f,
-                    1.52f);
+                    -PitchLimitRad,
+                    PitchLimitRad);
                 const float CosP    = std::cos(Pitch);
                 Fwd                 = Mathematics::NormalizeAxis({ std::sin(Yaw) * CosP, std::cos(Yaw) * CosP, std::sin(Pitch) }, Fwd);
                 DesiredCameraTarget = DesiredCameraOrigin + Fwd * Dist;
@@ -1932,8 +1965,8 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
                 const float Yaw   = std::atan2(Offset.X, Offset.Y) + NavDeltaX * 0.0055f;
                 const float Pitch = std::clamp(
                     std::asin(std::clamp(Offset.Z / Dist, -0.995f, 0.995f)) + NavDeltaY * 0.0055f,
-                    -1.48f,
-                    1.48f);
+                    -PitchLimitRad,
+                    PitchLimitRad);
                 const float CosP    = std::cos(Pitch);
                 DesiredCameraOrigin = DesiredCameraTarget + Mathematics::Axis3D{
                     std::sin(Yaw) * CosP * Dist,
@@ -1987,9 +2020,9 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
             if (WishLenSq > 1.0e-8f)
             {
                 const Mathematics::Axis3D NormDir = WishDir * (1.0f / std::sqrt(WishLenSq));
-                const float ModifierBoost = ShiftHeld ? 3.0f : (CtrlHeld ? 0.30f : 1.0f);
+                const float ModifierBoost = ShiftHeld ? SprintMult : (CtrlHeld ? 0.30f : 1.0f);
                 const float StepMeters =
-                    6.0f * CameraFlySpeedScalar * ModifierBoost *
+                    BaseFlySpeedMps * CameraFlySpeedScalar * ModifierBoost *
                     static_cast<float>(std::clamp(CurrentStepSeconds, 0.001, 0.100));
                 const Mathematics::Axis3D MoveVec = NormDir * StepMeters;
                 DesiredCameraOrigin = DesiredCameraOrigin + MoveVec;
@@ -2013,7 +2046,7 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
             {
                 const Mathematics::Axis3D NormDir = ArrowDir * (1.0f / std::sqrt(ArrowLenSq));
                 const float StepMeters =
-                    6.0f * CameraFlySpeedScalar * (ShiftHeld ? 3.0f : 1.0f) *
+                    BaseFlySpeedMps * CameraFlySpeedScalar * (ShiftHeld ? SprintMult : 1.0f) *
                     static_cast<float>(std::clamp(CurrentStepSeconds, 0.001, 0.100));
                 const Mathematics::Axis3D MoveVec = NormDir * StepMeters;
                 DesiredCameraOrigin = DesiredCameraOrigin + MoveVec;
@@ -2095,6 +2128,16 @@ void EditorLifecycle::ProcessShowcaseViewportInteraction(
     bool RenderedPoseUpdated = false;
     if (DesiredCameraValid && !WorldTransformGizmo.QueryDragging())
     {
+        const auto& LagDisp = Panes->Viewport.QueryDisplaySettings();
+        if (LagDisp.CameraLagAuthored)
+        {
+            auto& LagSettings = EditorCameraLag.AccessSettings();
+            LagSettings.LocationLagEnabled       = LagDisp.CameraLocationLagEnabled;
+            LagSettings.RotationLagEnabled       = LagDisp.CameraRotationLagEnabled;
+            LagSettings.LocationLagSpeed         = std::clamp(LagDisp.CameraLocationLagSpeed, 0.5f, 30.0f);
+            LagSettings.RotationLagSpeed         = std::clamp(LagDisp.CameraRotationLagSpeed, 0.5f, 30.0f);
+            LagSettings.MaximumLagDistanceMeters = std::clamp(LagDisp.CameraMaxLagDistanceM, 0.0f, 50.0f);
+        }
         if (!EditorCameraLag.QueryPrimed())
         {
             EditorCameraLag.SnapTo(Cam.CameraOrigin, Cam.TargetPoint);
@@ -3082,6 +3125,11 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
         const float SensorH    = SafeSensor / std::max(0.5f, Aspect);
         ShowcaseBundle->EditorCamera.VerticalFovRadians =
             std::clamp(2.0f * std::atan(SensorH / (2.0f * SafeFocal)), 0.14f, 2.10f);
+        ShowcaseBundle->EditorCamera.NearClipMeters = std::clamp(DisplayCfg.CameraNearClipMeters, 0.01f, 10.0f);
+        ShowcaseBundle->EditorCamera.FarClipMeters  = std::clamp(
+            std::max(ShowcaseBundle->EditorCamera.NearClipMeters + 10.0f, DisplayCfg.CameraFarClipMeters),
+            50.0f,
+            100000.0f);
     }
 
     const uint32_t QTier = std::min(4u, DisplayCfg.QualityTier);
@@ -3133,6 +3181,29 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
     RenderConfig.PostProcessSaturation  = std::clamp(DisplayCfg.PostProcessSaturation, 0.0f, 2.0f);
     RenderConfig.PostProcessContrast    = std::clamp(DisplayCfg.PostProcessContrast, 0.5f, 2.0f);
     RenderConfig.PostProcessVignette    = std::clamp(DisplayCfg.PostProcessVignette, 0.0f, 1.0f);
+    RenderConfig.PostProcessBloomIntensity = std::clamp(DisplayCfg.PostProcessBloomIntensity, 0.0f, 2.0f);
+    RenderConfig.ChromaticAberrationAmount = std::clamp(DisplayCfg.ChromaticAberrationAmount, 0.0f, 1.0f);
+    RenderConfig.ChromaticRadialFalloff    = DisplayCfg.ChromaticRadialFalloff;
+    RenderConfig.FilmGrainAmount           = std::clamp(DisplayCfg.FilmGrainAmount, 0.0f, 1.0f);
+    RenderConfig.FilmGrainSize             = std::clamp(DisplayCfg.FilmGrainSize, 0.5f, 3.0f);
+    RenderConfig.FilmGrainColor            = DisplayCfg.FilmGrainColor;
+    RenderConfig.FilmGrainLumaWeight       = std::clamp(DisplayCfg.FilmGrainLumaWeight, 0.0f, 1.0f);
+    RenderConfig.LensDistortionK1          = std::clamp(DisplayCfg.LensDistortionK1, -0.5f, 0.5f);
+    RenderConfig.LensDistortionScale       = std::clamp(DisplayCfg.LensDistortionScale, 0.5f, 1.5f);
+    RenderConfig.ScanlinesAmount           = std::clamp(DisplayCfg.ScanlinesAmount, 0.0f, 1.0f);
+    RenderConfig.ScanlinesDensity          = std::clamp(DisplayCfg.ScanlinesDensity, 0.25f, 4.0f);
+    RenderConfig.SharpenAmount             = std::clamp(DisplayCfg.SharpenAmount, 0.0f, 2.0f);
+    RenderConfig.SharpenRadius             = std::clamp(DisplayCfg.SharpenRadius, 0.5f, 3.0f);
+    RenderConfig.SharpenThreshold          = std::clamp(DisplayCfg.SharpenThreshold, 0.0f, 0.25f);
+    RenderConfig.HeatShimmerAmount         = std::clamp(DisplayCfg.HeatShimmerAmount, 0.0f, 1.0f);
+    RenderConfig.HeatShimmerSpeed          = std::clamp(DisplayCfg.HeatShimmerSpeed, 0.0f, 5.0f);
+    RenderConfig.HeatShimmerScale          = std::clamp(DisplayCfg.HeatShimmerScale, 0.2f, 4.0f);
+    RenderConfig.GlitchAmount              = std::clamp(DisplayCfg.GlitchAmount, 0.0f, 1.0f);
+    RenderConfig.GlitchBlockSize           = std::clamp(DisplayCfg.GlitchBlockSize, 2.0f, 64.0f);
+    RenderConfig.GlitchColorSplit          = std::clamp(DisplayCfg.GlitchColorSplit, 0.0f, 1.0f);
+    RenderConfig.RainbowIntensity          = std::clamp(DisplayCfg.RainbowIntensity, 0.0f, 2.0f);
+    RenderConfig.RainbowPrimaryRadiusDeg   = std::clamp(DisplayCfg.RainbowPrimaryRadiusDeg, 36.0f, 48.0f);
+    RenderConfig.RainbowSecondaryStrength  = std::clamp(DisplayCfg.RainbowSecondaryStrength, 0.0f, 1.0f);
     RenderConfig.MotionBlurEnabled      = DisplayCfg.MotionBlurEnabled;
     RenderConfig.MotionBlurStyleIndex   = std::min(2u, DisplayCfg.MotionBlurStyleIndex);
     RenderConfig.MotionBlurShutterAngleDeg = std::clamp(DisplayCfg.MotionBlurShutterAngleDeg, 1.0f, 360.0f);
@@ -3419,8 +3490,6 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
 
         Panes->Viewport.AssignCanvasRasterImage(CleanWorldRgba.data(), OutWidthPx, OutHeightPx);
     }
-
-    RefreshOutlinerFooterTelemetry();
 }
 
 void EditorLifecycle::RefreshOutlinerFooterTelemetry() noexcept
@@ -3449,45 +3518,65 @@ void EditorLifecycle::RefreshOutlinerFooterTelemetry() noexcept
     default: EngineShortTag = "Surfel GI"; break;
     }
 
-    const float LiveIntervalMs = (LatestViewportTiming.SmoothedFps > 0.01f)
-        ? (1000.0f / LatestViewportTiming.SmoothedFps)
-        : ((LatestViewportTiming.TotalFrameMs > 0.01f)
-            ? LatestViewportTiming.TotalFrameMs
-            : static_cast<float>(std::max(0.0001, CurrentStepSeconds) * 1000.0));
-    const int EstFps = std::clamp(static_cast<int>(std::lround(1000.0f / std::max(0.05f, LiveIntervalMs))), 1, 9999);
-    char FpsBuf[32]{};
-    std::snprintf(FpsBuf, sizeof(FpsBuf), "%d fps", EstFps);
-    Footer.RealtimeText = FpsBuf;
-    Footer.QualityText  = GpuReady
+    Footer.QualityText = GpuReady
         ? (std::string(HwGpu ? "GPU " : "VK ") + EngineShortTag)
         : (std::string("CPU ") + EngineShortTag);
 
-    if (ShowcaseBundle != nullptr)
+    FooterCooldownSeconds -= std::clamp(CurrentStepSeconds, 0.0, 0.25);
+    const bool ThrottleReady =
+        (FooterCooldownSeconds <= 0.0) ||
+        PriorFooter.RealtimeText.empty() ||
+        PriorFooter.CameraText.empty() ||
+        (Footer.QualityText != PriorFooter.QualityText);
+
+    if (ThrottleReady)
     {
-        const float SunElevDeg = std::asin(std::clamp(ShowcaseBundle->Scene.Sun.DirectionToSun.Z, -1.0f, 1.0f)) * Frontier::Constants::RadToDegFloat;
-        uint32_t    ActiveLtc  = 0u;
-        for (const auto& Quad : ShowcaseBundle->Scene.AreaLights)
+        FooterCooldownSeconds = 0.25;
+        const float LiveIntervalMs = (LatestViewportTiming.SmoothedFps > 0.01f)
+            ? (1000.0f / LatestViewportTiming.SmoothedFps)
+            : ((LatestViewportTiming.TotalFrameMs > 0.01f)
+                ? LatestViewportTiming.TotalFrameMs
+                : static_cast<float>(std::max(0.0001, CurrentStepSeconds) * 1000.0));
+        const int EstFps = std::clamp(static_cast<int>(std::lround(1000.0f / std::max(0.05f, LiveIntervalMs))), 1, 9999);
+        char FpsBuf[32]{};
+        std::snprintf(FpsBuf, sizeof(FpsBuf), "%d fps", EstFps);
+        Footer.RealtimeText = FpsBuf;
+
+        if (ShowcaseBundle != nullptr)
         {
-            if (Quad.EmittedRadiance.R + Quad.EmittedRadiance.G + Quad.EmittedRadiance.B > 0.01f)
+            // Only populate PrimarySlot / SecondarySlot when WorldEnvironmentRegistry has not already authored them,
+            // using the identical SUN / MOONS format so the two systems never fight over the RetainedCanvasCache.
+            if (PriorFooter.PrimarySlot.empty() || PriorFooter.PrimarySlot == "--")
             {
-                ++ActiveLtc;
+                const float SunElevDeg =
+                    std::asin(std::clamp(ShowcaseBundle->Scene.Sun.DirectionToSun.Z, -1.0f, 1.0f)) *
+                    Frontier::Constants::RadToDegFloat;
+                char SunBuf[32]{};
+                std::snprintf(SunBuf, sizeof(SunBuf), "%.0f deg", std::max(0.0f, SunElevDeg));
+                Footer.PrimarySlot = SunBuf;
             }
+            if (PriorFooter.SecondarySlot.empty() || PriorFooter.SecondarySlot == "--")
+            {
+                uint32_t ActiveMoons = 0u;
+                for (const auto& M : ShowcaseBundle->Scene.Atmosphere.Moons)
+                {
+                    if (M.Visible)
+                    {
+                        ++ActiveMoons;
+                    }
+                }
+                Footer.SecondarySlot = (ActiveMoons > 0u) ? std::to_string(ActiveMoons) : "0";
+            }
+            char CamBuffer[48]{};
+            std::snprintf(
+                CamBuffer,
+                sizeof(CamBuffer),
+                "%.1f, %.1f, %.1f",
+                ShowcaseBundle->EditorCamera.CameraOrigin.X,
+                ShowcaseBundle->EditorCamera.CameraOrigin.Y,
+                ShowcaseBundle->EditorCamera.CameraOrigin.Z);
+            Footer.CameraText = CamBuffer;
         }
-        char SunBuf[32]{};
-        std::snprintf(SunBuf, sizeof(SunBuf), "Sun %.0f°", std::max(0.0f, SunElevDeg));
-        Footer.PrimarySlot = SunBuf;
-        char LtcBuf[32]{};
-        std::snprintf(LtcBuf, sizeof(LtcBuf), "LTC %u", ActiveLtc);
-        Footer.SecondarySlot = LtcBuf;
-        char CamBuffer[48]{};
-        std::snprintf(
-            CamBuffer,
-            sizeof(CamBuffer),
-            "%.1f, %.1f, %.1f",
-            ShowcaseBundle->EditorCamera.CameraOrigin.X,
-            ShowcaseBundle->EditorCamera.CameraOrigin.Y,
-            ShowcaseBundle->EditorCamera.CameraOrigin.Z);
-        Footer.CameraText = CamBuffer;
     }
     if (Footer.RealtimeText  != PriorFooter.RealtimeText  ||
         Footer.QualityText   != PriorFooter.QualityText   ||
@@ -3821,6 +3910,15 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             if (DesiredCameraValid && !PendingInteractionWorldRefresh && !WorldTransformGizmo.QueryDragging())
             {
                 auto& Cam = ShowcaseBundle->EditorCamera;
+                if (DisplayCfg.CameraLagAuthored)
+                {
+                    auto& LagSettings = EditorCameraLag.AccessSettings();
+                    LagSettings.LocationLagEnabled       = DisplayCfg.CameraLocationLagEnabled;
+                    LagSettings.RotationLagEnabled       = DisplayCfg.CameraRotationLagEnabled;
+                    LagSettings.LocationLagSpeed         = std::clamp(DisplayCfg.CameraLocationLagSpeed, 0.5f, 30.0f);
+                    LagSettings.RotationLagSpeed         = std::clamp(DisplayCfg.CameraRotationLagSpeed, 0.5f, 30.0f);
+                    LagSettings.MaximumLagDistanceMeters = std::clamp(DisplayCfg.CameraMaxLagDistanceM, 0.0f, 50.0f);
+                }
                 if (!EditorCameraLag.QueryPrimed())
                 {
                     EditorCameraLag.SnapTo(Cam.CameraOrigin, Cam.TargetPoint);
@@ -3846,10 +3944,44 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
                 }
             }
 
+            uint64_t PostProcessSubSig = Frontier::Constants::Fnv1a64OffsetBasis;
+            const auto MixSubFloat = [&](float V) noexcept
+            {
+                const int32_t Quant = static_cast<int32_t>(std::lround(V * 1000.0f));
+                PostProcessSubSig ^= static_cast<uint64_t>(static_cast<uint32_t>(Quant));
+                PostProcessSubSig *= Frontier::Constants::Fnv1a64Prime;
+            };
+            MixSubFloat(DisplayCfg.CameraNearClipMeters);
+            MixSubFloat(DisplayCfg.CameraFarClipMeters);
+            MixSubFloat(DisplayCfg.PostProcessBloomIntensity);
+            MixSubFloat(DisplayCfg.ChromaticAberrationAmount);
+            MixSubFloat(DisplayCfg.ChromaticRadialFalloff ? 1.0f : 0.0f);
+            MixSubFloat(DisplayCfg.FilmGrainAmount);
+            MixSubFloat(DisplayCfg.FilmGrainSize);
+            MixSubFloat(DisplayCfg.FilmGrainColor ? 1.0f : 0.0f);
+            MixSubFloat(DisplayCfg.FilmGrainLumaWeight);
+            MixSubFloat(DisplayCfg.LensDistortionK1);
+            MixSubFloat(DisplayCfg.LensDistortionScale);
+            MixSubFloat(DisplayCfg.ScanlinesAmount);
+            MixSubFloat(DisplayCfg.ScanlinesDensity);
+            MixSubFloat(DisplayCfg.SharpenAmount);
+            MixSubFloat(DisplayCfg.SharpenRadius);
+            MixSubFloat(DisplayCfg.SharpenThreshold);
+            MixSubFloat(DisplayCfg.HeatShimmerAmount);
+            MixSubFloat(DisplayCfg.HeatShimmerSpeed);
+            MixSubFloat(DisplayCfg.HeatShimmerScale);
+            MixSubFloat(DisplayCfg.GlitchAmount);
+            MixSubFloat(DisplayCfg.GlitchBlockSize);
+            MixSubFloat(DisplayCfg.GlitchColorSplit);
+            MixSubFloat(DisplayCfg.RainbowIntensity);
+            MixSubFloat(DisplayCfg.RainbowPrimaryRadiusDeg);
+            MixSubFloat(DisplayCfg.RainbowSecondaryStrength);
+
             const bool              DisplayChanged =
                 (CurCanvasW >= 120u && CurCanvasH >= 90u &&
                  (std::abs(static_cast<int>(CurCanvasW) - static_cast<int>(LastCanvasPaneWidth)) > 8 ||
                   std::abs(static_cast<int>(CurCanvasH) - static_cast<int>(LastCanvasPaneHeight)) > 8)) ||
+                PostProcessSubSig != LastPostProcessSubSig ||
                 DisplayCfg.QualityTier != LastViewportTier ||
                 DisplayCfg.DebugChannelIndex != LastViewportDebug ||
                 DisplayCfg.RenderEngineIndex != LastRenderEngine ||
@@ -3972,6 +4104,7 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             LastMotionBlurRadius   = DisplayCfg.MotionBlurMaxRadiusPx;
             LastMotionBlurSamples  = DisplayCfg.MotionBlurSampleCount;
             LastMotionBlurAngle    = DisplayCfg.MotionBlurDirectionalAngleRad;
+            LastPostProcessSubSig  = PostProcessSubSig;
             LastReflectionsEnabled = DisplayCfg.ReflectionsEnabled;
             LastAaEnabled          = DisplayCfg.AntiAliasingEnabled;
             LastRtEnabled          = DisplayCfg.RaytracingEnabled;

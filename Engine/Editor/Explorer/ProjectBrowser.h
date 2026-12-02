@@ -12,6 +12,7 @@
 #include "Engine/Components/Appearance/ThemeRepository.h"
 #include "Engine/Components/Controls/TextInputField.h"
 #include "Engine/Components/PixelSpace.h"
+#include "Engine/Components/RetainedCanvasCache.h"
 #include "Engine/Configuration/ProjectGenerator.h"
 #include "Engine/GeometricRaster/GlobalIllumination/ShowcaseGalleryScene.h"
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
@@ -189,8 +190,10 @@ private:
     bool                    RightPaneCollapsed    = false;
     bool                    SortDropdownOpen      = false;
     bool                    RevisionDropdownOpen  = false;
+    bool                    ThemeDropdownOpen     = false;
     bool                    NewProjectModalOpen   = false;
     bool                    DiskPathModalOpen     = false;
+    std::array<uint8_t, 3u> FormatPreferredApp    { 0u, 1u, 1u }; // [0=Project, 1=Cad, 2=Geometry] -> 0=Frontier, 1=SolidArc
 
     TextEditBuffer          SearchInput           {};
     TextEditBuffer          CommentInput          {};
@@ -204,6 +207,7 @@ private:
     std::string             StatusBannerMessage   {};
     double                  StatusBannerRemaining = 0.0;
     LaunchWorkspaceCallback LaunchCallback        {};
+    RetainedCanvasCache     RetainedCanvas        {};
 };
 
 } // namespace Frontier::Editor::Explorer

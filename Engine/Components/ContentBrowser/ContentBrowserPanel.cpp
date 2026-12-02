@@ -155,19 +155,39 @@ bool ConstructCapsuleControl(
 
     if (AccentPrimary)
     {
-        Fill    = Hovered
-                      ? BlendRgba(AppearanceColors.Accent, AppearanceColors.Primary, 0.16f)
-                      : AppearanceColors.Accent.ToRgba8();
-        Border  = Fill;
-        Ink     = AppearanceColors.AccentInk.ToRgba8();
-        IconInk = Ink;
+        if (!AppearanceColors.LightSurface)
+        {
+            Fill    = Hovered ? ColorRgba{ 250u, 250u, 250u, 255u } : ColorRgba{ 237u, 237u, 237u, 255u };
+            Border  = Fill;
+            Ink     = ColorRgba{ 20u, 20u, 20u, 255u };
+            IconInk = Ink;
+        }
+        else
+        {
+            Fill    = Hovered
+                          ? BlendRgba(AppearanceColors.Accent, AppearanceColors.Primary, 0.16f)
+                          : AppearanceColors.Accent.ToRgba8();
+            Border  = Fill;
+            Ink     = AppearanceColors.AccentInk.ToRgba8();
+            IconInk = Ink;
+        }
     }
     else if (Selected)
     {
-        Fill    = BlendRgba(AppearanceColors.Selected, AppearanceColors.Accent, AppearanceColors.LightSurface ? 0.16f : 0.24f);
-        Border  = BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.68f);
-        Ink     = AppearanceColors.Text.ToRgba8();
-        IconInk = BlendRgba(AppearanceColors.Accent, AppearanceColors.Text, 0.28f);
+        if (!AppearanceColors.LightSurface)
+        {
+            Fill    = ColorRgba{ 46u, 43u, 38u, 255u };
+            Border  = ColorRgba{ 148u, 128u, 98u, 255u };
+            Ink     = AppearanceColors.Text.ToRgba8();
+            IconInk = ColorRgba{ 238u, 186u, 114u, 255u };
+        }
+        else
+        {
+            Fill    = BlendRgba(AppearanceColors.Selected, AppearanceColors.Accent, 0.16f);
+            Border  = BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.68f);
+            Ink     = AppearanceColors.Text.ToRgba8();
+            IconInk = BlendRgba(AppearanceColors.Accent, AppearanceColors.Text, 0.28f);
+        }
     }
     else if (Hovered)
     {
@@ -260,12 +280,18 @@ bool ConstructSegmentedOption(
 
     if (Selected)
     {
-        const ColorRgba ActiveFill   = BlendRgba(AppearanceColors.Selected, AppearanceColors.Accent, AppearanceColors.LightSurface ? 0.22f : 0.28f);
-        const ColorRgba ActiveBorder = BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.45f);
+        const ColorRgba ActiveFill   = !AppearanceColors.LightSurface
+                                           ? ColorRgba{ 48u, 48u, 52u, 255u }
+                                           : BlendRgba(AppearanceColors.Selected, AppearanceColors.Accent, 0.22f);
+        const ColorRgba ActiveBorder = !AppearanceColors.LightSurface
+                                           ? ColorRgba{ 84u, 84u, 90u, 255u }
+                                           : BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.45f);
         Canvas.FillRectangle(Bounds, ActiveFill, Radius);
         Canvas.StrokeRectangle(Bounds, ActiveBorder, Radius, 1.0f);
         Ink     = AppearanceColors.Text.ToRgba8();
-        IconInk = BlendRgba(AppearanceColors.Accent, AppearanceColors.Text, 0.28f);
+        IconInk = !AppearanceColors.LightSurface
+                      ? ColorRgba{ 238u, 186u, 114u, 255u }
+                      : BlendRgba(AppearanceColors.Accent, AppearanceColors.Text, 0.28f);
     }
     else if (Hovered)
     {
@@ -1129,8 +1155,8 @@ Rectangle2D ContentBrowserPanel::QueryNotchTabBounds(Rectangle2D ViewportLogical
     const float Progress   = std::clamp(static_cast<float>(ShelfSpring.Axis(ShelfAxis).Current), 0.0f, 1.0f);
     const float ShelfH     = std::round(ViewportLogicalBounds.Height * Progress);
     const float DrawerTopY = ViewportLogicalBounds.Bottom() - ShelfH;
-    const float NotchW     = 216.0f;
-    const float NotchH     = 22.0f;
+    const float NotchW     = 220.0f;
+    const float NotchH     = (ShelfH > 2.0f) ? 24.0f : 32.0f;
     return {
         ViewportLogicalBounds.X + (ViewportLogicalBounds.Width - NotchW) * 0.5f,
         std::max(ViewportLogicalBounds.Y, DrawerTopY - NotchH),
@@ -1216,45 +1242,42 @@ void ContentBrowserPanel::RenderBottomNotchHandle(
     bool                   Hovered,
     const ControlColorSet& AppearanceColors) const noexcept
 {
-    const float Inset = NotchBounds.Width * 0.09f;
-    const std::array<Point2D, 4> Contour = {{
-        { NotchBounds.X + Inset, NotchBounds.Y },
-        { NotchBounds.Right() - Inset, NotchBounds.Y },
-        { NotchBounds.Right(), NotchBounds.Bottom() },
-        { NotchBounds.X, NotchBounds.Bottom() },
-    }};
-
-    const ColorRgba TabFill = Hovered
-                                  ? BlendRgba(AppearanceColors.TabBackground, AppearanceColors.Raised, 0.65f)
-                                  : BlendRgba(AppearanceColors.TabBackground, AppearanceColors.Panel, 0.35f);
+    const ColorRgba TabFill = !AppearanceColors.LightSurface
+                                  ? (Hovered ? ColorRgba{ 44u, 44u, 46u, 255u } : ColorRgba{ 36u, 36u, 38u, 255u })
+                                  : (Hovered ? BlendRgba(AppearanceColors.TabBackground, AppearanceColors.Raised, 0.65f)
+                                             : BlendRgba(AppearanceColors.TabBackground, AppearanceColors.Panel, 0.35f));
     const ColorRgba TabStroke = Hovered
-                                    ? BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.55f)
+                                    ? (!AppearanceColors.LightSurface ? ColorRgba{ 255u, 180u, 84u, 145u }
+                                                                      : BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.55f))
                                     : AppearanceColors.StrokeStrong.ToRgba8();
     const ColorRgba TabInk = Hovered
                                  ? AppearanceColors.Text.ToRgba8()
                                  : AppearanceColors.TextDim.ToRgba8();
 
-    Canvas.FillPolygon(Contour, TabFill);
-    Canvas.StrokePolyline(Contour, TabStroke, 1.0f, true);
+    // Project Zero DrawerPanel.jsx curved bottom tab (clean rounded top pill, no chevron caret)
+    Canvas.PushClip(NotchBounds);
+    const Rectangle2D PillShape { NotchBounds.X, NotchBounds.Y, NotchBounds.Width, NotchBounds.Height + 14.0f };
+    Canvas.FillRectangle(PillShape, TabFill, 13.0f);
+    Canvas.StrokeRectangle(PillShape, TabStroke, 13.0f, 1.0f);
+    Canvas.PopClip();
 
-    const float TextW = Canvas.MeasureTextWidth(10.0f, "ContentBrowser");
-    const float IconS = 11.0f;
-    const float StartX = NotchBounds.Center().X - (IconS + 5.0f + TextW) * 0.5f;
-    VectorIconRepository::ConstructNavigation(
-        Canvas,
-        QueryOpen() ? NavigationIcon::ChevronDown : NavigationIcon::ChevronUp,
-        VectorIconPlacement{
-            StartX,
-            NotchBounds.Center().Y - IconS * 0.5f,
-            IconS,
+    if (QueryOpen())
+    {
+        const Rectangle2D GripBar { NotchBounds.Center().X - 19.0f, NotchBounds.Y + 7.0f, 38.0f, 3.5f };
+        Canvas.FillRectangle(GripBar, TabInk, 1.75f);
+        Canvas.TextCentered({ NotchBounds.X, NotchBounds.Y + 11.0f, NotchBounds.Width, 12.0f }, 8.6f, TabInk, "ContentBrowser");
+    }
+    else
+    {
+        WorkspaceAppearance::ConstructWeightedText(
+            Canvas,
+            FontWeightClass::Medium,
+            { NotchBounds.Center().X - WorkspaceAppearance::MeasureWeightedTextWidth(Canvas, FontWeightClass::Medium, 11.0f, "ContentBrowser") * 0.5f,
+              NotchBounds.Y + (NotchBounds.Height - 11.0f) * 0.5f },
+            11.0f,
             TabInk,
-            2.1f,
-        });
-    Canvas.Text(
-        { StartX + IconS + 5.0f, NotchBounds.Y + (NotchBounds.Height - 10.0f) * 0.5f },
-        10.0f,
-        TabInk,
-        "ContentBrowser");
+            "ContentBrowser");
+    }
 }
 
 void ContentBrowserPanel::RenderColourSlotHighlights(
@@ -1716,9 +1739,13 @@ void ContentBrowserPanel::RenderColoursRepository(
 
     const ColorRgba IdleFill     = AppearanceColors.SectionSurface.ToRgba8();
     const ColorRgba HoverFill    = BlendRgba(AppearanceColors.SectionSurface, AppearanceColors.Raised, 0.55f);
-    const ColorRgba SelectedFill = BlendRgba(AppearanceColors.SectionSubtle, AppearanceColors.Accent, AppearanceColors.LightSurface ? 0.14f : 0.22f);
+    const ColorRgba SelectedFill = !AppearanceColors.LightSurface
+                                       ? ColorRgba{ 43u, 40u, 36u, 255u }
+                                       : BlendRgba(AppearanceColors.SectionSubtle, AppearanceColors.Accent, 0.14f);
     const ColorRgba IdleStroke   = AppearanceColors.Stroke.ToRgba8();
-    const ColorRgba SelStroke    = BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.72f);
+    const ColorRgba SelStroke    = !AppearanceColors.LightSurface
+                                       ? ColorRgba{ 140u, 122u, 98u, 255u }
+                                       : BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.72f);
     const ColorRgba TitleInk     = AppearanceColors.Text.ToRgba8();
     const ColorRgba SubInk       = AppearanceColors.TextDim.ToRgba8();
     const ColorRgba RingStroke   = BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Text, 0.22f);
@@ -1783,8 +1810,24 @@ void ContentBrowserPanel::RenderNonColoursRepository(
     LastColourHitboxes.clear();
     LastContentHitboxes.clear();
 
-    const std::vector<std::size_t> Filtered =
-        ThumbnailRepository.QueryFilteredEntries(ActiveWorkspace, Category, OriginScope, SearchBuffer, ColourMatCapLocked);
+    uint64_t FilterSig = 14695981039346656037ull;
+    FilterSig = RetainedCanvasCache::MixHash(FilterSig, static_cast<uint64_t>(ActiveWorkspace));
+    FilterSig = RetainedCanvasCache::MixHash(FilterSig, static_cast<uint64_t>(Category));
+    FilterSig = RetainedCanvasCache::MixHash(FilterSig, static_cast<uint64_t>(OriginScope));
+    FilterSig = RetainedCanvasCache::MixHash(FilterSig, ColourMatCapLocked ? 1ull : 0ull);
+    FilterSig = RetainedCanvasCache::MixHash(FilterSig, ThumbnailRepository.QueryAllEntries().size());
+    for (const char Ch : SearchBuffer)
+    {
+        FilterSig ^= static_cast<uint8_t>(Ch);
+        FilterSig *= 1099511628211ull;
+    }
+    if (FilterSig != CachedFilterSignature)
+    {
+        CachedFilteredIndices =
+            ThumbnailRepository.QueryFilteredEntries(ActiveWorkspace, Category, OriginScope, SearchBuffer, ColourMatCapLocked);
+        CachedFilterSignature = FilterSig;
+    }
+    const std::vector<std::size_t>& Filtered = CachedFilteredIndices;
     LastVisibleCount = static_cast<uint32_t>(Filtered.size());
 
     if (Filtered.empty())
@@ -1792,9 +1835,6 @@ void ContentBrowserPanel::RenderNonColoursRepository(
         Canvas.TextCentered(RepositoryArea, 12.5f, AppearanceColors.TextDim.ToRgba8(), "No compatible entries match active search/workspace");
         return;
     }
-
-    // Stream any non-resident ThumbnailSheet tiles via SSD/HDD AssetStreamThread
-    ThumbnailRepository.RequestVisibleTileStreaming(Filtered, StreamChannelThread);
 
     const Point2D Cursor{ PointerInput.CursorX, PointerInput.CursorY };
     Canvas.PushClip(RepositoryArea);
@@ -1805,9 +1845,13 @@ void ContentBrowserPanel::RenderNonColoursRepository(
 
     const ColorRgba IdleFill     = AppearanceColors.SectionSurface.ToRgba8();
     const ColorRgba HoverFill    = BlendRgba(AppearanceColors.SectionSurface, AppearanceColors.Raised, 0.55f);
-    const ColorRgba SelectedFill = BlendRgba(AppearanceColors.SectionSubtle, AppearanceColors.Accent, AppearanceColors.LightSurface ? 0.14f : 0.22f);
+    const ColorRgba SelectedFill = !AppearanceColors.LightSurface
+                                       ? ColorRgba{ 43u, 40u, 36u, 255u }
+                                       : BlendRgba(AppearanceColors.SectionSubtle, AppearanceColors.Accent, 0.14f);
     const ColorRgba IdleStroke   = AppearanceColors.Stroke.ToRgba8();
-    const ColorRgba SelStroke    = BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.72f);
+    const ColorRgba SelStroke    = !AppearanceColors.LightSurface
+                                       ? ColorRgba{ 140u, 122u, 98u, 255u }
+                                       : BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.72f);
     const ColorRgba TitleInk     = AppearanceColors.Text.ToRgba8();
     const ColorRgba SubInk       = AppearanceColors.TextDim.ToRgba8();
 
@@ -1816,7 +1860,17 @@ void ContentBrowserPanel::RenderNonColoursRepository(
         const float MaxScroll = std::max(0.0f, static_cast<float>(Filtered.size()) * 52.0f - RepositoryArea.Height);
         RepositoryScrollY     = std::min(RepositoryScrollY, MaxScroll);
 
-        for (std::size_t OrderIdx = 0u; OrderIdx < Filtered.size(); ++OrderIdx)
+        const std::size_t FirstOrd = static_cast<std::size_t>(std::max(0.0f, std::floor(RepositoryScrollY / 52.0f)));
+        const std::size_t MaxRows  = static_cast<std::size_t>(std::ceil(RepositoryArea.Height / 52.0f)) + 3u;
+        const std::size_t EndOrd   = std::min(Filtered.size(), FirstOrd + MaxRows);
+        if (EndOrd > FirstOrd)
+        {
+            ThumbnailRepository.RequestVisibleTileStreaming(
+                std::span<const std::size_t>(Filtered).subspan(FirstOrd, EndOrd - FirstOrd),
+                StreamChannelThread);
+        }
+
+        for (std::size_t OrderIdx = FirstOrd; OrderIdx < EndOrd; ++OrderIdx)
         {
             const std::size_t             EntryIdx = Filtered[OrderIdx];
             const ContentRepositoryEntry* Entry    = ThumbnailRepository.QueryEntryAt(EntryIdx);
@@ -1849,12 +1903,32 @@ void ContentBrowserPanel::RenderNonColoursRepository(
             const auto  EntryCat    = static_cast<ContentCategory>(Entry->IndexHeader.CategoryCode);
             const auto  EntryOrigin = static_cast<ContentOriginFilter>(Entry->IndexHeader.OriginCode);
             const char* OriginTag   = (EntryOrigin == ContentOriginFilter::Engine) ? "Engine" : ((EntryOrigin == ContentOriginFilter::Imported) ? "Imported" : "Project");
-            const std::string MetaLine = IsMatCap
-                                             ? (Entry->ContainerFormat + "  ·  Studio MatCap #" + std::to_string(Entry->IndexHeader.MatCapSlotOrdinal) + "  ·  " + OriginTag)
-                                             : (Entry->ContainerFormat + "  ·  " + ThumbnailSheetRepository::QueryCategoryTitle(EntryCat) + "  ·  " + OriginTag);
+            char MetaLine[160] {};
+            if (IsMatCap)
+            {
+                std::snprintf(
+                    MetaLine,
+                    sizeof(MetaLine),
+                    "%s  ·  Studio MatCap #%u  ·  %s",
+                    Entry->ContainerFormat.c_str(),
+                    static_cast<unsigned>(Entry->IndexHeader.MatCapSlotOrdinal),
+                    OriginTag);
+            }
+            else
+            {
+                const std::string_view CatTitle = ThumbnailSheetRepository::QueryCategoryTitle(EntryCat);
+                std::snprintf(
+                    MetaLine,
+                    sizeof(MetaLine),
+                    "%s  ·  %.*s  ·  %s",
+                    Entry->ContainerFormat.c_str(),
+                    static_cast<int>(CatTitle.size()),
+                    CatTitle.data(),
+                    OriginTag);
+            }
 
             Canvas.Text({ RowRect.X + 54.0f, RowRect.Y + 10.0f }, 11.5f, TitleInk, Entry->DisplayTitle.c_str());
-            Canvas.Text({ RowRect.X + 54.0f, RowRect.Y + 27.0f }, 9.2f, SubInk, MetaLine.c_str());
+            Canvas.Text({ RowRect.X + 54.0f, RowRect.Y + 27.0f }, 9.2f, SubInk, MetaLine);
 
             LastContentHitboxes.push_back({ EntryIdx, RowRect });
 
@@ -1900,7 +1974,18 @@ void ContentBrowserPanel::RenderNonColoursRepository(
         const uint32_t  RowCount = static_cast<uint32_t>((Filtered.size() + Columns - 1u) / Columns);
         RepositoryScrollY        = std::min(RepositoryScrollY, std::max(0.0f, static_cast<float>(RowCount) * (CellH + CellGap) - RepositoryArea.Height));
 
-        for (std::size_t OrderIdx = 0u; OrderIdx < Filtered.size(); ++OrderIdx)
+        const uint32_t    FirstRow = static_cast<uint32_t>(std::max(0.0f, std::floor(RepositoryScrollY / (CellH + CellGap))));
+        const uint32_t    VisRows  = static_cast<uint32_t>(std::ceil(RepositoryArea.Height / (CellH + CellGap))) + 2u;
+        const std::size_t FirstOrd = std::min(Filtered.size(), static_cast<std::size_t>(FirstRow) * static_cast<std::size_t>(Columns));
+        const std::size_t EndOrd   = std::min(Filtered.size(), FirstOrd + static_cast<std::size_t>(VisRows) * static_cast<std::size_t>(Columns));
+        if (EndOrd > FirstOrd)
+        {
+            ThumbnailRepository.RequestVisibleTileStreaming(
+                std::span<const std::size_t>(Filtered).subspan(FirstOrd, EndOrd - FirstOrd),
+                StreamChannelThread);
+        }
+
+        for (std::size_t OrderIdx = FirstOrd; OrderIdx < EndOrd; ++OrderIdx)
         {
             const std::size_t             EntryIdx = Filtered[OrderIdx];
             const ContentRepositoryEntry* Entry    = ThumbnailRepository.QueryEntryAt(EntryIdx);
@@ -1944,10 +2029,17 @@ void ContentBrowserPanel::RenderNonColoursRepository(
             const auto EntryCat    = static_cast<ContentCategory>(Entry->IndexHeader.CategoryCode);
             const auto EntryOrigin = static_cast<ContentOriginFilter>(Entry->IndexHeader.OriginCode);
             const char* OriginTag  = (EntryOrigin == ContentOriginFilter::Engine) ? "Engine" : ((EntryOrigin == ContentOriginFilter::Imported) ? "Imported" : "Project");
-            const std::string Sub  = IsMatCap
-                                         ? (std::string("MatCap #") + std::to_string(Entry->IndexHeader.MatCapSlotOrdinal) + " · Studio")
-                                         : (std::string(ThumbnailSheetRepository::QueryCategoryTitle(EntryCat)) + " · " + OriginTag);
-            Canvas.TextCentered({ CellRect.X + 5.0f, CellRect.Y + 102.0f, CellRect.Width - 10.0f, 14.0f }, 8.8f, SubInk, Sub.c_str());
+            char Sub[128] {};
+            if (IsMatCap)
+            {
+                std::snprintf(Sub, sizeof(Sub), "MatCap #%u · Studio", static_cast<unsigned>(Entry->IndexHeader.MatCapSlotOrdinal));
+            }
+            else
+            {
+                const std::string_view CatTitle = ThumbnailSheetRepository::QueryCategoryTitle(EntryCat);
+                std::snprintf(Sub, sizeof(Sub), "%.*s · %s", static_cast<int>(CatTitle.size()), CatTitle.data(), OriginTag);
+            }
+            Canvas.TextCentered({ CellRect.X + 5.0f, CellRect.Y + 102.0f, CellRect.Width - 10.0f, 14.0f }, 8.8f, SubInk, Sub);
 
             LastContentHitboxes.push_back({ EntryIdx, CellRect });
 
@@ -2633,17 +2725,29 @@ void ContentBrowserPanel::RenderWithInput(
     float           CurY       = DrawerRect.Y + 14.0f;
     const ColorRgba EyebrowInk = BlendRgba(AppearanceColors.Accent, AppearanceColors.TextDim, 0.45f);
 
-    // 1. Header Bar + Workspace Domain Switcher (or locked Colours & MatCap indicator) + SSD/HDD Tier, Import Destination, + Colour, Split, Close
+    // 1. Project Zero Header Bar (AssetPanel.jsx): CONTENT / LIBRARY + ContentBrowser + N items badge + Workspace Switcher + Action Pills
     const std::string Eyebrow = ColourMatCapLocked
-                                    ? std::string("UV PALETTE  ·  COLOURS & MATCAP MATERIALS")
-                                    : (std::string("CONTENT / LIBRARY  ·  ") +
-                                       ThumbnailSheetRepository::QueryWorkspaceTitle(ActiveWorkspace) + " WORKSPACE");
-    Canvas.Text({ DrawerRect.X + PadX, CurY }, 8.5f, EyebrowInk, Eyebrow.c_str());
-    Canvas.Text({ DrawerRect.X + PadX, CurY + 12.0f }, 21.0f, AppearanceColors.Text.ToRgba8(), "ContentBrowser");
+                                    ? std::string("UV PALETTE  \xC2\xB7  COLOURS & MATCAP MATERIALS")
+                                    : std::string("CONTENT / LIBRARY");
+    WorkspaceAppearance::ConstructWeightedText(Canvas, FontWeightClass::SemiBold, { DrawerRect.X + PadX, CurY }, 8.5f, EyebrowInk, Eyebrow.c_str());
+    WorkspaceAppearance::ConstructWeightedText(Canvas, FontWeightClass::SemiBold, { DrawerRect.X + PadX, CurY + 12.0f }, 20.5f, AppearanceColors.Text.ToRgba8(), "ContentBrowser");
 
+    // Count badge next to ContentBrowser title (starting >= 238px from left so HeaderGrab at X=120 remains unobstructed)
+    const std::size_t TotalLibraryItems = ThumbnailRepository.QueryFilteredEntries(
+        ActiveWorkspace, ContentCategory::All, ContentOriginFilter::All, {}, ColourMatCapLocked).size() +
+        CodexLibrary.QueryEntries().size();
+    char TotalBadgeBuf[36]{};
+    std::snprintf(TotalBadgeBuf, sizeof(TotalBadgeBuf), "%zu items", TotalLibraryItems);
+    const float CountBadgeW = Canvas.MeasureTextWidth(9.2f, TotalBadgeBuf) + 18.0f;
+    const Rectangle2D CountBadgeRect { DrawerRect.X + 206.0f, CurY + 11.0f, CountBadgeW, 22.0f };
+    Canvas.FillRectangle(CountBadgeRect, AppearanceColors.Inset.ToRgba8(), 11.0f);
+    Canvas.StrokeRectangle(CountBadgeRect, AppearanceColors.Stroke.ToRgba8(), 11.0f, 1.0f);
+    Canvas.TextCentered(CountBadgeRect, 9.2f, AppearanceColors.TextDim.ToRgba8(), TotalBadgeBuf);
+
+    LastHeaderInteractiveCount = 0u;
     if (ColourMatCapLocked)
     {
-        const Rectangle2D LockBadge{ DrawerRect.X + 240.0f, CurY + 6.0f, 168.0f, 25.0f };
+        const Rectangle2D LockBadge{ CountBadgeRect.Right() + 10.0f, CurY + 9.0f, 138.0f, 25.0f };
         Canvas.FillRectangle(LockBadge, BlendRgba(AppearanceColors.Selected, AppearanceColors.Accent, 0.20f), 12.5f);
         Canvas.StrokeRectangle(LockBadge, BlendRgba(AppearanceColors.StrokeStrong, AppearanceColors.Accent, 0.55f), 12.5f, 1.0f);
         Canvas.TextCentered(LockBadge, 9.2f, AppearanceColors.Text.ToRgba8(), "Colours & MatCap");
@@ -2660,30 +2764,28 @@ void ContentBrowserPanel::RenderWithInput(
         float WsTotalW = 6.0f;
         for (std::size_t Idx = 0u; Idx < QuickWorkspaces.size(); ++Idx)
         {
-            WsTotalW += std::max(50.0f, Canvas.MeasureTextWidth(9.2f, QuickWorkspaces[Idx].second) + 18.0f);
+            WsTotalW += std::max(46.0f, Canvas.MeasureTextWidth(9.0f, QuickWorkspaces[Idx].second) + 14.0f);
             if (Idx + 1u < QuickWorkspaces.size())
             {
-                WsTotalW += 3.0f;
+                WsTotalW += 2.0f;
             }
         }
-        const Rectangle2D WsTrack{ DrawerRect.X + 240.0f, CurY + 4.0f, WsTotalW, 29.0f };
-        LastHeaderInteractiveCount = 0u;
-        LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = WsTrack;
-        ConstructSegmentedTrack(Canvas, WsTrack, AppearanceColors);
-        float WsX = WsTrack.X + 3.0f;
-        for (const auto& [WsKind, WsLabel] : QuickWorkspaces)
+        const Rectangle2D WsTrack{ CountBadgeRect.Right() + 12.0f, CurY + 7.0f, WsTotalW, 27.0f };
+        if (WsTrack.Right() < DrawerRect.Right() - 470.0f)
         {
-            const float SegmentW = std::max(50.0f, Canvas.MeasureTextWidth(9.2f, WsLabel) + 18.0f);
-            if (ConstructSegmentedOption(Canvas, { WsX, WsTrack.Y + 3.0f, SegmentW, 23.0f }, WsLabel, ActiveWorkspace == WsKind, DrawerPointerInput, AppearanceColors, 9.2f))
+            LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = WsTrack;
+            ConstructSegmentedTrack(Canvas, WsTrack, AppearanceColors);
+            float WsX = WsTrack.X + 3.0f;
+            for (const auto& [WsKind, WsLabel] : QuickWorkspaces)
             {
-                ConfigureWorkspaceDomain(WsKind);
+                const float SegmentW = std::max(46.0f, Canvas.MeasureTextWidth(9.0f, WsLabel) + 14.0f);
+                if (ConstructSegmentedOption(Canvas, { WsX, WsTrack.Y + 3.0f, SegmentW, 21.0f }, WsLabel, ActiveWorkspace == WsKind, DrawerPointerInput, AppearanceColors, 9.0f))
+                {
+                    ConfigureWorkspaceDomain(WsKind);
+                }
+                WsX += SegmentW + 2.0f;
             }
-            WsX += SegmentW + 3.0f;
         }
-    }
-    if (ColourMatCapLocked)
-    {
-        LastHeaderInteractiveCount = 0u;
     }
 
     float RightBtnX = DrawerRect.Right() - PadX;
@@ -2704,8 +2806,8 @@ void ContentBrowserPanel::RenderWithInput(
         ConfigureShelfExtent(ContentShelfExtent::Closed, false);
     }
 
-    RightBtnX -= 78.0f;
-    const Rectangle2D SplitBtnRect { RightBtnX, CurY + 4.0f, 72.0f, 28.0f };
+    RightBtnX -= 76.0f;
+    const Rectangle2D SplitBtnRect { RightBtnX, CurY + 4.0f, 70.0f, 28.0f };
     LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = SplitBtnRect;
     const bool InSplit = (TargetExtent == ContentShelfExtent::SplitHalf);
     if (ConstructCapsuleControl(
@@ -2722,8 +2824,31 @@ void ContentBrowserPanel::RenderWithInput(
         ConfigureShelfExtent(InSplit ? ContentShelfExtent::FullHeight : ContentShelfExtent::SplitHalf, false);
     }
 
-    RightBtnX -= 94.0f;
-    const Rectangle2D AddColourBtnRect { RightBtnX, CurY + 4.0f, 88.0f, 28.0f };
+    // Primary light Project Zero pill: Import files (toggles Import Destination policy / notifies intake)
+    RightBtnX -= 104.0f;
+    const Rectangle2D ImportBtnRect { RightBtnX, CurY + 4.0f, 98.0f, 28.0f };
+    LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = ImportBtnRect;
+    const bool ScratchMode = (ThumbnailRepository.QueryImportPolicy().Mode == ImportDestinationMode::ScratchTempFolder);
+    if (ConstructCapsuleControl(
+            Canvas,
+            ImportBtnRect,
+            ScratchMode ? "Import: Temp" : "Import files",
+            false,
+            DrawerPointerInput,
+            AppearanceColors,
+            9.5f,
+            true))
+    {
+        ImportIntakeConfiguration NextPolicy = ThumbnailRepository.QueryImportPolicy();
+        NextPolicy.Mode = ScratchMode ? ImportDestinationMode::ProjectImportedFolder : ImportDestinationMode::ScratchTempFolder;
+        ThumbnailRepository.ConfigureImportPolicy(NextPolicy);
+        StatusMessage = ScratchMode
+                            ? "Import destination -> Projects/<Project>/Content/Imported/"
+                            : "Import destination -> Scratch Temp (Projects/_Scratch/Saved/Imported/)";
+    }
+
+    RightBtnX -= 90.0f;
+    const Rectangle2D AddColourBtnRect { RightBtnX, CurY + 4.0f, 84.0f, 28.0f };
     LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = AddColourBtnRect;
     if (ConstructCapsuleControl(
             Canvas,
@@ -2746,43 +2871,46 @@ void ContentBrowserPanel::RenderWithInput(
         }
     }
 
-    RightBtnX -= 106.0f;
-    const Rectangle2D ImportBtnRect { RightBtnX, CurY + 4.0f, 100.0f, 28.0f };
-    LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = ImportBtnRect;
-    const bool ScratchMode = (ThumbnailRepository.QueryImportPolicy().Mode == ImportDestinationMode::ScratchTempFolder);
-    if (ConstructCapsuleControl(
-            Canvas,
-            ImportBtnRect,
-            ScratchMode ? "Import: Temp" : "Import: Project",
-            ScratchMode,
-            DrawerPointerInput,
-            AppearanceColors,
-            9.0f))
+    RightBtnX -= 98.0f;
+    const Rectangle2D AddMaterialBtnRect { RightBtnX, CurY + 4.0f, 92.0f, 28.0f };
+    if (AddMaterialBtnRect.X > DrawerRect.X + 290.0f)
     {
-        ImportIntakeConfiguration NextPolicy = ThumbnailRepository.QueryImportPolicy();
-        NextPolicy.Mode = ScratchMode ? ImportDestinationMode::ProjectImportedFolder : ImportDestinationMode::ScratchTempFolder;
-        ThumbnailRepository.ConfigureImportPolicy(NextPolicy);
-        StatusMessage = ScratchMode
-                            ? "Import destination -> Projects/<Project>/Content/Imported/"
-                            : "Import destination -> Scratch Temp (Projects/_Scratch/Saved/Imported/)";
+        LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = AddMaterialBtnRect;
+        if (ConstructCapsuleControl(
+                Canvas,
+                AddMaterialBtnRect,
+                "Material",
+                false,
+                DrawerPointerInput,
+                AppearanceColors,
+                9.5f,
+                false,
+                ControlIcon::PlusAdd))
+        {
+            (void)ActivateCategory(ContentCategory::Materials);
+            StatusMessage = "Selected Materials catalogue";
+        }
     }
 
-    RightBtnX -= 84.0f;
-    const Rectangle2D StorageBtnRect { RightBtnX, CurY + 4.0f, 78.0f, 28.0f };
-    LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = StorageBtnRect;
-    const bool RotationalActive = (StreamChannelThread.QueryResolvedTier() == Threading::StorageHardwareTier::RotationalSequentialIo);
-    if (ConstructCapsuleControl(
-            Canvas,
-            StorageBtnRect,
-            RotationalActive ? "I/O: HDD" : "I/O: SSD",
-            RotationalActive,
-            DrawerPointerInput,
-            AppearanceColors,
-            9.0f))
+    RightBtnX -= 80.0f;
+    const Rectangle2D StorageBtnRect { RightBtnX, CurY + 4.0f, 74.0f, 28.0f };
+    if (StorageBtnRect.X > DrawerRect.X + 560.0f)
     {
-        ConfigureStorageHardwareTier(
-            RotationalActive ? Threading::StorageHardwareTier::FlashStorageRandomIo
-                             : Threading::StorageHardwareTier::RotationalSequentialIo);
+        LastHeaderInteractiveBounds[LastHeaderInteractiveCount++] = StorageBtnRect;
+        const bool RotationalActive = (StreamChannelThread.QueryResolvedTier() == Threading::StorageHardwareTier::RotationalSequentialIo);
+        if (ConstructCapsuleControl(
+                Canvas,
+                StorageBtnRect,
+                RotationalActive ? "I/O: HDD" : "I/O: SSD",
+                RotationalActive,
+                DrawerPointerInput,
+                AppearanceColors,
+                8.8f))
+        {
+            ConfigureStorageHardwareTier(
+                RotationalActive ? Threading::StorageHardwareTier::FlashStorageRandomIo
+                                 : Threading::StorageHardwareTier::RotationalSequentialIo);
+        }
     }
 
     CurY += 44.0f;
@@ -3003,11 +3131,14 @@ void ContentBrowserPanel::RenderWithInput(
     if (Category == ContentCategory::Colours)
     {
         float ChipX = DrawerRect.X + PadX;
-        const Rectangle2D ScopeTrack { ChipX, CurY - 1.0f, 140.0f, 27.0f };
+        WorkspaceAppearance::ConstructWeightedText(Canvas, FontWeightClass::SemiBold, { ChipX, CurY + 8.0f }, 8.5f, AppearanceColors.TextFaint.ToRgba8(), "COLOUR FILTERS");
+        ChipX += 86.0f;
+
+        const Rectangle2D ScopeTrack { ChipX, CurY - 1.0f, 134.0f, 27.0f };
         ConstructSegmentedTrack(Canvas, ScopeTrack, AppearanceColors);
         if (ConstructSegmentedOption(
                 Canvas,
-                { ScopeTrack.X + 3.0f, ScopeTrack.Y + 3.0f, 66.0f, 21.0f },
+                { ScopeTrack.X + 3.0f, ScopeTrack.Y + 3.0f, 63.0f, 21.0f },
                 "Swatches",
                 ColourScope == ColourCollectionScope::Swatches,
                 PointerInput,
@@ -3018,7 +3149,7 @@ void ContentBrowserPanel::RenderWithInput(
         }
         if (ConstructSegmentedOption(
                 Canvas,
-                { ScopeTrack.X + 71.0f, ScopeTrack.Y + 3.0f, 66.0f, 21.0f },
+                { ScopeTrack.X + 68.0f, ScopeTrack.Y + 3.0f, 63.0f, 21.0f },
                 "Ramps",
                 ColourScope == ColourCollectionScope::Ramps,
                 PointerInput,
@@ -3027,7 +3158,7 @@ void ContentBrowserPanel::RenderWithInput(
         {
             ConfigureColourCollectionScope(ColourCollectionScope::Ramps);
         }
-        ChipX = ScopeTrack.Right() + 14.0f;
+        ChipX = ScopeTrack.Right() + 12.0f;
 
         if (ColourScope == ColourCollectionScope::Swatches)
         {
@@ -3044,13 +3175,15 @@ void ContentBrowserPanel::RenderWithInput(
 
             for (const ColourFilterGroup Group : FilterOrder)
             {
-                const char* Title = ColourSwatchBrowserView::QueryFilterGroupTitle(Group);
-                const float BtnW  = std::max(54.0f, Canvas.MeasureTextWidth(9.5f, Title) + 22.0f);
+                const std::size_t GroupCount = CodexLibrary.QueryFilteredIndices(Group, ColourSort, {}).size();
+                char PillLabel[64]{};
+                std::snprintf(PillLabel, sizeof(PillLabel), "%s  %zu", ColourSwatchBrowserView::QueryFilterGroupTitle(Group), GroupCount);
+                const float BtnW  = std::max(54.0f, Canvas.MeasureTextWidth(9.2f, PillLabel) + 20.0f);
                 if (ChipX + BtnW > DrawerRect.Right() - PadX - 122.0f)
                 {
                     break;
                 }
-                if (ConstructCapsuleControl(Canvas, { ChipX, CurY, BtnW, 25.0f }, Title, ColourFilter == Group, PointerInput, AppearanceColors, 9.5f))
+                if (ConstructCapsuleControl(Canvas, { ChipX, CurY, BtnW, 25.0f }, PillLabel, ColourFilter == Group, PointerInput, AppearanceColors, 9.2f))
                 {
                     ConfigureColourFilter(Group);
                 }
@@ -3085,7 +3218,7 @@ void ContentBrowserPanel::RenderWithInput(
     // 4. Three-Column Body: Left Permitted-Only Category Rail | Centre Repository | Right Content Details Tile
     constexpr float FooterH  = 32.0f;
     const float     BodyH    = std::max(60.0f, DrawerRect.Bottom() - FooterH - CurY);
-    const float     RailW    = 148.0f;
+    const float     RailW    = 166.0f;
     const float     DetailsW = 286.0f;
     const float     CentreW  = std::max(160.0f, DrawerRect.Width - PadX * 2.0f - RailW - DetailsW - 32.0f);
 
@@ -3093,14 +3226,19 @@ void ContentBrowserPanel::RenderWithInput(
     const Rectangle2D CentreArea{ RailArea.Right() + 16.0f, CurY, CentreW, BodyH };
     const Rectangle2D DetailsArea{ CentreArea.Right() + 16.0f, CurY, DetailsW, BodyH };
 
-    const ColorRgba RailActiveFill = BlendRgba(AppearanceColors.Selected, AppearanceColors.Accent, AppearanceColors.LightSurface ? 0.14f : 0.22f);
+    const ColorRgba RailActiveFill = !AppearanceColors.LightSurface
+                                         ? ColorRgba{ 43u, 40u, 36u, 255u }
+                                         : BlendRgba(AppearanceColors.Selected, AppearanceColors.Accent, 0.14f);
     const ColorRgba RailHoverFill  = AppearanceColors.Raised.ToRgba8();
-    const ColorRgba RailAccentBar  = AppearanceColors.Accent.ToRgba8();
+    const ColorRgba RailAccentBar  = !AppearanceColors.LightSurface
+                                         ? ColorRgba{ 238u, 180u, 98u, 255u }
+                                         : AppearanceColors.Accent.ToRgba8();
     const ColorRgba RailActiveInk  = AppearanceColors.Text.ToRgba8();
     const ColorRgba RailIdleInk    = AppearanceColors.TextDim.ToRgba8();
 
     Canvas.PushClip(RailArea);
     float RailY = RailArea.Y + 2.0f;
+    const float RailListBottom = (RailArea.Height >= 220.0f) ? (RailArea.Bottom() - 26.0f) : RailArea.Bottom();
     for (const ContentCategory CategoryOption : OrderedRailCategories)
     {
         // 🔴 Completely exclude blocked categories in specialized workspaces or UV Palette lock
@@ -3108,31 +3246,62 @@ void ContentBrowserPanel::RenderWithInput(
         {
             continue;
         }
-        if (RailY + 26.0f > RailArea.Bottom())
+        if (RailY + 26.0f > RailListBottom)
         {
             break;
         }
 
-        const Rectangle2D CatBtn{ RailArea.X, RailY, RailArea.Width - 1.0f, 26.0f };
+        const Rectangle2D CatBtn{ RailArea.X, RailY, RailArea.Width - 6.0f, 26.0f };
         const bool        ActiveCat = (Category == CategoryOption);
         const bool        Hovered   = CatBtn.Contains(Cursor);
         if (ActiveCat || Hovered)
         {
-            Canvas.FillRectangle(CatBtn, ActiveCat ? RailActiveFill : RailHoverFill, 0.0f);
+            Canvas.FillRectangle(CatBtn, ActiveCat ? RailActiveFill : RailHoverFill, 7.0f);
+            if (ActiveCat)
+            {
+                Canvas.StrokeRectangle(CatBtn, !AppearanceColors.LightSurface ? ColorRgba{ 140u, 122u, 98u, 180u } : AppearanceColors.Stroke.ToRgba8(), 7.0f, 1.0f);
+            }
         }
         if (ActiveCat)
         {
-            Canvas.FillRectangle({ CatBtn.X, CatBtn.Y, 3.0f, CatBtn.Height }, RailAccentBar, 0.0f);
+            Canvas.FillRectangle({ CatBtn.X + 2.0f, CatBtn.Y + 5.0f, 3.0f, CatBtn.Height - 10.0f }, RailAccentBar, 1.5f);
         }
         const char* RailLabel =
             (ColourMatCapLocked && CategoryOption == ContentCategory::Materials)
                 ? "MatCap Materials"
                 : ThumbnailSheetRepository::QueryCategoryTitle(CategoryOption);
-        Canvas.Text(
+        WorkspaceAppearance::ConstructWeightedText(
+            Canvas,
+            ActiveCat ? FontWeightClass::Medium : FontWeightClass::Regular,
             { CatBtn.X + 12.0f, CatBtn.Y + 6.5f },
             10.2f,
             ActiveCat ? RailActiveInk : (Hovered ? RailActiveInk : RailIdleInk),
             RailLabel);
+
+        // Per-category item count badge matching AssetPanel.jsx
+        std::size_t CatCount = 0u;
+        if (CategoryOption == ContentCategory::Colours)
+        {
+            CatCount = CodexLibrary.QueryEntries().size();
+        }
+        else if (CategoryOption == ContentCategory::All)
+        {
+            CatCount = ThumbnailRepository.QueryFilteredEntries(
+                ActiveWorkspace, ContentCategory::All, OriginScope, SearchBuffer, ColourMatCapLocked).size() +
+                (QueryCategoryAllowedInMode(ContentCategory::Colours) ? CodexLibrary.QueryEntries().size() : 0u);
+        }
+        else
+        {
+            CatCount = ThumbnailRepository.QueryFilteredEntries(
+                ActiveWorkspace, CategoryOption, OriginScope, SearchBuffer, ColourMatCapLocked).size();
+        }
+        char CatCountBuf[16]{};
+        std::snprintf(CatCountBuf, sizeof(CatCountBuf), "%zu", CatCount);
+        Canvas.TextRightAligned(
+            { CatBtn.X, CatBtn.Y + 7.0f, CatBtn.Width - 9.0f, 14.0f },
+            9.2f,
+            ActiveCat ? RailActiveInk : AppearanceColors.TextFaint.ToRgba8(),
+            CatCountBuf);
 
         if (Hovered && DrawerPointerInput.Pressed)
         {
@@ -3140,23 +3309,48 @@ void ContentBrowserPanel::RenderWithInput(
         }
         RailY += 27.0f;
     }
+    if (RailArea.Height >= 220.0f)
+    {
+        Canvas.Text({ RailArea.X + 6.0f, RailArea.Bottom() - 16.0f }, 8.8f, AppearanceColors.TextFaint.ToRgba8(), "EngineContent is read-only");
+    }
     Canvas.PopClip();
     Canvas.StrokeLine({ RailArea.Right(), RailArea.Y }, { RailArea.Right(), RailArea.Bottom() }, AppearanceColors.Divider.ToRgba8(), 1.0f);
+
+    // Centre Catalogue Heading ("<Category>" + "N results" matching AssetPanel.jsx)
+    const bool ShowCentreHeading = (CentreArea.Height >= 150.0f);
+    const Rectangle2D RepoGridArea = ShowCentreHeading
+                                         ? Rectangle2D{ CentreArea.X, CentreArea.Y + 26.0f, CentreArea.Width, CentreArea.Height - 26.0f }
+                                         : CentreArea;
 
     if (Category == ContentCategory::Colours)
     {
         if (ColourScope == ColourCollectionScope::Ramps)
         {
-            RenderColourRampsRepository(Canvas, CentreArea, DrawerPointerInput, AppearanceColors, SectionRadius);
+            RenderColourRampsRepository(Canvas, RepoGridArea, DrawerPointerInput, AppearanceColors, SectionRadius);
         }
         else
         {
-            RenderColoursRepository(Canvas, CentreArea, DrawerPointerInput, AppearanceColors, SectionRadius);
+            RenderColoursRepository(Canvas, RepoGridArea, DrawerPointerInput, AppearanceColors, SectionRadius);
         }
     }
     else
     {
-        RenderNonColoursRepository(Canvas, CentreArea, DrawerPointerInput, AppearanceColors, SectionRadius);
+        RenderNonColoursRepository(Canvas, RepoGridArea, DrawerPointerInput, AppearanceColors, SectionRadius);
+    }
+
+    if (ShowCentreHeading)
+    {
+        const char* ActiveCatTitle =
+            (Category == ContentCategory::Colours && ColourScope == ColourCollectionScope::Ramps)
+                ? "Colour Ramps"
+                : ((ColourMatCapLocked && Category == ContentCategory::Materials)
+                       ? "MatCap Materials"
+                       : ThumbnailSheetRepository::QueryCategoryTitle(Category));
+        WorkspaceAppearance::ConstructWeightedText(
+            Canvas, FontWeightClass::SemiBold, { CentreArea.X + 2.0f, CentreArea.Y + 2.0f }, 13.0f, AppearanceColors.Text.ToRgba8(), ActiveCatTitle);
+        char ResultsBuf[48]{};
+        std::snprintf(ResultsBuf, sizeof(ResultsBuf), "%u %s", LastVisibleCount, LastVisibleCount == 1u ? "result" : "results");
+        Canvas.TextRightAligned({ CentreArea.X, CentreArea.Y + 4.0f, CentreArea.Width - 2.0f, 16.0f }, 9.8f, AppearanceColors.TextDim.ToRgba8(), ResultsBuf);
     }
 
     RenderContentDetailsSidebar(Canvas, DetailsArea, DrawerPointerInput, AppearanceColors, SectionRadius);

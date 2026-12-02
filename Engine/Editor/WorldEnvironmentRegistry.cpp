@@ -572,7 +572,7 @@ OutlinerSlotToken WorldEnvironmentRegistry::RegisterFromRegistryKey(
         const char*           FolderName;
     };
 
-    static constexpr std::array<DirectInspectorEntrySpec, 26u> DirectSpecs = {{
+    static constexpr std::array<DirectInspectorEntrySpec, 33u> DirectSpecs = {{
         { "env:local-cloud",       "env:local-cloud",       "Local Cloud",        "World / Local Cloud",       "Bounded 3D cloud box",       ConstructSlotCategory::LayerGroup,     "World"    },
         { "env:wind",              "env:wind",              "Wind",               "World / Wind",              "Global advection field",     ConstructSlotCategory::LayerGroup,     "World"    },
         { "weather:wind",          "env:wind",              "Wind",               "World / Wind",              "Global advection field",     ConstructSlotCategory::LayerGroup,     "World"    },
@@ -591,6 +591,13 @@ OutlinerSlotToken WorldEnvironmentRegistry::RegisterFromRegistryKey(
         { "env:post-process",      "env:post-process",      "Post Process",       "Cameras / Post Process",    "Tone map & color grade",     ConstructSlotCategory::LayerGroup,     "Cameras"  },
         { "env:exposure",          "env:exposure",          "Exposure",           "Cameras / Exposure",        "Photographic EV exposure",   ConstructSlotCategory::LayerGroup,     "Cameras"  },
         { "env:motion-blur",       "env:motion-blur",       "Motion Blur",        "Cameras / Motion Blur",     "Shutter velocity blur",      ConstructSlotCategory::LayerGroup,     "Cameras"  },
+        { "env:heat-shimmer",      "env:heat-shimmer",      "Heat Shimmer",       "Post Process / Effect",     "Rising-air refraction",      ConstructSlotCategory::LayerGroup,     "Post Process" },
+        { "env:glitch",            "env:glitch",            "Glitch",             "Post Process / Effect",     "Digital signal break-up",    ConstructSlotCategory::LayerGroup,     "Post Process" },
+        { "env:chromatic-aberration", "env:chromatic-aberration", "Chromatic Aberration", "Post Process / Effect", "Edge colour fringing",   ConstructSlotCategory::LayerGroup,     "Post Process" },
+        { "env:film-grain",        "env:film-grain",        "Film Grain",         "Post Process / Effect",     "Luminance-weighted grain",   ConstructSlotCategory::LayerGroup,     "Post Process" },
+        { "env:lens-distortion",   "env:lens-distortion",   "Lens Distortion",    "Post Process / Effect",     "Barrel / pincushion warp",   ConstructSlotCategory::LayerGroup,     "Post Process" },
+        { "env:scanlines",         "env:scanlines",         "Scanlines",          "Post Process / Effect",     "CRT lines & phosphor mask",  ConstructSlotCategory::LayerGroup,     "Post Process" },
+        { "env:sharpen",           "env:sharpen",           "Sharpen",            "Post Process / Effect",     "Unsharp-mask edge contrast", ConstructSlotCategory::LayerGroup,     "Post Process" },
         { "env:camera-settings",   "env:camera-settings",   "Camera Settings",    "Cameras / Render Engine",   "Renderer GI, AO & shadows",  ConstructSlotCategory::OpticsCamera,   "Cameras"  },
         { "camera:perspective",    "camera:perspective",    "Camera",             "Cameras / Optics",          "Perspective optical camera", ConstructSlotCategory::OpticsCamera,   "Cameras"  },
         { "geom:primitive",        "geom:primitive",        "Primitive",          "Geometry / Analytic",       "Analytic surface primitive", ConstructSlotCategory::GeometryVolume, "Showcase" },
@@ -1086,8 +1093,9 @@ bool WorldEnvironmentRegistry::SyncToWorld(
         DisplaySettings->CelestialStarsEnabled   = StarsActive;
     }
 
-    // Update Outliner footer telemetry slots for Sun and Moons
-    OutlinerFooterReadings Footer = Outliner.QueryFooterReadings();
+    // Update Outliner footer telemetry slots for Sun and Moons (only write on actual change to preserve RetainedCanvasCache)
+    const OutlinerFooterReadings PriorFooter = Outliner.QueryFooterReadings();
+    OutlinerFooterReadings       Footer      = PriorFooter;
     if (SunActive)
     {
         const auto SolarSolved = GeometricRaster::CelestialEphemerisSolver::SolveSolarEphemeris(Atmo.Solar);
@@ -1100,7 +1108,10 @@ bool WorldEnvironmentRegistry::SyncToWorld(
         Footer.PrimarySlot = "Off";
     }
     Footer.SecondarySlot = (ActiveMoonCount > 0u) ? std::to_string(ActiveMoonCount) : "0";
-    Outliner.ConfigureFooterReadings(Footer);
+    if (Footer.PrimarySlot != PriorFooter.PrimarySlot || Footer.SecondarySlot != PriorFooter.SecondarySlot)
+    {
+        Outliner.ConfigureFooterReadings(Footer);
+    }
 
     return Changed;
 }
@@ -1410,6 +1421,33 @@ std::vector<ConstructRegistryEntry> WorldEnvironmentRegistry::BuildConstructRegi
         "",
         "",
     });
+
+    static constexpr std::array<std::tuple<const char*, const char*, const char*>, 7u> kPostEffectCatalog = {{
+        { "env:heat-shimmer",         "Heat Shimmer",         "Rising-air refraction near hot ground." },
+        { "env:glitch",               "Glitch",               "Digital signal break-up, displaced blocks, and RGB split." },
+        { "env:chromatic-aberration", "Chromatic Aberration", "Radial or lateral colour fringing towards the frame edge." },
+        { "env:film-grain",           "Film Grain",           "Luminance-weighted photographic silver and dye grain." },
+        { "env:lens-distortion",      "Lens Distortion",      "Barrel and pincushion optical grid warp." },
+        { "env:scanlines",            "Scanlines",            "CRT scanlines, tube glass curvature, and phosphor mask." },
+        { "env:sharpen",              "Sharpen",              "Unsharp-mask edge contrast with noise threshold." },
+    }};
+    for (const auto& [Key, Name, Summary] : kPostEffectCatalog)
+    {
+        Entries.push_back({
+            Key,
+            Name,
+            Name,
+            "Post Process",
+            Summary,
+            "Cameras",
+            ConstructCategoryRail::Cameras,
+            EnvironmentSymbolCategory::PostProcess,
+            ConstructSlotCategory::LayerGroup,
+            false,
+            "",
+            "",
+        });
+    }
 
     // 4. Geometry rail
     Entries.push_back({

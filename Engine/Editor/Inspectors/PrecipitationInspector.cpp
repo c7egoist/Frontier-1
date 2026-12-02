@@ -1,10 +1,11 @@
 /*============================================================================================================================================
-                                                       PRECIPITATIONINSPECTOR.CPP
+                                                        PRECIPITATIONINSPECTOR.CPP
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Precipitation Inspector (3 tabs: Overview, Particles, Simulation)
+// 🧩 1:1 Project Zero parity port of Precipitation Inspector (3 tabs: Overview, Particles, Simulation)
 
 #include "Engine/Editor/Inspectors/PrecipitationInspector.h"
 #include "Engine/Components/Panes/WorkspaceAppearance.h"
+#include "Engine/Constants/MathConstants.h"
 
 #include <algorithm>
 #include <array>
@@ -17,44 +18,71 @@ namespace Frontier
 namespace
 {
 
-void ConstructPrecipTypeGlyph(PixelSpace& Surface, Point2D Center, uint32_t TypeIndex) noexcept
+void ConstructWeatherCloudBase(PixelSpace& Surface, Point2D Center, float Scale, ColorRgba Ink) noexcept
 {
-    if (TypeIndex == 0u || TypeIndex == 1u) // Rain / Drizzle streaks
+    const float S = Scale;
+    Surface.StrokeCircle({ Center.X - 3.6f * S, Center.Y - 1.0f * S }, 4.2f * S, Ink, 1.35f * std::min(1.8f, S));
+    Surface.StrokeCircle({ Center.X + 2.6f * S, Center.Y - 3.0f * S }, 5.2f * S, Ink, 1.35f * std::min(1.8f, S));
+    Surface.StrokeCircle({ Center.X + 7.2f * S, Center.Y - 0.2f * S }, 3.5f * S, Ink, 1.35f * std::min(1.8f, S));
+    Surface.FillRectangle(
+        { Center.X - 6.8f * S, Center.Y - 1.6f * S, 16.4f * S, 5.2f * S },
+        ColorRgba{ 32u, 32u, 32u, 255u }, 0.0f);
+    Surface.StrokeLine(
+        { Center.X - 7.4f * S, Center.Y + 3.0f * S },
+        { Center.X + 9.8f * S, Center.Y + 3.0f * S },
+        Ink, 1.4f * std::min(1.8f, S));
+}
+
+void ConstructWeatherTypeGlyph(
+    PixelSpace& Surface, Point2D Center, uint32_t TypeIdx, ColorRgba Ink, float Scale = 1.0f) noexcept
+{
+    const float S  = Scale;
+    const float LW = 1.35f * std::min(1.75f, S);
+    ConstructWeatherCloudBase(Surface, { Center.X, Center.Y - 3.2f * S }, S, Ink);
+    const float BaseY = Center.Y + 4.2f * S;
+
+    if (TypeIdx == 0u) // Rain: 3 slanted streaks
     {
-        const ColorRgba Ink = (TypeIndex == 0u) ? ColorRgba{ 138u, 152u, 162u, 92u } : ColorRgba{ 122u, 134u, 144u, 78u };
-        const float Len = (TypeIndex == 0u) ? 4.5f : 3.0f;
-        for (int Row = -1; Row <= 1; ++Row)
+        for (int I = -1; I <= 1; ++I)
         {
-            for (int Col = -1; Col <= 1; ++Col)
-            {
-                const float X = Center.X + static_cast<float>(Col) * 6.0f + static_cast<float>(Row) * 1.5f;
-                const float Y = Center.Y + static_cast<float>(Row) * 6.5f;
-                Surface.StrokeLine({ X, Y - Len * 0.5f }, { X - 1.0f, Y + Len * 0.5f }, Ink, 1.0f);
-            }
+            const float X0 = Center.X + static_cast<float>(I) * 4.8f * S + 1.0f * S;
+            Surface.StrokeLine({ X0, BaseY }, { X0 - 2.6f * S, BaseY + 6.4f * S }, Ink, LW);
         }
     }
-    else if (TypeIndex == 2u) // Hail pellets
+    else if (TypeIdx == 1u) // Drizzle: fine broken mist droplets
     {
-        const std::array<Point2D, 6u> Dots = {{
-            { -6.0f, -5.0f }, { 2.0f, -7.0f }, { 7.0f, -1.0f },
-            { -2.0f,  1.0f }, { 4.0f,  5.0f }, { -5.0f, 6.0f }
-        }};
-        for (std::size_t I = 0u; I < Dots.size(); ++I)
+        for (int I = -1; I <= 1; ++I)
         {
-            const float R = (I % 2u == 0u) ? 2.4f : 1.7f;
-            Surface.FillCircle({ Center.X + Dots[I].X, Center.Y + Dots[I].Y }, R, ColorRgba{ 212u, 224u, 236u, 235u });
+            const float X0 = Center.X + static_cast<float>(I) * 4.8f * S + 0.8f * S;
+            Surface.StrokeLine({ X0, BaseY + 0.4f * S }, { X0 - 0.9f * S, BaseY + 2.4f * S }, Ink, LW);
+            Surface.StrokeLine({ X0 - 1.5f * S, BaseY + 4.4f * S }, { X0 - 2.4f * S, BaseY + 6.2f * S }, Ink, LW);
         }
     }
-    else // Snow / Sleet snowflakes
+    else if (TypeIdx == 2u) // Hail: crisp ice pellets
     {
-        const ColorRgba Ink { 166u, 202u, 230u, 235u };
-        for (int Arm = 0; Arm < 3; ++Arm)
+        Surface.FillCircle({ Center.X - 4.6f * S, BaseY + 3.4f * S }, 1.6f * S, Ink);
+        Surface.FillCircle({ Center.X + 0.4f * S, BaseY + 5.6f * S }, 1.7f * S, Ink);
+        Surface.FillCircle({ Center.X + 5.2f * S, BaseY + 3.0f * S }, 1.5f * S, Ink);
+    }
+    else if (TypeIdx == 3u) // Snow: 6-spoke ice crystal + flakes
+    {
+        const Point2D SC { Center.X + 0.5f * S, BaseY + 3.8f * S };
+        for (int K = 0; K < 3; ++K)
         {
-            const float A = static_cast<float>(Arm) * 1.0471975f;
-            const float DX = std::cos(A) * 9.0f, DY = std::sin(A) * 9.0f;
-            Surface.StrokeLine({ Center.X - DX, Center.Y - DY }, { Center.X + DX, Center.Y + DY }, Ink, 1.4f);
+            const float A = static_cast<float>(K) * (Frontier::Constants::PiFloat / 3.0f);
+            Surface.StrokeLine(
+                { SC.X - std::cos(A) * 3.4f * S, SC.Y - std::sin(A) * 3.4f * S },
+                { SC.X + std::cos(A) * 3.4f * S, SC.Y + std::sin(A) * 3.4f * S },
+                Ink, LW * 0.9f);
         }
-        Surface.FillCircle(Center, 2.2f, ColorRgba{ 225u, 240u, 250u, 255u });
+        Surface.FillCircle({ Center.X - 5.2f * S, BaseY + 2.4f * S }, 1.2f * S, Ink);
+        Surface.FillCircle({ Center.X + 6.0f * S, BaseY + 5.0f * S }, 1.2f * S, Ink);
+    }
+    else // Sleet: mixed rain streak + ice pellet + flake
+    {
+        Surface.StrokeLine({ Center.X - 3.6f * S, BaseY }, { Center.X - 6.0f * S, BaseY + 6.0f * S }, Ink, LW);
+        Surface.FillCircle({ Center.X + 1.0f * S, BaseY + 4.2f * S }, 1.6f * S, Ink);
+        Surface.StrokeLine({ Center.X + 6.2f * S, BaseY }, { Center.X + 3.8f * S, BaseY + 6.0f * S }, Ink, LW);
     }
 }
 
@@ -66,110 +94,156 @@ float PrecipitationInspector::Construct(
     const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched)
 {
     static constexpr std::array<const char*, 3u> Pages = {{ "Overview", "Particles", "Simulation" }};
-    float CursorY = InspectorPrimitives::ConstructPageStrip(Surface, LeftX, TopY, InnerWidth, Pages, ActivePage, Input, OutPageSwitched);
-    const float PadX  = 25.0f;
-    const float BodyX = LeftX + PadX;
-    const float BodyW = InnerWidth - PadX * 2.0f;
-    const Point2D Cursor { Input.PrimaryPointer.X, Input.PrimaryPointer.Y };
+    const float PageTopY = InspectorPrimitives::ConstructPageStrip(
+        Surface, LeftX, TopY, InnerWidth, Pages, Carousel, Input, OutPageSwitched);
 
-    if (ActivePage == 0u)
-    {
-        // Card 1: Precipitation type (h = 267, 3 + 2 grid of 5 type buttons)
-        const Rectangle2D TypeCard { LeftX, CursorY, InnerWidth, 267.0f };
-        InspectorPrimitives::ConstructSectionSurface(Surface, TypeCard, "Precipitation type");
+    Instance.Enabled = Entry.VisibilityEnabled;
 
-        static constexpr std::array<const char*, 5u> TypeLabels = {{ "Rain", "Drizzle", "Hail", "Snow", "Sleet" }};
-        const float Gap   = 8.0f;
-        const float BtnW  = std::floor((BodyW - Gap * 2.0f) / 3.0f);
-        const float BtnH  = 84.0f;
-        for (uint32_t Idx = 0u; Idx < 5u; ++Idx)
+    return InspectorPrimitives::ConstructCarouselPages(
+        Surface, LeftX, PageTopY, InnerWidth, 3u, Carousel, ActiveDragId, Input, OutPageSwitched,
+        [&](uint32_t PageIdx, float PageLeftX, const PaneInputReading& PageInput) -> float
         {
-            const uint32_t Col = Idx % 3u;
-            const uint32_t Row = Idx / 3u;
-            const Rectangle2D Btn {
-                BodyX + static_cast<float>(Col) * (BtnW + Gap),
-                TypeCard.Y + 64.0f + static_cast<float>(Row) * (BtnH + Gap),
-                BtnW, BtnH
-            };
-            const bool Sel = (Instance.ModeIndex == Idx);
-            Surface.FillRectangle(Btn, Sel ? ColorRgba{ 30u, 36u, 34u, 255u } : ColorRgba{ 28u, 30u, 30u, 255u }, 12.0f);
-            Surface.StrokeRectangle(Btn, Sel ? ColorRgba{ 168u, 214u, 194u, 215u } : ColorRgba{ 255u, 255u, 255u, 14u }, 12.0f, Sel ? 1.2f : 1.0f);
+            float CursorY = PageTopY;
+            const float PadX  = 25.0f;
+            const float BodyX = PageLeftX + PadX;
+            const float BodyW = InnerWidth - PadX * 2.0f;
+            const Point2D Cursor { PageInput.PrimaryPointer.X, PageInput.PrimaryPointer.Y };
 
-            ConstructPrecipTypeGlyph(Surface, { Btn.Center().X, Btn.Y + 31.0f }, Idx);
-            const float LW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.8f, TypeLabels[Idx]);
-            WorkspaceAppearance::ConstructWeightedText(
-                Surface, FontWeightClass::Regular, { Btn.Center().X - LW * 0.5f, Btn.Bottom() - 22.0f }, 10.8f,
-                Sel ? ColorRgba{ 234u, 236u, 234u, 255u } : ColorRgba{ 196u, 198u, 196u, 255u }, TypeLabels[Idx]);
-
-            if (Btn.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+            if (PageIdx == 0u)
             {
-                Instance.ModeIndex = Idx;
-                OutMutated         = true;
+                // Card 1: Precipitation type (5-mode 2-col grid: Rain, Drizzle, Hail, Snow, Sleet)
+                const Rectangle2D TypeCard { PageLeftX, CursorY, InnerWidth, 353.0f };
+                InspectorPrimitives::ConstructSectionSurface(Surface, TypeCard, "Precipitation type");
+
+                static constexpr std::array<const char*, 5u> TypeLabels = {{ "Rain", "Drizzle", "Hail", "Snow", "Sleet" }};
+                const float GapX  = 10.0f, GapY = 10.0f;
+                const float CellW = (BodyW - GapX) * 0.5f;
+                const float CellH = 82.0f;
+                const float GridY = TypeCard.Y + 68.0f;
+
+                const uint32_t SelectedType = std::min(4u, Instance.ModeIndex);
+                for (uint32_t I = 0u; I < 5u; ++I)
+                {
+                    const uint32_t Col = I % 2u;
+                    const uint32_t Row = I / 2u;
+                    const Rectangle2D Cell {
+                        BodyX + static_cast<float>(Col) * (CellW + GapX),
+                        GridY + static_cast<float>(Row) * (CellH + GapY),
+                        CellW,
+                        CellH
+                    };
+                    const bool Selected = (I == SelectedType);
+                    const bool Hovered  = Cell.Contains(Cursor);
+                    const ColorRgba Fill   = Selected ? ColorRgba{ 41u, 45u, 49u, 255u } : (Hovered ? ColorRgba{ 34u, 36u, 38u, 255u } : ColorRgba{ 26u, 27u, 28u, 255u });
+                    const ColorRgba Border = Selected ? ColorRgba{ 168u, 198u, 224u, 165u } : ColorRgba{ 255u, 255u, 255u, 18u };
+                    Surface.FillRectangle(Cell, Fill, 16.0f);
+                    Surface.StrokeRectangle(Cell, Border, 16.0f, Selected ? 1.25f : 1.0f);
+
+                    ConstructWeatherTypeGlyph(
+                        Surface, { Cell.Center().X, Cell.Y + 31.0f }, I,
+                        Selected ? ColorRgba{ 238u, 242u, 246u, 255u } : ColorRgba{ 196u, 202u, 208u, 235u },
+                        1.0f);
+
+                    const float LW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 11.5f, TypeLabels[I]);
+                    WorkspaceAppearance::ConstructWeightedText(
+                        Surface, FontWeightClass::Regular, { Cell.Center().X - LW * 0.5f, Cell.Bottom() - 24.0f }, 11.5f,
+                        Selected ? ColorRgba{ 242u, 244u, 246u, 255u } : ColorRgba{ 204u, 208u, 212u, 255u }, TypeLabels[I]);
+
+                    if (Hovered && PageInput.PrimaryPointer.Pressed && I != SelectedType)
+                    {
+                        Instance.ModeIndex = I;
+                        OutMutated         = true;
+                    }
+                }
+                CursorY = TypeCard.Bottom() + InspectorMetrics::SectionGap;
+
+                // Card 2: Quick controls (Enabled, Follow Wind, Spawn from Clouds, Ground Collision)
+                const std::array<InspectorQuickSwitchSpec, 4u> Quick = {{
+                    { "Enabled",           InspectorSwitchSymbol::Rain,       Entry.VisibilityEnabled,  false },
+                    { "Follow Wind",       InspectorSwitchSymbol::Wind,       Instance.FollowWind,      false },
+                    { "Spawn from Clouds", InspectorSwitchSymbol::CloudSpawn, Instance.SpawnFromClouds, false },
+                    { "Ground Collision",  InspectorSwitchSymbol::Collision,  Instance.GroundCollision, false },
+                }};
+                int32_t Clicked = -1;
+                CursorY = InspectorPrimitives::ConstructWorldPresenceQuickControls(
+                    Surface, PageLeftX, CursorY, InnerWidth, Quick, PageInput, Clicked);
+                if (Clicked == 0)
+                {
+                    Entry.VisibilityEnabled = !Entry.VisibilityEnabled;
+                    Instance.Enabled        = Entry.VisibilityEnabled;
+                    OutMutated              = true;
+                }
+                else if (Clicked == 1) { Instance.FollowWind      = !Instance.FollowWind;      OutMutated = true; }
+                else if (Clicked == 2) { Instance.SpawnFromClouds = !Instance.SpawnFromClouds; OutMutated = true; }
+                else if (Clicked == 3) { Instance.GroundCollision = !Instance.GroundCollision; OutMutated = true; }
+
+                // Card 3 & 4: Tags + Notes
+                CursorY = InspectorPrimitives::ConstructInteractiveTagsCard(
+                    Surface, PageLeftX, CursorY, InnerWidth,
+                    Instance.Tags, PageInput, OutMutated);
+                CursorY = InspectorPrimitives::ConstructInteractiveNotesCard(
+                    Surface, PageLeftX, CursorY, InnerWidth,
+                    Instance.NoteCards, Entry.AuthorNotes, PageInput, OutMutated);
+                return CursorY;
             }
-        }
-        CursorY = TypeCard.Bottom() + InspectorMetrics::SectionGap;
 
-        // Card 2: Quick controls (4 switches: Enabled, Follow Wind, Spawn from Clouds, Ground Collision)
-        const std::array<InspectorQuickSwitchSpec, 4u> Quick = {{
-            { "Enabled",           InspectorSwitchSymbol::Cloud, Entry.VisibilityEnabled, false },
-            { "Follow Wind",       InspectorSwitchSymbol::Wind,  FollowWind,              false },
-            { "Spawn from Clouds", InspectorSwitchSymbol::Cloud, SpawnFromClouds,         false },
-            { "Ground Collision",  InspectorSwitchSymbol::Cube,  GroundCollision,         false },
-        }};
-        int32_t Clicked = -1;
-        CursorY = InspectorPrimitives::ConstructQuickSwitchSection(Surface, LeftX, CursorY, InnerWidth, Quick, Input, Clicked);
-        if (Clicked == 0)      { Entry.VisibilityEnabled = !Entry.VisibilityEnabled; Instance.Enabled = Entry.VisibilityEnabled; OutMutated = true; }
-        else if (Clicked == 1) { FollowWind = !FollowWind; OutMutated = true; }
-        else if (Clicked == 2) { SpawnFromClouds = !SpawnFromClouds; OutMutated = true; }
-        else if (Clicked == 3) { GroundCollision = !GroundCollision; OutMutated = true; }
+            if (PageIdx == 1u)
+            {
+                // Card 1: Fall + density (h = 379)
+                const Rectangle2D FallCard { PageLeftX, CursorY, InnerWidth, 379.0f };
+                InspectorPrimitives::ConstructSectionSurface(Surface, FallCard, "Fall + density");
 
-        static constexpr std::array<const char*, 2u> Tags = {{ "environment", "weather" }};
-        CursorY = InspectorPrimitives::ConstructTagsSection(Surface, LeftX, CursorY, InnerWidth, Tags);
-        CursorY = InspectorPrimitives::ConstructNotesSection(Surface, LeftX, CursorY, InnerWidth, Entry.AuthorNotes);
-    }
-    else if (ActivePage == 1u)
-    {
-        // TAB 2: PARTICLES — Card 1 Fall + density (h = 379), Card 2 Particle scale (h = 260)
-        const Rectangle2D FallCard { LeftX, CursorY, InnerWidth, 379.0f };
-        InspectorPrimitives::ConstructSectionSurface(Surface, FallCard, "Fall + density");
-        float FY = FallCard.Y + 70.0f;
-        FY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6801u, "Intensity",     "mm/h",     "%.0f", 0.0f, 100.0f, IntensityMmPerHour, ActiveDragId, Input, OutMutated);
-        FY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6802u, "Density",       "\xC3\x97", "%.2g", 0.0f,   5.0f, DensityScale,       ActiveDragId, Input, OutMutated);
-        FY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6803u, "Particle Size", "\xC3\x97", "%.2g", 0.2f,   3.0f, ParticleSizeScale,  ActiveDragId, Input, OutMutated);
-        (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6804u, "Wind Drift",   "",         "%.2g", 0.0f,   1.0f, WindDrift,          ActiveDragId, Input, OutMutated);
-        Instance.RateMultiplier = DensityScale;
-        Instance.DropSizeMm     = ParticleSizeScale * 3.0f;
-        Instance.WindSlantScale = WindDrift;
-        CursorY = FallCard.Bottom() + InspectorMetrics::SectionGap;
+                float FY = FallCard.Y + 70.0f;
+                FY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6701u, "Intensity",     "mm/h", "%.0f", 0.0f, 100.0f, Instance.IntensityMmPerHour, ActiveDragId, PageInput, OutMutated);
+                FY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6702u, "Density",       "x",    "%.2g", 0.0f,   5.0f, Instance.DensityScale,       ActiveDragId, PageInput, OutMutated);
+                FY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6703u, "Particle Size", "x",    "%.2g", 0.2f,   4.0f, Instance.ParticleSizeScale,  ActiveDragId, PageInput, OutMutated);
+                (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6704u, "Wind Drift",   "",     "%.2g", 0.0f,   1.0f, Instance.WindDrift,          ActiveDragId, PageInput, OutMutated);
 
-        const Rectangle2D ScaleCard { LeftX, CursorY, InnerWidth, 260.0f };
-        InspectorPrimitives::ConstructSectionSurface(Surface, ScaleCard, "Particle scale");
-        char DiamBuf[24]{};
-        std::snprintf(DiamBuf, sizeof(DiamBuf), "%.2f", ParticleSizeScale * 3.0f);
-        (void)InspectorPrimitives::ConstructMetricReadout(Surface, BodyX, ScaleCard.Y + 65.0f, DiamBuf, "mm", nullptr, 36.0f);
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, ScaleCard.Y + 118.0f }, 11.4f, InspectorMetrics::MutedInk, "Nominal diameter \xC2\xB7 type radius \xC3\x97 size scale");
-        CursorY = ScaleCard.Bottom() + InspectorMetrics::SectionGap;
-    }
-    else
-    {
-        // TAB 3: SIMULATION — Simulation + settling (h = 269)
-        const Rectangle2D SimCard { LeftX, CursorY, InnerWidth, 269.0f };
-        InspectorPrimitives::ConstructSectionSurface(Surface, SimCard, "Simulation + settling");
-        (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, SimCard.Y + 70.0f, BodyW, 6810u, "Accumulation", "", "%.2g", 0.0f, 1.0f, Accumulation, ActiveDragId, Input, OutMutated);
+                Instance.RateMultiplier = Instance.DensityScale;
+                Instance.DropSizeMm     = Instance.ParticleSizeScale * 3.0f;
+                Instance.WindSlantScale = Instance.WindDrift;
+                CursorY = FallCard.Bottom() + InspectorMetrics::SectionGap;
 
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, SimCard.Y + 142.0f }, 11.5f, InspectorMetrics::MutedInk, "Particles");
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX + BodyW - 10.0f, SimCard.Y + 142.0f }, 11.5f, InspectorMetrics::MutedInk, "-");
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, SimCard.Y + 170.0f }, 11.5f, InspectorMetrics::MutedInk, "Snow Depth");
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX + BodyW - 10.0f, SimCard.Y + 170.0f }, 11.5f, InspectorMetrics::MutedInk, "-");
+                // Card 2: Particle scale (h = 359: 3.00 mm + 96x96 magnified reference glyph + paragraph)
+                const Rectangle2D ScaleCard { PageLeftX, CursorY, InnerWidth, 359.0f };
+                InspectorPrimitives::ConstructSectionSurface(Surface, ScaleCard, "Particle scale");
 
-        (void)InspectorPrimitives::ConstructWrappedParagraph(
-            Surface, BodyX, SimCard.Y + 200.0f, BodyW, 11.8f, 16.5f, InspectorMetrics::MutedInk,
-            "Native simulation disconnected in HTML. No live particle count is fabricated.");
+                char MmStr[16]{};
+                std::snprintf(MmStr, sizeof(MmStr), "%.2f", Instance.ParticleSizeScale * 3.0f);
+                (void)InspectorPrimitives::ConstructMetricReadout(Surface, BodyX, ScaleCard.Y + 65.0f, MmStr, "mm", nullptr, 36.0f);
+                WorkspaceAppearance::ConstructWeightedText(
+                    Surface, FontWeightClass::Regular, { BodyX, ScaleCard.Y + 118.0f }, 11.2f,
+                    InspectorMetrics::MutedInk, "Nominal diameter \xC2\xB7 type radius \xC3\x97 size scale");
 
-        CursorY = SimCard.Bottom() + InspectorMetrics::SectionGap;
-    }
+                // 96x96 magnified physical-size weather reference icon
+                const float MagScale = std::clamp(2.2f + Instance.ParticleSizeScale * 0.55f, 1.8f, 3.3f);
+                ConstructWeatherTypeGlyph(
+                    Surface,
+                    { PageLeftX + InnerWidth * 0.5f, ScaleCard.Y + 212.0f },
+                    std::min(4u, Instance.ModeIndex),
+                    ColorRgba{ 166u, 174u, 182u, 185u },
+                    MagScale);
 
-    return CursorY;
+                (void)InspectorPrimitives::ConstructWrappedParagraph(
+                    Surface, BodyX, ScaleCard.Y + 292.0f, BodyW, 11.4f, 16.0f,
+                    InspectorMetrics::MutedInk, "Magnified physical-size reference, not a particle count preview.");
+                return ScaleCard.Bottom() + InspectorMetrics::SectionGap;
+            }
+
+            // PageIdx == 2u: SIMULATION — Simulation + settling (h = 263)
+            const Rectangle2D SimCard { PageLeftX, CursorY, InnerWidth, 263.0f };
+            InspectorPrimitives::ConstructSectionSurface(Surface, SimCard, "Simulation + settling");
+
+            float FY = SimCard.Y + 70.0f;
+            FY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, FY, BodyW, 6710u, "Accumulation", "", "%.2g", 0.0f, 1.0f, Instance.Accumulation, ActiveDragId, PageInput, OutMutated);
+
+            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, FY + 8.0f }, 11.6f, InspectorMetrics::MutedInk, "Particles");
+            Surface.StrokeLine({ BodyX + BodyW - 11.0f, FY + 14.5f }, { BodyX + BodyW - 2.0f, FY + 14.5f }, InspectorMetrics::MutedInk, 1.3f);
+
+            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, FY + 44.0f }, 11.6f, InspectorMetrics::MutedInk, "Snow Depth");
+            Surface.StrokeLine({ BodyX + BodyW - 11.0f, FY + 50.5f }, { BodyX + BodyW - 2.0f, FY + 50.5f }, InspectorMetrics::MutedInk, 1.3f);
+            return SimCard.Bottom() + InspectorMetrics::SectionGap;
+        });
 }
 
 } // namespace Frontier

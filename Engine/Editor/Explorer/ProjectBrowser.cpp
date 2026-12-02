@@ -12,6 +12,7 @@
 #include "Engine/Components/Controls/CapsuleButton.h"
 #include "Engine/Components/Controls/DropdownSelector.h"
 #include "Engine/Components/Controls/ExclusiveSelector.h"
+#include "Engine/Components/Panes/WorkspaceAppearance.h"
 #include "Engine/Configuration/ProjectSpaceRepository.h"
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
 #include "Engine/GeometricRaster/VulkanInterchange.h"
@@ -59,20 +60,29 @@ namespace
 
 struct BrowserSwatchScheme
 {
-    ColorRgba MainBg   {};
-    ColorRgba PanelBg  {};
-    ColorRgba TileBg   {};
-    ColorRgba NestedBg {};
-    ColorRgba Line     {};
-    ColorRgba Ink      {};
-    ColorRgba Muted    {};
-    ColorRgba Faint    {};
-    ColorRgba Control  {};
-    ColorRgba Selected {};
-    ColorRgba Accent   {};
-    ColorRgba DotProj  { 164u, 186u, 176u, 255u };
-    ColorRgba DotCad   { 158u, 175u, 194u, 255u };
-    ColorRgba DotGeom  { 180u, 167u, 189u, 255u };
+    ColorRgba MainBg     {};
+    ColorRgba PanelBg    {};
+    ColorRgba TileBg     {};
+    ColorRgba NestedBg   {};
+    ColorRgba CardFace   {};
+    ColorRgba CardEdge   {};
+    ColorRgba Line       {};
+    ColorRgba Ink        {};
+    ColorRgba Muted      {};
+    ColorRgba Faint      {};
+    ColorRgba Control    {};
+    ColorRgba Selected   {};
+    ColorRgba Accent     {};
+    ColorRgba PzSelect   { 255u, 180u, 84u,  255u }; // #ffb454
+    ColorRgba PzOn       { 91u,  219u, 135u, 255u }; // #5bdb87
+    ColorRgba ButtonBg   { 236u, 236u, 236u, 255u }; // #ececec
+    ColorRgba ButtonInk  { 18u,  18u,  18u,  255u }; // #121212
+    ColorRgba PillOpen   { 52u,  52u,  58u,  255u }; // #34343a
+    ColorRgba NumberBg   { 42u,  42u,  46u,  255u }; // #2a2a2e
+    ColorRgba InputBg    { 0u,   0u,   0u,   255u };
+    ColorRgba DotProj    { 164u, 186u, 176u, 255u };
+    ColorRgba DotCad     { 158u, 175u, 194u, 255u };
+    ColorRgba DotGeom    { 180u, 167u, 189u, 255u };
 };
 
 [[nodiscard]] BrowserSwatchScheme QueryBrowserPalette(ThemePreset Preset) noexcept
@@ -81,49 +91,271 @@ struct BrowserSwatchScheme
     switch (Preset)
     {
     case ThemePreset::Light:
-        P.MainBg   = { 241u, 245u, 249u, 255u };
-        P.PanelBg  = { 255u, 255u, 255u, 255u };
-        P.TileBg   = { 248u, 250u, 252u, 255u };
-        P.NestedBg = { 226u, 232u, 240u, 255u };
-        P.Line     = { 15u,  23u,  42u,  24u  };
-        P.Ink      = { 15u,  23u,  42u,  255u };
-        P.Muted    = { 100u, 116u, 139u, 255u };
-        P.Faint    = { 137u, 149u, 166u, 255u };
-        P.Control  = { 15u,  23u,  42u,  10u  };
-        P.Selected = { 15u,  23u,  42u,  18u  };
-        P.Accent   = { 77u,  111u, 101u, 255u };
+        P.MainBg    = { 231u, 234u, 238u, 255u }; // #e7eaee
+        P.PanelBg   = { 246u, 247u, 249u, 255u }; // #f6f7f9
+        P.TileBg    = { 255u, 255u, 255u, 255u };
+        P.NestedBg  = { 233u, 236u, 240u, 255u }; // #e9ecf0
+        P.CardFace  = { 252u, 253u, 254u, 255u };
+        P.CardEdge  = { 223u, 227u, 232u, 255u }; // #dfe3e8
+        P.Line      = { 15u,  23u,  42u,  22u  };
+        P.Ink       = { 22u,  25u,  29u,  255u }; // #16191d
+        P.Muted     = { 98u,  106u, 117u, 255u }; // #626a75
+        P.Faint     = { 138u, 146u, 156u, 255u }; // #8a929c
+        P.Control   = { 15u,  23u,  42u,  10u  };
+        P.Selected  = { 255u, 255u, 255u, 255u };
+        P.Accent    = { 217u, 134u, 28u,  255u };
+        P.PzSelect  = { 228u, 143u, 31u,  255u }; // #e48f1f
+        P.PzOn      = { 34u,  160u, 90u,  255u }; // #22a05a
+        P.ButtonBg  = { 22u,  25u,  29u,  255u };
+        P.ButtonInk = { 255u, 255u, 255u, 255u };
+        P.PillOpen  = { 255u, 255u, 255u, 255u };
+        P.NumberBg  = { 227u, 231u, 236u, 255u };
+        P.InputBg   = { 255u, 255u, 255u, 255u };
         break;
 
     case ThemePreset::Dark:
-        P.MainBg   = { 17u,  17u,  17u,  255u };
-        P.PanelBg  = { 26u,  26u,  26u,  255u };
-        P.TileBg   = { 34u,  34u,  37u,  255u };
-        P.NestedBg = { 44u,  44u,  48u,  255u };
-        P.Line     = { 255u, 255u, 255u, 22u  };
-        P.Ink      = { 255u, 255u, 255u, 232u };
-        P.Muted    = { 255u, 255u, 255u, 132u };
-        P.Faint    = { 255u, 255u, 255u, 76u  };
-        P.Control  = { 255u, 255u, 255u, 14u  };
-        P.Selected = { 255u, 255u, 255u, 28u  };
-        P.Accent   = { 183u, 198u, 189u, 255u };
+        P.MainBg    = { 20u,  20u,  20u,  255u }; // #141414
+        P.PanelBg   = { 26u,  26u,  26u,  255u }; // #1a1a1a
+        P.TileBg    = { 35u,  35u,  35u,  255u }; // #232323
+        P.NestedBg  = { 46u,  46u,  46u,  255u }; // #2e2e2e
+        P.CardFace  = { 41u,  41u,  41u,  255u }; // #292929
+        P.CardEdge  = { 58u,  58u,  58u,  255u }; // #3a3a3a
+        P.Line      = { 255u, 255u, 255u, 18u  };
+        P.Ink       = { 240u, 240u, 240u, 255u };
+        P.Muted     = { 154u, 154u, 154u, 255u };
+        P.Faint     = { 255u, 255u, 255u, 82u  };
+        P.Control   = { 255u, 255u, 255u, 12u  };
+        P.Selected  = { 46u,  46u,  46u,  255u };
+        P.Accent    = { 255u, 180u, 84u,  255u };
+        P.InputBg   = { 16u,  16u,  16u,  255u };
         break;
 
     case ThemePreset::Oled:
     default:
-        P.MainBg   = { 0u,   0u,   0u,   255u };
-        P.PanelBg  = { 10u,  10u,  10u,  255u };
-        P.TileBg   = { 20u,  20u,  21u,  255u };
-        P.NestedBg = { 28u,  28u,  30u,  255u };
-        P.Line     = { 255u, 255u, 255u, 20u  };
-        P.Ink      = { 255u, 255u, 255u, 242u };
-        P.Muted    = { 255u, 255u, 255u, 118u };
-        P.Faint    = { 255u, 255u, 255u, 70u  };
-        P.Control  = { 255u, 255u, 255u, 13u  };
-        P.Selected = { 255u, 255u, 255u, 24u  };
-        P.Accent   = { 183u, 198u, 189u, 255u };
+        P.MainBg    = { 9u,   9u,   9u,   255u }; // #090909
+        P.PanelBg   = { 17u,  17u,  17u,  255u }; // #111111
+        P.TileBg    = { 27u,  27u,  27u,  255u }; // #1b1b1b
+        P.NestedBg  = { 38u,  38u,  38u,  255u }; // #262626
+        P.CardFace  = { 34u,  34u,  34u,  255u }; // #222222
+        P.CardEdge  = { 52u,  52u,  52u,  255u }; // #343434
+        P.Line      = { 255u, 255u, 255u, 16u  }; // #ffffff10
+        P.Ink       = { 240u, 240u, 240u, 255u }; // #f0f0f0
+        P.Muted     = { 154u, 154u, 154u, 255u }; // #9a9a9a
+        P.Faint     = { 255u, 255u, 255u, 77u  }; // #ffffff4d
+        P.Control   = { 255u, 255u, 255u, 10u  };
+        P.Selected  = { 38u,  38u,  38u,  255u }; // #262626
+        P.Accent    = { 255u, 180u, 84u,  255u }; // #ffb454
+        P.InputBg   = { 0u,   0u,   0u,   255u }; // #000000
         break;
     }
     return P;
+}
+
+// Vector icons matching ProjectZeroLook.css (Frontier mountain-sun, SolidArc CAD isometric cube, Grid, Clock, Folder)
+void DrawFrontierAppGlyph(PixelSpace& Surface, Point2D Center, float Radius, ColorRgba Ink) noexcept
+{
+    const float W = Radius * 1.55f, H = Radius * 1.15f;
+    Surface.StrokeRectangle({ Center.X - W * 0.5f, Center.Y - H * 0.5f, W, H }, Ink, 2.2f, 1.25f);
+    Surface.FillCircle({ Center.X - W * 0.20f, Center.Y - H * 0.16f }, Radius * 0.16f, Ink);
+    Surface.StrokeLine({ Center.X - W * 0.40f, Center.Y + H * 0.36f }, { Center.X - W * 0.06f, Center.Y - H * 0.02f }, Ink, 1.25f);
+    Surface.StrokeLine({ Center.X - W * 0.06f, Center.Y - H * 0.02f }, { Center.X + W * 0.16f, Center.Y + H * 0.22f }, Ink, 1.25f);
+    Surface.StrokeLine({ Center.X + W * 0.16f, Center.Y + H * 0.22f }, { Center.X + W * 0.40f, Center.Y - H * 0.06f }, Ink, 1.25f);
+}
+
+void DrawSolidArcAppGlyph(PixelSpace& Surface, Point2D Center, float Radius, ColorRgba Ink) noexcept
+{
+    const float R = Radius * 0.84f;
+    const Point2D Top   { Center.X,            Center.Y - R };
+    const Point2D Right { Center.X + R * 0.86f, Center.Y - R * 0.46f };
+    const Point2D BotR  { Center.X + R * 0.86f, Center.Y + R * 0.46f };
+    const Point2D Bot   { Center.X,            Center.Y + R };
+    const Point2D BotL  { Center.X - R * 0.86f, Center.Y + R * 0.46f };
+    const Point2D Left  { Center.X - R * 0.86f, Center.Y - R * 0.46f };
+    Surface.StrokeLine(Top, Right, Ink, 1.25f);
+    Surface.StrokeLine(Right, BotR, Ink, 1.25f);
+    Surface.StrokeLine(BotR, Bot, Ink, 1.25f);
+    Surface.StrokeLine(Bot, BotL, Ink, 1.25f);
+    Surface.StrokeLine(BotL, Left, Ink, 1.25f);
+    Surface.StrokeLine(Left, Top, Ink, 1.25f);
+    Surface.StrokeLine(Left, Center, Ink, 1.15f);
+    Surface.StrokeLine(Right, Center, Ink, 1.15f);
+    Surface.StrokeLine(Bot, Center, Ink, 1.15f);
+}
+
+void DrawGrid2x2Glyph(PixelSpace& Surface, Point2D Center, float HalfSpan, ColorRgba Ink) noexcept
+{
+    const float S = HalfSpan * 0.78f;
+    Surface.StrokeRectangle({ Center.X - S, Center.Y - S, S - 1.0f, S - 1.0f }, Ink, 1.2f, 1.2f);
+    Surface.StrokeRectangle({ Center.X + 1.0f, Center.Y - S, S - 1.0f, S - 1.0f }, Ink, 1.2f, 1.2f);
+    Surface.StrokeRectangle({ Center.X - S, Center.Y + 1.0f, S - 1.0f, S - 1.0f }, Ink, 1.2f, 1.2f);
+    Surface.StrokeRectangle({ Center.X + 1.0f, Center.Y + 1.0f, S - 1.0f, S - 1.0f }, Ink, 1.2f, 1.2f);
+}
+
+void DrawClockGlyph(PixelSpace& Surface, Point2D Center, float Radius, ColorRgba Ink) noexcept
+{
+    Surface.StrokeCircle(Center, Radius, Ink, 1.2f);
+    Surface.StrokeLine(Center, { Center.X, Center.Y - Radius * 0.55f }, Ink, 1.2f);
+    Surface.StrokeLine(Center, { Center.X + Radius * 0.45f, Center.Y + Radius * 0.18f }, Ink, 1.2f);
+}
+
+void DrawFolderGlyph(PixelSpace& Surface, Point2D Center, float Radius, ColorRgba Ink) noexcept
+{
+    const float W = Radius * 1.65f, H = Radius * 1.18f;
+    Surface.StrokeRectangle({ Center.X - W * 0.5f, Center.Y - H * 0.36f, W, H * 0.86f }, Ink, 1.8f, 1.2f);
+    Surface.StrokeLine({ Center.X - W * 0.42f, Center.Y - H * 0.36f }, { Center.X - W * 0.10f, Center.Y - H * 0.54f }, Ink, 1.2f);
+    Surface.StrokeLine({ Center.X - W * 0.42f, Center.Y - H * 0.54f }, { Center.X - W * 0.10f, Center.Y - H * 0.54f }, Ink, 1.2f);
+}
+
+void DrawChevronDownGlyph(PixelSpace& Surface, Point2D Center, float HalfWidth, ColorRgba Ink) noexcept
+{
+    Surface.StrokeLine({ Center.X - HalfWidth, Center.Y - HalfWidth * 0.55f }, { Center.X, Center.Y + HalfWidth * 0.55f }, Ink, 1.35f);
+    Surface.StrokeLine({ Center.X, Center.Y + HalfWidth * 0.55f }, { Center.X + HalfWidth, Center.Y - HalfWidth * 0.55f }, Ink, 1.35f);
+}
+
+// Word-wrapped paragraph helper returning total rendered height
+float DrawWrappedLines(
+    PixelSpace&     Surface,
+    Point2D         Origin,
+    float           MaxWidth,
+    float           FontSize,
+    float           LineHeight,
+    ColorRgba       Color,
+    std::string_view Text) noexcept
+{
+    if (Text.empty() || MaxWidth <= 1.0f)
+    {
+        return 0.0f;
+    }
+    float Y = Origin.Y;
+    std::string CurrentLine {};
+    std::size_t Pos = 0u;
+    while (Pos < Text.size())
+    {
+        while (Pos < Text.size() && Text[Pos] == ' ') ++Pos;
+        if (Pos >= Text.size()) break;
+        std::size_t End = Pos;
+        while (End < Text.size() && Text[End] != ' ') ++End;
+        const std::string_view Word = Text.substr(Pos, End - Pos);
+        std::string Candidate = CurrentLine.empty() ? std::string(Word) : (CurrentLine + " " + std::string(Word));
+        if (!CurrentLine.empty() && Surface.MeasureTextWidth(FontSize, Candidate.c_str()) > MaxWidth)
+        {
+            Surface.Text({ Origin.X, Y }, FontSize, Color, CurrentLine.c_str());
+            Y += LineHeight;
+            CurrentLine = std::string(Word);
+        }
+        else
+        {
+            CurrentLine = std::move(Candidate);
+        }
+        Pos = End;
+    }
+    if (!CurrentLine.empty())
+    {
+        Surface.Text({ Origin.X, Y }, FontSize, Color, CurrentLine.c_str());
+        Y += LineHeight;
+    }
+    return Y - Origin.Y;
+}
+
+// ProjectZeroLook.css numbered inspector tab strip: [ (1) Details | (2) Comments | (3) History ]
+bool ConstructNumberedInspectorTabs(
+    PixelSpace&                 Surface,
+    Rectangle2D                 Bounds,
+    BrowserInspectorTab         ActiveTab,
+    const BrowserSwatchScheme&  P,
+    const ControlPointer&       Pointer,
+    BrowserInspectorTab&        OutTab) noexcept
+{
+    Surface.FillRectangle(Bounds, P.InputBg, Bounds.Height * 0.5f);
+    Surface.StrokeRectangle(Bounds, P.Line, Bounds.Height * 0.5f, 1.0f);
+
+    static constexpr std::array<const char*, 3u> Names = {{ "Details", "Comments", "History" }};
+    const float Pad = 3.0f;
+    const float TabW = (Bounds.Width - Pad * 2.0f) / 3.0f;
+    const float TabH = Bounds.Height - Pad * 2.0f;
+    bool Changed = false;
+    OutTab = ActiveTab;
+
+    for (uint32_t I = 0u; I < 3u; ++I)
+    {
+        const Rectangle2D TabRect { Bounds.X + Pad + static_cast<float>(I) * TabW, Bounds.Y + Pad, TabW, TabH };
+        const bool Selected = (static_cast<uint32_t>(ActiveTab) == I);
+        const bool Hovered  = TabRect.Contains({ Pointer.X, Pointer.Y });
+        if (Selected)
+        {
+            Surface.FillRectangle(TabRect, P.PillOpen, TabH * 0.5f);
+            Surface.StrokeRectangle(TabRect, { 255u, 255u, 255u, 24u }, TabH * 0.5f, 1.0f);
+        }
+        else if (Hovered)
+        {
+            Surface.FillRectangle(TabRect, P.Control, TabH * 0.5f);
+        }
+
+        const Point2D NumC { TabRect.X + 12.0f, TabRect.Y + TabRect.Height * 0.5f };
+        Surface.FillCircle(NumC, 8.0f, Selected ? P.ButtonBg : P.NumberBg);
+        char NumStr[4] = { static_cast<char>('1' + I), '\0' };
+        Surface.TextCentered({ NumC.X - 8.0f, NumC.Y - 8.0f, 16.0f, 16.0f }, 8.8f, Selected ? P.ButtonInk : P.Muted, NumStr);
+
+        WorkspaceAppearance::ConstructTruncatedText(
+            Surface, Selected ? FontWeightClass::Medium : FontWeightClass::Regular,
+            { TabRect.X + 24.0f, TabRect.Y + (TabH - 10.0f) * 0.5f },
+            std::max(12.0f, TabRect.Width - 27.0f), 10.0f, Selected ? P.Ink : P.Muted, Names[I]);
+
+        if (Hovered && Pointer.Pressed && !Selected)
+        {
+            OutTab  = static_cast<BrowserInspectorTab>(I);
+            Changed = true;
+        }
+    }
+    return Changed;
+}
+
+// ProjectZeroLook.css pill button helper (Primary = #ececec/#121212, Secondary = #262626/#f0f0f0)
+bool ConstructPzPillButton(
+    PixelSpace&                Surface,
+    Rectangle2D                Bounds,
+    const char*                Label,
+    bool                       Primary,
+    const BrowserSwatchScheme& P,
+    const ControlPointer&      Pointer,
+    int                        LeadingAppIcon = -1) noexcept // -1=none, 0=Frontier, 1=SolidArc, 2=Folder
+{
+    const bool Hovered = Bounds.Contains({ Pointer.X, Pointer.Y });
+    ColorRgba Fill = Primary ? P.ButtonBg : P.NestedBg;
+    if (Hovered)
+    {
+        Fill.Red   = static_cast<uint8_t>(std::clamp(static_cast<int>(Fill.Red)   + (Primary ? -12 : 12), 0, 255));
+        Fill.Green = static_cast<uint8_t>(std::clamp(static_cast<int>(Fill.Green) + (Primary ? -12 : 12), 0, 255));
+        Fill.Blue  = static_cast<uint8_t>(std::clamp(static_cast<int>(Fill.Blue)  + (Primary ? -12 : 12), 0, 255));
+    }
+    const ColorRgba Ink = Primary ? P.ButtonInk : (Hovered ? P.Ink : P.Muted);
+    const float Radius  = Bounds.Height * 0.5f;
+    Surface.FillRectangle(Bounds, Fill, Radius);
+    if (!Primary)
+    {
+        Surface.StrokeRectangle(Bounds, { 255u, 255u, 255u, 20u }, Radius, 1.0f);
+    }
+
+    const float TextW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.8f, Label);
+    const float IconExtra = (LeadingAppIcon >= 0) ? 19.0f : 0.0f;
+    const float StartX = Bounds.X + (Bounds.Width - (TextW + IconExtra)) * 0.5f;
+    if (LeadingAppIcon == 0)
+    {
+        DrawFrontierAppGlyph(Surface, { StartX + 6.5f, Bounds.Center().Y }, 5.6f, Ink);
+    }
+    else if (LeadingAppIcon == 1)
+    {
+        DrawSolidArcAppGlyph(Surface, { StartX + 6.5f, Bounds.Center().Y }, 5.6f, Ink);
+    }
+    else if (LeadingAppIcon == 2)
+    {
+        DrawFolderGlyph(Surface, { StartX + 6.5f, Bounds.Center().Y }, 5.4f, Primary ? Ink : P.Ink);
+    }
+    WorkspaceAppearance::ConstructWeightedText(
+        Surface, FontWeightClass::Regular,
+        { StartX + IconExtra, Bounds.Y + (Bounds.Height - 11.0f) * 0.5f },
+        10.8f, Primary ? P.ButtonInk : P.Ink, Label);
+    return Hovered && Pointer.Pressed;
 }
 
 [[nodiscard]] std::string LowercaseString(std::string_view Text)
@@ -1176,13 +1408,77 @@ void ProjectBrowser::Render(Rectangle2D ViewportBounds, double DeltaSeconds, flo
         StatusBannerRemaining = std::max(0.0, StatusBannerRemaining - std::max(0.0, DeltaSeconds));
     }
 
-    if (ActiveEntryIndex >= 0 && static_cast<std::size_t>(ActiveEntryIndex) < Collection.size())
+    ImDrawList*   BgList        = ImGui::GetBackgroundDrawList();
+    const ImGuiIO& Io           = ImGui::GetIO();
+    const Point2D PhysicalMouse { Io.MousePos.x, Io.MousePos.y };
+
+    uint64_t BrowserSig = 14695981039346656037ull;
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(ActiveTheme));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(ActiveFilter));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(ActiveInspectorTab));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(static_cast<uint32_t>(ActiveEntryIndex + 1)));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(ActiveViewIndex));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(ActiveRevisionIndex));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(SortModeIndex));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(static_cast<int32_t>(ReaderZoomPercent * 10.0f)));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint64_t>(static_cast<int32_t>(LibraryScrollY * 4.0f)));
+    BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, Collection.size());
+    BrowserSig = RetainedCanvasCache::MixHash(
+        BrowserSig,
+        (LeftRailCollapsed ? 1ull : 0ull) |
+        (RightPaneCollapsed ? 2ull : 0ull) |
+        (SortDropdownOpen ? 4ull : 0ull) |
+        (RevisionDropdownOpen ? 8ull : 0ull) |
+        (ThemeDropdownOpen ? 16ull : 0ull) |
+        (static_cast<uint64_t>(FormatPreferredApp[0]) << 8u) |
+        (static_cast<uint64_t>(FormatPreferredApp[1]) << 12u) |
+        (static_cast<uint64_t>(FormatPreferredApp[2]) << 16u));
+    for (std::size_t I = 0u; I < SearchInput.Length; ++I)
     {
-        RenderReaderMode(Surface, LogicalBounds, BackgroundPointer, DeltaSeconds);
+        BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint8_t>(SearchInput.Text[I]));
     }
-    else
+    for (std::size_t I = 0u; I < CommentInput.Length; ++I)
     {
-        RenderLibraryMode(Surface, LogicalBounds, BackgroundPointer, DeltaSeconds);
+        BrowserSig = RetainedCanvasCache::MixHash(BrowserSig, static_cast<uint8_t>(CommentInput.Text[I]));
+    }
+
+    const bool ForceBrowserRebuild =
+        NewProjectModalOpen ||
+        DiskPathModalOpen ||
+        SortDropdownOpen ||
+        RevisionDropdownOpen ||
+        ThemeDropdownOpen ||
+        SearchInput.Active ||
+        CommentInput.Active ||
+        Pointer.Down ||
+        Pointer.Pressed ||
+        Pointer.Released ||
+        std::fabs(Io.MouseWheel) > 1.0e-4f ||
+        Io.WantTextInput;
+
+    const bool ReplayedBackground =
+        RetainedCanvas.QueryReusableStationary(BrowserSig, ViewportBounds, PhysicalMouse, ForceBrowserRebuild) &&
+        RetainedCanvas.ReplayInto(BgList, PhysicalMouse);
+
+    if (!ReplayedBackground)
+    {
+        RetainedCanvas.BeginCapture(BgList);
+        if (ActiveEntryIndex >= 0 && static_cast<std::size_t>(ActiveEntryIndex) < Collection.size())
+        {
+            RenderReaderMode(Surface, LogicalBounds, BackgroundPointer, DeltaSeconds);
+        }
+        else
+        {
+            RenderLibraryMode(Surface, LogicalBounds, BackgroundPointer, DeltaSeconds);
+        }
+        if (!ForceBrowserRebuild)
+        {
+            RetainedCanvas.EndCapture(BgList, BrowserSig, ViewportBounds, PhysicalMouse);
+        }
+        else
+        {
+            RetainedCanvas.Invalidate();
+        }
     }
 
     if (NewProjectModalOpen)
@@ -1225,7 +1521,27 @@ void ProjectBrowser::RenderLibraryMode(
     const float     MainW   = std::max(260.0f, LogicalBounds.Width - LeftW - RightW);
     const float     RightX  = MainX + MainW;
 
-    // 1. Left Rail (204px / 44px collapsed)
+    auto FormatIndexForCategory = [](BrowserEntryCategory Cat) noexcept -> std::size_t
+    {
+        switch (Cat)
+        {
+        case BrowserEntryCategory::Cad:      return 1u;
+        case BrowserEntryCategory::Geometry: return 2u;
+        case BrowserEntryCategory::Project:
+        default:                             return 0u;
+        }
+    };
+
+    // Tally counts for left ProjectZeroLook.css summary tiles
+    uint32_t ProjectsCount = 0u;
+    uint32_t StarredCount  = 0u;
+    for (const auto& E : Collection)
+    {
+        if (E.Category == BrowserEntryCategory::Project) ++ProjectsCount;
+        if (E.Starred) ++StarredCount;
+    }
+
+    // 1. Left Outliner Rail (204px / 44px collapsed) — ProjectZeroLook.css
     const Rectangle2D LeftPane { 0.0f, 0.0f, LeftW, LogicalBounds.Height };
     Surface.FillRectangle(LeftPane, P.PanelBg, 0.0f);
     Surface.StrokeLine({ LeftW, 0.0f }, { LeftW, LogicalBounds.Height }, P.Line, 1.0f);
@@ -1244,40 +1560,100 @@ void ProjectBrowser::RenderLibraryMode(
     }
     else
     {
-        Surface.Text({ 16.0f, 24.0f }, 12.5f, P.Ink, "Files");
-        ButtonDescriptor CollapseBtn {};
-        CollapseBtn.Label    = "<";
-        CollapseBtn.Tone     = ButtonTone::Ghost;
-        CollapseBtn.FontSize = 12.5f;
-        if (CapsuleButton::Construct(Surface, { LeftW - 36.0f, 18.0f, 26.0f, 28.0f }, CollapseBtn, Pointer).Pressed)
+        // Header pill: [ • Files ] + circular < collapse button
+        const Rectangle2D FilesPill { 14.0f, 17.0f, 70.0f, 30.0f };
+        Surface.FillRectangle(FilesPill, P.NestedBg, 11.0f);
+        Surface.StrokeRectangle(FilesPill, P.Line, 11.0f, 1.0f);
+        Surface.FillCircle({ FilesPill.X + 13.0f, FilesPill.Center().Y }, 3.0f, P.PzSelect);
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Medium, { FilesPill.X + 23.0f, FilesPill.Y + 8.5f }, 11.5f, P.Ink, "Files");
+
+        const Rectangle2D CollapseRect { LeftW - 40.0f, 18.0f, 28.0f, 28.0f };
+        const bool CollapseHov = CollapseRect.Contains({ Pointer.X, Pointer.Y });
+        Surface.FillRectangle(CollapseRect, CollapseHov ? P.NestedBg : P.TileBg, 14.0f);
+        Surface.StrokeRectangle(CollapseRect, P.Line, 14.0f, 1.0f);
+        Surface.TextCentered(CollapseRect, 11.5f, CollapseHov ? P.Ink : P.Muted, "<");
+        if (CollapseHov && Pointer.Pressed)
         {
             LeftRailCollapsed = true;
         }
 
-        float NavY = HeaderH + 24.0f;
-        Surface.Text({ 24.0f, NavY }, 9.0f, P.Faint, "WORKSPACE");
-        NavY += 22.0f;
+        float NavY = HeaderH + 14.0f;
 
-        auto ConstructNavRow = [&](const char* Label, BrowserFilterMode Mode, const ColorRgba* FormatDot, int32_t TrailingCount)
+        // 2-column .pz-tally-grid (Projects + Starred)
         {
-            const Rectangle2D RowRect { 14.0f, NavY, LeftW - 28.0f, 34.0f };
+            const float TileGap = 8.0f;
+            const float TallyW  = (LeftW - 24.0f - TileGap) * 0.5f;
+            const float TallyH  = 78.0f;
+            auto DrawTallyTile = [&](float TX, ColorRgba BadgeBg, bool IsStar, const char* Label, uint32_t Count, BrowserFilterMode TargetFilter)
+            {
+                const Rectangle2D TRect { TX, NavY, TallyW, TallyH };
+                const bool THov = TRect.Contains({ Pointer.X, Pointer.Y });
+                Surface.FillRectangle(TRect, P.CardFace, 16.0f);
+                Surface.StrokeRectangle(TRect, THov ? P.PzSelect : P.CardEdge, 16.0f, 1.0f);
+
+                const Point2D IconC { TRect.X + 22.0f, TRect.Y + 23.0f };
+                Surface.FillCircle(IconC, 13.0f, BadgeBg);
+                if (IsStar)
+                {
+                    ConstructStarPolygon(Surface, { IconC.X - 8.5f, IconC.Y - 8.5f, 17.0f, 17.0f }, false, { 18u, 18u, 18u, 255u });
+                }
+                else
+                {
+                    DrawGrid2x2Glyph(Surface, IconC, 6.2f, { 18u, 18u, 18u, 255u });
+                }
+
+                Surface.Text({ TRect.X + 11.0f, TRect.Y + 43.0f }, 9.5f, P.Muted, Label);
+                char CBuf[16]{};
+                std::snprintf(CBuf, sizeof(CBuf), "%u", Count);
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { TRect.X + 11.0f, TRect.Y + 57.0f }, 13.5f, P.Ink, CBuf);
+
+                if (THov && Pointer.Pressed)
+                {
+                    ActiveFilter   = TargetFilter;
+                    LibraryScrollY = 0.0f;
+                }
+            };
+            DrawTallyTile(12.0f,                    P.PzOn,     false, "Projects", ProjectsCount, BrowserFilterMode::Projects);
+            DrawTallyTile(12.0f + TallyW + TileGap, P.PzSelect, true,  "Starred",  StarredCount,  BrowserFilterMode::Starred);
+            NavY += TallyH + 18.0f;
+        }
+
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { 18.0f, NavY }, 9.0f, P.Faint, "WORKSPACE");
+        NavY += 18.0f;
+
+        auto ConstructNavRow = [&](const char* Label, BrowserFilterMode Mode, const ColorRgba* FormatDot, int WorkspaceGlyph, int32_t TrailingCount)
+        {
+            const Rectangle2D RowRect { 10.0f, NavY, LeftW - 20.0f, 34.0f };
             const bool Active  = (ActiveFilter == Mode);
             const bool Hovered = RowRect.Contains({ Pointer.X, Pointer.Y });
             if (Active || Hovered)
             {
-                Surface.FillRectangle(RowRect, Active ? P.Selected : P.Control, 7.0f);
+                Surface.FillRectangle(RowRect, Active ? P.Selected : P.Control, 10.0f);
                 if (Active)
                 {
-                    Surface.StrokeRectangle(RowRect, P.Line, 7.0f, 1.0f);
+                    Surface.StrokeRectangle(RowRect, P.CardEdge, 10.0f, 1.0f);
+                    Surface.FillRectangle({ RowRect.X + 2.0f, RowRect.Y + 8.0f, 3.0f, RowRect.Height - 16.0f }, P.PzSelect, 1.5f);
                 }
             }
-            float TextX = RowRect.X + 12.0f;
+            float TextX = RowRect.X + 10.0f;
             if (FormatDot != nullptr)
             {
-                Surface.FillRectangle({ TextX, RowRect.Y + 13.5f, 7.0f, 7.0f }, *FormatDot, 2.0f);
-                TextX += 16.0f;
+                Surface.FillRectangle({ TextX + 3.0f, RowRect.Y + 12.5f, 9.0f, 9.0f }, *FormatDot, 3.0f);
+                TextX += 21.0f;
             }
-            Surface.Text({ TextX, RowRect.Y + 10.0f }, 11.5f, Active ? P.Ink : P.Muted, Label);
+            else if (WorkspaceGlyph >= 0)
+            {
+                const Rectangle2D Seat { TextX, RowRect.Y + 4.5f, 25.0f, 25.0f };
+                Surface.FillRectangle(Seat, Active ? P.CardEdge : P.NestedBg, 7.0f);
+                const ColorRgba IconInk = Active ? P.Ink : P.Muted;
+                if (WorkspaceGlyph == 0)      DrawGrid2x2Glyph(Surface, Seat.Center(), 5.6f, IconInk);
+                else if (WorkspaceGlyph == 1) DrawClockGlyph(Surface, Seat.Center(), 5.6f, IconInk);
+                else                          ConstructStarPolygon(Surface, { Seat.X + 5.0f, Seat.Y + 5.0f, 15.0f, 15.0f }, false, IconInk);
+                TextX += 33.0f;
+            }
+            WorkspaceAppearance::ConstructWeightedText(
+                Surface, Active ? FontWeightClass::Medium : FontWeightClass::Regular,
+                { TextX, RowRect.Y + 10.0f }, 11.2f, Active ? P.Ink : P.Muted, Label);
             if (TrailingCount >= 0)
             {
                 char CountBuf[16]{};
@@ -1289,30 +1665,31 @@ void ProjectBrowser::RenderLibraryMode(
                 ActiveFilter   = Mode;
                 LibraryScrollY = 0.0f;
             }
-            NavY += 38.0f;
+            NavY += 37.0f;
         };
 
-        ConstructNavRow("All files", BrowserFilterMode::AllFiles, nullptr, static_cast<int32_t>(Collection.size()));
-        ConstructNavRow("Recent",    BrowserFilterMode::Recent,   nullptr, -1);
-        ConstructNavRow("Starred",   BrowserFilterMode::Starred,  nullptr, -1);
+        ConstructNavRow("All files", BrowserFilterMode::AllFiles, nullptr, 0, static_cast<int32_t>(Collection.size()));
+        ConstructNavRow("Recent",    BrowserFilterMode::Recent,   nullptr, 1, -1);
+        ConstructNavRow("Starred",   BrowserFilterMode::Starred,  nullptr, 2, -1);
 
-        NavY += 20.0f;
-        Surface.Text({ 24.0f, NavY }, 9.0f, P.Faint, "FORMATS");
-        NavY += 22.0f;
-        ConstructNavRow("Projects", BrowserFilterMode::Projects, &P.DotProj, -1);
-        ConstructNavRow("CAD",      BrowserFilterMode::Cad,      &P.DotCad,  -1);
-        ConstructNavRow("Geometry", BrowserFilterMode::Geometry, &P.DotGeom, -1);
+        NavY += 14.0f;
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { 18.0f, NavY }, 9.0f, P.Faint, "FORMATS");
+        NavY += 18.0f;
+        ConstructNavRow("Projects", BrowserFilterMode::Projects, &P.DotProj, -1, -1);
+        ConstructNavRow("CAD",      BrowserFilterMode::Cad,      &P.DotCad,  -1, -1);
+        ConstructNavRow("Geometry", BrowserFilterMode::Geometry, &P.DotGeom, -1, -1);
 
-        const float BottomY = std::max(NavY + 24.0f, LogicalBounds.Height - 134.0f);
-        Surface.Text({ 20.0f, BottomY }, 11.0f, P.Ink, "Your files. Your folders.");
-        Surface.Text({ 20.0f, BottomY + 20.0f }, 10.0f, P.Muted, "Browse from any location.");
-        Surface.Text({ 20.0f, BottomY + 35.0f }, 10.0f, P.Muted, "No fixed project directory.");
-
-        ButtonDescriptor BrowseLink {};
-        BrowseLink.Label    = "Browse folder";
-        BrowseLink.Tone     = ButtonTone::Secondary;
-        BrowseLink.FontSize = 10.5f;
-        if (CapsuleButton::Construct(Surface, { 18.0f, BottomY + 60.0f, LeftW - 36.0f, 30.0f }, BrowseLink, Pointer).Pressed)
+        // Clean ProjectZeroLook.css bottom rail link (removed obsolete "Your files. Your folders." copy)
+        const float BrowseFootY = std::max(NavY + 18.0f, LogicalBounds.Height - 44.0f);
+        Surface.StrokeLine({ 12.0f, BrowseFootY - 8.0f }, { LeftW - 12.0f, BrowseFootY - 8.0f }, P.Line, 1.0f);
+        const Rectangle2D BrowseLinkRect { 12.0f, BrowseFootY, LeftW - 24.0f, 28.0f };
+        const bool BrowseHov = BrowseLinkRect.Contains({ Pointer.X, Pointer.Y });
+        if (BrowseHov)
+        {
+            Surface.FillRectangle(BrowseLinkRect, P.Control, 8.0f);
+        }
+        Surface.Text({ BrowseLinkRect.X + 8.0f, BrowseLinkRect.Y + 7.0f }, 10.5f, BrowseHov ? P.Ink : P.Muted, "Browse files \xE2\x86\x97");
+        if (BrowseHov && Pointer.Pressed)
         {
             const auto ChosenDir = InvokeNativeOsDialog(true);
             if (!ChosenDir.empty())
@@ -1328,54 +1705,57 @@ void ProjectBrowser::RenderLibraryMode(
         }
     }
 
-    // 2. Center Header (64px)
+    // 2. Center Header (64px) — Project browser + FRONTIER · SOLIDARC badge + OLED dropdown + + New Project + Open from disk
     Surface.FillRectangle({ MainX, 0.0f, MainW, HeaderH }, P.PanelBg, 0.0f);
     Surface.StrokeLine({ MainX, HeaderH }, { MainX + MainW, HeaderH }, P.Line, 1.0f);
-    Surface.Text({ MainX + 20.0f, 22.0f }, 16.0f, P.Ink, "Project browser");
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { MainX + 24.0f, 22.0f }, 16.0f, P.Ink, "Project browser");
 
-    const float HeaderRight = MainX + MainW - 18.0f;
-    const Rectangle2D OpenDiskRect  { HeaderRight - 118.0f, 16.0f, 118.0f, 32.0f };
-    const Rectangle2D NewProjRect   { OpenDiskRect.X - 126.0f, 16.0f, 118.0f, 32.0f };
-    const Rectangle2D ThemeSegRect  { NewProjRect.X - 166.0f, 18.0f, 156.0f, 28.0f };
-
-    if (ThemeSegRect.X > MainX + 165.0f)
+    const float BrandTitleW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::SemiBold, 16.0f, "Project browser");
+    const Rectangle2D SuiteBadge { MainX + 24.0f + BrandTitleW + 12.0f, 21.0f, 128.0f, 22.0f };
+    if (SuiteBadge.Right() < MainX + MainW - 360.0f)
     {
-        constexpr std::array<const char*, 3> ThemeLabels = {{ "OLED", "Dark", "Light" }};
-        const uint32_t ActiveThemeIdx = (ActiveTheme == ThemePreset::Oled) ? 0u : ((ActiveTheme == ThemePreset::Dark) ? 1u : 2u);
-        uint32_t ChosenTheme = ActiveThemeIdx;
-        if (CapsuleButton::ConstructSegmented(Surface, ThemeSegRect, ThemeLabels.data(), 3u, ActiveThemeIdx, Pointer, ChosenTheme).Pressed)
+        Surface.FillRectangle(SuiteBadge, { P.PzSelect.Red, P.PzSelect.Green, P.PzSelect.Blue, 26u }, 11.0f);
+        Surface.StrokeRectangle(SuiteBadge, { P.PzSelect.Red, P.PzSelect.Green, P.PzSelect.Blue, 118u }, 11.0f, 1.0f);
+        WorkspaceAppearance::ConstructWeightedText(
+            Surface, FontWeightClass::SemiBold,
+            { SuiteBadge.X + 10.0f, SuiteBadge.Y + 5.5f }, 8.6f, P.PzSelect, "FRONTIER \xC2\xB7 SOLIDARC");
+    }
+
+    const float HeaderRight = MainX + MainW - 22.0f;
+    const Rectangle2D OpenDiskRect  { HeaderRight - 134.0f, 16.0f, 134.0f, 32.0f };
+    const Rectangle2D NewProjRect   { OpenDiskRect.X - 130.0f, 16.0f, 122.0f, 32.0f };
+    const Rectangle2D ThemeDropRect { NewProjRect.X - 88.0f, 16.0f, 78.0f, 32.0f };
+
+    constexpr std::array<const char*, 3> ThemeLabels = {{ "OLED", "Dark", "Light" }};
+    const uint32_t ActiveThemeIdx = (ActiveTheme == ThemePreset::Oled) ? 0u : ((ActiveTheme == ThemePreset::Dark) ? 1u : 2u);
+    if (ThemeDropRect.X > MainX + 180.0f)
+    {
+        const bool THov = ThemeDropRect.Contains({ Pointer.X, Pointer.Y });
+        Surface.FillRectangle(ThemeDropRect, THov ? P.CardEdge : P.NestedBg, 16.0f);
+        Surface.StrokeRectangle(ThemeDropRect, P.Line, 16.0f, 1.0f);
+        Surface.Text({ ThemeDropRect.X + 14.0f, ThemeDropRect.Y + 9.5f }, 10.5f, P.Ink, ThemeLabels[ActiveThemeIdx]);
+        DrawChevronDownGlyph(Surface, { ThemeDropRect.Right() - 15.0f, ThemeDropRect.Center().Y + 0.5f }, 3.4f, P.Muted);
+        if (THov && Pointer.Pressed)
         {
-            ActiveTheme = (ChosenTheme == 0u) ? ThemePreset::Oled : ((ChosenTheme == 1u) ? ThemePreset::Dark : ThemePreset::Light);
+            ThemeDropdownOpen = !ThemeDropdownOpen;
+            SortDropdownOpen  = false;
         }
     }
 
+    if (ConstructPzPillButton(Surface, NewProjRect, "+  New Project", true, P, Pointer, -1))
     {
-        ButtonDescriptor NewProjBtn {};
-        NewProjBtn.Label    = "+ New Project";
-        NewProjBtn.Tone     = ButtonTone::Secondary;
-        NewProjBtn.FontSize = 11.0f;
-        NewProjBtn.PaddingX = 14.0f;
-        if (CapsuleButton::Construct(Surface, NewProjRect, NewProjBtn, Pointer).Pressed)
-        {
-            OpenNewProjectSheet();
-        }
+        OpenNewProjectSheet();
     }
+    if (ConstructPzPillButton(Surface, OpenDiskRect, "Open from disk", false, P, Pointer, 2))
     {
-        ButtonDescriptor OpenDiskBtn {};
-        OpenDiskBtn.Label    = "Open from disk";
-        OpenDiskBtn.Tone     = ButtonTone::Primary;
-        OpenDiskBtn.FontSize = 11.0f;
-        if (CapsuleButton::Construct(Surface, OpenDiskRect, OpenDiskBtn, Pointer).Pressed)
+        const auto ChosenFile = InvokeNativeOsDialog(false);
+        if (!ChosenFile.empty())
         {
-            const auto ChosenFile = InvokeNativeOsDialog(false);
-            if (!ChosenFile.empty())
-            {
-                (void)RegisterDiskPathInCollection(ChosenFile, true);
-            }
-            else
-            {
-                DiskPathModalOpen = true;
-            }
+            (void)RegisterDiskPathInCollection(ChosenFile, true);
+        }
+        else
+        {
+            DiskPathModalOpen = true;
         }
     }
 
@@ -1421,12 +1801,14 @@ void ProjectBrowser::RenderLibraryMode(
         }
     }
 
-    const float PadX     = std::clamp(MainW * 0.04f, 22.0f, 44.0f);
+    const float PadX     = std::clamp(MainW * 0.04f, 22.0f, 40.0f);
     const float ContentX = MainX + PadX;
     const float ContentW = MainW - PadX * 2.0f;
-    const float HeadingY = HeaderH + 28.0f - LibraryScrollY;
+    const float HeadingY = HeaderH + 26.0f - LibraryScrollY;
 
-    const char* SectionTitle = "Your workspace";
+    const bool AllAreProjects = !FilteredIndices.empty() &&
+        std::all_of(FilteredIndices.begin(), FilteredIndices.end(), [&](std::size_t I) { return Collection[I].Category == BrowserEntryCategory::Project; });
+    const char* SectionTitle = (ActiveFilter == BrowserFilterMode::AllFiles && AllAreProjects) ? "Projects" : "All files";
     switch (ActiveFilter)
     {
     case BrowserFilterMode::Recent:   SectionTitle = "Recently opened"; break;
@@ -1436,60 +1818,76 @@ void ProjectBrowser::RenderLibraryMode(
     case BrowserFilterMode::Geometry: SectionTitle = "Geometry";        break;
     default: break;
     }
-    Surface.Text({ ContentX, HeadingY + 4.0f }, 17.0f, P.Ink, SectionTitle);
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { ContentX, HeadingY + 3.0f }, 19.0f, P.Ink, SectionTitle);
 
     char CountCaption[48]{};
+    const bool UseProjectNoun = (std::strcmp(SectionTitle, "Projects") == 0);
     std::snprintf(
         CountCaption,
         sizeof(CountCaption),
         "%zu %s",
         FilteredIndices.size(),
-        FilteredIndices.size() == 1u ? "file" : "files");
-    const float TitleWidth = Surface.MeasureTextWidth(17.0f, SectionTitle);
-    Surface.Text({ ContentX + TitleWidth + 14.0f, HeadingY + 9.0f }, 10.5f, P.Muted, CountCaption);
+        UseProjectNoun ? (FilteredIndices.size() == 1u ? "project" : "projects")
+                       : (FilteredIndices.size() == 1u ? "file" : "files"));
+    const float TitleWidth = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::SemiBold, 19.0f, SectionTitle);
+    Surface.Text({ ContentX + TitleWidth + 12.0f, HeadingY + 9.0f }, 11.0f, P.Muted, CountCaption);
 
-    const Rectangle2D SortBtnRect   { ContentX + ContentW - 126.0f, HeadingY, 126.0f, 30.0f };
-    const Rectangle2D SearchBoxRect { SortBtnRect.X - 188.0f, HeadingY, 178.0f, 30.0f };
+    const Rectangle2D SortBtnRect   { ContentX + ContentW - 126.0f, HeadingY, 126.0f, 32.0f };
+    const Rectangle2D SearchBoxRect { SortBtnRect.X - 210.0f, HeadingY, 200.0f, 32.0f };
 
-    (void)TextInputField::Construct(Surface, SearchBoxRect, SearchInput, Pointer, 11.5f);
+    // Pill search field + '/' shortcut badge
+    Surface.FillRectangle(SearchBoxRect, P.InputBg, 16.0f);
+    Surface.StrokeRectangle(SearchBoxRect, SearchInput.Active ? P.PzSelect : P.CardEdge, 16.0f, 1.0f);
+    (void)TextInputField::Construct(Surface, { SearchBoxRect.X + 8.0f, SearchBoxRect.Y + 1.0f, SearchBoxRect.Width - 36.0f, SearchBoxRect.Height - 2.0f }, SearchInput, Pointer, 11.0f);
     if (!SearchInput.Active && SearchInput.Length == 0u)
     {
-        Surface.Text({ SearchBoxRect.X + 11.0f, SearchBoxRect.Y + 8.5f }, 11.0f, P.Faint, "Search files...");
+        Surface.Text({ SearchBoxRect.X + 16.0f, SearchBoxRect.Y + 9.5f }, 10.8f, P.Faint, "Search files...");
     }
+    const Rectangle2D KbdPill { SearchBoxRect.Right() - 25.0f, SearchBoxRect.Y + 7.0f, 17.0f, 18.0f };
+    Surface.FillRectangle(KbdPill, P.NestedBg, 5.0f);
+    Surface.TextCentered(KbdPill, 9.0f, P.Muted, "/");
 
     constexpr std::array<const char*, 2> SortLabels = {{ "Last opened", "Name A-Z" }};
-    if (DropdownSelector::ConstructButton(Surface, SortBtnRect, SortLabels[SortModeIndex], SortDropdownOpen, Pointer).Pressed)
     {
-        SortDropdownOpen = !SortDropdownOpen;
+        const bool SortHov = SortBtnRect.Contains({ Pointer.X, Pointer.Y });
+        Surface.FillRectangle(SortBtnRect, SortHov ? P.CardEdge : P.NestedBg, 16.0f);
+        Surface.StrokeRectangle(SortBtnRect, P.Line, 16.0f, 1.0f);
+        Surface.Text({ SortBtnRect.X + 14.0f, SortBtnRect.Y + 9.5f }, 10.8f, P.Ink, SortLabels[SortModeIndex]);
+        DrawChevronDownGlyph(Surface, { SortBtnRect.Right() - 15.0f, SortBtnRect.Center().Y + 0.5f }, 3.4f, P.Muted);
+        if (SortHov && Pointer.Pressed)
+        {
+            SortDropdownOpen  = !SortDropdownOpen;
+            ThemeDropdownOpen = false;
+        }
     }
 
-    // 2-Column Tile Grid matching PanelLayout.css (.cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px })
-    const float GridTopY = HeadingY + 54.0f;
+    // 2-Column ProjectZeroLook.css Tile Grid (.file-card { border-radius: 22px; padding: 8px })
+    const float GridTopY = HeadingY + 52.0f;
     const float Gap      = 22.0f;
     const uint32_t Columns = (ContentW >= 520.0f) ? 2u : 1u;
     const float TileW    = (ContentW - Gap * static_cast<float>(Columns - 1u)) / static_cast<float>(Columns);
-    const float PreviewH = std::round(TileW / 1.65f);
-    const float TileH    = PreviewH + 86.0f;
+    const float PreviewH = std::round((TileW - 16.0f) / 1.62f);
+    const float TileH    = PreviewH + 140.0f;
 
     ControlPointer GridPointer = Pointer;
-    if (SortDropdownOpen)
+    if (SortDropdownOpen || ThemeDropdownOpen)
     {
         GridPointer.Pressed = false;
     }
+
+    float GridBottomY = GridTopY;
 
     if (FilteredIndices.empty())
     {
         const Rectangle2D EmptyBox { ContentX, GridTopY + 30.0f, ContentW, 130.0f };
         Surface.TextCentered({ EmptyBox.X, EmptyBox.Y, EmptyBox.Width, 28.0f }, 15.0f, P.Ink, "No matching files");
         Surface.TextCentered({ EmptyBox.X, EmptyBox.Y + 30.0f, EmptyBox.Width, 22.0f }, 11.5f, P.Muted, "Try another name or choose a different format.");
-        ButtonDescriptor ClearBtn {};
-        ClearBtn.Label = "Clear search";
-        ClearBtn.Tone  = ButtonTone::Secondary;
-        if (CapsuleButton::Construct(Surface, { ContentX + (ContentW - 120.0f) * 0.5f, EmptyBox.Y + 66.0f, 120.0f, 30.0f }, ClearBtn, GridPointer).Pressed)
+        if (ConstructPzPillButton(Surface, { ContentX + (ContentW - 124.0f) * 0.5f, EmptyBox.Y + 66.0f, 124.0f, 32.0f }, "Clear search", false, P, GridPointer))
         {
             SearchInput.Begin("");
             ActiveFilter = BrowserFilterMode::AllFiles;
         }
+        GridBottomY = EmptyBox.Bottom() + 20.0f;
     }
     else
     {
@@ -1506,40 +1904,89 @@ void ProjectBrowser::RenderLibraryMode(
                 TileW,
                 TileH,
             };
+            GridBottomY = std::max(GridBottomY, TileRect.Bottom());
 
             if (TileRect.Y + TileRect.Height < HeaderH || TileRect.Y > LogicalBounds.Height)
             {
                 continue;
             }
 
-            const Rectangle2D StarRect { TileRect.X + TileRect.Width - 36.0f, TileRect.Y + 9.0f, 27.0f, 27.0f };
-            const bool StarHover = StarRect.Contains({ GridPointer.X, GridPointer.Y });
-            const bool TileHover = TileRect.Contains({ GridPointer.X, GridPointer.Y }) && !StarHover;
+            const Rectangle2D ImgRect  { TileRect.X + 8.0f, TileRect.Y + 8.0f, TileRect.Width - 16.0f, PreviewH };
+            const Rectangle2D StarRect { ImgRect.Right() - 36.0f, ImgRect.Y + 8.0f, 28.0f, 28.0f };
 
-            Surface.FillRectangle(TileRect, P.PanelBg, 12.0f);
+            const float OpenRowY = TileRect.Bottom() - 41.0f;
+            const float OpenBtnW = (TileRect.Width - 28.0f - 8.0f) * 0.5f;
+            const Rectangle2D OpenFrontierRect { TileRect.X + 14.0f, OpenRowY, OpenBtnW, 29.0f };
+            const Rectangle2D OpenSolidArcRect { OpenFrontierRect.Right() + 8.0f, OpenRowY, OpenBtnW, 29.0f };
 
-            const Rectangle2D ImgRect { TileRect.X + 1.0f, TileRect.Y + 1.0f, TileRect.Width - 2.0f, PreviewH };
-            Surface.FillRectangle(ImgRect, P.TileBg, 11.0f);
+            const bool StarHover     = StarRect.Contains({ GridPointer.X, GridPointer.Y });
+            const bool OpenBtnHover  = OpenFrontierRect.Contains({ GridPointer.X, GridPointer.Y }) ||
+                                       OpenSolidArcRect.Contains({ GridPointer.X, GridPointer.Y });
+            const bool TileHover     = TileRect.Contains({ GridPointer.X, GridPointer.Y }) && !StarHover && !OpenBtnHover;
+
+            Surface.FillRectangle(TileRect, P.CardFace, 22.0f);
+            Surface.StrokeRectangle(TileRect, TileHover ? P.PzSelect : P.CardEdge, 22.0f, 1.0f);
+
+            Surface.FillRectangle(ImgRect, P.TileBg, 15.0f);
             if (Entry.ThumbnailTex != nullptr)
             {
-                Surface.FillTexturedRectangle(ImgRect, Entry.ThumbnailTex.get(), { 0.0f, 0.0f }, { 1.0f, 1.0f }, 10.0f);
+                Surface.FillTexturedRectangle(ImgRect, Entry.ThumbnailTex.get(), { 0.0f, 0.0f }, { 1.0f, 1.0f }, 15.0f);
             }
+            Surface.StrokeRectangle(ImgRect, P.Line, 15.0f, 1.0f);
 
             if (Entry.LocalDiskEntry)
             {
-                const Rectangle2D LocalTag { ImgRect.X + 10.0f, ImgRect.Y + ImgRect.Height - 24.0f, 68.0f, 17.0f };
-                Surface.FillRectangle(LocalTag, { 0u, 0u, 0u, 170u }, 4.0f);
-                Surface.TextCentered(LocalTag, 8.5f, { 235u, 240u, 235u, 230u }, "LOCAL FILE");
+                const Rectangle2D LocalTag { ImgRect.X + 10.0f, ImgRect.Bottom() - 26.0f, 72.0f, 18.0f };
+                Surface.FillRectangle(LocalTag, { 0u, 0u, 0u, 175u }, 9.0f);
+                Surface.TextCentered(LocalTag, 8.5f, { 240u, 240u, 240u, 235u }, "LOCAL FILE");
             }
 
-            // Star toggle button (crisp 10-vertex SVG star matching Experimental/ProjectBrowser/index.html)
-            Surface.FillRectangle(StarRect, { 0u, 0u, 0u, 150u }, 7.0f);
-            Surface.StrokeRectangle(StarRect, { 255u, 255u, 255u, 36u }, 7.0f, 1.0f);
+            // Star toggle button
+            Surface.FillRectangle(StarRect, { 12u, 12u, 14u, 175u }, 14.0f);
+            Surface.StrokeRectangle(StarRect, { 255u, 255u, 255u, 42u }, 14.0f, 1.0f);
             ConstructStarPolygon(
                 Surface,
-                StarRect,
+                { StarRect.X + 1.0f, StarRect.Y + 1.0f, StarRect.Width - 2.0f, StarRect.Height - 2.0f },
                 Entry.Starred,
-                Entry.Starred ? ColorRgba{ 227u, 217u, 181u, 255u } : ColorRgba{ 255u, 255u, 255u, 175u });
+                Entry.Starred ? P.PzSelect : ColorRgba{ 255u, 255u, 255u, 190u });
+
+            // Card text block: Title + .projectspace pill badge
+            const float TextY = ImgRect.Bottom() + 12.0f;
+            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { TileRect.X + 14.0f, TextY }, 13.5f, P.Ink, Entry.Title.c_str());
+
+            const float SuffixW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 9.5f, Entry.Suffix.c_str()) + 16.0f;
+            const Rectangle2D ExtBadge { TileRect.Right() - 14.0f - SuffixW, TextY - 1.0f, SuffixW, 19.0f };
+            Surface.FillRectangle(ExtBadge, P.NestedBg, 9.5f);
+            Surface.StrokeRectangle(ExtBadge, P.Line, 9.5f, 1.0f);
+            Surface.TextCentered(ExtBadge, 9.2f, P.Muted, Entry.Suffix.c_str());
+
+            WorkspaceAppearance::ConstructTruncatedText(
+                Surface, FontWeightClass::Regular,
+                { TileRect.X + 14.0f, TextY + 21.0f }, TileRect.Width - 28.0f, 10.2f, P.Muted, Entry.SummaryCaption.c_str());
+
+            const float MetaLineY = TextY + 43.0f;
+            Surface.StrokeLine({ TileRect.X + 14.0f, MetaLineY }, { TileRect.Right() - 14.0f, MetaLineY }, P.Line, 1.0f);
+            Surface.FillRectangle({ TileRect.X + 14.0f, MetaLineY + 11.0f, 6.5f, 6.5f }, QueryCategoryDot(Entry.Category, P), 2.5f);
+            Surface.Text({ TileRect.X + 26.0f, MetaLineY + 7.5f }, 9.8f, P.Muted, QueryCategoryCaption(Entry.Category));
+            Surface.TextRightAligned({ TileRect.X, MetaLineY + 7.5f, TileRect.Width - 14.0f, 16.0f }, 9.8f, P.Faint, Entry.LastOpenedText.c_str());
+
+            // 2-column .card-open bar: [ Frontier ] [ SolidArc ]
+            const uint8_t PreferredApp = FormatPreferredApp[FormatIndexForCategory(Entry.Category)];
+            const bool LaunchFrontier = ConstructPzPillButton(Surface, OpenFrontierRect, "Frontier", PreferredApp == 0u, P, GridPointer, 0);
+            const bool LaunchSolidArc = ConstructPzPillButton(Surface, OpenSolidArcRect, "SolidArc", PreferredApp == 1u, P, GridPointer, 1);
+
+            if ((LaunchFrontier || LaunchSolidArc) && LaunchCallback)
+            {
+                BrowserWorkspaceLaunchDirective Directive {};
+                Directive.TargetWorkspace   = LaunchSolidArc ? Workspaces::HostWorkspaceTarget::SketcherWorkspace
+                                                             : Workspaces::HostWorkspaceTarget::FrontierWorld;
+                Directive.ProjectTitle      = Entry.Title;
+                Directive.SelectedFilePath  = Entry.FilePath;
+                Directive.SceneVariantIndex = 0u;
+                Surface.PopClip();
+                LaunchCallback(Directive);
+                return;
+            }
             if (StarHover && GridPointer.Pressed)
             {
                 Entry.Starred = !Entry.Starred;
@@ -1548,21 +1995,34 @@ void ProjectBrowser::RenderLibraryMode(
             {
                 ActivateEntryByIndex(static_cast<int32_t>(EntryIdx));
             }
+        }
+    }
 
-            // Tile text block
-            const float TextY = TileRect.Y + PreviewH + 13.0f;
-            Surface.Text({ TileRect.X + 15.0f, TextY }, 13.0f, P.Ink, Entry.Title.c_str());
-            const float TitleW = Surface.MeasureTextWidth(13.0f, Entry.Title.c_str());
-            Surface.Text({ TileRect.X + 15.0f + TitleW + 8.0f, TextY + 3.0f }, 9.5f, P.Faint, Entry.Suffix.c_str());
-            Surface.Text({ TileRect.X + 15.0f, TextY + 21.0f }, 10.0f, P.Muted, Entry.SummaryCaption.c_str());
-
-            const float MetaLineY = TileRect.Y + TileRect.Height - 28.0f;
-            Surface.StrokeLine({ TileRect.X + 15.0f, MetaLineY }, { TileRect.X + TileRect.Width - 15.0f, MetaLineY }, P.Line, 1.0f);
-            Surface.FillRectangle({ TileRect.X + 15.0f, MetaLineY + 11.0f, 5.5f, 5.5f }, QueryCategoryDot(Entry.Category, P), 2.0f);
-            Surface.Text({ TileRect.X + 26.0f, MetaLineY + 7.0f }, 9.5f, P.Faint, QueryCategoryCaption(Entry.Category));
-            Surface.TextRightAligned({ TileRect.X, MetaLineY + 7.0f, TileRect.Width - 15.0f, 16.0f }, 9.5f, P.Faint, Entry.LastOpenedText.c_str());
-
-            Surface.StrokeRectangle(TileRect, TileHover ? P.Faint : P.Line, 12.0f, 1.0f);
+    // Bottom right "Browse a folder" pill + prototype footer note matching 01-catalogue-default.png
+    {
+        const Rectangle2D BrowseFolderBtn { ContentX + ContentW - 144.0f, GridBottomY + 18.0f, 144.0f, 32.0f };
+        if (BrowseFolderBtn.Bottom() > HeaderH && BrowseFolderBtn.Y < LogicalBounds.Height)
+        {
+            if (ConstructPzPillButton(Surface, BrowseFolderBtn, "Browse a folder", false, P, GridPointer, 2))
+            {
+                const auto ChosenDir = InvokeNativeOsDialog(true);
+                if (!ChosenDir.empty())
+                {
+                    const uint32_t Count = ScanFolderForEntries(ChosenDir);
+                    StatusBannerMessage   = "Scanned folder (" + std::to_string(Count) + " entries mounted)";
+                    StatusBannerRemaining = 4.0;
+                }
+                else
+                {
+                    DiskPathModalOpen = true;
+                }
+            }
+        }
+        const float NoteY = std::max(GridBottomY + 68.0f, LogicalBounds.Height - 40.0f);
+        if (NoteY < LogicalBounds.Height - 12.0f)
+        {
+            Surface.StrokeLine({ ContentX, NoteY - 12.0f }, { ContentX + ContentW, NoteY - 12.0f }, P.Line, 1.0f);
+            Surface.Text({ ContentX, NoteY }, 10.0f, P.Faint, "Pick a card to open the reader, or launch straight into Frontier or SolidArc.");
         }
     }
 
@@ -1570,13 +2030,7 @@ void ProjectBrowser::RenderLibraryMode(
     {
         uint32_t ChosenSort = SortModeIndex;
         const auto DropContact = DropdownSelector::ConstructOptionSheet(
-            Surface,
-            SortBtnRect,
-            SortLabels.data(),
-            2u,
-            SortModeIndex,
-            Pointer,
-            ChosenSort);
+            Surface, SortBtnRect, SortLabels.data(), 2u, SortModeIndex, Pointer, ChosenSort);
         if (DropContact.Pressed)
         {
             SortModeIndex    = ChosenSort;
@@ -1590,7 +2044,24 @@ void ProjectBrowser::RenderLibraryMode(
 
     Surface.PopClip();
 
-    // 5. Right Inspector Pane (302px / 44px collapsed)
+    // Theme dropdown overlay
+    if (ThemeDropdownOpen)
+    {
+        uint32_t ChosenTheme = ActiveThemeIdx;
+        const auto ThemeContact = DropdownSelector::ConstructOptionSheet(
+            Surface, ThemeDropRect, ThemeLabels.data(), 3u, ActiveThemeIdx, Pointer, ChosenTheme);
+        if (ThemeContact.Pressed)
+        {
+            ActiveTheme       = (ChosenTheme == 0u) ? ThemePreset::Oled : ((ChosenTheme == 1u) ? ThemePreset::Dark : ThemePreset::Light);
+            ThemeDropdownOpen = false;
+        }
+        else if (Pointer.Pressed && !ThemeDropRect.Contains({ Pointer.X, Pointer.Y }))
+        {
+            ThemeDropdownOpen = false;
+        }
+    }
+
+    // 5. Right Project Zero Inspector Pane (302px / 44px collapsed) — Open with + Editors + Format defaults
     const Rectangle2D RightPane { RightX, 0.0f, RightW, LogicalBounds.Height };
     Surface.FillRectangle(RightPane, P.PanelBg, 0.0f);
     Surface.StrokeLine({ RightX, 0.0f }, { RightX, LogicalBounds.Height }, P.Line, 1.0f);
@@ -1609,44 +2080,111 @@ void ProjectBrowser::RenderLibraryMode(
     }
     else
     {
-        Surface.Text({ RightX + 20.0f, 25.0f }, 10.5f, P.Muted, "Details");
-        Surface.Text({ RightX + 74.0f, 25.0f }, 10.5f, P.Faint, "Comments");
-        Surface.Text({ RightX + 144.0f, 25.0f }, 10.5f, P.Faint, "History");
+        BrowserInspectorTab NextTab = ActiveInspectorTab;
+        if (ConstructNumberedInspectorTabs(Surface, { RightX + 12.0f, 16.0f, RightW - 54.0f, 32.0f }, ActiveInspectorTab, P, Pointer, NextTab))
+        {
+            ActiveInspectorTab = NextTab;
+        }
 
-        ButtonDescriptor CollapseRight {};
-        CollapseRight.Label    = ">";
-        CollapseRight.Tone     = ButtonTone::Ghost;
-        CollapseRight.FontSize = 12.5f;
-        if (CapsuleButton::Construct(Surface, { RightX + RightW - 36.0f, 18.0f, 26.0f, 28.0f }, CollapseRight, Pointer).Pressed)
+        const Rectangle2D CollapseRRect { RightX + RightW - 36.0f, 18.0f, 28.0f, 28.0f };
+        const bool CollapseRHov = CollapseRRect.Contains({ Pointer.X, Pointer.Y });
+        Surface.FillRectangle(CollapseRRect, CollapseRHov ? P.NestedBg : P.TileBg, 14.0f);
+        Surface.StrokeRectangle(CollapseRRect, P.Line, 14.0f, 1.0f);
+        Surface.TextCentered(CollapseRRect, 11.5f, CollapseRHov ? P.Ink : P.Muted, ">");
+        if (CollapseRHov && Pointer.Pressed)
         {
             RightPaneCollapsed = true;
         }
 
-        Surface.Text({ RightX + 24.0f, HeaderH + 36.0f }, 12.0f, P.Ink, "Select a file to preview it.");
-        Surface.Text({ RightX + 24.0f, HeaderH + 60.0f }, 10.5f, P.Muted, "Click any project or SolidArc sketch");
-        Surface.Text({ RightX + 24.0f, HeaderH + 76.0f }, 10.5f, P.Muted, "tile to inspect previews & notes, or");
-        Surface.Text({ RightX + 24.0f, HeaderH + 92.0f }, 10.5f, P.Muted, "launch into Frontier or SolidArc.");
+        Surface.PushClip({ RightX, HeaderH, RightW, LogicalBounds.Height - HeaderH });
+        const float InspX = RightX + 16.0f;
+        const float InspW = RightW - 32.0f;
+        float       InspY = HeaderH + 18.0f;
 
-        // Project Browser routes .projectspace to Frontier and .solidarc/.sketch strictly to SolidArc.
-        Surface.Text({ RightX + 24.0f, HeaderH + 134.0f }, 9.0f, P.Faint, "OPEN IN");
-        float CapY = HeaderH + 156.0f;
-        for (const auto& Cap : CapabilityRegister.QueryAllCapabilities())
+        // Breadcrumb: Inspector / Library
+        Surface.Text({ InspX, InspY }, 10.0f, P.Faint, "Inspector  /");
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Medium, { InspX + 62.0f, InspY }, 10.0f, P.Ink, "Library");
+        InspY += 22.0f;
+
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { InspX, InspY }, 22.0f, P.Ink, "Open with");
+        InspY += 30.0f;
+        InspY += DrawWrappedLines(
+            Surface, { InspX, InspY }, InspW, 10.2f, 14.5f, P.Muted,
+            "Choose the editor each format opens in. Cards and the reader follow this choice.") + 14.0f;
+
+        // .pz-card 1: Editors (Frontier + SolidArc)
         {
-            if (Cap.Target != Workspaces::HostWorkspaceTarget::FrontierWorld &&
-                Cap.Target != Workspaces::HostWorkspaceTarget::SketcherWorkspace)
+            const Rectangle2D EditorsCard { InspX, InspY, InspW, 186.0f };
+            Surface.FillRectangle(EditorsCard, P.CardFace, 22.0f);
+            Surface.StrokeRectangle(EditorsCard, P.CardEdge, 22.0f, 1.0f);
+            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { EditorsCard.X + 14.0f, EditorsCard.Y + 13.0f }, 11.5f, P.Ink, "Editors");
+
+            auto DrawEditorTile = [&](float TY, bool IsSolidArc, const char* Name, const char* Desc)
             {
-                continue;
-            }
-            const Rectangle2D CapBox { RightX + 20.0f, CapY, RightW - 40.0f, 48.0f };
-            Surface.FillRectangle(CapBox, P.Control, 7.0f);
-            Surface.StrokeRectangle(CapBox, P.Line, 7.0f, 1.0f);
-            Surface.Text({ CapBox.X + 12.0f, CapBox.Y + 9.0f }, 11.0f, P.Ink, Cap.ActionTitle.c_str());
-            const char* Subtitle = (Cap.Target == Workspaces::HostWorkspaceTarget::SketcherWorkspace)
-                                       ? ".solidarc / .sketch · Parametric CAD"
-                                       : ".projectspace · World + Outliner";
-            Surface.Text({ CapBox.X + 12.0f, CapBox.Y + 27.0f }, 9.0f, P.Muted, Subtitle);
-            CapY += 56.0f;
+                const Rectangle2D AppRect { EditorsCard.X + 10.0f, TY, EditorsCard.Width - 20.0f, 66.0f };
+                Surface.FillRectangle(AppRect, P.TileBg, 15.0f);
+                Surface.StrokeRectangle(AppRect, P.Line, 15.0f, 1.0f);
+
+                const Rectangle2D IconSeat { AppRect.X + 10.0f, AppRect.Y + 14.0f, 38.0f, 38.0f };
+                const ColorRgba SeatColor = IsSolidArc ? ColorRgba{ 132u, 190u, 252u, 255u } : ColorRgba{ 246u, 186u, 108u, 255u };
+                Surface.FillRectangle(IconSeat, SeatColor, 11.0f);
+                if (IsSolidArc) DrawSolidArcAppGlyph(Surface, IconSeat.Center(), 9.5f, { 22u, 36u, 54u, 255u });
+                else            DrawFrontierAppGlyph(Surface, IconSeat.Center(), 9.5f, { 44u, 28u, 10u, 255u });
+
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { AppRect.X + 58.0f, AppRect.Y + 12.0f }, 12.0f, P.Ink, Name);
+                (void)DrawWrappedLines(Surface, { AppRect.X + 58.0f, AppRect.Y + 29.0f }, AppRect.Width - 68.0f, 9.5f, 12.5f, P.Muted, Desc);
+            };
+            DrawEditorTile(EditorsCard.Y + 38.0f,  false, "Frontier", "Game editor \xC2\xB7 Scenes, levels, lighting and play");
+            DrawEditorTile(EditorsCard.Y + 110.0f, true,  "SolidArc", "CAD modelling \xC2\xB7 Parts, sketches and assemblies");
+            InspY += EditorsCard.Height + 12.0f;
         }
+
+        // .pz-card 2: Format defaults (Projects, CAD, Geometry)
+        {
+            const Rectangle2D DefaultsCard { InspX, InspY, InspW, 246.0f };
+            Surface.FillRectangle(DefaultsCard, P.CardFace, 22.0f);
+            Surface.StrokeRectangle(DefaultsCard, P.CardEdge, 22.0f, 1.0f);
+            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { DefaultsCard.X + 14.0f, DefaultsCard.Y + 13.0f }, 11.5f, P.Ink, "Format defaults");
+
+            struct FormatRowSpec { const char* Name; ColorRgba Dot; std::size_t Idx; };
+            const std::array<FormatRowSpec, 3u> Rows = {{
+                { "Projects", P.DotProj, 0u },
+                { "CAD",      P.DotCad,  1u },
+                { "Geometry", P.DotGeom, 2u },
+            }};
+
+            float RowY = DefaultsCard.Y + 40.0f;
+            for (const auto& R : Rows)
+            {
+                Surface.FillRectangle({ DefaultsCard.X + 14.0f, RowY + 3.0f, 8.0f, 8.0f }, R.Dot, 2.5f);
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Medium, { DefaultsCard.X + 28.0f, RowY }, 10.5f, P.Ink, R.Name);
+
+                const float ChoiceY = RowY + 20.0f;
+                const float ChoiceW = (DefaultsCard.Width - 28.0f - 8.0f) * 0.5f;
+                for (uint8_t App = 0u; App < 2u; ++App)
+                {
+                    const Rectangle2D CRect { DefaultsCard.X + 14.0f + static_cast<float>(App) * (ChoiceW + 8.0f), ChoiceY, ChoiceW, 30.0f };
+                    const bool Selected = (FormatPreferredApp[R.Idx] == App);
+                    const bool CHov     = CRect.Contains({ Pointer.X, Pointer.Y });
+                    Surface.FillRectangle(CRect, Selected ? P.PillOpen : (CHov ? P.NestedBg : P.TileBg), 10.0f);
+                    Surface.StrokeRectangle(CRect, Selected ? ColorRgba{ 240u, 240u, 240u, 175u } : P.CardEdge, 10.0f, 1.0f);
+
+                    const Rectangle2D KeyBox { CRect.X + 7.0f, CRect.Y + 6.0f, 18.0f, 18.0f };
+                    Surface.FillRectangle(KeyBox, Selected ? ColorRgba{ 255u, 59u, 48u, 255u } : P.NumberBg, 5.0f);
+                    Surface.TextCentered(KeyBox, 9.0f, Selected ? ColorRgba{ 255u, 255u, 255u, 255u } : P.Muted, App == 0u ? "A" : "B");
+                    WorkspaceAppearance::ConstructWeightedText(
+                        Surface, Selected ? FontWeightClass::Medium : FontWeightClass::Regular,
+                        { CRect.X + 31.0f, CRect.Y + 8.5f }, 10.2f, Selected ? P.Ink : P.Muted, App == 0u ? "Frontier" : "SolidArc");
+
+                    if (CHov && Pointer.Pressed)
+                    {
+                        FormatPreferredApp[R.Idx] = App;
+                    }
+                }
+                RowY += 66.0f;
+            }
+        }
+        Surface.PopClip();
     }
 }
 
@@ -1668,7 +2206,11 @@ void ProjectBrowser::RenderReaderMode(
     const float     MainW   = std::max(280.0f, LogicalBounds.Width - LeftW - RightW);
     const float     RightX  = MainX + MainW;
 
-    // 1. Left Sequence Rail (Levels / Views)
+    const std::size_t FmtIdx = (Entry.Category == BrowserEntryCategory::Cad) ? 1u
+                             : ((Entry.Category == BrowserEntryCategory::Geometry) ? 2u : 0u);
+    uint8_t& PreferredApp = FormatPreferredApp[FmtIdx];
+
+    // 1. Left Sequence Rail (Levels / Views) — ProjectZeroLook.css
     Surface.FillRectangle({ 0.0f, 0.0f, LeftW, LogicalBounds.Height }, P.PanelBg, 0.0f);
     Surface.StrokeLine({ LeftW, 0.0f }, { LeftW, LogicalBounds.Height }, P.Line, 1.0f);
     Surface.StrokeLine({ 0.0f, HeaderH }, { LeftW, HeaderH }, P.Line, 1.0f);
@@ -1686,179 +2228,225 @@ void ProjectBrowser::RenderReaderMode(
     else
     {
         const char* RailHeading = (Entry.Category == BrowserEntryCategory::Geometry) ? "Views" : "Levels";
-        Surface.Text({ 16.0f, 24.0f }, 12.0f, P.Ink, RailHeading);
+        const Rectangle2D LevelsPill { 14.0f, 17.0f, 78.0f, 30.0f };
+        Surface.FillRectangle(LevelsPill, P.NestedBg, 11.0f);
+        Surface.StrokeRectangle(LevelsPill, P.Line, 11.0f, 1.0f);
+        Surface.FillCircle({ LevelsPill.X + 13.0f, LevelsPill.Center().Y }, 3.0f, P.PzSelect);
+        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Medium, { LevelsPill.X + 23.0f, LevelsPill.Y + 8.5f }, 11.2f, P.Ink, RailHeading);
+
         char SeqCount[16]{};
         std::snprintf(SeqCount, sizeof(SeqCount), "%zu", Entry.ViewTitles.size());
-        Surface.Text({ 64.0f, 25.5f }, 10.0f, P.Faint, SeqCount);
+        Surface.Text({ LevelsPill.Right() + 8.0f, 25.0f }, 10.5f, P.Faint, SeqCount);
 
-        ButtonDescriptor CollapseBtn {};
-        CollapseBtn.Label = "<";
-        CollapseBtn.Tone  = ButtonTone::Ghost;
-        if (CapsuleButton::Construct(Surface, { LeftW - 36.0f, 18.0f, 26.0f, 28.0f }, CollapseBtn, Pointer).Pressed)
+        const Rectangle2D CollapseRect { LeftW - 40.0f, 18.0f, 28.0f, 28.0f };
+        const bool CollapseHov = CollapseRect.Contains({ Pointer.X, Pointer.Y });
+        Surface.FillRectangle(CollapseRect, CollapseHov ? P.NestedBg : P.TileBg, 14.0f);
+        Surface.StrokeRectangle(CollapseRect, P.Line, 14.0f, 1.0f);
+        Surface.TextCentered(CollapseRect, 11.5f, CollapseHov ? P.Ink : P.Muted, "<");
+        if (CollapseHov && Pointer.Pressed)
         {
             LeftRailCollapsed = true;
         }
 
-        float SeqY = HeaderH + 22.0f;
-        const float ThumbW = LeftW - 32.0f;
-        const float ThumbH = std::round(ThumbW / 1.48f);
+        float SeqY = HeaderH + 16.0f;
+        const float CardW  = LeftW - 24.0f;
+        const float ThumbW = CardW - 12.0f;
+        const float ThumbH = std::round(ThumbW / 1.52f);
         for (std::size_t VIdx = 0u; VIdx < Entry.ViewTitles.size(); ++VIdx)
         {
-            const Rectangle2D ThumbRect { 16.0f, SeqY, ThumbW, ThumbH };
+            const Rectangle2D PageCard { 12.0f, SeqY, CardW, ThumbH + 34.0f };
+            const Rectangle2D ThumbRect { PageCard.X + 6.0f, PageCard.Y + 6.0f, ThumbW, ThumbH };
             const bool Current = (ActiveViewIndex == VIdx);
-            const bool Hovered = ThumbRect.Contains({ Pointer.X, Pointer.Y });
+            const bool Hovered = PageCard.Contains({ Pointer.X, Pointer.Y });
 
-            Surface.FillRectangle(ThumbRect, P.TileBg, 6.0f);
+            Surface.FillRectangle(PageCard, Current ? P.CardFace : P.TileBg, 14.0f);
+            Surface.StrokeRectangle(PageCard, Current ? P.PzSelect : (Hovered ? P.CardEdge : P.Line), 14.0f, Current ? 1.8f : 1.0f);
+
+            Surface.FillRectangle(ThumbRect, P.TileBg, 9.0f);
             ImTextureData* SeqTex = (VIdx < ReaderViewThumbs.size() && ReaderViewThumbs[VIdx] != nullptr)
                                         ? ReaderViewThumbs[VIdx].get()
                                         : Entry.ThumbnailTex.get();
             if (SeqTex != nullptr)
             {
-                Surface.FillTexturedRectangle(ThumbRect, SeqTex, { 0.0f, 0.0f }, { 1.0f, 1.0f }, 6.0f);
+                Surface.FillTexturedRectangle(ThumbRect, SeqTex, { 0.0f, 0.0f }, { 1.0f, 1.0f }, 9.0f);
             }
-            Surface.StrokeRectangle(ThumbRect, Current ? P.Ink : (Hovered ? P.Muted : P.Line), 6.0f, Current ? 2.0f : 1.0f);
-            Surface.TextCentered({ 16.0f, SeqY + ThumbH + 6.0f, ThumbW, 16.0f }, 10.5f, Current ? P.Ink : P.Muted, Entry.ViewTitles[VIdx].c_str());
+            char PageCap[96]{};
+            std::snprintf(PageCap, sizeof(PageCap), "%zu   %s", VIdx + 1u, Entry.ViewTitles[VIdx].c_str());
+            WorkspaceAppearance::ConstructTruncatedText(
+                Surface, Current ? FontWeightClass::Medium : FontWeightClass::Regular,
+                { PageCard.X + 10.0f, ThumbRect.Bottom() + 8.0f }, CardW - 18.0f, 10.0f, Current ? P.Ink : P.Muted, PageCap);
 
             if (Hovered && Pointer.Pressed)
             {
                 ActiveViewIndex = static_cast<uint32_t>(VIdx);
                 RefreshReaderPreviewTexture();
             }
-            SeqY += ThumbH + 34.0f;
+            SeqY += PageCard.Height + 10.0f;
         }
     }
 
-    // 2. Center Reader Header + Capability-Filtered Launch Actions
+    // 2. Center Reader Header + ProjectZeroLook.css Launch Controls
     Surface.FillRectangle({ MainX, 0.0f, MainW, HeaderH }, P.PanelBg, 0.0f);
     Surface.StrokeLine({ MainX, HeaderH }, { MainX + MainW, HeaderH }, P.Line, 1.0f);
 
-    ButtonDescriptor BackBtn {};
-    BackBtn.Label    = "<-";
-    BackBtn.Tone     = ButtonTone::Secondary;
-    BackBtn.FontSize = 11.0f;
-    if (CapsuleButton::Construct(Surface, { MainX + 16.0f, 17.0f, 36.0f, 30.0f }, BackBtn, Pointer).Pressed)
+    if (ConstructPzPillButton(Surface, { MainX + 16.0f, 17.0f, 36.0f, 30.0f }, "<-", false, P, Pointer))
     {
         ReturnToLibrary();
         return;
     }
 
     const std::string FullName = Entry.Title + Entry.Suffix;
-    Surface.Text({ MainX + 62.0f, 24.0f }, 12.5f, P.Ink, FullName.c_str());
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { MainX + 62.0f, 16.0f }, 12.5f, P.Ink, FullName.c_str());
 
-    // Project Browser routes .projectspace to Frontier and .solidarc/.sketch strictly to SolidArc
-    std::vector<Workspaces::WorkspaceCapabilityEntry> PermittedCaps {};
-    for (const auto& Cap : CapabilityRegister.QueryPermittedForPath(Entry.FilePath))
+    // Revision dropdown right under the filename (matching 02-reader-view.png)
+    const Rectangle2D RevBtnRect { MainX + 62.0f, 33.0f, 132.0f, 18.0f };
+    if (!Entry.RevisionTitles.empty())
     {
-        if (Cap.Target == Workspaces::HostWorkspaceTarget::FrontierWorld ||
-            Cap.Target == Workspaces::HostWorkspaceTarget::SketcherWorkspace)
-        {
-            PermittedCaps.push_back(Cap);
-        }
-    }
-    float ActionRightX = MainX + MainW - 16.0f;
-
-    for (std::size_t CapIdx = 0u; CapIdx < PermittedCaps.size(); ++CapIdx)
-    {
-        const auto& Cap = PermittedCaps[PermittedCaps.size() - 1u - CapIdx];
-        const bool PrimaryAction = (CapIdx == PermittedCaps.size() - 1u);
-        const float BtnW =
-            (Cap.Target == Workspaces::HostWorkspaceTarget::PatternWorkspace ||
-             Cap.Target == Workspaces::HostWorkspaceTarget::StampWorkspace ||
-             Cap.Target == Workspaces::HostWorkspaceTarget::BakingWorkspace)
-                ? 172.0f
-                : ((Cap.Target == Workspaces::HostWorkspaceTarget::UVWorkspace ||
-                    Cap.Target == Workspaces::HostWorkspaceTarget::SketcherWorkspace) ? 156.0f : 138.0f);
-        ActionRightX -= BtnW;
-        const Rectangle2D LaunchRect { ActionRightX, 16.0f, BtnW, 32.0f };
-
-        ButtonDescriptor LaunchBtn {};
-        LaunchBtn.Label    = Cap.ActionTitle.c_str();
-        LaunchBtn.Tone     = PrimaryAction ? ButtonTone::Primary : ButtonTone::Secondary;
-        LaunchBtn.FontSize = 10.5f;
-        if (CapsuleButton::Construct(Surface, LaunchRect, LaunchBtn, Pointer).Pressed && LaunchCallback)
-        {
-            BrowserWorkspaceLaunchDirective Directive {};
-            Directive.TargetWorkspace   = Cap.Target;
-            Directive.ProjectTitle      = Entry.Title;
-            Directive.SelectedFilePath  = Entry.FilePath;
-            Directive.SceneVariantIndex = ActiveViewIndex;
-            LaunchCallback(Directive);
-            return;
-        }
-        ActionRightX -= 8.0f;
-    }
-
-    // Revision selector
-    const Rectangle2D RevBtnRect { ActionRightX - 134.0f, 17.0f, 134.0f, 30.0f };
-    if (RevBtnRect.X > MainX + 210.0f && !Entry.RevisionTitles.empty())
-    {
-        char RevCaption[48]{};
+        char RevCaption[56]{};
         const std::size_t RevNumber = Entry.RevisionTitles.size() - std::min<std::size_t>(ActiveRevisionIndex, Entry.RevisionTitles.size() - 1u);
-        std::snprintf(RevCaption, sizeof(RevCaption), "Version %zu%s", RevNumber, ActiveRevisionIndex == 0u ? " · Current" : "");
-        if (DropdownSelector::ConstructButton(Surface, RevBtnRect, RevCaption, RevisionDropdownOpen, Pointer).Pressed)
+        std::snprintf(RevCaption, sizeof(RevCaption), "Version %zu%s", RevNumber, ActiveRevisionIndex == 0u ? " \xC2\xB7 Current" : "");
+        const bool RevHov = RevBtnRect.Contains({ Pointer.X, Pointer.Y });
+        Surface.Text({ RevBtnRect.X, RevBtnRect.Y + 2.0f }, 9.8f, RevHov ? P.Ink : P.Muted, RevCaption);
+        const float RevTextW = Surface.MeasureTextWidth(9.8f, RevCaption);
+        DrawChevronDownGlyph(Surface, { RevBtnRect.X + RevTextW + 9.0f, RevBtnRect.Y + 8.5f }, 2.9f, RevHov ? P.Ink : P.Muted);
+        if (RevHov && Pointer.Pressed)
         {
             RevisionDropdownOpen = !RevisionDropdownOpen;
         }
     }
 
-    // 3. Center Reader Preview Canvas & Zoom Toolbar
+    // Right side of reader header: [ ☆ ] + [ Frontier | SolidArc ] + [ Open in <App> ]
+    float ActionRightX = MainX + MainW - 18.0f;
+    const char* PrimaryOpenLabel = (PreferredApp == 1u) ? "Open in SolidArc" : "Open in Frontier";
+    const Rectangle2D PrimaryLaunchRect { ActionRightX - 142.0f, 16.0f, 142.0f, 32.0f };
+    if (ConstructPzPillButton(Surface, PrimaryLaunchRect, PrimaryOpenLabel, true, P, Pointer, PreferredApp == 1u ? 1 : 0) && LaunchCallback)
+    {
+        BrowserWorkspaceLaunchDirective Directive {};
+        Directive.TargetWorkspace   = (PreferredApp == 1u) ? Workspaces::HostWorkspaceTarget::SketcherWorkspace
+                                                           : Workspaces::HostWorkspaceTarget::FrontierWorld;
+        Directive.ProjectTitle      = Entry.Title;
+        Directive.SelectedFilePath  = Entry.FilePath;
+        Directive.SceneVariantIndex = ActiveViewIndex;
+        LaunchCallback(Directive);
+        return;
+    }
+    ActionRightX = PrimaryLaunchRect.X - 10.0f;
+
+    // Compact [ Frontier | SolidArc ] app switcher pill
+    const Rectangle2D AppSwitchRect { ActionRightX - 154.0f, 16.0f, 154.0f, 32.0f };
+    if (AppSwitchRect.X > MainX + 230.0f)
+    {
+        Surface.FillRectangle(AppSwitchRect, P.InputBg, 16.0f);
+        Surface.StrokeRectangle(AppSwitchRect, P.Line, 16.0f, 1.0f);
+        for (uint8_t App = 0u; App < 2u; ++App)
+        {
+            const Rectangle2D Opt { AppSwitchRect.X + 3.0f + static_cast<float>(App) * 74.0f, AppSwitchRect.Y + 3.0f, 74.0f, 26.0f };
+            const bool Sel = (PreferredApp == App);
+            const bool Hov = Opt.Contains({ Pointer.X, Pointer.Y });
+            if (Sel)
+            {
+                Surface.FillRectangle(Opt, P.PillOpen, 13.0f);
+            }
+            Surface.TextCentered(Opt, 10.0f, Sel ? P.Ink : (Hov ? P.Ink : P.Muted), App == 0u ? "Frontier" : "SolidArc");
+            if (Hov && Pointer.Pressed)
+            {
+                PreferredApp = App;
+            }
+        }
+        ActionRightX = AppSwitchRect.X - 8.0f;
+    }
+
+    // Header Star button
+    const Rectangle2D HeaderStarRect { ActionRightX - 32.0f, 16.0f, 32.0f, 32.0f };
+    if (HeaderStarRect.X > MainX + 200.0f)
+    {
+        const bool SHov = HeaderStarRect.Contains({ Pointer.X, Pointer.Y });
+        Surface.FillRectangle(HeaderStarRect, SHov ? P.CardEdge : P.NestedBg, 16.0f);
+        Surface.StrokeRectangle(HeaderStarRect, P.Line, 16.0f, 1.0f);
+        ConstructStarPolygon(
+            Surface,
+            { HeaderStarRect.X + 4.0f, HeaderStarRect.Y + 4.0f, 24.0f, 24.0f },
+            Entry.Starred,
+            Entry.Starred ? P.PzSelect : P.Muted);
+        if (SHov && Pointer.Pressed)
+        {
+            Entry.Starred = !Entry.Starred;
+        }
+    }
+
+    // 3. Center Reader Preview Canvas & Zoom Toolbar (02-reader-view.png)
     const float PadX     = std::clamp(MainW * 0.04f, 20.0f, 40.0f);
     const float PreviewX = MainX + PadX;
     const float PreviewW = MainW - PadX * 2.0f;
-    const float EyebrowY = HeaderH + 22.0f;
+    const float EyebrowY = HeaderH + 20.0f;
 
-    char EyebrowBuf[64]{};
-    std::snprintf(
-        EyebrowBuf,
-        sizeof(EyebrowBuf),
-        "%s %02u · VERSION %zu",
-        (Entry.Category == BrowserEntryCategory::Geometry) ? "VIEW" : "LEVEL",
-        ActiveViewIndex + 1u,
-        Entry.RevisionTitles.empty() ? std::size_t{ 1u } : (Entry.RevisionTitles.size() - ActiveRevisionIndex));
-    Surface.Text({ PreviewX, EyebrowY }, 9.0f, P.Muted, EyebrowBuf);
+    const char* BadgeLabel = (Entry.Category == BrowserEntryCategory::Cad) ? "SOLIDARC CAD" : "REFERENCE GTX";
+    const float BadgeW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::SemiBold, 8.5f, BadgeLabel) + 18.0f;
+    const Rectangle2D EyebrowPill { PreviewX, EyebrowY, BadgeW, 20.0f };
+    Surface.FillRectangle(EyebrowPill, { P.PzSelect.Red, P.PzSelect.Green, P.PzSelect.Blue, 28u }, 10.0f);
+    Surface.StrokeRectangle(EyebrowPill, { P.PzSelect.Red, P.PzSelect.Green, P.PzSelect.Blue, 110u }, 10.0f, 1.0f);
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { EyebrowPill.X + 9.0f, EyebrowPill.Y + 5.0f }, 8.5f, P.PzSelect, BadgeLabel);
 
     const char* ViewName = (ActiveViewIndex < Entry.ViewTitles.size()) ? Entry.ViewTitles[ActiveViewIndex].c_str() : Entry.Title.c_str();
-    Surface.Text({ PreviewX, EyebrowY + 16.0f }, 20.0f, P.Ink, ViewName);
-    Surface.TextRightAligned({ PreviewX, EyebrowY + 20.0f, PreviewW, 18.0f }, 10.0f, P.Muted,
-        (Entry.Category == BrowserEntryCategory::Cad) ? "SolidArc Embedded Preview" : "Tier 1 GTX Calibrated Preview");
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { PreviewX, EyebrowY + 26.0f }, 21.0f, P.Ink, ViewName);
 
-    const float CanvasTopY = EyebrowY + 50.0f;
-    const float MaxCanvasH = std::max(210.0f, LogicalBounds.Height - CanvasTopY - 118.0f);
-    const float CanvasH    = std::min(MaxCanvasH, std::round(PreviewW / 1.52f));
+    char RightMetaBuf[64]{};
+    std::snprintf(
+        RightMetaBuf, sizeof(RightMetaBuf), "%s %u of %zu \xC2\xB7 Version %zu",
+        (Entry.Category == BrowserEntryCategory::Geometry) ? "View" : "Level",
+        ActiveViewIndex + 1u,
+        std::max<std::size_t>(1u, Entry.ViewTitles.size()),
+        Entry.RevisionTitles.empty() ? std::size_t{ 1u } : (Entry.RevisionTitles.size() - ActiveRevisionIndex));
+    Surface.TextRightAligned({ PreviewX, EyebrowY + 32.0f, PreviewW, 18.0f }, 10.5f, P.Muted, RightMetaBuf);
+
+    const float CanvasTopY = EyebrowY + 58.0f;
+    const float MaxCanvasH = std::max(210.0f, LogicalBounds.Height - CanvasTopY - 110.0f);
+    const float CanvasH    = std::min(MaxCanvasH, std::round(PreviewW / 1.54f));
     const Rectangle2D CanvasRect { PreviewX, CanvasTopY, PreviewW, CanvasH };
 
-    Surface.FillRectangle(CanvasRect, P.TileBg, 9.0f);
+    Surface.FillRectangle(CanvasRect, P.CardFace, 20.0f);
     if (ReaderPreviewTex != nullptr)
     {
         const float ZoomFactor = std::clamp(ReaderZoomPercent / 100.0f, 0.5f, 2.0f);
         const float HalfSpan   = 0.5f / ZoomFactor;
         const Point2D UvMin { std::clamp(0.5f - HalfSpan, 0.0f, 0.45f), std::clamp(0.5f - HalfSpan, 0.0f, 0.45f) };
         const Point2D UvMax { std::clamp(0.5f + HalfSpan, 0.55f, 1.0f), std::clamp(0.5f + HalfSpan, 0.55f, 1.0f) };
-        Surface.FillTexturedRectangle(CanvasRect, ReaderPreviewTex.get(), UvMin, UvMax, 8.0f);
+        Surface.FillTexturedRectangle(CanvasRect, ReaderPreviewTex.get(), UvMin, UvMax, 20.0f);
     }
-    Surface.StrokeRectangle(CanvasRect, P.Line, 9.0f, 1.0f);
+    Surface.StrokeRectangle(CanvasRect, P.CardEdge, 20.0f, 1.0f);
 
-    const float CaptionY = CanvasRect.Y + CanvasRect.Height + 10.0f;
-    Surface.Text({ PreviewX, CaptionY }, 9.5f, P.Faint, Entry.Description.c_str());
+    // Floating dark pill render-controls overlay inside bottom of preview canvas
+    {
+        const float PillW = std::min(276.0f, CanvasRect.Width - 28.0f);
+        const Rectangle2D RenderPill { CanvasRect.X + (CanvasRect.Width - PillW) * 0.5f, CanvasRect.Bottom() - 40.0f, PillW, 28.0f };
+        Surface.FillRectangle(RenderPill, { 14u, 14u, 16u, 224u }, 14.0f);
+        Surface.StrokeRectangle(RenderPill, { 255u, 255u, 255u, 28u }, 14.0f, 1.0f);
+        Surface.FillCircle({ RenderPill.X + 14.0f, RenderPill.Center().Y }, 3.5f, P.PzOn);
+        Surface.Text({ RenderPill.X + 24.0f, RenderPill.Y + 8.0f }, 9.8f, { 238u, 238u, 238u, 240u },
+            (Entry.Category == BrowserEntryCategory::Cad) ? "SolidArc Embedded Preview" : "Tier 1 GTX Calibrated Preview");
+    }
 
-    // Viewer navigation & zoom bar (<- | 1 / 3 | -> | - | 100% | + | Fit)
-    const float BarW = 308.0f;
-    const Rectangle2D BarRect { MainX + (MainW - BarW) * 0.5f, CaptionY + 24.0f, BarW, 34.0f };
-    Surface.FillRectangle(BarRect, P.PanelBg, 10.0f);
-    Surface.StrokeRectangle(BarRect, P.Line, 10.0f, 1.0f);
+    const float CaptionY = CanvasRect.Bottom() + 10.0f;
+    WorkspaceAppearance::ConstructTruncatedText(Surface, FontWeightClass::Regular, { PreviewX, CaptionY }, PreviewW, 9.8f, P.Faint, Entry.Description.c_str());
 
-    ButtonDescriptor PrevBtn { "<", ButtonTone::Ghost, 11.0f, 6.0f };
-    if (CapsuleButton::Construct(Surface, { BarRect.X + 6.0f, BarRect.Y + 4.0f, 28.0f, 26.0f }, PrevBtn, Pointer).Pressed && !Entry.ViewTitles.empty())
+    // Viewer navigation & zoom pill bar (<- | 1 / 3 | -> | - | 100% | + | Fit page)
+    const float BarW = 326.0f;
+    const Rectangle2D BarRect { MainX + (MainW - BarW) * 0.5f, CaptionY + 22.0f, BarW, 34.0f };
+    Surface.FillRectangle(BarRect, P.CardFace, 17.0f);
+    Surface.StrokeRectangle(BarRect, P.CardEdge, 17.0f, 1.0f);
+
+    ButtonDescriptor PrevBtn { "<-", ButtonTone::Ghost, 10.5f, 6.0f };
+    if (CapsuleButton::Construct(Surface, { BarRect.X + 6.0f, BarRect.Y + 4.0f, 30.0f, 26.0f }, PrevBtn, Pointer).Pressed && !Entry.ViewTitles.empty())
     {
         ActiveViewIndex = (ActiveViewIndex == 0u) ? static_cast<uint32_t>(Entry.ViewTitles.size() - 1u) : (ActiveViewIndex - 1u);
         RefreshReaderPreviewTexture();
     }
     char StepBuf[24]{};
     std::snprintf(StepBuf, sizeof(StepBuf), "%u / %zu", ActiveViewIndex + 1u, std::max<std::size_t>(1u, Entry.ViewTitles.size()));
-    Surface.TextCentered({ BarRect.X + 36.0f, BarRect.Y, 48.0f, BarRect.Height }, 10.0f, P.Ink, StepBuf);
+    Surface.TextCentered({ BarRect.X + 38.0f, BarRect.Y, 46.0f, BarRect.Height }, 10.0f, P.Ink, StepBuf);
 
-    ButtonDescriptor NextBtn { ">", ButtonTone::Ghost, 11.0f, 6.0f };
-    if (CapsuleButton::Construct(Surface, { BarRect.X + 86.0f, BarRect.Y + 4.0f, 28.0f, 26.0f }, NextBtn, Pointer).Pressed && !Entry.ViewTitles.empty())
+    ButtonDescriptor NextBtn { "->", ButtonTone::Ghost, 10.5f, 6.0f };
+    if (CapsuleButton::Construct(Surface, { BarRect.X + 86.0f, BarRect.Y + 4.0f, 30.0f, 26.0f }, NextBtn, Pointer).Pressed && !Entry.ViewTitles.empty())
     {
         ActiveViewIndex = (ActiveViewIndex + 1u) % static_cast<uint32_t>(Entry.ViewTitles.size());
         RefreshReaderPreviewTexture();
@@ -1881,13 +2469,14 @@ void ProjectBrowser::RenderReaderMode(
         ReaderZoomPercent = std::min(200.0f, ReaderZoomPercent + 25.0f);
     }
 
-    ButtonDescriptor FitBtn { "Fit", ButtonTone::Ghost, 10.0f, 8.0f };
-    if (CapsuleButton::Construct(Surface, { BarRect.X + 244.0f, BarRect.Y + 4.0f, 56.0f, 26.0f }, FitBtn, Pointer).Pressed)
+    Surface.StrokeLine({ BarRect.X + 242.0f, BarRect.Y + 8.0f }, { BarRect.X + 242.0f, BarRect.Y + 26.0f }, P.Line, 1.0f);
+    ButtonDescriptor FitBtn { "Fit page", ButtonTone::Ghost, 9.8f, 8.0f };
+    if (CapsuleButton::Construct(Surface, { BarRect.X + 248.0f, BarRect.Y + 4.0f, 72.0f, 26.0f }, FitBtn, Pointer).Pressed)
     {
         ReaderZoomPercent = 100.0f;
     }
 
-    // 4. Right Inspector (Details | Comments | History)
+    // 4. Right Project Zero Inspector (① Details | ② Comments | ③ History) — 02-reader-view.png
     Surface.FillRectangle({ RightX, 0.0f, RightW, LogicalBounds.Height }, P.PanelBg, 0.0f);
     Surface.StrokeLine({ RightX, 0.0f }, { RightX, LogicalBounds.Height }, P.Line, 1.0f);
     Surface.StrokeLine({ RightX, HeaderH }, { RightX + RightW, HeaderH }, P.Line, 1.0f);
@@ -1904,112 +2493,167 @@ void ProjectBrowser::RenderReaderMode(
     }
     else
     {
-        constexpr std::array<const char*, 3> TabNames = {{ "Details", "Comments", "History" }};
-        uint32_t ChosenTab = static_cast<uint32_t>(ActiveInspectorTab);
-        if (CapsuleButton::ConstructSegmented(
-                Surface,
-                { RightX + 14.0f, 18.0f, RightW - 56.0f, 28.0f },
-                TabNames.data(),
-                3u,
-                ChosenTab,
-                Pointer,
-                ChosenTab).Pressed)
+        BrowserInspectorTab NextTab = ActiveInspectorTab;
+        if (ConstructNumberedInspectorTabs(Surface, { RightX + 12.0f, 16.0f, RightW - 54.0f, 32.0f }, ActiveInspectorTab, P, Pointer, NextTab))
         {
-            ActiveInspectorTab = static_cast<BrowserInspectorTab>(ChosenTab);
+            ActiveInspectorTab = NextTab;
         }
 
-        ButtonDescriptor CollapseRight {};
-        CollapseRight.Label = ">";
-        CollapseRight.Tone  = ButtonTone::Ghost;
-        if (CapsuleButton::Construct(Surface, { RightX + RightW - 36.0f, 18.0f, 26.0f, 28.0f }, CollapseRight, Pointer).Pressed)
+        const Rectangle2D CollapseRRect { RightX + RightW - 36.0f, 18.0f, 28.0f, 28.0f };
+        const bool CollapseRHov = CollapseRRect.Contains({ Pointer.X, Pointer.Y });
+        Surface.FillRectangle(CollapseRRect, CollapseRHov ? P.NestedBg : P.TileBg, 14.0f);
+        Surface.StrokeRectangle(CollapseRRect, P.Line, 14.0f, 1.0f);
+        Surface.TextCentered(CollapseRRect, 11.5f, CollapseRHov ? P.Ink : P.Muted, ">");
+        if (CollapseRHov && Pointer.Pressed)
         {
             RightPaneCollapsed = true;
         }
 
-        const float InspX = RightX + 20.0f;
-        const float InspW = RightW - 40.0f;
-        float       InspY = HeaderH + 22.0f;
+        Surface.PushClip({ RightX, HeaderH, RightW, LogicalBounds.Height - HeaderH });
+        const float InspX = RightX + 16.0f;
+        const float InspW = RightW - 32.0f;
+        float       InspY = HeaderH + 16.0f;
 
         if (ActiveInspectorTab == BrowserInspectorTab::Details)
         {
+            // Breadcrumb + Hero Heading
+            Surface.Text({ InspX, InspY }, 10.0f, P.Faint, "Inspector  /");
+            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Medium, { InspX + 62.0f, InspY }, 10.0f, P.Ink, QueryCategoryCaption(Entry.Category));
+            InspY += 20.0f;
+
+            WorkspaceAppearance::ConstructTruncatedText(Surface, FontWeightClass::SemiBold, { InspX, InspY }, InspW, 20.0f, P.Ink, Entry.Title.c_str());
+            InspY += 25.0f;
+            const std::string SubLine = Entry.Suffix + " \xC2\xB7 " + Entry.LastOpenedText;
+            Surface.Text({ InspX, InspY }, 10.0f, P.Muted, SubLine.c_str());
+            InspY += 22.0f;
+
+            // .pz-card 1: Page preview card
             if (Entry.ThumbnailTex != nullptr)
             {
-                const Rectangle2D HeroRect { InspX, InspY, InspW, std::round(InspW / 1.85f) };
-                Surface.FillTexturedRectangle(HeroRect, Entry.ThumbnailTex.get(), { 0.0f, 0.0f }, { 1.0f, 1.0f }, 6.0f);
-                Surface.StrokeRectangle(HeroRect, P.Line, 6.0f, 1.0f);
-                InspY += HeroRect.Height + 16.0f;
+                const float ImgH = std::round((InspW - 16.0f) / 1.88f);
+                const Rectangle2D PagePreviewCard { InspX, InspY, InspW, ImgH + 34.0f };
+                Surface.FillRectangle(PagePreviewCard, P.CardFace, 20.0f);
+                Surface.StrokeRectangle(PagePreviewCard, P.CardEdge, 20.0f, 1.0f);
+
+                const Rectangle2D HeroRect { InspX + 8.0f, InspY + 8.0f, InspW - 16.0f, ImgH };
+                Surface.FillTexturedRectangle(HeroRect, Entry.ThumbnailTex.get(), { 0.0f, 0.0f }, { 1.0f, 1.0f }, 13.0f);
+                Surface.StrokeRectangle(HeroRect, P.Line, 13.0f, 1.0f);
+
+                char PageCap[48]{};
+                std::snprintf(PageCap, sizeof(PageCap), "Page %u of %zu", ActiveViewIndex + 1u, std::max<std::size_t>(1u, Entry.ViewTitles.size()));
+                Surface.Text({ InspX + 14.0f, HeroRect.Bottom() + 7.0f }, 9.5f, P.Muted, PageCap);
+                InspY += PagePreviewCard.Height + 12.0f;
             }
 
-            Surface.Text({ InspX, InspY }, 14.0f, P.Ink, Entry.Title.c_str());
-            InspY += 22.0f;
-            Surface.Text({ InspX, InspY }, 10.0f, P.Muted, Entry.SummaryCaption.c_str());
-            InspY += 28.0f;
-
-            auto ConstructDetailPair = [&](const char* Key, const char* Val)
+            // .pz-card 2: Open with (hero + A/B choice + primary white Open in <App> -> pill)
             {
-                Surface.Text({ InspX, InspY }, 9.5f, P.Muted, Key);
-                Surface.TextRightAligned({ InspX, InspY, InspW, 15.0f }, 9.5f, P.Ink, Val);
-                InspY += 22.0f;
-            };
-            ConstructDetailPair("Format", Entry.Suffix.c_str());
-            ConstructDetailPair("Category", QueryCategoryCaption(Entry.Category));
-            ConstructDetailPair("Last opened", Entry.LastOpenedText.c_str());
+                const Rectangle2D OwCard { InspX, InspY, InspW, 186.0f };
+                Surface.FillRectangle(OwCard, P.CardFace, 20.0f);
+                Surface.StrokeRectangle(OwCard, P.CardEdge, 20.0f, 1.0f);
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { OwCard.X + 14.0f, OwCard.Y + 12.0f }, 11.2f, P.Ink, "Open with");
 
-            InspY += 10.0f;
-            Surface.Text({ InspX, InspY }, 9.0f, P.Faint, "FILE PATH");
-            InspY += 16.0f;
-            const Rectangle2D PathBox { InspX, InspY, InspW, 38.0f };
-            Surface.FillRectangle(PathBox, P.Control, 5.0f);
-            Surface.StrokeRectangle(PathBox, P.Line, 5.0f, 1.0f);
-            Surface.PushClip({ PathBox.X + 6.0f, PathBox.Y + 4.0f, PathBox.Width - 12.0f, PathBox.Height - 8.0f });
-            const std::string PathStr = Entry.FilePath.generic_string();
-            Surface.Text({ PathBox.X + 8.0f, PathBox.Y + 12.0f }, 9.0f, P.Muted, PathStr.c_str());
-            Surface.PopClip();
-            InspY += 52.0f;
+                const Rectangle2D HeroBox { OwCard.X + 10.0f, OwCard.Y + 34.0f, OwCard.Width - 20.0f, 56.0f };
+                Surface.FillRectangle(HeroBox, P.TileBg, 14.0f);
+                Surface.StrokeRectangle(HeroBox, P.Line, 14.0f, 1.0f);
 
-            Surface.Text({ InspX, InspY }, 9.0f, P.Faint, "OPEN WITH");
-            InspY += 18.0f;
-            for (const auto& Cap : PermittedCaps)
-            {
-                ButtonDescriptor CapBtn {};
-                CapBtn.Label    = Cap.ActionTitle.c_str();
-                CapBtn.Tone     = (Cap.Target == PermittedCaps.front().Target) ? ButtonTone::Primary : ButtonTone::Secondary;
-                CapBtn.FontSize = 10.5f;
-                if (CapsuleButton::Construct(Surface, { InspX, InspY, InspW, 32.0f }, CapBtn, Pointer).Pressed && LaunchCallback)
+                const bool UseSolidArc = (PreferredApp == 1u);
+                const Rectangle2D IconSeat { HeroBox.X + 9.0f, HeroBox.Y + 9.0f, 38.0f, 38.0f };
+                Surface.FillRectangle(IconSeat, UseSolidArc ? ColorRgba{ 132u, 190u, 252u, 255u } : ColorRgba{ 246u, 186u, 108u, 255u }, 11.0f);
+                if (UseSolidArc) DrawSolidArcAppGlyph(Surface, IconSeat.Center(), 9.0f, { 22u, 36u, 54u, 255u });
+                else             DrawFrontierAppGlyph(Surface, IconSeat.Center(), 9.0f, { 44u, 28u, 10u, 255u });
+
+                WorkspaceAppearance::ConstructWeightedText(
+                    Surface, FontWeightClass::SemiBold, { HeroBox.X + 56.0f, HeroBox.Y + 11.0f }, 12.0f, P.Ink, UseSolidArc ? "SolidArc" : "Frontier");
+                WorkspaceAppearance::ConstructTruncatedText(
+                    Surface, FontWeightClass::Regular, { HeroBox.X + 56.0f, HeroBox.Y + 29.0f }, HeroBox.Width - 64.0f, 9.5f, P.Muted,
+                    UseSolidArc ? "CAD modelling \xC2\xB7 Parts & sketches" : "Game editor \xC2\xB7 Scenes, levels & play");
+
+                const float ChoiceY = HeroBox.Bottom() + 8.0f;
+                const float ChoiceW = (OwCard.Width - 20.0f - 8.0f) * 0.5f;
+                for (uint8_t App = 0u; App < 2u; ++App)
+                {
+                    const Rectangle2D CRect { OwCard.X + 10.0f + static_cast<float>(App) * (ChoiceW + 8.0f), ChoiceY, ChoiceW, 30.0f };
+                    const bool Selected = (PreferredApp == App);
+                    const bool CHov     = CRect.Contains({ Pointer.X, Pointer.Y });
+                    Surface.FillRectangle(CRect, Selected ? P.PillOpen : (CHov ? P.NestedBg : P.TileBg), 10.0f);
+                    Surface.StrokeRectangle(CRect, Selected ? ColorRgba{ 240u, 240u, 240u, 175u } : P.CardEdge, 10.0f, 1.0f);
+
+                    const Rectangle2D KeyBox { CRect.X + 7.0f, CRect.Y + 6.0f, 18.0f, 18.0f };
+                    Surface.FillRectangle(KeyBox, Selected ? ColorRgba{ 255u, 59u, 48u, 255u } : P.NumberBg, 5.0f);
+                    Surface.TextCentered(KeyBox, 9.0f, Selected ? ColorRgba{ 255u, 255u, 255u, 255u } : P.Muted, App == 0u ? "A" : "B");
+                    WorkspaceAppearance::ConstructWeightedText(
+                        Surface, Selected ? FontWeightClass::Medium : FontWeightClass::Regular,
+                        { CRect.X + 31.0f, CRect.Y + 8.5f }, 10.2f, Selected ? P.Ink : P.Muted, App == 0u ? "Frontier" : "SolidArc");
+                    if (CHov && Pointer.Pressed)
+                    {
+                        PreferredApp = App;
+                    }
+                }
+
+                const Rectangle2D LaunchBtnRect { OwCard.X + 10.0f, ChoiceY + 38.0f, OwCard.Width - 20.0f, 34.0f };
+                const char* LaunchCta = UseSolidArc ? "Open in SolidArc   ->" : "Open in Frontier   ->";
+                if (ConstructPzPillButton(Surface, LaunchBtnRect, LaunchCta, true, P, Pointer, UseSolidArc ? 1 : 0) && LaunchCallback)
                 {
                     BrowserWorkspaceLaunchDirective Directive {};
-                    Directive.TargetWorkspace   = Cap.Target;
+                    Directive.TargetWorkspace   = UseSolidArc ? Workspaces::HostWorkspaceTarget::SketcherWorkspace
+                                                              : Workspaces::HostWorkspaceTarget::FrontierWorld;
                     Directive.ProjectTitle      = Entry.Title;
                     Directive.SelectedFilePath  = Entry.FilePath;
                     Directive.SceneVariantIndex = ActiveViewIndex;
+                    Surface.PopClip();
                     LaunchCallback(Directive);
                     return;
                 }
-                InspY += 40.0f;
+                InspY += OwCard.Height + 12.0f;
+            }
+
+            // .pz-card 3: Details card (Format, Category, Last opened, Source path)
+            {
+                const Rectangle2D DetCard { InspX, InspY, InspW, 168.0f };
+                Surface.FillRectangle(DetCard, P.CardFace, 20.0f);
+                Surface.StrokeRectangle(DetCard, P.CardEdge, 20.0f, 1.0f);
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { DetCard.X + 14.0f, DetCard.Y + 12.0f }, 11.2f, P.Ink, "Details");
+
+                float DY = DetCard.Y + 36.0f;
+                auto ConstructDetailPair = [&](const char* Key, const char* Val)
+                {
+                    Surface.Text({ DetCard.X + 14.0f, DY }, 9.8f, P.Muted, Key);
+                    Surface.TextRightAligned({ DetCard.X + 14.0f, DY, DetCard.Width - 28.0f, 15.0f }, 9.8f, P.Ink, Val);
+                    DY += 22.0f;
+                };
+                ConstructDetailPair("Format", Entry.Suffix.c_str());
+                ConstructDetailPair("Category", QueryCategoryCaption(Entry.Category));
+                ConstructDetailPair("Last opened", Entry.LastOpenedText.c_str());
+
+                const Rectangle2D PathBox { DetCard.X + 12.0f, DY + 6.0f, DetCard.Width - 24.0f, 34.0f };
+                Surface.FillRectangle(PathBox, P.TileBg, 10.0f);
+                Surface.StrokeRectangle(PathBox, P.Line, 10.0f, 1.0f);
+                const std::string PathStr = Entry.FilePath.generic_string();
+                WorkspaceAppearance::ConstructTruncatedText(
+                    Surface, FontWeightClass::Regular, { PathBox.X + 10.0f, PathBox.Y + 11.0f }, PathBox.Width - 20.0f, 9.0f, P.Muted, PathStr.c_str());
             }
         }
         else if (ActiveInspectorTab == BrowserInspectorTab::Comments)
         {
             for (const auto& Note : Entry.Notes)
             {
-                const Rectangle2D Avatar { InspX, InspY, 24.0f, 24.0f };
-                Surface.FillRectangle(Avatar, P.NestedBg, 6.0f);
+                const Rectangle2D NoteCard { InspX, InspY, InspW, 54.0f };
+                Surface.FillRectangle(NoteCard, P.CardFace, 14.0f);
+                Surface.StrokeRectangle(NoteCard, P.CardEdge, 14.0f, 1.0f);
+                const Rectangle2D Avatar { NoteCard.X + 10.0f, NoteCard.Y + 10.0f, 24.0f, 24.0f };
+                Surface.FillRectangle(Avatar, P.NestedBg, 12.0f);
                 Surface.TextCentered(Avatar, 9.5f, P.Ink, Note.Initial.c_str());
-                Surface.Text({ InspX + 32.0f, InspY + 1.0f }, 10.0f, P.Ink, Note.AuthorName.c_str());
-                Surface.TextRightAligned({ InspX, InspY + 2.0f, InspW, 14.0f }, 8.5f, P.Faint, Note.Timestamp.c_str());
-                Surface.Text({ InspX + 32.0f, InspY + 18.0f }, 9.5f, P.Muted, Note.BodyText.c_str());
-                InspY += 48.0f;
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Medium, { NoteCard.X + 42.0f, NoteCard.Y + 10.0f }, 10.0f, P.Ink, Note.AuthorName.c_str());
+                Surface.TextRightAligned({ NoteCard.X, NoteCard.Y + 11.0f, NoteCard.Width - 12.0f, 14.0f }, 8.5f, P.Faint, Note.Timestamp.c_str());
+                WorkspaceAppearance::ConstructTruncatedText(Surface, FontWeightClass::Regular, { NoteCard.X + 42.0f, NoteCard.Y + 28.0f }, NoteCard.Width - 54.0f, 9.5f, P.Muted, Note.BodyText.c_str());
+                InspY += 62.0f;
             }
 
             const float FormY = LogicalBounds.Height - 104.0f;
             Surface.StrokeLine({ RightX, FormY - 12.0f }, { RightX + RightW, FormY - 12.0f }, P.Line, 1.0f);
             Surface.Text({ InspX, FormY }, 9.5f, P.Muted, "Add a review note");
             (void)TextInputField::Construct(Surface, { InspX, FormY + 18.0f, InspW - 68.0f, 30.0f }, CommentInput, Pointer, 10.5f);
-            ButtonDescriptor SendBtn {};
-            SendBtn.Label    = "Send";
-            SendBtn.Tone     = ButtonTone::Primary;
-            SendBtn.FontSize = 10.0f;
-            if ((CapsuleButton::Construct(Surface, { InspX + InspW - 62.0f, FormY + 18.0f, 62.0f, 30.0f }, SendBtn, Pointer).Pressed ||
+            if ((ConstructPzPillButton(Surface, { InspX + InspW - 62.0f, FormY + 18.0f, 62.0f, 30.0f }, "Send", true, P, Pointer) ||
                  CommentInput.Finalized) &&
                 CommentInput.Length > 0u)
             {
@@ -2021,30 +2665,29 @@ void ProjectBrowser::RenderReaderMode(
         {
             for (std::size_t RIdx = 0u; RIdx < Entry.RevisionTitles.size(); ++RIdx)
             {
-                const Rectangle2D RevRow { InspX, InspY, InspW, 52.0f };
+                const Rectangle2D RevRow { InspX, InspY, InspW, 54.0f };
                 const bool SelectedRev = (ActiveRevisionIndex == RIdx);
                 const bool HoveredRev  = RevRow.Contains({ Pointer.X, Pointer.Y });
-                if (SelectedRev || HoveredRev)
-                {
-                    Surface.FillRectangle(RevRow, SelectedRev ? P.Selected : P.Control, 6.0f);
-                }
+                Surface.FillRectangle(RevRow, SelectedRev ? P.CardFace : P.TileBg, 14.0f);
+                Surface.StrokeRectangle(RevRow, SelectedRev ? P.PzSelect : (HoveredRev ? P.CardEdge : P.Line), 14.0f, 1.0f);
                 char VerTitle[48]{};
                 std::snprintf(
                     VerTitle,
                     sizeof(VerTitle),
                     "Version %zu%s",
                     Entry.RevisionTitles.size() - RIdx,
-                    RIdx == 0u ? " · CURRENT" : "");
-                Surface.Text({ RevRow.X + 12.0f, RevRow.Y + 9.0f }, 10.5f, P.Ink, VerTitle);
-                Surface.Text({ RevRow.X + 12.0f, RevRow.Y + 27.0f }, 9.5f, P.Muted, Entry.RevisionTitles[RIdx].c_str());
+                    RIdx == 0u ? " \xC2\xB7 CURRENT" : "");
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Medium, { RevRow.X + 12.0f, RevRow.Y + 10.0f }, 10.5f, P.Ink, VerTitle);
+                Surface.Text({ RevRow.X + 12.0f, RevRow.Y + 28.0f }, 9.5f, P.Muted, Entry.RevisionTitles[RIdx].c_str());
                 if (HoveredRev && Pointer.Pressed)
                 {
                     ActiveRevisionIndex = static_cast<uint32_t>(RIdx);
                     RefreshReaderPreviewTexture();
                 }
-                InspY += 58.0f;
+                InspY += 62.0f;
             }
         }
+        Surface.PopClip();
     }
 
     if (RevisionDropdownOpen && !Entry.RevisionTitles.empty())
@@ -2093,16 +2736,16 @@ void ProjectBrowser::RenderNewProjectModal(
         ModalH,
     };
 
-    Surface.FillRectangle(Modal, P.PanelBg, 16.0f);
-    Surface.StrokeRectangle(Modal, P.Line, 16.0f, 1.0f);
+    Surface.FillRectangle(Modal, P.CardFace, 22.0f);
+    Surface.StrokeRectangle(Modal, P.CardEdge, 22.0f, 1.0f);
 
     const float X = Modal.X + 28.0f;
     const float W = Modal.Width - 56.0f;
     float       Y = Modal.Y + 24.0f;
 
-    Surface.Text({ X, Y }, 9.0f, P.Muted, "NEW C++20 FRONTIER PROJECT");
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { X, Y }, 9.0f, P.PzSelect, "NEW C++20 FRONTIER PROJECT");
     Y += 18.0f;
-    Surface.Text({ X, Y }, 20.0f, P.Ink, "Create Project");
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { X, Y }, 20.0f, P.Ink, "Create Project");
     Y += 34.0f;
 
     Surface.Text({ X, Y }, 10.0f, P.Muted, "Project Name (generates namespace & 3 CMake targets)");
@@ -2113,11 +2756,7 @@ void ProjectBrowser::RenderNewProjectModal(
     Surface.Text({ X, Y }, 10.0f, P.Muted, "Destination Directory (no fixed folder required)");
     Y += 18.0f;
     (void)TextInputField::Construct(Surface, { X, Y, W - 92.0f, 32.0f }, DraftDestinationDirInput, Pointer, 11.5f);
-    ButtonDescriptor PickDirBtn {};
-    PickDirBtn.Label    = "Browse...";
-    PickDirBtn.Tone     = ButtonTone::Secondary;
-    PickDirBtn.FontSize = 10.5f;
-    if (CapsuleButton::Construct(Surface, { X + W - 84.0f, Y, 84.0f, 32.0f }, PickDirBtn, Pointer).Pressed)
+    if (ConstructPzPillButton(Surface, { X + W - 84.0f, Y, 84.0f, 32.0f }, "Browse...", false, P, Pointer))
     {
         const auto Picked = InvokeNativeOsDialog(true);
         if (!Picked.empty())
@@ -2128,45 +2767,33 @@ void ProjectBrowser::RenderNewProjectModal(
     Y += 46.0f;
 
     // Projects always open in Frontier with a blank scene (single ground plane & clear sky)
-    Surface.Text({ X, Y + 4.0f }, 11.0f, P.Ink, "Opens in Frontier · Blank Scene (Ground Plane & Clear Sky)");
+    Surface.Text({ X, Y + 4.0f }, 11.0f, P.Ink, "Opens in Frontier \xC2\xB7 Blank Scene (Ground Plane & Clear Sky)");
     Y += 36.0f;
 
     const std::string Pascal = Configuration::ProjectGenerator::SanitizePascalIdentifier(DraftProjectNameInput.Text);
     const std::string TargetPreview =
         (std::filesystem::path(DraftDestinationDirInput.Text) / Pascal / (Pascal + ".projectspace")).generic_string();
     const Rectangle2D PreviewBox { X, Y, W, 44.0f };
-    Surface.FillRectangle(PreviewBox, P.Control, 7.0f);
-    Surface.StrokeRectangle(PreviewBox, P.Line, 7.0f, 1.0f);
+    Surface.FillRectangle(PreviewBox, P.TileBg, 12.0f);
+    Surface.StrokeRectangle(PreviewBox, P.Line, 12.0f, 1.0f);
     Surface.Text({ X + 10.0f, Y + 7.0f }, 9.0f, P.Faint, ("Targets: " + Pascal + " | " + Pascal + "Editor | " + Pascal + "Shipping  (SessionOutput/)").c_str());
     Surface.Text({ X + 10.0f, Y + 24.0f }, 9.5f, P.Muted, TargetPreview.c_str());
     Y += 60.0f;
 
-    ButtonDescriptor CancelBtn {};
-    CancelBtn.Label    = "Cancel";
-    CancelBtn.Tone     = ButtonTone::Secondary;
-    CancelBtn.FontSize = 11.0f;
-    if (CapsuleButton::Construct(Surface, { X, Y, 92.0f, 34.0f }, CancelBtn, Pointer).Pressed ||
+    if (ConstructPzPillButton(Surface, { X, Y, 92.0f, 34.0f }, "Cancel", false, P, Pointer) ||
         Surface.QueryKeyPressed(InterfaceKey::Escape, false))
     {
         NewProjectModalOpen = false;
         return;
     }
 
-    ButtonDescriptor CreateOnlyBtn {};
-    CreateOnlyBtn.Label    = "Create Only";
-    CreateOnlyBtn.Tone     = ButtonTone::Secondary;
-    CreateOnlyBtn.FontSize = 11.0f;
-    if (CapsuleButton::Construct(Surface, { X + W - 284.0f, Y, 108.0f, 34.0f }, CreateOnlyBtn, Pointer).Pressed)
+    if (ConstructPzPillButton(Surface, { X + W - 292.0f, Y, 108.0f, 34.0f }, "Create Only", false, P, Pointer))
     {
         (void)TriggerCreateProjectFromDraft(false);
         return;
     }
 
-    ButtonDescriptor CreateOpenBtn {};
-    CreateOpenBtn.Label    = "Create & Open in Frontier";
-    CreateOpenBtn.Tone     = ButtonTone::Primary;
-    CreateOpenBtn.FontSize = 11.0f;
-    if (CapsuleButton::Construct(Surface, { X + W - 168.0f, Y, 168.0f, 34.0f }, CreateOpenBtn, Pointer).Pressed)
+    if (ConstructPzPillButton(Surface, { X + W - 176.0f, Y, 176.0f, 34.0f }, "Create & Open in Frontier", true, P, Pointer, 0))
     {
         (void)TriggerCreateProjectFromDraft(true);
         return;
@@ -2190,36 +2817,30 @@ void ProjectBrowser::RenderDiskPathModal(
         ModalH,
     };
 
-    Surface.FillRectangle(Modal, P.PanelBg, 16.0f);
-    Surface.StrokeRectangle(Modal, P.Line, 16.0f, 1.0f);
+    Surface.FillRectangle(Modal, P.CardFace, 22.0f);
+    Surface.StrokeRectangle(Modal, P.CardEdge, 22.0f, 1.0f);
 
     const float X = Modal.X + 28.0f;
     const float W = Modal.Width - 56.0f;
     float       Y = Modal.Y + 24.0f;
 
-    Surface.Text({ X, Y }, 9.0f, P.Muted, "LOCAL FILESYSTEM");
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { X, Y }, 9.0f, P.PzSelect, "LOCAL FILESYSTEM");
     Y += 18.0f;
-    Surface.Text({ X, Y }, 18.0f, P.Ink, "Open file or folder from disk");
+    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::SemiBold, { X, Y }, 18.0f, P.Ink, "Open file or folder from disk");
     Y += 32.0f;
     Surface.Text({ X, Y }, 10.0f, P.Muted, "Enter path to a .projectspace, .solidarc, .sketch, .obj, .UVSpace, or folder:");
     Y += 18.0f;
     (void)TextInputField::Construct(Surface, { X, Y, W, 32.0f }, DiskPathInput, Pointer, 11.5f);
     Y += 50.0f;
 
-    ButtonDescriptor CancelBtn {};
-    CancelBtn.Label = "Cancel";
-    CancelBtn.Tone  = ButtonTone::Secondary;
-    if (CapsuleButton::Construct(Surface, { X, Y, 92.0f, 34.0f }, CancelBtn, Pointer).Pressed ||
+    if (ConstructPzPillButton(Surface, { X, Y, 92.0f, 34.0f }, "Cancel", false, P, Pointer) ||
         Surface.QueryKeyPressed(InterfaceKey::Escape, false))
     {
         DiskPathModalOpen = false;
         return;
     }
 
-    ButtonDescriptor MountBtn {};
-    MountBtn.Label = "Open Path";
-    MountBtn.Tone  = ButtonTone::Primary;
-    if (CapsuleButton::Construct(Surface, { X + W - 116.0f, Y, 116.0f, 34.0f }, MountBtn, Pointer).Pressed ||
+    if (ConstructPzPillButton(Surface, { X + W - 122.0f, Y, 122.0f, 34.0f }, "Open Path", true, P, Pointer, 2) ||
         DiskPathInput.Finalized)
     {
         const std::filesystem::path Candidate(DiskPathInput.Text);

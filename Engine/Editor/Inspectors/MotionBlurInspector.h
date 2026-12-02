@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                          MOTIONBLURINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Motion Blur Inspector (2 tabs: Overview, Settings)
+// 🧩 1:1 Project Zero UI parity Motion Blur Inspector (2 tabs: Overview, Settings + PageCarousel + PostEffects.jsx Shutter study)
 
 #pragma once
 
@@ -22,11 +22,14 @@ public:
         OutlinerRecordEntry& Entry, MotionBlurInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex) noexcept { Carousel.SelectPage(PageIndex, 2u, false); }
+    [[nodiscard]] InspectorPageCarouselState&       AccessCarousel() noexcept { return Carousel; }
+    [[nodiscard]] const InspectorPageCarouselState& QueryCarousel() const noexcept { return Carousel; }
 
 private:
-    uint32_t ActivePage      = 0u;
-    uint32_t ActiveDragId    = 0u;
+    InspectorPageCarouselState Carousel     {};
+    uint32_t                   ActiveDragId = 0u;
+    bool                       DraggingDiag = false;
 };
 
 } // namespace Frontier

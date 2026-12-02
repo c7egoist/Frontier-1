@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                          POSTPROCESSINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Post Process Inspector (2 tabs: Overview, Settings)
+// 🧩 1:1 Project Zero UI parity Post Process Inspector (Overview SheetPages: Exposure, Tone mapping, Lens effects, Components, Quick, Tags, Notes)
 
 #pragma once
 
@@ -20,15 +20,16 @@ public:
     [[nodiscard]] float Construct(
         PixelSpace& Surface, float LeftX, float TopY, float InnerWidth,
         OutlinerRecordEntry& Entry, PostProcessInstanceData& Instance,
-        ViewportDisplaySettings* DisplaySettings,
+        OutlinerPanel& Outliner, ViewportDisplaySettings* DisplaySettings,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex) noexcept { Carousel.SelectPage(0u, 1u, false); (void)PageIndex; }
+    [[nodiscard]] InspectorPageCarouselState&       AccessCarousel() noexcept { return Carousel; }
+    [[nodiscard]] const InspectorPageCarouselState& QueryCarousel() const noexcept { return Carousel; }
 
 private:
-    uint32_t ActivePage     = 0u;
-    uint32_t ActiveDragId   = 0u;
-    float    BloomIntensity = 0.05f;
+    InspectorPageCarouselState Carousel     {};
+    uint32_t                   ActiveDragId = 0u;
 };
 
 } // namespace Frontier

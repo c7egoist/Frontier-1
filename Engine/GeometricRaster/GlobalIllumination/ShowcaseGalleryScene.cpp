@@ -2444,6 +2444,11 @@ bool SynchronizeShowcaseGalleryFromOutliner(
         auto&                      Quad       = InOutBundle.Scene.AreaLights[Binding.AreaLightIndex];
         const OutlinerRecordEntry* LightEntry = SourceOutliner.FindEntry(Binding.SlotToken);
         const bool                 LightOn    = (LightEntry != nullptr) && SourceOutliner.QueryEffectiveVisibility(Binding.SlotToken);
+        // Adopt any live non-zero Inspector radiance edits while the luminaire is visible so Inspector sliders are never overwritten
+        if (LightOn && (Quad.EmittedRadiance.R > 1.0e-5f || Quad.EmittedRadiance.G > 1.0e-5f || Quad.EmittedRadiance.B > 1.0e-5f))
+        {
+            Binding.BaseEmittedRadiance = Quad.EmittedRadiance;
+        }
         const Mathematics::LinearRGB TargetEmit = LightOn
             ? Binding.BaseEmittedRadiance
             : Mathematics::LinearRGB{ 0.0f, 0.0f, 0.0f };
@@ -2954,7 +2959,7 @@ bool SynchronizeShowcaseGallerySceneLive(
                 OutRequiresAccelerationRebuild = true;
             }
         }
-        else if (Entry.Category == ConstructSlotCategory::PointLuminaire)
+        else if (Entry.Category == ConstructSlotCategory::PointLuminaire && Entry.DomainTag.empty())
         {
             const bool KnownAreaLight = std::any_of(
                 InOutBundle.AreaLightBindings.begin(),

@@ -135,6 +135,28 @@ int main()
                      LoadSummary.AreaLuminairesCount == BakeSummary.AreaLuminairesCount &&
                      LoadSummary.MeasuredLuminairesCount == BakeSummary.MeasuredLuminairesCount,
                      ("Exact placement & luminaire parity on disk load for " + std::string(LobbyPolicyEngine::QueryLabel(Lobby))).c_str());
+
+        bool AnyMoonVisible = false;
+        for (const auto& M : DiskBundle.Scene.Atmosphere.Moons)
+        {
+            AnyMoonVisible |= M.Visible;
+        }
+        Tally.Verify(!AnyMoonVisible && !DiskBundle.Scene.Atmosphere.Stars.StarfieldEnabled,
+                     ("Zero phantom Moon & Starfield on disk load for " + std::string(LobbyPolicyEngine::QueryLabel(Lobby))).c_str());
+
+        LobbyPolicy ProcVerifyPolicy = LobbyPolicyEngine::BuildDefault(Lobby);
+        ProcVerifyPolicy.EnableHeroVehiclePhysics = false;
+        ProcVerifyPolicy.EnableEngineParticles    = false;
+        LobbyLifecycle ProcVerifyLobby {};
+        std::string    ProcVerifyDiag {};
+        const bool ProcInitOk = ProcVerifyLobby.InitializeAndBuild(RepoRoot, ProcVerifyPolicy, ProcVerifyDiag);
+        bool ProcMoonVisible  = false;
+        for (const auto& M : ProcVerifyLobby.InspectWorldScene().Atmosphere.Moons)
+        {
+            ProcMoonVisible |= M.Visible;
+        }
+        Tally.Verify(ProcInitOk && !ProcMoonVisible && !ProcVerifyLobby.InspectWorldScene().Atmosphere.Stars.StarfieldEnabled,
+                     ("Zero phantom Moon & Starfield on procedural build for " + std::string(LobbyPolicyEngine::QueryLabel(Lobby))).c_str());
     }
 
     std::printf(

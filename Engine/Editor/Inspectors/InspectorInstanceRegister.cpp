@@ -44,6 +44,13 @@ void InspectorInstanceRegister::Clear() noexcept
     LensFlares.clear();
     MotionBlurs.clear();
     Exposures.clear();
+    HeatShimmers.clear();
+    Glitches.clear();
+    ChromaticAberrations.clear();
+    FilmGrains.clear();
+    LensDistortions.clear();
+    ScanlinesEntries.clear();
+    Sharpens.clear();
     PointLights.clear();
     SpotLights.clear();
     IesLights.clear();
@@ -57,6 +64,16 @@ void InspectorInstanceRegister::Clear() noexcept
     NativeGeometries.clear();
     ImportedGeometries.clear();
     ProceduralGeometries.clear();
+
+    EverObservedAtmo        = false;
+    EverObservedSun         = false;
+    EverObservedClouds      = false;
+    EverObservedLocalClouds = false;
+    EverObservedMoons       = false;
+    EverObservedStars       = false;
+    EverObservedWind        = false;
+    EverObservedPointLights = false;
+    EverObservedAreaLights  = false;
 }
 
 void InspectorInstanceRegister::EraseEntry(OutlinerSlotToken Token) noexcept
@@ -80,6 +97,13 @@ void InspectorInstanceRegister::EraseEntry(OutlinerSlotToken Token) noexcept
     LensFlares.erase(Key);
     MotionBlurs.erase(Key);
     Exposures.erase(Key);
+    HeatShimmers.erase(Key);
+    Glitches.erase(Key);
+    ChromaticAberrations.erase(Key);
+    FilmGrains.erase(Key);
+    LensDistortions.erase(Key);
+    ScanlinesEntries.erase(Key);
+    Sharpens.erase(Key);
     PointLights.erase(Key);
     SpotLights.erase(Key);
     IesLights.erase(Key);
@@ -95,11 +119,80 @@ void InspectorInstanceRegister::EraseEntry(OutlinerSlotToken Token) noexcept
     ProceduralGeometries.erase(Key);
 }
 
+void InspectorInstanceRegister::CloneEntry(OutlinerSlotToken Source, OutlinerSlotToken Destination)
+{
+    if (!Source.Valid() || !Destination.Valid() || Source == Destination)
+    {
+        return;
+    }
+    const uint64_t Src = Source.Identifier;
+    const uint64_t Dst = Destination.Identifier;
+    const auto CloneIn = [&](auto& Map)
+    {
+        if (const auto It = Map.find(Src); It != Map.end())
+        {
+            Map[Dst] = It->second;
+        }
+    };
+    CloneIn(Atmospheres);
+    CloneIn(Suns);
+    CloneIn(Clouds);
+    CloneIn(LocalClouds);
+    CloneIn(Moons);
+    CloneIn(Starfields);
+    CloneIn(Winds);
+    CloneIn(HeightFogs);
+    CloneIn(AtmosphericFogs);
+    CloneIn(LocalFogs);
+    CloneIn(GodRays);
+    CloneIn(Precipitations);
+    CloneIn(Rainbows);
+    CloneIn(Cameras);
+    CloneIn(CameraSettingsEntries);
+    CloneIn(LensFlares);
+    CloneIn(MotionBlurs);
+    CloneIn(Exposures);
+    CloneIn(HeatShimmers);
+    CloneIn(Glitches);
+    CloneIn(ChromaticAberrations);
+    CloneIn(FilmGrains);
+    CloneIn(LensDistortions);
+    CloneIn(ScanlinesEntries);
+    CloneIn(Sharpens);
+    CloneIn(PointLights);
+    CloneIn(SpotLights);
+    CloneIn(IesLights);
+    CloneIn(AreaLights);
+    CloneIn(TubeLights);
+    CloneIn(LedLights);
+    CloneIn(LedStrips);
+    CloneIn(EnvironmentLights);
+    CloneIn(PostProcesses);
+    CloneIn(AnalyticPrimitives);
+    CloneIn(NativeGeometries);
+    CloneIn(ImportedGeometries);
+    CloneIn(ProceduralGeometries);
+}
+
 AtmosphereInstanceData& InspectorInstanceRegister::AccessAtmosphere(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = Atmospheres.try_emplace(Token.Identifier);
-    if (Inserted) It->second.Medium = Scene.Atmosphere.Medium;
+    if (Inserted)
+    {
+        It->second.Medium = Scene.Atmosphere.Medium;
+        if (std::fabs(It->second.Medium.PlanetRadiusMeters - 6360000.0f) < 1.0f)
+        {
+            It->second.Medium.PlanetRadiusMeters = 6371000.0f;
+        }
+        if (std::fabs(It->second.Medium.GroundAlbedo.R - 0.045f) < 1.0e-3f &&
+            std::fabs(It->second.Medium.GroundAlbedo.G - 0.088f) < 1.0e-3f &&
+            std::fabs(It->second.Medium.GroundAlbedo.B - 0.165f) < 1.0e-3f)
+        {
+            // Project Zero default Ground Albedo #796E60 in linear RGB
+            It->second.Medium.GroundAlbedo = { 0.1912f, 0.1559f, 0.1169f };
+        }
+    }
     return It->second;
 }
 
@@ -115,7 +208,33 @@ CloudInstanceData& InspectorInstanceRegister::AccessCloud(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = Clouds.try_emplace(Token.Identifier);
-    if (Inserted) It->second.Clouds = Scene.Atmosphere.Clouds;
+    if (Inserted)
+    {
+        It->second.Clouds = Scene.Atmosphere.Clouds;
+        if (std::fabs(It->second.Clouds.CloudFraction - 0.45f) < 1.0e-4f &&
+            std::fabs(It->second.Clouds.ExtinctionMultiplier - 1.00f) < 1.0e-4f &&
+            std::fabs(It->second.Clouds.CloudFloorMeters - 1500.0f) < 1.0f)
+        {
+            auto& C = It->second.Clouds;
+            C.Category                 = GeometricRaster::CloudCategoryType::Stratus;
+            C.CloudFraction            = 0.34f;
+            C.ExtinctionMultiplier     = 2.40f;
+            C.FeatureScaleMultiplier   = 0.35f;
+            C.CloudFloorMeters         = 1400.0f;
+            C.LayerThicknessMeters     = 1100.0f;
+            C.DeckCeilingMeters        = 14000.0f;
+            C.AnvilTopSpread           = 0.50f;
+            C.ForwardScatterAnisotropy = 0.45f;
+            C.WindSpeedMetersPerSecond = 8.0f;
+            C.WindBearingDegrees       = 270.0f;
+            C.WindShearPerKilometer    = 2.0f;
+            C.WindVeerDegreesPerKm     = 0.0f;
+            C.WindTurbulence           = 0.30f;
+            C.CloudMarchSteps          = 64u;
+            C.CloudRenderScale         = 0.50f;
+            C.CloudShadow.ShadowCategory = GeometricRaster::CloudCategoryType::Stratus;
+        }
+    }
     return It->second;
 }
 
@@ -123,7 +242,31 @@ LocalCloudInstanceData& InspectorInstanceRegister::AccessLocalCloud(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = LocalClouds.try_emplace(Token.Identifier);
-    if (Inserted) It->second.Volume = Scene.Atmosphere.LocalCloud;
+    if (Inserted)
+    {
+        It->second.Volume = Scene.Atmosphere.LocalCloud;
+        if (std::fabs(It->second.Volume.CloudFraction - 0.60f) < 1.0e-4f &&
+            std::fabs(It->second.Volume.ExtinctionMultiplier - 1.20f) < 1.0e-4f)
+        {
+            auto& V = It->second.Volume;
+            V.LocalEnabled             = false;
+            V.Shape                    = GeometricRaster::AtmosphericVolumeShape::Box;
+            V.PrismSides               = 6u;
+            V.VolumeCenterMeters       = { -100.0f, 260.0f, 130.0f };
+            V.HalfExtentMeters         = { 100.0f, 100.0f, 50.0f };
+            V.YawDegrees               = 0.0f;
+            V.EdgeSoftness             = 0.25f;
+            V.ExtinctionMultiplier     = 2.50f;
+            V.CloudFraction            = 0.80f;
+            V.FeatureScaleMeters       = 40.0f;
+            V.ForwardScatterAnisotropy = 0.45f;
+            It->second.ShapeChoiceIndex = 0u;
+        }
+        else
+        {
+            It->second.ShapeChoiceIndex = (It->second.Volume.Shape == GeometricRaster::AtmosphericVolumeShape::Prism) ? 1u : 0u;
+        }
+    }
     return It->second;
 }
 
@@ -133,7 +276,24 @@ LunarInstanceData& InspectorInstanceRegister::AccessLunar(
     auto [It, Inserted] = Moons.try_emplace(Token.Identifier);
     if (Inserted)
     {
-        It->second.Moon = Scene.Atmosphere.Moons[std::min<uint32_t>(SeedSlot, 5u)];
+        for (uint32_t S = 0u; S < 6u; ++S)
+        {
+            auto Cfg = Scene.Atmosphere.Moons[S];
+            Cfg.SurfacePreset = static_cast<GeometricRaster::LunarSurfacePreset>(S);
+            if (std::fabs(Cfg.AtmosphereIntensity - 0.85f) < 1.0e-3f &&
+                std::fabs(Cfg.AtmosphereThicknessScale - 0.22f) < 1.0e-3f)
+            {
+                // Project Zero Moon atmosphere defaults: Intensity 1x, Thickness scale 1x, Tint #9FC4FF
+                Cfg.AtmosphereIntensity      = 1.0f;
+                Cfg.AtmosphereThicknessScale = 1.0f;
+                Cfg.AtmosphereTint           = { 0.3467f, 0.5520f, 1.0000f };
+            }
+            if (S == 0u) Cfg.Visible = true;
+            It->second.Slots[S] = Cfg;
+        }
+        It->second.ActiveSlotIndex  = std::min<uint32_t>(SeedSlot, 5u);
+        It->second.Moon             = It->second.Slots[It->second.ActiveSlotIndex];
+        It->second.SlotsInitialized = true;
     }
     return It->second;
 }
@@ -176,6 +336,13 @@ uint32_t InspectorInstanceRegister::PruneOrphanedEntries(const OutlinerPanel& Ou
     PruneMap(LensFlares);
     PruneMap(MotionBlurs);
     PruneMap(Exposures);
+    PruneMap(HeatShimmers);
+    PruneMap(Glitches);
+    PruneMap(ChromaticAberrations);
+    PruneMap(FilmGrains);
+    PruneMap(LensDistortions);
+    PruneMap(ScanlinesEntries);
+    PruneMap(Sharpens);
     PruneMap(PointLights);
     PruneMap(SpotLights);
     PruneMap(IesLights);
@@ -199,7 +366,9 @@ uint32_t InspectorInstanceRegister::QueryTrackedEntryCount() const noexcept
         Starfields.size() + Winds.size() + HeightFogs.size() + AtmosphericFogs.size() +
         LocalFogs.size() + GodRays.size() + Precipitations.size() + Rainbows.size() +
         Cameras.size() + CameraSettingsEntries.size() + LensFlares.size() + MotionBlurs.size() +
-        Exposures.size() + PointLights.size() + SpotLights.size() + IesLights.size() +
+        Exposures.size() + HeatShimmers.size() + Glitches.size() + ChromaticAberrations.size() +
+        FilmGrains.size() + LensDistortions.size() + ScanlinesEntries.size() + Sharpens.size() +
+        PointLights.size() + SpotLights.size() + IesLights.size() +
         AreaLights.size() + TubeLights.size() + LedLights.size() + LedStrips.size() +
         EnvironmentLights.size() + PostProcesses.size() + AnalyticPrimitives.size() +
         NativeGeometries.size() + ImportedGeometries.size() + ProceduralGeometries.size());
@@ -209,7 +378,17 @@ StarfieldInstanceData& InspectorInstanceRegister::AccessStarfield(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = Starfields.try_emplace(Token.Identifier);
-    if (Inserted) It->second.Stars = Scene.Atmosphere.Stars;
+    if (Inserted)
+    {
+        It->second.Stars = Scene.Atmosphere.Stars;
+        if (std::fabs(It->second.Stars.LimitingMagnitude - 5.5f) < 1.0e-3f &&
+            std::fabs(It->second.Stars.ZodiacalRadianceScale - 1.0f) < 1.0e-3f &&
+            std::fabs(It->second.Stars.CelestialRotationDegrees) < 1.0e-3f)
+        {
+            // Project Zero Stars baseline: Zodiacal light starts OFF until toggled
+            It->second.Stars.ZodiacalLightEnabled = false;
+        }
+    }
     return It->second;
 }
 
@@ -229,7 +408,14 @@ HeightFogInstanceData& InspectorInstanceRegister::AccessHeightFog(
     {
         It->second.HeightFog = Scene.Atmosphere.Fog.HeightFog;
         It->second.HeightFog.Enabled = true;
-        if (It->second.HeightFog.Density < 1.0e-4f) It->second.HeightFog.Density = 0.018f;
+        if (It->second.HeightFog.Density < 1.0e-4f) It->second.HeightFog.Density = 0.020f;
+        if (std::fabs(It->second.HeightFog.HeightColour.R - 0.84f) < 1.0e-3f &&
+            std::fabs(It->second.HeightFog.HeightColour.G - 0.90f) < 1.0e-3f &&
+            std::fabs(It->second.HeightFog.HeightColour.B - 0.96f) < 1.0e-3f)
+        {
+            // Project Zero Height Fog default Colour: #FFFFFF
+            It->second.HeightFog.HeightColour = { 1.0f, 1.0f, 1.0f };
+        }
     }
     return It->second;
 }
@@ -243,6 +429,11 @@ AtmosphericFogInstanceData& InspectorInstanceRegister::AccessAtmosphericFog(
         It->second.AerialFog = Scene.Atmosphere.Fog.AerialFog;
         It->second.AerialFog.Enabled = true;
         if (It->second.AerialFog.DensityMultiplier < 0.05f) It->second.AerialFog.DensityMultiplier = 1.0f;
+        if (std::fabs(It->second.AerialFog.MieBlend - 0.35f) < 1.0e-3f)
+        {
+            // Project Zero Atmospheric Fog default Mie Blend: 0.40 (40% aerosol)
+            It->second.AerialFog.MieBlend = 0.40f;
+        }
     }
     return It->second;
 }
@@ -257,8 +448,30 @@ LocalFogInstanceData& InspectorInstanceRegister::AccessLocalFog(
         {
             It->second.LocalFog = Scene.Atmosphere.Fog.LocalFogs.front();
         }
+        else
+        {
+            // Project Zero Local Fog defaults: Box, Centre [0,0,0], Half Size [100,100,100], Density 1, Coverage 0.55, Scale 100 m, Anisotropy 0.6
+            It->second.LocalFog.Shape              = GeometricRaster::AtmosphericVolumeShape::Box;
+            It->second.LocalFog.VolumeCenterMeters = { 0.0f, 0.0f, 0.0f };
+            It->second.LocalFog.HalfExtentMeters   = { 100.0f, 100.0f, 100.0f };
+            It->second.LocalFog.Density            = 1.00f;
+            It->second.LocalFog.Coverage           = 0.55f;
+            It->second.LocalFog.FeatureScaleMeters = 100.0f;
+            It->second.LocalFog.AnisotropyG        = 0.60f;
+        }
         It->second.LocalFog.Enabled = true;
         if (It->second.LocalFog.Density < 1.0e-4f) It->second.LocalFog.Density = 0.065f;
+        switch (It->second.LocalFog.Shape)
+        {
+            case GeometricRaster::AtmosphericVolumeShape::Box:       It->second.ShapeChoiceIndex = 0u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Sphere:    It->second.ShapeChoiceIndex = 1u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Ellipsoid: It->second.ShapeChoiceIndex = 2u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Diamond:   It->second.ShapeChoiceIndex = 3u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Cylinder:  It->second.ShapeChoiceIndex = 4u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Cone:      It->second.ShapeChoiceIndex = 5u; break;
+            case GeometricRaster::AtmosphericVolumeShape::Prism:     It->second.ShapeChoiceIndex = 6u; break;
+            default:                                                 It->second.ShapeChoiceIndex = 0u; break;
+        }
     }
     return It->second;
 }
@@ -271,6 +484,18 @@ GodRaysInstanceData& InspectorInstanceRegister::AccessGodRays(
     {
         It->second.GodRays = Scene.Atmosphere.Fog.GodRays;
         It->second.GodRays.Enabled = true;
+        // Seed exact Project Zero GodRaysSheet defaults when untouched from VolumetricFogSequence defaults
+        if (std::fabs(It->second.GodRays.Intensity - 0.85f) < 1.0e-3f &&
+            std::fabs(It->second.GodRays.MaxDistanceMeters - 220.0f) < 1.0f)
+        {
+            It->second.GodRays.Intensity         = 1.00f;
+            It->second.GodRays.AnisotropyG       = 0.76f;
+            It->second.GodRays.Decay             = 0.95f;
+            It->second.GodRays.Density           = 1.00f;
+            It->second.GodRays.MaxDistanceMeters = 400.0f;
+            It->second.GodRays.SampleSteps       = 24u;
+            It->second.GodRays.ShaftTint         = { 1.0000f, 0.8796f, 0.6724f }; // #FFF1D6 sRGB
+        }
     }
     return It->second;
 }
@@ -304,9 +529,17 @@ LensFlareInstanceData& InspectorInstanceRegister::AccessLensFlare(
     auto [It, Inserted] = LensFlares.try_emplace(Token.Identifier);
     if (Inserted)
     {
-        It->second.Flare = Scene.Atmosphere.LensFlare;
-        It->second.Flare.Enabled = true;
-        if (It->second.Flare.FlareIntensity < 0.05f) It->second.Flare.FlareIntensity = 1.15f;
+        It->second.Flare                       = Scene.Atmosphere.LensFlare;
+        It->second.Flare.Enabled               = true;
+        It->second.Flare.Style                 = GeometricRaster::LensFlareStyle::Anamorphic;
+        It->second.Flare.FlareIntensity        = 1.00f;
+        It->second.Flare.FlareSpread           = 1.00f;
+        It->second.Flare.HaloIntensity         = 1.00f;
+        It->second.Flare.GhostIntensity        = 1.00f;
+        It->second.Flare.GhostSpacing          = 1.00f;
+        It->second.Flare.GhostCount            = 6u;
+        It->second.Flare.GhostSides            = 0u;
+        It->second.Flare.StreakRotationDegrees = 0.0f;
     }
     return It->second;
 }
@@ -343,6 +576,83 @@ const PostProcessInstanceData* InspectorInstanceRegister::FindPostProcess(Outlin
 {
     const auto It = PostProcesses.find(Token.Identifier);
     return (It != PostProcesses.end()) ? &It->second : nullptr;
+}
+
+HeatShimmerInstanceData& InspectorInstanceRegister::AccessHeatShimmer(OutlinerSlotToken Token)
+{
+    return HeatShimmers[Token.Identifier];
+}
+
+GlitchInstanceData& InspectorInstanceRegister::AccessGlitch(OutlinerSlotToken Token)
+{
+    return Glitches[Token.Identifier];
+}
+
+ChromaticAberrationInstanceData& InspectorInstanceRegister::AccessChromaticAberration(OutlinerSlotToken Token)
+{
+    return ChromaticAberrations[Token.Identifier];
+}
+
+FilmGrainInstanceData& InspectorInstanceRegister::AccessFilmGrain(OutlinerSlotToken Token)
+{
+    return FilmGrains[Token.Identifier];
+}
+
+LensDistortionInstanceData& InspectorInstanceRegister::AccessLensDistortion(OutlinerSlotToken Token)
+{
+    return LensDistortions[Token.Identifier];
+}
+
+ScanlinesInstanceData& InspectorInstanceRegister::AccessScanlines(OutlinerSlotToken Token)
+{
+    return ScanlinesEntries[Token.Identifier];
+}
+
+SharpenInstanceData& InspectorInstanceRegister::AccessSharpen(OutlinerSlotToken Token)
+{
+    return Sharpens[Token.Identifier];
+}
+
+const HeatShimmerInstanceData* InspectorInstanceRegister::FindHeatShimmer(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = HeatShimmers.find(Token.Identifier);
+    return (It != HeatShimmers.end()) ? &It->second : nullptr;
+}
+
+const GlitchInstanceData* InspectorInstanceRegister::FindGlitch(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = Glitches.find(Token.Identifier);
+    return (It != Glitches.end()) ? &It->second : nullptr;
+}
+
+const ChromaticAberrationInstanceData* InspectorInstanceRegister::FindChromaticAberration(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = ChromaticAberrations.find(Token.Identifier);
+    return (It != ChromaticAberrations.end()) ? &It->second : nullptr;
+}
+
+const FilmGrainInstanceData* InspectorInstanceRegister::FindFilmGrain(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = FilmGrains.find(Token.Identifier);
+    return (It != FilmGrains.end()) ? &It->second : nullptr;
+}
+
+const LensDistortionInstanceData* InspectorInstanceRegister::FindLensDistortion(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = LensDistortions.find(Token.Identifier);
+    return (It != LensDistortions.end()) ? &It->second : nullptr;
+}
+
+const ScanlinesInstanceData* InspectorInstanceRegister::FindScanlines(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = ScanlinesEntries.find(Token.Identifier);
+    return (It != ScanlinesEntries.end()) ? &It->second : nullptr;
+}
+
+const SharpenInstanceData* InspectorInstanceRegister::FindSharpen(OutlinerSlotToken Token) const noexcept
+{
+    const auto It = Sharpens.find(Token.Identifier);
+    return (It != Sharpens.end()) ? &It->second : nullptr;
 }
 
 namespace
@@ -411,7 +721,7 @@ IesLightData& InspectorInstanceRegister::AccessIesLight(
         const std::string Combined = Entry.Title + " " + Entry.Subtitle + " " + Entry.DomainTag;
         if (ContainsLower(Combined, "wall"))        It->second.ProfilePresetIndex = 1u;
         else if (ContainsLower(Combined, "batwing"))It->second.ProfilePresetIndex = 2u;
-        else if (ContainsLower(Combined, "ece"))    { It->second.ProfilePresetIndex = 3u; It->second.FieldAngleDegrees = 58.0f; It->second.RangeMeters = 120.0f; }
+        else if (ContainsLower(Combined, "ece"))    { It->second.ProfilePresetIndex = 3u; It->second.LuminousFlux = 1650.0f; It->second.KelvinTemperature = 4300.0f; It->second.FieldAngleDegrees = 58.0f; It->second.CutoffPitchDegrees = -1.0f; It->second.RangeMeters = 120.0f; }
         else if (ContainsLower(Combined, "sae"))    { It->second.ProfilePresetIndex = 4u; It->second.FieldAngleDegrees = 54.0f; It->second.RangeMeters = 110.0f; }
         else if (ContainsLower(Combined, "high"))   { It->second.ProfilePresetIndex = 5u; It->second.FieldAngleDegrees = 36.0f; It->second.RangeMeters = 180.0f; }
         else if (ContainsLower(Combined, "fog"))    { It->second.ProfilePresetIndex = 6u; It->second.FieldAngleDegrees = 82.0f; }
@@ -454,7 +764,13 @@ EnvironmentLightInstanceData& InspectorInstanceRegister::AccessEnvironmentLight(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = EnvironmentLights.try_emplace(Token.Identifier);
-    if (Inserted) It->second.SkyRadiance = Scene.SkyRadiance;
+    if (Inserted)
+    {
+        if (Scene.SkyRadiance.R > 0.01f || Scene.SkyRadiance.G > 0.01f || Scene.SkyRadiance.B > 0.01f)
+        {
+            It->second.SkyRadiance = { 0.3467f, 0.4564f, 0.6038f }; // Project Zero #9FB4CC default
+        }
+    }
     return It->second;
 }
 
@@ -565,16 +881,59 @@ void InspectorInstanceRegister::CombineIntoScene(
     float    CombinedSaturation   = 1.0f;
     float    CombinedContrast     = 1.0f;
     float    CombinedVignette     = 0.0f;
+    float    CombinedBloom        = 0.0f;
+
+    bool     ActiveChromatic      = false;
+    float    CombinedChromaticAmt = 0.0f;
+    bool     CombinedChromaticRad = true;
+
+    bool     ActiveFilmGrain      = false;
+    float    CombinedGrainAmt     = 0.0f;
+    float    CombinedGrainSize    = 1.0f;
+    bool     CombinedGrainCol     = false;
+    float    CombinedGrainLuma    = 0.65f;
+
+    bool     ActiveDistortion     = false;
+    float    CombinedDistortK1    = 0.0f;
+    float    CombinedDistortScale = 1.0f;
+
+    bool     ActiveScanlines      = false;
+    float    CombinedScanAmt      = 0.0f;
+    float    CombinedScanDensity  = 1.0f;
+
+    bool     ActiveSharpen        = false;
+    float    CombinedSharpAmt     = 0.0f;
+    float    CombinedSharpRadius  = 1.0f;
+    float    CombinedSharpThresh  = 0.02f;
+
+    bool     ActiveHeatShimmer    = false;
+    float    CombinedShimmerAmt   = 0.0f;
+    float    CombinedShimmerSpd   = 1.2f;
+    float    CombinedShimmerScl   = 1.0f;
+
+    bool     ActiveGlitch         = false;
+    float    CombinedGlitchAmt    = 0.0f;
+    float    CombinedGlitchBlock  = 16.0f;
+    float    CombinedGlitchSplit  = 0.35f;
+
+    bool     ActiveRainbow        = false;
+    float    CombinedRainbowInt   = 0.0f;
+    float    CombinedRainbowSec   = 0.35f;
+
+    bool     ActivePrecipitation  = false;
+    float    CombinedPrecipFogMul = 0.0f;
+
     MotionBlurInstanceData CombinedMotionBlur {};
     CombinedMotionBlur.Enabled    = false;
     GeometricRaster::HeightFogConfiguration CombinedHeightFog {};
 
-    bool     FoundAnyAtmo      = false;
-    bool     FoundAnySun       = false;
-    bool     FoundAnyCloud     = false;
-    bool     FoundAnyMoon      = false;
-    bool     FoundAnyStar      = false;
-    bool     FoundAnyWind      = false;
+    bool     FoundAnyAtmo       = false;
+    bool     FoundAnySun        = false;
+    bool     FoundAnyCloud      = false;
+    bool     FoundAnyLocalCloud = false;
+    bool     FoundAnyMoon       = false;
+    bool     FoundAnyStar       = false;
+    bool     FoundAnyWind       = false;
 
     float    CombinedSunGain   = 0.0f;
     Mathematics::LinearRGB CombinedSunIrradiance { 0.0f, 0.0f, 0.0f };
@@ -662,14 +1021,19 @@ void InspectorInstanceRegister::CombineIntoScene(
         }
         else if (Tag == "env:local-cloud")
         {
+            FoundAnyLocalCloud = true;
             if (Visible)
             {
-                if (const auto It = LocalClouds.find(Key); It != LocalClouds.end())
+                LocalCloudInstanceData DefaultLC {};
+                DefaultLC.Volume.LocalEnabled = true;
+                if (std::fabs(Entry.PositionX) > 1.0e-3f || std::fabs(Entry.PositionY) > 1.0e-3f || std::fabs(Entry.PositionZ) > 1.0e-3f)
                 {
-                    auto Vol = It->second.Volume;
-                    Vol.LocalEnabled = true;
-                    Scene.Atmosphere.LocalClouds.push_back(Vol);
+                    DefaultLC.Volume.VolumeCenterMeters = { Entry.PositionX, Entry.PositionY, Entry.PositionZ };
                 }
+                const auto It = LocalClouds.find(Key);
+                auto Vol = (It != LocalClouds.end()) ? It->second.Volume : DefaultLC.Volume;
+                Vol.LocalEnabled = true;
+                Scene.Atmosphere.LocalClouds.push_back(Vol);
             }
         }
         else if (Tag == "env:moon")
@@ -680,9 +1044,29 @@ void InspectorInstanceRegister::CombineIntoScene(
                 if (const auto It = Moons.find(Key); It != Moons.end())
                 {
                     Scene.Atmosphere.Moons[ActiveMoonCount] = It->second.Moon;
+                    Scene.Atmosphere.Moons[ActiveMoonCount].Visible = true;
+                    ++ActiveMoonCount;
+
+                    // When authoring multiple visible moon slots within a single Project Zero Moon inspector entry, emit secondary visible slots
+                    if (It->second.SlotsInitialized)
+                    {
+                        for (uint32_t S = 0u; S < 6u && ActiveMoonCount < 6u; ++S)
+                        {
+                            if (S == It->second.ActiveSlotIndex) continue;
+                            if (It->second.Slots[S].Visible)
+                            {
+                                Scene.Atmosphere.Moons[ActiveMoonCount] = It->second.Slots[S];
+                                Scene.Atmosphere.Moons[ActiveMoonCount].Visible = true;
+                                ++ActiveMoonCount;
+                            }
+                        }
+                    }
                 }
-                Scene.Atmosphere.Moons[ActiveMoonCount].Visible = true;
-                ++ActiveMoonCount;
+                else
+                {
+                    Scene.Atmosphere.Moons[ActiveMoonCount].Visible = true;
+                    ++ActiveMoonCount;
+                }
             }
         }
         else if (Tag == "env:stars")
@@ -851,7 +1235,153 @@ void InspectorInstanceRegister::CombineIntoScene(
                     CombinedSaturation  *= PP.SaturationGain;
                     CombinedContrast    *= PP.ContrastGain;
                     CombinedVignette     = std::max(CombinedVignette, PP.VignetteStrength);
+                    CombinedBloom        = std::max(CombinedBloom, PP.BloomIntensity);
+                    if (PP.ChromaticShift > 1.0e-4f)
+                    {
+                        ActiveChromatic      = true;
+                        CombinedChromaticAmt = std::max(CombinedChromaticAmt, std::clamp(PP.ChromaticShift, 0.0f, 1.0f));
+                    }
                     ActiveExposureOrPost = true;
+                }
+            }
+        }
+        else if (Tag == "env:chromatic-aberration" || Tag == "chromatic")
+        {
+            if (Visible)
+            {
+                ChromaticAberrationInstanceData DefaultCA {};
+                const auto It  = ChromaticAberrations.find(Key);
+                const auto& CA = (It != ChromaticAberrations.end()) ? It->second : DefaultCA;
+                if (CA.Enabled && CA.StrengthPx > 1.0e-4f)
+                {
+                    ActiveChromatic      = true;
+                    CombinedChromaticAmt = std::max(CombinedChromaticAmt, std::clamp(CA.StrengthPx / 12.0f, 0.0f, 1.0f));
+                    CombinedChromaticRad = (CA.ModeIndex == 0u);
+                }
+            }
+        }
+        else if (Tag == "env:film-grain" || Tag == "grain")
+        {
+            if (Visible)
+            {
+                FilmGrainInstanceData DefaultFG {};
+                const auto It  = FilmGrains.find(Key);
+                const auto& FG = (It != FilmGrains.end()) ? It->second : DefaultFG;
+                if (FG.Enabled && FG.Amount > 1.0e-4f)
+                {
+                    ActiveFilmGrain   = true;
+                    CombinedGrainAmt  = std::max(CombinedGrainAmt, std::clamp(FG.Amount, 0.0f, 1.0f));
+                    CombinedGrainSize = std::clamp(FG.SizePx, 0.5f, 4.0f);
+                    CombinedGrainCol  = CombinedGrainCol || FG.Coloured;
+                    CombinedGrainLuma = std::clamp(FG.LuminanceResponse, 0.0f, 1.0f);
+                }
+            }
+        }
+        else if (Tag == "env:lens-distortion" || Tag == "distortion")
+        {
+            if (Visible)
+            {
+                LensDistortionInstanceData DefaultLD {};
+                const auto It  = LensDistortions.find(Key);
+                const auto& LD = (It != LensDistortions.end()) ? It->second : DefaultLD;
+                if (LD.Enabled && (std::fabs(LD.Distortion) > 1.0e-4f || std::fabs(LD.Scale - 1.0f) > 1.0e-4f))
+                {
+                    ActiveDistortion     = true;
+                    CombinedDistortK1    = std::clamp(LD.Distortion * 0.5f, -0.5f, 0.5f);
+                    CombinedDistortScale = std::clamp(LD.Scale, 0.5f, 1.5f);
+                }
+            }
+        }
+        else if (Tag == "env:scanlines" || Tag == "scanlines")
+        {
+            if (Visible)
+            {
+                ScanlinesInstanceData DefaultSL {};
+                const auto It  = ScanlinesEntries.find(Key);
+                const auto& SL = (It != ScanlinesEntries.end()) ? It->second : DefaultSL;
+                if (SL.Enabled && SL.Intensity > 1.0e-4f)
+                {
+                    ActiveScanlines     = true;
+                    CombinedScanAmt     = std::max(CombinedScanAmt, std::clamp(SL.Intensity, 0.0f, 1.0f));
+                    CombinedScanDensity = std::clamp(SL.LineCount / 90.0f, 0.25f, 4.0f);
+                }
+            }
+        }
+        else if (Tag == "env:sharpen" || Tag == "sharpen")
+        {
+            if (Visible)
+            {
+                SharpenInstanceData DefaultSH {};
+                const auto It  = Sharpens.find(Key);
+                const auto& SH = (It != Sharpens.end()) ? It->second : DefaultSH;
+                if (SH.Enabled && SH.Amount > 1.0e-4f)
+                {
+                    ActiveSharpen       = true;
+                    CombinedSharpAmt    = std::max(CombinedSharpAmt, std::clamp(SH.Amount, 0.0f, 2.0f));
+                    CombinedSharpRadius = std::clamp(SH.RadiusPx, 0.5f, 3.0f);
+                    CombinedSharpThresh = std::clamp(SH.Threshold, 0.0f, 0.25f);
+                }
+            }
+        }
+        else if (Tag == "env:heat-shimmer" || Tag == "heat-shimmer")
+        {
+            if (Visible)
+            {
+                HeatShimmerInstanceData DefaultHS {};
+                const auto It  = HeatShimmers.find(Key);
+                const auto& HS = (It != HeatShimmers.end()) ? It->second : DefaultHS;
+                if (HS.Enabled && HS.Strength > 1.0e-4f)
+                {
+                    ActiveHeatShimmer  = true;
+                    CombinedShimmerAmt = std::max(CombinedShimmerAmt, std::clamp(HS.Strength, 0.0f, 1.0f));
+                    CombinedShimmerSpd = std::clamp(HS.Speed, 0.0f, 5.0f);
+                    CombinedShimmerScl = std::clamp(HS.Scale, 0.2f, 4.0f);
+                }
+            }
+        }
+        else if (Tag == "env:glitch" || Tag == "glitch")
+        {
+            if (Visible)
+            {
+                GlitchInstanceData DefaultGL {};
+                const auto It  = Glitches.find(Key);
+                const auto& GL = (It != Glitches.end()) ? It->second : DefaultGL;
+                if (GL.Enabled && GL.Intensity > 1.0e-4f)
+                {
+                    ActiveGlitch        = true;
+                    CombinedGlitchAmt   = std::max(CombinedGlitchAmt, std::clamp(GL.Intensity, 0.0f, 1.0f));
+                    CombinedGlitchBlock = std::clamp(GL.BlockSizePx, 2.0f, 64.0f);
+                    CombinedGlitchSplit = std::clamp(GL.RgbSplitPx / 16.0f, 0.0f, 1.0f);
+                }
+            }
+        }
+        else if (Tag == "env:rainbow")
+        {
+            if (Visible)
+            {
+                RainbowInstanceData DefaultRB {};
+                const auto It  = Rainbows.find(Key);
+                const auto& RB = (It != Rainbows.end()) ? It->second : DefaultRB;
+                if (RB.Enabled && RB.PrimaryIntensity > 1.0e-4f)
+                {
+                    ActiveRainbow      = true;
+                    CombinedRainbowInt = std::max(CombinedRainbowInt, std::clamp(RB.PrimaryIntensity, 0.0f, 2.0f));
+                    CombinedRainbowSec = std::clamp(RB.SecondaryIntensity, 0.0f, 1.0f);
+                }
+            }
+        }
+        else if (Tag == "env:precipitation")
+        {
+            if (Visible)
+            {
+                PrecipitationInstanceData DefaultPR {};
+                DefaultPR.Enabled = true;
+                const auto It  = Precipitations.find(Key);
+                const auto& PR = (It != Precipitations.end()) ? It->second : DefaultPR;
+                if (PR.Enabled && PR.RateMultiplier > 1.0e-3f)
+                {
+                    ActivePrecipitation  = true;
+                    CombinedPrecipFogMul = std::max(CombinedPrecipFogMul, std::clamp(PR.RateMultiplier * 0.0028f, 0.0f, 0.035f));
                 }
             }
         }
@@ -872,23 +1402,43 @@ void InspectorInstanceRegister::CombineIntoScene(
         }
     }
 
-    // Sync active multi-instance luminaires into WorldSceneSpecification (PointLights & Heitz LTC AreaLights)
-    const bool AuthoredLuminairesPresent = !PointLights.empty() || !SpotLights.empty() || !IesLights.empty() ||
-                                           !AreaLights.empty()  || !TubeLights.empty() || !LedLights.empty() || !LedStrips.empty();
-    if (AuthoredLuminairesPresent)
+    // Sync active multi-instance luminaires into WorldSceneSpecification while preserving untouched pre-authored Studio softboxes
+    bool FoundAnyPointSlot = false;
+    bool FoundAnyAreaSlot  = false;
+    std::vector<GeometricRaster::DirectPointLightSpec>   CombinedPointLights {};
+    std::vector<GeometricRaster::PolygonalAreaQuadLight> CombinedAreaLights  {};
+    std::size_t PreAuthoredAreaCursor = 0u;
+
+    for (const auto& E : Outliner.QueryEntries())
     {
-        std::vector<GeometricRaster::DirectPointLightSpec>   CombinedPointLights {};
-        std::vector<GeometricRaster::PolygonalAreaQuadLight> CombinedAreaLights  {};
-        for (const auto& E : Outliner.QueryEntries())
+        if (E.Category == ConstructSlotCategory::Folder) continue;
+        const uint64_t         Key      = E.Token.Identifier;
+        const bool             Visible  = Outliner.QueryEffectiveVisibility(E.Token);
+        const std::string_view Tag      = E.DomainTag;
+        const Mathematics::Axis3D PosWorld { E.PositionX, E.PositionY, E.PositionZ };
+
+        const auto CombineTint = [](const Mathematics::LinearRGB& SourceRgb, float Kelvin) noexcept -> Mathematics::LinearRGB
         {
-            if (E.Category == ConstructSlotCategory::Folder || !Outliner.QueryEffectiveVisibility(E.Token)) continue;
-            const uint64_t Key = E.Token.Identifier;
-            const Mathematics::Axis3D PosWorld { E.PositionX, E.PositionY, E.PositionZ };
-            const auto CombineTint = [](const Mathematics::LinearRGB& SourceRgb, float Kelvin) noexcept -> Mathematics::LinearRGB
-            {
-                const auto K = InspectorPrimitives::ComputeKelvinRgb(Kelvin);
-                return { SourceRgb.R * K.R, SourceRgb.G * K.G, SourceRgb.B * K.B };
-            };
+            const auto K = InspectorPrimitives::ComputeKelvinRgb(Kelvin);
+            return { SourceRgb.R * K.R, SourceRgb.G * K.G, SourceRgb.B * K.B };
+        };
+
+        Mathematics::Axis3D BasisRight { 1.0f, 0.0f, 0.0f };
+        Mathematics::Axis3D BasisUp    { 0.0f, 1.0f, 0.0f };
+        Mathematics::Axis3D BasisNorm  { 0.0f, 0.0f, 1.0f };
+        Mathematics::EvaluateEulerZyxBasisDegrees({ E.RotationX, E.RotationY, E.RotationZ }, BasisRight, BasisUp, BasisNorm);
+
+        const bool IsPointSlot =
+            Tag == "light:point" || Tag == "light:spot" || Tag == "light:led" ||
+            (Tag == "light:ies" && IesLights.find(Key) != IesLights.end()) ||
+            PointLights.find(Key) != PointLights.end() ||
+            SpotLights.find(Key) != SpotLights.end() ||
+            LedLights.find(Key) != LedLights.end();
+
+        if (IsPointSlot)
+        {
+            FoundAnyPointSlot = true;
+            if (!Visible) continue;
             if (const auto It = PointLights.find(Key); It != PointLights.end())
             {
                 const auto& P = It->second;
@@ -913,7 +1463,8 @@ void InspectorInstanceRegister::CombineIntoScene(
                 GeometricRaster::DirectPointLightSpec Spec {};
                 Spec.PositionWorld = PosWorld; Spec.RangeMeters = I.RangeMeters;
                 Spec.Color = CombineTint(I.RadiantTint, I.KelvinTemperature);
-                Spec.Intensity = (I.LuminousFlux * I.ProfileMultiplier) / (4.0f * Frontier::Constants::PiFloat); Spec.RadiusMeters = 0.08f;
+                Spec.Intensity = (I.LuminousFlux * I.ProfileMultiplier) / (4.0f * Frontier::Constants::PiFloat);
+                Spec.RadiusMeters = 0.08f;
                 CombinedPointLights.push_back(Spec);
             }
             else if (const auto It = LedLights.find(Key); It != LedLights.end())
@@ -926,61 +1477,159 @@ void InspectorInstanceRegister::CombineIntoScene(
                 Spec.RadiusMeters = L.PackageDiameterMm * 0.0005f;
                 CombinedPointLights.push_back(Spec);
             }
-            else if (const auto It = AreaLights.find(Key); It != AreaLights.end())
+            else if (Tag == "light:spot")
             {
-                const auto& A = It->second;
+                SpotLightData Def {};
+                GeometricRaster::DirectPointLightSpec Spec {};
+                Spec.PositionWorld = PosWorld; Spec.RangeMeters = Def.ReachMeters;
+                Spec.Color = CombineTint(Def.RadiantTint, Def.KelvinTemperature);
+                Spec.Intensity = Def.IntensityCandela; Spec.RadiusMeters = Def.SourceRadiusMeters;
+                CombinedPointLights.push_back(Spec);
+            }
+            else if (Tag == "light:led")
+            {
+                LedLightData Def {};
+                GeometricRaster::DirectPointLightSpec Spec {};
+                Spec.PositionWorld = PosWorld; Spec.RangeMeters = 18.0f;
+                Spec.Color = CombineTint(Def.RadiantTint, Def.KelvinTemperature);
+                Spec.Intensity = (Def.DriverWatts * Def.EfficacyLmPerW * Def.Dimmer) / (2.0f * Frontier::Constants::PiFloat);
+                Spec.RadiusMeters = Def.PackageDiameterMm * 0.0005f;
+                CombinedPointLights.push_back(Spec);
+            }
+            else
+            {
+                PointLightData Def {};
+                GeometricRaster::DirectPointLightSpec Spec {};
+                Spec.PositionWorld = PosWorld; Spec.RangeMeters = Def.ReachMeters;
+                Spec.Color = CombineTint(Def.RadiantTint, Def.KelvinTemperature);
+                Spec.Intensity = Def.IntensityCandela; Spec.RadiusMeters = Def.SourceRadiusMeters;
+                CombinedPointLights.push_back(Spec);
+            }
+            continue;
+        }
+
+        const bool IsAreaSlot =
+            Tag == "light:area" || Tag == "light:tube" || Tag == "light:led-strip" ||
+            AreaLights.find(Key) != AreaLights.end() ||
+            TubeLights.find(Key) != TubeLights.end() ||
+            LedStrips.find(Key) != LedStrips.end();
+
+        if (IsAreaSlot)
+        {
+            FoundAnyAreaSlot = true;
+            if (const auto It = AreaLights.find(Key); It != AreaLights.end())
+            {
+                const auto& A      = It->second;
                 const float AreaM2 = std::max(0.01f, A.WidthMeters * A.HeightMeters);
-                const float RadScale = (A.LuminousFlux / AreaM2) * 0.004f;
-                const auto  C = CombineTint(A.RadiantTint, A.KelvinTemperature);
+                const float RadScl = (A.LuminousFlux / AreaM2) * 0.004f;
+                const auto  C      = CombineTint(A.RadiantTint, A.KelvinTemperature);
                 GeometricRaster::PolygonalAreaQuadLight Quad {};
                 Quad.CenterWorld      = PosWorld;
+                Quad.RightTangent     = BasisRight;
+                Quad.UpBitangent      = BasisUp;
                 Quad.HalfWidthMeters  = A.WidthMeters * 0.5f;
                 Quad.HalfHeightMeters = A.HeightMeters * 0.5f;
-                Quad.EmittedRadiance  = { C.R * RadScale, C.G * RadScale, C.B * RadScale };
+                Quad.EmittedRadiance  = Visible ? Mathematics::LinearRGB{ C.R * RadScl, C.G * RadScl, C.B * RadScl }
+                                                : Mathematics::LinearRGB{ 0.0f, 0.0f, 0.0f };
                 Quad.TwoSidedEmission = A.TwoSidedRadiator;
                 CombinedAreaLights.push_back(Quad);
+                if (Tag == "light:area" && PreAuthoredAreaCursor < Scene.AreaLights.size()) ++PreAuthoredAreaCursor;
             }
-            else if (const auto It = TubeLights.find(Key); It != TubeLights.end())
+            else if (Tag == "light:area" && PreAuthoredAreaCursor < Scene.AreaLights.size())
             {
-                const auto& T = It->second;
-                const float AreaM2   = std::max(0.01f, T.LengthMeters * T.TubeRadiusMeters * 2.0f);
-                const float RadScale = (T.LuminousFlux / AreaM2) * 0.003f;
-                const auto  C = CombineTint(T.RadiantTint, T.KelvinTemperature);
-                GeometricRaster::PolygonalAreaQuadLight Quad {};
-                Quad.CenterWorld      = PosWorld;
-                Quad.HalfWidthMeters  = T.LengthMeters * 0.5f;
-                Quad.HalfHeightMeters = T.TubeRadiusMeters;
-                Quad.EmittedRadiance  = { C.R * RadScale, C.G * RadScale, C.B * RadScale };
-                Quad.TwoSidedEmission = true;
+                // Preserve untouched pre-authored Studio Softbox slot (visibility & pose synced by AreaLightBindings)
+                auto Quad = Scene.AreaLights[PreAuthoredAreaCursor++];
+                if (!Visible) Quad.EmittedRadiance = { 0.0f, 0.0f, 0.0f };
                 CombinedAreaLights.push_back(Quad);
             }
-            else if (const auto It = LedStrips.find(Key); It != LedStrips.end())
+            else if (Tag == "light:area")
             {
-                const auto& S = It->second;
-                const float TotalLm  = S.LumensPerMetre * S.LengthMeters * S.Dimmer;
-                const float AreaM2   = std::max(0.01f, S.LengthMeters * 0.02f);
-                const float RadScale = (TotalLm / AreaM2) * 0.002f;
-                const auto  C = CombineTint(S.RadiantTint, S.KelvinTemperature);
-                GeometricRaster::PolygonalAreaQuadLight Quad {};
-                Quad.CenterWorld      = PosWorld;
-                Quad.HalfWidthMeters  = S.LengthMeters * 0.5f;
-                Quad.HalfHeightMeters = 0.015f;
-                Quad.EmittedRadiance  = { C.R * RadScale, C.G * RadScale, C.B * RadScale };
-                Quad.TwoSidedEmission = false;
-                CombinedAreaLights.push_back(Quad);
+                if (Visible)
+                {
+                    AreaLightData Def {};
+                    const float AreaM2 = std::max(0.01f, Def.WidthMeters * Def.HeightMeters);
+                    const float RadScl = (Def.LuminousFlux / AreaM2) * 0.004f;
+                    const auto  C      = CombineTint(Def.RadiantTint, Def.KelvinTemperature);
+                    GeometricRaster::PolygonalAreaQuadLight Quad {};
+                    Quad.CenterWorld      = PosWorld;
+                    Quad.RightTangent     = BasisRight;
+                    Quad.UpBitangent      = BasisUp;
+                    Quad.HalfWidthMeters  = Def.WidthMeters * 0.5f;
+                    Quad.HalfHeightMeters = Def.HeightMeters * 0.5f;
+                    Quad.EmittedRadiance  = { C.R * RadScl, C.G * RadScl, C.B * RadScl };
+                    Quad.TwoSidedEmission = Def.TwoSidedRadiator;
+                    CombinedAreaLights.push_back(Quad);
+                }
+            }
+            else if (Tag == "light:tube" || TubeLights.find(Key) != TubeLights.end())
+            {
+                if (Visible)
+                {
+                    TubeLightData Def {};
+                    const auto  It     = TubeLights.find(Key);
+                    const auto& T      = (It != TubeLights.end()) ? It->second : Def;
+                    const float AreaM2 = std::max(0.01f, T.LengthMeters * T.TubeRadiusMeters * 2.0f);
+                    const float RadScl = (T.LuminousFlux / AreaM2) * 0.003f;
+                    const auto  C      = CombineTint(T.RadiantTint, T.KelvinTemperature);
+                    GeometricRaster::PolygonalAreaQuadLight Quad {};
+                    Quad.CenterWorld      = PosWorld;
+                    Quad.RightTangent     = BasisRight;
+                    Quad.UpBitangent      = BasisUp;
+                    Quad.HalfWidthMeters  = T.LengthMeters * 0.5f;
+                    Quad.HalfHeightMeters = T.TubeRadiusMeters;
+                    Quad.EmittedRadiance  = { C.R * RadScl, C.G * RadScl, C.B * RadScl };
+                    Quad.TwoSidedEmission = true;
+                    CombinedAreaLights.push_back(Quad);
+                }
+            }
+            else if (Tag == "light:led-strip" || LedStrips.find(Key) != LedStrips.end())
+            {
+                if (Visible)
+                {
+                    LedStripData Def {};
+                    const auto  It      = LedStrips.find(Key);
+                    const auto& S       = (It != LedStrips.end()) ? It->second : Def;
+                    const float TotalLm = S.LumensPerMetre * S.LengthMeters * S.Dimmer;
+                    const float AreaM2  = std::max(0.01f, S.LengthMeters * 0.02f);
+                    const float RadScl  = (TotalLm / AreaM2) * 0.002f;
+                    const auto  C       = CombineTint(S.RadiantTint, S.KelvinTemperature);
+                    GeometricRaster::PolygonalAreaQuadLight Quad {};
+                    Quad.CenterWorld      = PosWorld;
+                    Quad.RightTangent     = BasisRight;
+                    Quad.UpBitangent      = BasisUp;
+                    Quad.HalfWidthMeters  = S.LengthMeters * 0.5f;
+                    Quad.HalfHeightMeters = 0.015f;
+                    Quad.EmittedRadiance  = { C.R * RadScl, C.G * RadScl, C.B * RadScl };
+                    Quad.TwoSidedEmission = false;
+                    CombinedAreaLights.push_back(Quad);
+                }
             }
         }
-        if (!CombinedPointLights.empty()) Scene.PointLights = std::move(CombinedPointLights);
-        if (!CombinedAreaLights.empty())  Scene.AreaLights  = std::move(CombinedAreaLights);
     }
 
-    if (FoundAnyAtmo)
+    if (FoundAnyPointSlot || EverObservedPointLights || !PointLights.empty() || !SpotLights.empty() || !LedLights.empty())
     {
+        EverObservedPointLights = FoundAnyPointSlot;
+        Scene.PointLights       = std::move(CombinedPointLights);
+        ++Scene.DynamicLightGeneration;
+    }
+    const bool HasAuthoredAreaEdits = !AreaLights.empty() || !TubeLights.empty() || !LedStrips.empty();
+    if (HasAuthoredAreaEdits || EverObservedAreaLights || (FoundAnyAreaSlot && CombinedAreaLights.size() != Scene.AreaLights.size()))
+    {
+        EverObservedAreaLights = FoundAnyAreaSlot;
+        Scene.AreaLights       = std::move(CombinedAreaLights);
+        ++Scene.DynamicLightGeneration;
+    }
+
+    if (FoundAnyAtmo || EverObservedAtmo)
+    {
+        EverObservedAtmo                          = FoundAnyAtmo;
         Scene.Atmosphere.Medium.AtmosphereEnabled = (ActiveAtmosCount > 0u);
         if (DisplaySettings) DisplaySettings->AtmosphereSkyEnabled = (ActiveAtmosCount > 0u);
     }
-    if (FoundAnySun)
+    if (FoundAnySun || EverObservedSun)
     {
+        EverObservedSun                     = FoundAnySun;
         Scene.Atmosphere.Solar.SolarEnabled = (ActiveSunCount > 0u);
         if (ActiveSunCount > 0u)
         {
@@ -992,26 +1641,54 @@ void InspectorInstanceRegister::CombineIntoScene(
             Scene.Sun.SolarIrradiance = { 0.0f, 0.0f, 0.0f };
         }
     }
-    if (FoundAnyCloud)
+    if (FoundAnyCloud || EverObservedClouds)
     {
+        EverObservedClouds                    = FoundAnyCloud;
         Scene.Atmosphere.Clouds.CloudsEnabled = (ActiveCloudCount > 0u);
         if (DisplaySettings) DisplaySettings->VolumetricCloudsEnabled = (ActiveCloudCount > 0u);
     }
-    if (FoundAnyMoon)
+    if (FoundAnyLocalCloud || EverObservedLocalClouds)
     {
+        EverObservedLocalClouds = FoundAnyLocalCloud;
+        if (Scene.Atmosphere.LocalClouds.empty())
+        {
+            Scene.Atmosphere.LocalCloud.LocalEnabled = false;
+        }
+        else
+        {
+            Scene.Atmosphere.LocalCloud              = Scene.Atmosphere.LocalClouds.front();
+            Scene.Atmosphere.LocalCloud.LocalEnabled = true;
+        }
+    }
+    if (FoundAnyMoon || EverObservedMoons)
+    {
+        EverObservedMoons = FoundAnyMoon;
         for (uint32_t Slot = ActiveMoonCount; Slot < 6u; ++Slot)
         {
             Scene.Atmosphere.Moons[Slot].Visible = false;
         }
     }
-    if (FoundAnyStar)
+    if (FoundAnyStar || EverObservedStars)
     {
+        EverObservedStars      = FoundAnyStar;
         Scene.Atmosphere.Stars = CombinedStars;
         if (DisplaySettings) DisplaySettings->CelestialStarsEnabled = (ActiveStarCount > 0u);
     }
     if (FoundAnyHeightFog && ActiveHeightFogCount > 0u)
     {
         Scene.Atmosphere.Fog.HeightFog = CombinedHeightFog;
+        if (ActivePrecipitation)
+        {
+            Scene.Atmosphere.Fog.HeightFog.Density = std::clamp(
+                Scene.Atmosphere.Fog.HeightFog.Density + CombinedPrecipFogMul, 0.0f, 0.25f);
+        }
+    }
+    else if (ActivePrecipitation)
+    {
+        Scene.Atmosphere.Fog.HeightFog.Enabled             = true;
+        Scene.Atmosphere.Fog.HeightFog.Density             = CombinedPrecipFogMul;
+        Scene.Atmosphere.Fog.HeightFog.FalloffHeightMeters = 28.0f;
+        Scene.Atmosphere.Fog.HeightFog.HeightColour        = { 0.72f, 0.78f, 0.86f };
     }
     else
     {
@@ -1030,8 +1707,9 @@ void InspectorInstanceRegister::CombineIntoScene(
         Scene.Atmosphere.LensFlare.Enabled = false;
     }
 
-    if (FoundAnyWind)
+    if (FoundAnyWind || EverObservedWind)
     {
+        EverObservedWind              = FoundAnyWind;
         Scene.Atmosphere.Wind.Enabled = (ActiveWindCount > 0u);
         if (ActiveWindCount > 0u)
         {
@@ -1071,21 +1749,91 @@ void InspectorInstanceRegister::CombineIntoScene(
             }
         }
 
+        // Resolve active Camera optics, vignette & motion blur switches before final post-process stack
+        for (const auto& Entry : Outliner.QueryEntries())
+        {
+            if (!Outliner.QueryEffectiveVisibility(Entry.Token)) continue;
+            if (Entry.DomainTag == "camera:perspective" ||
+                Entry.DomainTag == "camera:orthographic" ||
+                Entry.DomainTag == "camera:cinematic" ||
+                Entry.DomainTag == "camera:primary" ||
+                Entry.DomainTag == "scene:camera")
+            {
+                if (const auto It = Cameras.find(Entry.Token.Identifier); It != Cameras.end())
+                {
+                    const auto& Cam = It->second;
+                    DisplaySettings->CameraFocalLengthMm      = std::clamp(Cam.FocalLengthMm, 12.0f, 200.0f);
+                    DisplaySettings->CameraSensorWidthMm      = std::clamp(Cam.SensorWidthMm, 12.0f, 70.0f);
+                    DisplaySettings->CameraApertureFStop      = std::clamp(Cam.ApertureFStop, 1.2f, 22.0f);
+                    DisplaySettings->CameraFocusDistanceM     = std::clamp(Cam.FocusDistanceMeters, 0.3f, 100.0f);
+                    DisplaySettings->CameraRollDegrees        = std::clamp(Cam.CameraRollDegrees, -45.0f, 45.0f);
+                    DisplaySettings->CameraNearClipMeters     = std::clamp(Cam.NearClipM, 0.01f, 10.0f);
+                    DisplaySettings->CameraFarClipMeters      = std::clamp(Cam.FarClipM, 100.0f, 100000.0f);
+                    DisplaySettings->CameraFlySpeedMps        = std::clamp(Cam.FlySpeed * 6.0f, 0.5f, 120.0f);
+                    DisplaySettings->CameraSprintMultiplier   = std::clamp(Cam.SprintMultiplier, 1.0f, 10.0f);
+                    DisplaySettings->CameraPitchLimitDeg      = std::clamp(Cam.PitchLimitDeg, 30.0f, 89.5f);
+                    DisplaySettings->CameraLagAuthored        = Cam.LagAuthored;
+                    DisplaySettings->CameraLocationLagEnabled = Cam.LocationLagEnabled;
+                    DisplaySettings->CameraLocationLagSpeed   = std::clamp(Cam.LocationLagSpeed, 1.0f, 30.0f);
+                    DisplaySettings->CameraRotationLagEnabled = Cam.RotationLagEnabled;
+                    DisplaySettings->CameraRotationLagSpeed   = std::clamp(Cam.RotationLagSpeed, 1.0f, 30.0f);
+                    DisplaySettings->CameraMaxLagDistanceM    = std::clamp(Cam.MaxLagDistanceM, 0.0f, 20.0f);
+                    if (Cam.VignetteEnabled && Cam.VignetteIntensity > 1.0e-4f)
+                    {
+                        CombinedVignette     = std::max(CombinedVignette, std::clamp(Cam.VignetteIntensity, 0.0f, 1.0f));
+                        ActiveExposureOrPost = true;
+                    }
+                    if (Cam.MotionBlurEnabled && !ActiveMotionBlur)
+                    {
+                        CombinedMotionBlur.Enabled             = true;
+                        CombinedMotionBlur.ShutterAngleDegrees = Cam.ShutterAngleDegrees;
+                        ActiveMotionBlur                       = true;
+                    }
+                    break;
+                }
+            }
+        }
+
         // Apply active Exposure & Post Process components on top of BaseExposureGain
         if (ActiveExposureOrPost)
         {
-            DisplaySettings->ExposureGain          = std::clamp(BaseExposureGain * CombinedExposureMul, 0.0625f, 16.0f);
-            DisplaySettings->PostProcessSaturation = std::clamp(CombinedSaturation, 0.0f, 2.0f);
-            DisplaySettings->PostProcessContrast   = std::clamp(CombinedContrast, 0.5f, 2.0f);
-            DisplaySettings->PostProcessVignette   = std::clamp(CombinedVignette, 0.0f, 1.0f);
+            DisplaySettings->ExposureGain              = std::clamp(BaseExposureGain * CombinedExposureMul, 0.0625f, 16.0f);
+            DisplaySettings->PostProcessSaturation     = std::clamp(CombinedSaturation, 0.0f, 2.0f);
+            DisplaySettings->PostProcessContrast       = std::clamp(CombinedContrast, 0.5f, 2.0f);
+            DisplaySettings->PostProcessVignette       = std::clamp(CombinedVignette, 0.0f, 1.0f);
+            DisplaySettings->PostProcessBloomIntensity = std::clamp(CombinedBloom, 0.0f, 2.0f);
         }
         else
         {
-            DisplaySettings->ExposureGain          = BaseExposureGain;
-            DisplaySettings->PostProcessSaturation = 1.0f;
-            DisplaySettings->PostProcessContrast   = 1.0f;
-            DisplaySettings->PostProcessVignette   = 0.0f;
+            DisplaySettings->ExposureGain              = BaseExposureGain;
+            DisplaySettings->PostProcessSaturation     = 1.0f;
+            DisplaySettings->PostProcessContrast       = 1.0f;
+            DisplaySettings->PostProcessVignette       = 0.0f;
+            DisplaySettings->PostProcessBloomIntensity = 0.0f;
         }
+
+        // Apply all 7 Post Process sub-effects & Rainbow arc (resetting to 0 when disabled/deleted)
+        DisplaySettings->ChromaticAberrationAmount = ActiveChromatic   ? CombinedChromaticAmt : 0.0f;
+        DisplaySettings->ChromaticRadialFalloff    = CombinedChromaticRad;
+        DisplaySettings->FilmGrainAmount           = ActiveFilmGrain   ? CombinedGrainAmt     : 0.0f;
+        DisplaySettings->FilmGrainSize             = CombinedGrainSize;
+        DisplaySettings->FilmGrainColor            = CombinedGrainCol;
+        DisplaySettings->FilmGrainLumaWeight       = CombinedGrainLuma;
+        DisplaySettings->LensDistortionK1          = ActiveDistortion  ? CombinedDistortK1    : 0.0f;
+        DisplaySettings->LensDistortionScale       = ActiveDistortion  ? CombinedDistortScale : 1.0f;
+        DisplaySettings->ScanlinesAmount           = ActiveScanlines   ? CombinedScanAmt      : 0.0f;
+        DisplaySettings->ScanlinesDensity          = CombinedScanDensity;
+        DisplaySettings->SharpenAmount             = ActiveSharpen     ? CombinedSharpAmt     : 0.0f;
+        DisplaySettings->SharpenRadius             = CombinedSharpRadius;
+        DisplaySettings->SharpenThreshold          = CombinedSharpThresh;
+        DisplaySettings->HeatShimmerAmount         = ActiveHeatShimmer ? CombinedShimmerAmt   : 0.0f;
+        DisplaySettings->HeatShimmerSpeed          = CombinedShimmerSpd;
+        DisplaySettings->HeatShimmerScale          = CombinedShimmerScl;
+        DisplaySettings->GlitchAmount              = ActiveGlitch      ? CombinedGlitchAmt    : 0.0f;
+        DisplaySettings->GlitchBlockSize           = CombinedGlitchBlock;
+        DisplaySettings->GlitchColorSplit          = CombinedGlitchSplit;
+        DisplaySettings->RainbowIntensity          = ActiveRainbow     ? CombinedRainbowInt   : 0.0f;
+        DisplaySettings->RainbowSecondaryStrength  = CombinedRainbowSec;
 
         // Apply active Motion Blur component into ViewportDisplaySettings -> GPU MotionBlurPostEntry
         if (ActiveMotionBlur)
@@ -1101,26 +1849,6 @@ void InspectorInstanceRegister::CombineIntoScene(
         else
         {
             DisplaySettings->MotionBlurEnabled = false;
-        }
-        for (const auto& Entry : Outliner.QueryEntries())
-        {
-            if (!Outliner.QueryEffectiveVisibility(Entry.Token)) continue;
-            if (Entry.DomainTag == "camera:perspective" ||
-                Entry.DomainTag == "camera:orthographic" ||
-                Entry.DomainTag == "camera:cinematic" ||
-                Entry.DomainTag == "camera:primary" ||
-                Entry.DomainTag == "scene:camera")
-            {
-                if (const auto It = Cameras.find(Entry.Token.Identifier); It != Cameras.end())
-                {
-                    DisplaySettings->CameraFocalLengthMm  = std::clamp(It->second.FocalLengthMm, 12.0f, 200.0f);
-                    DisplaySettings->CameraSensorWidthMm  = std::clamp(It->second.SensorWidthMm, 12.0f, 70.0f);
-                    DisplaySettings->CameraApertureFStop  = std::clamp(It->second.ApertureFStop, 1.2f, 22.0f);
-                    DisplaySettings->CameraFocusDistanceM = std::clamp(It->second.FocusDistanceMeters, 0.3f, 100.0f);
-                    DisplaySettings->CameraRollDegrees    = std::clamp(It->second.CameraRollDegrees, -45.0f, 45.0f);
-                    break;
-                }
-            }
         }
     }
 }

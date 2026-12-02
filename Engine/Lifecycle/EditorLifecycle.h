@@ -322,6 +322,7 @@ private:
     float                                                            LastMotionBlurRadius = 24.0f;
     uint32_t                                                         LastMotionBlurSamples = 12u;
     float                                                            LastMotionBlurAngle  = 0.0f;
+    uint64_t                                                         LastPostProcessSubSig = 0ull;
     uint64_t                                                         LastOutlinerVisibilitySig = 0ull;
     bool                                                             LastReflectionsEnabled = true;
     bool                                                             LastAaEnabled        = true;

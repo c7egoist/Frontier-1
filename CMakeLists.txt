@@ -1463,6 +1463,13 @@ if(FRONTIER_PROFILE STREQUAL "Editor")
         Engine/Editor/Inspectors/EnvironmentLightInspector.cpp
         Engine/Editor/Inspectors/PostProcessInspector.cpp
         Engine/Editor/Inspectors/ExposureInspector.cpp
+        Engine/Editor/Inspectors/HeatShimmerInspector.cpp
+        Engine/Editor/Inspectors/GlitchInspector.cpp
+        Engine/Editor/Inspectors/ChromaticAberrationInspector.cpp
+        Engine/Editor/Inspectors/FilmGrainInspector.cpp
+        Engine/Editor/Inspectors/LensDistortionInspector.cpp
+        Engine/Editor/Inspectors/ScanlinesInspector.cpp
+        Engine/Editor/Inspectors/SharpenInspector.cpp
         Engine/Editor/Inspectors/AnalyticPrimitiveInspector.cpp
         Engine/Editor/Inspectors/NativeGeometryInspector.cpp
         Engine/Editor/Inspectors/ImportedGeometryInspector.cpp
@@ -1694,6 +1701,7 @@ if(BUILD_TESTING)
     if(FRONTIER_PROFILE STREQUAL "Editor")
         frontier_register_exhibit(EnvironmentConstructValidation        Exhibits/EnvironmentConstructValidation.cpp)
         frontier_register_exhibit(StandaloneInspectorsValidation        Exhibits/StandaloneInspectorsValidation.cpp)
+        frontier_register_exhibit(GeometryInspectorThemeValidation      Exhibits/GeometryInspectorThemeValidation.cpp)
         frontier_register_exhibit(LifecycleValidation                   Exhibits/LifecycleValidation.cpp)
     endif()
     frontier_register_exhibit(WorkspaceRevisionValidation               Exhibits/WorkspaceRevisionValidation.cpp)

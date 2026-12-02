@@ -487,14 +487,25 @@ const OutlinerRecordEntry* OutlinerPanel::FindEntry(OutlinerSlotToken Token) con
     {
         return nullptr;
     }
-    for (const auto& Entry : Entries)
+    if (const auto It = TokenIndexCache.find(Token.Identifier);
+        It != TokenIndexCache.end() &&
+        It->second < Entries.size() &&
+        Entries[It->second].Token == Token)
     {
-        if (Entry.Token == Token)
+        return &Entries[It->second];
+    }
+    TokenIndexCache.clear();
+    TokenIndexCache.reserve(Entries.size());
+    const OutlinerRecordEntry* Found = nullptr;
+    for (std::size_t Idx = 0u; Idx < Entries.size(); ++Idx)
+    {
+        TokenIndexCache[Entries[Idx].Token.Identifier] = Idx;
+        if (Entries[Idx].Token == Token)
         {
-            return &Entry;
+            Found = &Entries[Idx];
         }
     }
-    return nullptr;
+    return Found;
 }
 
 OutlinerRecordEntry* OutlinerPanel::AccessEntry(OutlinerSlotToken Token) noexcept
@@ -503,14 +514,25 @@ OutlinerRecordEntry* OutlinerPanel::AccessEntry(OutlinerSlotToken Token) noexcep
     {
         return nullptr;
     }
-    for (auto& Entry : Entries)
+    if (const auto It = TokenIndexCache.find(Token.Identifier);
+        It != TokenIndexCache.end() &&
+        It->second < Entries.size() &&
+        Entries[It->second].Token == Token)
     {
-        if (Entry.Token == Token)
+        return &Entries[It->second];
+    }
+    TokenIndexCache.clear();
+    TokenIndexCache.reserve(Entries.size());
+    OutlinerRecordEntry* Found = nullptr;
+    for (std::size_t Idx = 0u; Idx < Entries.size(); ++Idx)
+    {
+        TokenIndexCache[Entries[Idx].Token.Identifier] = Idx;
+        if (Entries[Idx].Token == Token)
         {
-            return &Entry;
+            Found = &Entries[Idx];
         }
     }
-    return nullptr;
+    return Found;
 }
 
 bool OutlinerPanel::ContainsNestedSlot(OutlinerSlotToken PotentialEnclosure, OutlinerSlotToken Candidate) const noexcept
@@ -2452,7 +2474,18 @@ void OutlinerPanel::PresentInImGuiPane(double Δt, float ScaleFactor)
         Input.ShortcutGroup ||
         Input.ShortcutAll;
 
-    if (RetainedCanvas.QueryReusableStationary(Sig, ScreenBounds, PhysicalMouse, ForceRebuild) &&
+    const bool CursorInHeaderBand =
+        PointerActiveInPane && (PhysicalMouse.Y <= ScreenBounds.Y + 148.0f * SafeScale);
+    if (!CursorInHeaderBand &&
+        RetainedCanvas.QueryReusableHoverAware(Sig, ScreenBounds, PhysicalMouse, ForceRebuild) &&
+        RetainedCanvas.ReplayInto(PaneCanvasList, PhysicalMouse))
+    {
+        LastPhysicalBounds = ScreenBounds;
+        WorkspaceAppearance::UpdatePanePointerOwnership(this, ScreenBounds, SafeScale, Input, false);
+        return;
+    }
+    if (CursorInHeaderBand &&
+        RetainedCanvas.QueryReusableStationary(Sig, ScreenBounds, PhysicalMouse, ForceRebuild) &&
         RetainedCanvas.ReplayInto(PaneCanvasList, PhysicalMouse))
     {
         LastPhysicalBounds = ScreenBounds;
@@ -2461,9 +2494,20 @@ void OutlinerPanel::PresentInImGuiPane(double Δt, float ScaleFactor)
     }
 
     RetainedCanvas.BeginCapture(PaneCanvasList);
+    RetainedCanvas.ClearInteractiveZones();
     Render(WindowSurface, LogicalBounds, Input, Δt, &ForegroundSurface);
     if (!ForceRebuild)
     {
+        for (const OutlinerRowHitBounds& Row : LastRenderedRowBounds)
+        {
+            RetainedCanvas.RegisterInteractiveZone(Row.PhysicalBounds);
+            // Eye & Lock right-aligned icon cells inside each row so hovering eye/lock updates highlight
+            const float RightEdge = Row.PhysicalBounds.Right();
+            RetainedCanvas.RegisterInteractiveZone(
+                { RightEdge - 58.0f * SafeScale, Row.PhysicalBounds.Y, 28.0f * SafeScale, Row.PhysicalBounds.Height });
+            RetainedCanvas.RegisterInteractiveZone(
+                { RightEdge - 30.0f * SafeScale, Row.PhysicalBounds.Y, 28.0f * SafeScale, Row.PhysicalBounds.Height });
+        }
         RetainedCanvas.EndCapture(PaneCanvasList, Sig, ScreenBounds, PhysicalMouse);
     }
     else

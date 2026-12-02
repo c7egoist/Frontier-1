@@ -76,6 +76,13 @@ struct WorldViewportUniformBlock
     GpuCockpitDisplaySurface    CockpitDisplays[4];               // [0]=HMI, [1]=Cluster, [2]=WindshieldHUD, [3]=OnScreenHUD
     uint4                       GiPortalCounts;                   // x=EmissiveClusters, y=Reserved, z=Surfels, w=Portals|(ClipRanges<<8)
     uint4                       SurfelStepControl;                // x=SurfelPhase, y=EmissiveTris, z=GiFeatureFlags, w=CwbvhTlasCount
+    float4                      PostProcessBloomChromatic;        // x=BloomIntensity, y=ChromaticAmount, z=ChromaticRadialFalloff, w=SpatialPostPassActive
+    float4                      PostProcessGrainParams;           // x=GrainAmount, y=GrainSize, z=GrainColor, w=GrainLumaWeight
+    float4                      PostProcessLensScanParams;        // x=LensDistortionK1, y=LensDistortionScale, z=ScanlinesAmount, w=ScanlinesDensity
+    float4                      PostProcessSharpenTime;           // x=SharpenAmount, y=SharpenRadius, z=SharpenThreshold, w=EffectTimeSeconds
+    float4                      PostProcessShimmerParams;         // x=HeatShimmerAmount, y=HeatShimmerSpeed, z=HeatShimmerScale, w=Reserved
+    float4                      PostProcessGlitchParams;          // x=GlitchAmount, y=GlitchBlockSize, z=GlitchColorSplit, w=Reserved
+    float4                      PostProcessRainbowParams;         // x=RainbowIntensity, y=RainbowPrimaryRadiusDeg, z=RainbowSecondaryStrength, w=Reserved
 };
 
 struct GpuEmissiveTriangle80
@@ -855,6 +862,43 @@ float3 EvaluateBackgroundSkyCloudsGpu(float3 RayDir, float2 PixelCoord)
     }
 
     float3 SkyRad = BaseSky;
+    float  RainbowGain = WorldUniforms.PostProcessRainbowParams.x;
+    if (RainbowGain > 1.0e-4)
+    {
+        float3 AntiSun   = -normalize(WorldUniforms.SunDirConeTan.xyz);
+        float  CosAngle  = clamp(dot(normalize(RayDir), AntiSun), -1.0, 1.0);
+        float  ThetaDeg  = acos(CosAngle) * 57.2957795;
+        float  PrimDeg   = clamp(WorldUniforms.PostProcessRainbowParams.y, 36.0, 48.0);
+        float  SecDeg    = PrimDeg + 9.0;
+        float  SecWeight = saturate(WorldUniforms.PostProcessRainbowParams.z);
+
+        // Spectral dispersion helper: T in [0..1] maps violet (inner) -> cyan -> green -> yellow -> red (outer)
+        float  PrimT     = (ThetaDeg - (PrimDeg - 1.05)) / 2.10;
+        float  PrimEnv   = exp(-4.5 * (PrimT - 0.5) * (PrimT - 0.5) * 4.0) * smoothstep(-0.25, 0.05, PrimT) * smoothstep(1.25, 0.95, PrimT);
+        float3 PrimSpec  = float3(
+            smoothstep(0.42, 0.88, PrimT),
+            sin(saturate((PrimT - 0.08) / 0.84) * 3.14159265),
+            smoothstep(0.58, 0.10, PrimT) + 0.28 * exp(-18.0 * (PrimT - 0.08) * (PrimT - 0.08)));
+
+        // Secondary bow (~51 deg) has inverted spectral order: red inner -> violet outer
+        float  SecT      = 1.0 - (ThetaDeg - (SecDeg - 1.75)) / 3.50;
+        float  SecEnv    = exp(-4.0 * (SecT - 0.5) * (SecT - 0.5) * 4.0) * smoothstep(-0.25, 0.05, SecT) * smoothstep(1.25, 0.95, SecT);
+        float3 SecSpec   = float3(
+            smoothstep(0.42, 0.88, SecT),
+            sin(saturate((SecT - 0.08) / 0.84) * 3.14159265),
+            smoothstep(0.58, 0.10, SecT) + 0.28 * exp(-18.0 * (SecT - 0.08) * (SecT - 0.08)));
+
+        // Subtle Alexander's dark band between primary and secondary bows
+        float  DarkBand  = smoothstep(PrimDeg + 0.9, PrimDeg + 2.4, ThetaDeg) *
+                           smoothstep(SecDeg - 0.9,  SecDeg - 2.6,  ThetaDeg);
+        float  HorizFade = smoothstep(-0.04, 0.10, RayDir.z);
+        SkyRad *= (1.0 - 0.08 * saturate(RainbowGain) * DarkBand * HorizFade);
+
+        float3 SunTint   = max(float3(0.35, 0.34, 0.32), WorldUniforms.SolarIrradiancePad.xyz * 0.45);
+        float3 BowHdr    = (PrimSpec * PrimEnv + SecSpec * SecEnv * SecWeight * 0.55) * SunTint * (0.42 * RainbowGain * HorizFade);
+        SkyRad += BowHdr;
+    }
+
     if (WorldUniforms.CloudParams.SunAxisToggle.w < 0.5)
     {
         return SkyRad + CelestialRad;
@@ -5788,14 +5832,67 @@ void HighEndFastCwbvhEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 }
 #endif
 
+float3 ApplyScanlinesAndFilmGrainGpu(float3 ColorLinear, float2 PixelUv)
+{
+    float2 ResF = max(float2(1.0, 1.0), float2(WorldUniforms.CameraUpWidth.w, WorldUniforms.CameraForwardHeight.w));
+    float2 PixCoord = PixelUv * ResF;
+
+    float ScanAmount  = saturate(WorldUniforms.PostProcessLensScanParams.z);
+    if (ScanAmount > 1.0e-4)
+    {
+        float Density   = clamp(WorldUniforms.PostProcessLensScanParams.w, 0.25, 4.0);
+        float LinePhase = PixCoord.y * Density * 3.14159265;
+        float ScanWave  = 0.5 + 0.5 * cos(LinePhase);
+        float ScanMask  = lerp(1.0, 0.38 + 0.62 * ScanWave, ScanAmount);
+        // Subtle CRT aperture-grille subpixel triad modulation
+        float SubPhase  = PixCoord.x * 2.0943951; // 2*pi/3
+        float3 Grille   = float3(1.0) + (0.08 * ScanAmount) * float3(cos(SubPhase), cos(SubPhase - 2.0943951), cos(SubPhase + 2.0943951));
+        ColorLinear *= ScanMask * Grille;
+    }
+
+    float GrainAmount = saturate(WorldUniforms.PostProcessGrainParams.x);
+    if (GrainAmount > 1.0e-4)
+    {
+        float  GrainSize  = clamp(WorldUniforms.PostProcessGrainParams.y, 0.5, 3.0);
+        bool   ColorGrain = (WorldUniforms.PostProcessGrainParams.z > 0.5);
+        float  LumaWeight = saturate(WorldUniforms.PostProcessGrainParams.w);
+        float  TimeStep   = floor(WorldUniforms.PostProcessSharpenTime.w * 24.0);
+        float2 GrainCell  = floor(PixCoord / GrainSize) + float2(TimeStep * 17.13, TimeStep * 31.71);
+
+        float Nr = frac(sin(dot(GrainCell, float2(12.9898, 78.233))) * 43758.5453) * 2.0 - 1.0;
+        float3 NoiseVec = float3(Nr);
+        if (ColorGrain)
+        {
+            float Ng = frac(sin(dot(GrainCell + float2(41.3, 19.7), float2(12.9898, 78.233))) * 43758.5453) * 2.0 - 1.0;
+            float Nb = frac(sin(dot(GrainCell + float2(83.1, 53.9), float2(12.9898, 78.233))) * 43758.5453) * 2.0 - 1.0;
+            NoiseVec = float3(Nr, Ng, Nb);
+        }
+        float Luma      = dot(ColorLinear, float3(0.2126, 0.7152, 0.0722));
+        float MidShadow = lerp(1.0, saturate(1.0 - Luma * 0.78) * (0.35 + 0.65 * smoothstep(0.0, 0.14, Luma + 0.03)), LumaWeight);
+        ColorLinear     = max(float3(0.0), ColorLinear + NoiseVec * (GrainAmount * 0.14 * MidShadow));
+    }
+
+    return ColorLinear;
+}
+
 float3 ApplyExposureAndPostProcessGpu(float3 FinalHdr, float2 PixelUv)
 {
     float ExposureGain = max(0.03125, WorldUniforms.PostProcessParams.x);
     float Saturation   = max(0.0, WorldUniforms.PostProcessParams.y);
     float Contrast     = max(0.1, WorldUniforms.PostProcessParams.z);
     float Vignette     = saturate(WorldUniforms.PostProcessParams.w);
+    float BloomGain    = max(0.0, WorldUniforms.PostProcessBloomChromatic.x);
 
-    float3 DisplayLinear = ApplyAcesFilmicGpu(FinalHdr * ExposureGain);
+    float3 ExposedHdr = FinalHdr * ExposureGain;
+    if (BloomGain > 1.0e-4)
+    {
+        float3 Excess = max(ExposedHdr - float3(0.72), float3(0.0));
+        float  ExLuma = dot(Excess, float3(0.2126, 0.7152, 0.0722));
+        float3 SoftShoulder = lerp(Excess, float3(ExLuma), 0.32);
+        ExposedHdr += SoftShoulder * (0.45 * BloomGain);
+    }
+
+    float3 DisplayLinear = ApplyAcesFilmicGpu(ExposedHdr);
 
     if (abs(Contrast - 1.0) > 1.0e-4)
     {
@@ -5812,6 +5909,10 @@ float3 ApplyExposureAndPostProcessGpu(float3 FinalHdr, float2 PixelUv)
         float  Rad2     = dot(Centered, Centered);
         float  VigAtten = saturate(1.0 - Vignette * smoothstep(0.22, 1.55, Rad2) * 0.78);
         DisplayLinear *= VigAtten;
+    }
+    if (WorldUniforms.PostProcessBloomChromatic.w < 0.5)
+    {
+        DisplayLinear = ApplyScanlinesAndFilmGrainGpu(DisplayLinear, PixelUv);
     }
     return DisplayLinear;
 }
@@ -5858,7 +5959,7 @@ void ViewportPathTraceEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     }
     float3 DisplayLinear = ApplyExposureAndPostProcessGpu(FinalHdr, PixelUv);
     DisplayLinear = CompositeOnScreenHudOverlay(DisplayLinear, PixelUv);
-    if (WorldUniforms.MotionBlurParams0.x > 0.5)
+    if (WorldUniforms.MotionBlurParams0.x > 0.5 || WorldUniforms.PostProcessBloomChromatic.w > 0.5)
     {
         PongShadowAo[PixelIdx] = float4(DisplayLinear, 1.0);
     }
@@ -6273,7 +6374,7 @@ void FinalizeDisplayOutputGpu(
         DisplayLinear = CompositeOnScreenHudOverlay(DisplayLinear, PixelUv);
     }
 
-    if (WorldUniforms.MotionBlurParams0.x > 0.5 && DebugMode == 0u)
+    if ((WorldUniforms.MotionBlurParams0.x > 0.5 || WorldUniforms.PostProcessBloomChromatic.w > 0.5) && DebugMode == 0u)
     {
         PongShadowAo[PixelIdx] = float4(DisplayLinear, 1.0);
     }
@@ -7104,6 +7205,24 @@ void ShadowCascadeComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         TraceSceneShadowDepthClosest(RayOrig, LightFwd, 0.0, DepthExtent * 2.0 + 4.0);
 }
 
+float3 SamplePostBufferBilinearGpu(float2 Uv, uint Width, uint Height)
+{
+    float2 ClampedUv = saturate(Uv);
+    float2 TapF = clamp(
+        ClampedUv * float2(float(Width), float(Height)) - float2(0.5, 0.5),
+        float2(0.0, 0.0),
+        float2(float(Width - 1u), float(Height - 1u)));
+    int2   P0 = int2(floor(TapF));
+    int2   P1 = min(P0 + int2(1, 1), int2(int(Width) - 1, int(Height) - 1));
+    float2 Fr = TapF - float2(P0);
+
+    float3 C00 = PongShadowAo[uint(P0.y) * Width + uint(P0.x)].xyz;
+    float3 C10 = PongShadowAo[uint(P0.y) * Width + uint(P1.x)].xyz;
+    float3 C01 = PongShadowAo[uint(P1.y) * Width + uint(P0.x)].xyz;
+    float3 C11 = PongShadowAo[uint(P1.y) * Width + uint(P1.x)].xyz;
+    return lerp(lerp(C00, C10, Fr.x), lerp(C01, C11, Fr.x), Fr.y);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void MotionBlurPostEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
@@ -7112,19 +7231,107 @@ void MotionBlurPostEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     uint Height = uint(WorldUniforms.CameraForwardHeight.w + 0.5);
     if (DispatchThreadID.x >= Width || DispatchThreadID.y >= Height) return;
 
-    uint   PixelIdx    = DispatchThreadID.y * Width + DispatchThreadID.x;
-    float3 CenterColor = PongShadowAo[PixelIdx].xyz;
+    uint   PixelIdx = DispatchThreadID.y * Width + DispatchThreadID.x;
+    float2 ResF     = float2(float(Width), float(Height));
+    float2 InvRes   = 1.0 / ResF;
+    float2 PixelUv  = (float2(DispatchThreadID.xy) + float2(0.5, 0.5)) * InvRes;
+    float  TimeSec  = WorldUniforms.PostProcessSharpenTime.w;
 
+    // 1. UV Warps: Lens Distortion (Brown-Conrady K1 + Scale), Heat Shimmer, Digital Glitch Tear
+    float2 WarpedUv = PixelUv;
+    float  LensK1    = WorldUniforms.PostProcessLensScanParams.x;
+    float  LensScale = max(0.25, WorldUniforms.PostProcessLensScanParams.y);
+    if (abs(LensK1) > 1.0e-4 || abs(LensScale - 1.0) > 1.0e-4)
+    {
+        float2 Rel   = (WarpedUv - float2(0.5, 0.5)) / LensScale;
+        float  Aspect = ResF.x * InvRes.y;
+        float2 RelA  = float2(Rel.x * Aspect, Rel.y);
+        float  R2    = dot(RelA, RelA);
+        WarpedUv     = float2(0.5, 0.5) + Rel * max(0.15, 1.0 + LensK1 * R2);
+    }
+
+    float ShimmerAmt = saturate(WorldUniforms.PostProcessShimmerParams.x);
+    if (ShimmerAmt > 1.0e-4)
+    {
+        float  ShimmerSpd   = WorldUniforms.PostProcessShimmerParams.y;
+        float  ShimmerScale = WorldUniforms.PostProcessShimmerParams.z;
+        float2 PlumeCoord   = WarpedUv * (18.0 * ShimmerScale) + float2(0.0, TimeSec * ShimmerSpd * 3.2);
+        float  WaveX        = sin(PlumeCoord.y * 1.7 + sin(PlumeCoord.x * 1.3 + TimeSec * ShimmerSpd));
+        float  WaveY        = cos(PlumeCoord.x * 2.1 + PlumeCoord.y * 1.1 - TimeSec * ShimmerSpd * 1.4);
+        float  HorizonMask  = 0.35 + 0.65 * smoothstep(0.15, 0.95, WarpedUv.y);
+        WarpedUv           += float2(WaveX, WaveY * 0.65) * (0.0085 * ShimmerAmt * HorizonMask);
+    }
+
+    float GlitchAmt   = saturate(WorldUniforms.PostProcessGlitchParams.x);
+    float GlitchSplit = 0.0;
+    if (GlitchAmt > 1.0e-4)
+    {
+        float BlockPx    = clamp(WorldUniforms.PostProcessGlitchParams.y, 2.0, 64.0);
+        float ColorSplit = saturate(WorldUniforms.PostProcessGlitchParams.z);
+        float TickBand   = floor(TimeSec * 14.0);
+        float BlockIdx   = floor((WarpedUv.y * ResF.y) / BlockPx);
+        float HashGate   = frac(sin(BlockIdx * 127.1 + TickBand * 311.7) * 43758.5453);
+        float Threshold  = 1.0 - GlitchAmt * 0.55;
+        if (HashGate > Threshold)
+        {
+            float TearNorm = (frac(sin(BlockIdx * 269.5 + TickBand * 183.3) * 43758.5453) * 2.0 - 1.0);
+            WarpedUv.x    += TearNorm * 0.065 * GlitchAmt;
+            GlitchSplit    = TearNorm * 0.018 * GlitchAmt * ColorSplit;
+        }
+        else
+        {
+            GlitchSplit = 0.003 * GlitchAmt * ColorSplit * sin(TimeSec * 29.0 + BlockIdx);
+        }
+    }
+
+    // 2. Chromatic Aberration + Glitch RGB Channel Split
+    float  ChromaAmt    = saturate(WorldUniforms.PostProcessBloomChromatic.y);
+    bool   ChromaRadial = (WorldUniforms.PostProcessBloomChromatic.z > 0.5);
+    float3 CenterColor;
+    if (ChromaAmt > 1.0e-4 || abs(GlitchSplit) > 1.0e-5)
+    {
+        float2 FromMid = WarpedUv - float2(0.5, 0.5);
+        float  EdgeW   = ChromaRadial ? dot(FromMid, FromMid) * 2.2 : 0.65;
+        float2 DispUv  = FromMid * (0.028 * ChromaAmt * EdgeW) + float2(GlitchSplit, 0.0);
+        float  ColR    = SamplePostBufferBilinearGpu(WarpedUv + DispUv, Width, Height).r;
+        float  ColG    = SamplePostBufferBilinearGpu(WarpedUv,          Width, Height).g;
+        float  ColB    = SamplePostBufferBilinearGpu(WarpedUv - DispUv, Width, Height).b;
+        CenterColor    = float3(ColR, ColG, ColB);
+    }
+    else
+    {
+        CenterColor = SamplePostBufferBilinearGpu(WarpedUv, Width, Height);
+    }
+
+    // 3. Unsharp-Mask Edge Sharpen (5-tap cross with luma threshold)
+    float SharpenAmt = WorldUniforms.PostProcessSharpenTime.x;
+    if (SharpenAmt > 1.0e-4)
+    {
+        float  RadiusPx  = clamp(WorldUniforms.PostProcessSharpenTime.y, 0.5, 3.0);
+        float  Thresh    = WorldUniforms.PostProcessSharpenTime.z;
+        float2 StepX     = float2(RadiusPx * InvRes.x, 0.0);
+        float2 StepY     = float2(0.0, RadiusPx * InvRes.y);
+        float3 BlurCross = 0.25 * (
+            SamplePostBufferBilinearGpu(WarpedUv + StepX, Width, Height) +
+            SamplePostBufferBilinearGpu(WarpedUv - StepX, Width, Height) +
+            SamplePostBufferBilinearGpu(WarpedUv + StepY, Width, Height) +
+            SamplePostBufferBilinearGpu(WarpedUv - StepY, Width, Height));
+        float3 Detail    = CenterColor - BlurCross;
+        float  DetLuma   = abs(dot(Detail, float3(0.2126, 0.7152, 0.0722)));
+        float  EdgeGate  = smoothstep(Thresh, Thresh + 0.015, DetLuma);
+        CenterColor      = max(float3(0.0), CenterColor + Detail * (SharpenAmt * EdgeGate));
+    }
+
+    // 4. Optional Camera/Shutter Motion Blur
     float ShutterGain = max(0.0, WorldUniforms.MotionBlurParams0.y);
     if (WorldUniforms.MotionBlurParams0.x < 0.5 || ShutterGain <= 1.0e-4)
     {
-        OutDisplayRgba8[PixelIdx] = PackLinearToSrgb8Rgba(CenterColor, DispatchThreadID.xy);
+        float3 FinalNoBlur = ApplyScanlinesAndFilmGrainGpu(CenterColor, WarpedUv);
+        OutDisplayRgba8[PixelIdx] = PackLinearToSrgb8Rgba(FinalNoBlur, DispatchThreadID.xy);
         return;
     }
 
-    float2 ResF      = float2(float(Width), float(Height));
-    float2 PixelUv   = (float2(DispatchThreadID.xy) + float2(0.5, 0.5)) / ResF;
-    uint   Style     = uint(WorldUniforms.MotionBlurParams1.z + 0.5);
+    uint   Style      = uint(WorldUniforms.MotionBlurParams1.z + 0.5);
     float2 VelocityPx = float2(0.0, 0.0);
 
     float2 OverrideUv = WorldUniforms.MotionBlurParams1.xy;
@@ -7134,22 +7341,19 @@ void MotionBlurPostEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     }
     else if (Style == 1u)
     {
-        // Directional shutter smear
         float AngleRad = WorldUniforms.MotionBlurParams1.w;
         float2 DirUv   = float2(cos(AngleRad), sin(AngleRad)) * 0.045;
         VelocityPx     = DirUv * ResF * ShutterGain;
     }
     else if (Style == 2u)
     {
-        // Radial zoom + spin velocity field
-        float2 FromCenter = PixelUv - float2(0.5, 0.5);
+        float2 FromCenter = WarpedUv - float2(0.5, 0.5);
         float  Spin       = WorldUniforms.MotionBlurParams1.w;
         float2 Tang       = float2(-FromCenter.y, FromCenter.x) * Spin;
         VelocityPx        = (FromCenter * 0.14 + Tang * 0.10) * ResF * ShutterGain;
     }
     else if (WorldUniforms.PrevCameraForwardValid.w > 0.5)
     {
-        // CameraVelocity: exact per-pixel 3D world-space camera reprojection using GBufPosMask
         float4 HitPack = GBufPosMask[PixelIdx];
         float3 WorldP;
         if (HitPack.w > 0.5)
@@ -7158,8 +7362,8 @@ void MotionBlurPostEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         }
         else
         {
-            float  NdcX   = PixelUv.x * 2.0 - 1.0;
-            float  NdcY   = 1.0 - PixelUv.y * 2.0;
+            float  NdcX   = WarpedUv.x * 2.0 - 1.0;
+            float  NdcY   = 1.0 - WarpedUv.y * 2.0;
             float3 RayDir = normalize(
                 WorldUniforms.CameraForwardHeight.xyz +
                 WorldUniforms.CameraRightTanY.xyz * (NdcX * WorldUniforms.CameraOriginTanX.w) +
@@ -7177,7 +7381,7 @@ void MotionBlurPostEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             float PrevTanY  = max(1.0e-3, WorldUniforms.PrevCameraRightTanY.w);
             float PrevU     = 0.5 + 0.5 * (PrevRight / (PrevFwd * PrevTanX));
             float PrevV     = 0.5 - 0.5 * (PrevUp    / (PrevFwd * PrevTanY));
-            VelocityPx      = (PixelUv - float2(PrevU, PrevV)) * ResF * ShutterGain;
+            VelocityPx      = (WarpedUv - float2(PrevU, PrevV)) * ResF * ShutterGain;
         }
     }
 
@@ -7185,7 +7389,8 @@ void MotionBlurPostEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
     float VelLenPx    = length(VelocityPx);
     if (VelLenPx < 0.35)
     {
-        OutDisplayRgba8[PixelIdx] = PackLinearToSrgb8Rgba(CenterColor, DispatchThreadID.xy);
+        float3 FinalStatic = ApplyScanlinesAndFilmGrainGpu(CenterColor, WarpedUv);
+        OutDisplayRgba8[PixelIdx] = PackLinearToSrgb8Rgba(FinalStatic, DispatchThreadID.xy);
         return;
     }
     if (VelLenPx > MaxRadiusPx)
@@ -7195,33 +7400,23 @@ void MotionBlurPostEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
     int    BaseSamples = clamp(int(WorldUniforms.MotionBlurParams0.z + 0.5), 4, 32);
     int    Samples     = clamp(max(BaseSamples, int(ceil(VelLenPx)) + 2), 4, 32);
-    float2 CenterPx    = float2(DispatchThreadID.xy);
-    float3 AccumColor  = float3(0.0);
-    float  AccumW      = 0.0;
-
-    float InvSamples = 1.0 / float(Samples);
+    float2 VelocityUv  = VelocityPx * InvRes;
+    float3 AccumColor  = CenterColor * 1.15;
+    float  AccumW      = 1.15;
+    float  InvSamples  = 1.0 / float(Samples);
 
     [loop]
     for (int I = 0; I < Samples; ++I)
     {
-        float  T       = (float(I) + 0.5) * InvSamples - 0.5;
-        float  Weight  = 1.0 - 0.35 * abs(T * 2.0);
-        float2 TapF    = clamp(CenterPx + VelocityPx * T, float2(0.0, 0.0), float2(float(Width - 1u), float(Height - 1u)));
-        int2   P0      = int2(floor(TapF));
-        int2   P1      = min(P0 + int2(1, 1), int2(int(Width) - 1, int(Height) - 1));
-        float2 Fr      = TapF - float2(P0);
-
-        float3 C00 = PongShadowAo[uint(P0.y) * Width + uint(P0.x)].xyz;
-        float3 C10 = PongShadowAo[uint(P0.y) * Width + uint(P1.x)].xyz;
-        float3 C01 = PongShadowAo[uint(P1.y) * Width + uint(P0.x)].xyz;
-        float3 C11 = PongShadowAo[uint(P1.y) * Width + uint(P1.x)].xyz;
-        float3 SampleCol = lerp(lerp(C00, C10, Fr.x), lerp(C01, C11, Fr.x), Fr.y);
-
+        float  T      = (float(I) + 0.5) * InvSamples - 0.5;
+        float  Weight = 1.0 - 0.35 * abs(T * 2.0);
+        float3 SampleCol = SamplePostBufferBilinearGpu(WarpedUv + VelocityUv * T, Width, Height);
         AccumColor += SampleCol * Weight;
         AccumW     += Weight;
     }
 
     float3 Blurred = (AccumW > 1.0e-5) ? (AccumColor / AccumW) : CenterColor;
+    Blurred = ApplyScanlinesAndFilmGrainGpu(Blurred, WarpedUv);
     OutDisplayRgba8[PixelIdx] = PackLinearToSrgb8Rgba(Blurred, DispatchThreadID.xy);
 }
 

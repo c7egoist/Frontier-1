@@ -358,6 +358,13 @@ void BuildLobby4TrainingGroundLevel(IStudioLobbySceneBuilderContext& Ctx, const 
               std::sin(ElRad) },
             { -0.5f, 0.6f, 0.6f });
 
+        for (auto& M : Scene.Atmosphere.Moons)
+        {
+            M.Visible = false;
+        }
+        Scene.Atmosphere.Stars.StarfieldEnabled         = false;
+        Scene.Atmosphere.LocalCloud.LocalEnabled        = false;
+        Scene.Atmosphere.Clouds.CloudShadow.ShadowEnabled = false;
         Scene.Atmosphere.Medium.AtmosphereEnabled       = true;
         Scene.Atmosphere.Medium.SkyTint                 = { 0.92f, 0.97f, 1.04f };
         Scene.Atmosphere.Medium.SkyBrightnessMultiplier = 1.15f;

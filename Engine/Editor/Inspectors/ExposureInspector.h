@@ -1,7 +1,7 @@
 /*============================================================================================================================================
-                                                            EXPOSUREINSPECTOR.H
+                                                          EXPOSUREINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 ProjectZeroEditor-parity Exposure component inspector (2 tabs: Overview, Settings)
+// 🧩 1:1 Project Zero UI parity Exposure Inspector (2 tabs: Overview, Settings + PageCarousel + ACES Filmic Exposure study)
 
 #pragma once
 
@@ -15,7 +15,7 @@ class ExposureInspector
 {
 public:
     ExposureInspector() noexcept = default;
-    [[nodiscard]] static const char* QuerySubtitle() noexcept { return "Photographic EV exposure & display tone control"; }
+    [[nodiscard]] static const char* QuerySubtitle() noexcept { return "Camera exposure \xC2\xB7 EV compensation & tone curve"; }
 
     [[nodiscard]] float Construct(
         PixelSpace& Surface, float LeftX, float TopY, float InnerWidth,
@@ -23,11 +23,14 @@ public:
         ViewportDisplaySettings* DisplaySettings,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = (PageIndex < 2u) ? PageIndex : 1u; }
+    void SetActivePage(uint32_t PageIndex) noexcept { Carousel.SelectPage(PageIndex, 2u, false); }
+    [[nodiscard]] InspectorPageCarouselState&       AccessCarousel() noexcept { return Carousel; }
+    [[nodiscard]] const InspectorPageCarouselState& QueryCarousel() const noexcept { return Carousel; }
 
 private:
-    uint32_t ActivePage   = 0u;
-    uint32_t ActiveDragId = 0u;
+    InspectorPageCarouselState Carousel     {};
+    uint32_t                   ActiveDragId = 0u;
+    bool                       DraggingEv   = false;
 };
 
 } // namespace Frontier

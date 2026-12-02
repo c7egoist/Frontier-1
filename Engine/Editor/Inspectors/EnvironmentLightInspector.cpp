@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                       ENVIRONMENTLIGHTINSPECTOR.CPP
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Environment Light Inspector (2 tabs: Overview, Settings)
+// 🧩 1:1 Project Zero parity port of Environment Light Inspector (2 tabs: Overview, Settings)
 
 #include "Engine/Editor/Inspectors/EnvironmentLightInspector.h"
 #include "Engine/Components/Panes/WorkspaceAppearance.h"
@@ -17,31 +17,81 @@ namespace Frontier
 
 namespace
 {
+
 [[nodiscard]] uint8_t ClampByteEl(float V) noexcept
 {
     return static_cast<uint8_t>(std::clamp(std::lround(V), 0l, 255l));
 }
+
+struct EnvSourceSpec
+{
+    const char* Name;
+    float       BaseLux;
+    bool        HasPatch;
+    float       PatchAzDeg;
+    float       PatchElDeg;
+    int         DirectSharePct;
+    ColorRgba   ZenithRgb;
+    ColorRgba   HorizonRgb;
+    ColorRgba   GroundRgb;
+};
+
+static constexpr std::array<EnvSourceSpec, 5u> EnvSources = {{
+    { "Sky atmosphere",          12000.0f, true,  140.0f, 38.0f, 55, {  63u, 127u, 224u, 255u }, { 188u, 214u, 242u, 255u }, { 90u, 82u, 72u, 255u } },
+    { "HDRI \xC2\xB7 studio",      900.0f, true,   60.0f, 34.0f, 60, {  44u,  44u,  44u, 255u }, { 112u, 112u, 112u, 255u }, { 30u, 30u, 30u, 255u } },
+    { "HDRI \xC2\xB7 overcast",   2500.0f, false,   0.0f,  0.0f,  0, { 164u, 173u, 182u, 255u }, { 212u, 216u, 220u, 255u }, { 74u, 74u, 70u, 255u } },
+    { "HDRI \xC2\xB7 sunset",     1400.0f, true,  250.0f,  6.0f, 60, {  42u,  63u, 122u, 255u }, { 255u, 154u,  90u, 255u }, { 58u, 44u, 36u, 255u } },
+    { "Uniform colour",           1000.0f, false,   0.0f,  0.0f,  0, { 159u, 180u, 204u, 255u }, { 159u, 180u, 204u, 255u }, { 90u, 96u,104u, 255u } },
+}};
+
+[[nodiscard]] const char* CompassOctant(float AzDeg) noexcept
+{
+    static constexpr std::array<const char*, 8u> Dirs = {{ "N", "NE", "E", "SE", "S", "SW", "W", "NW" }};
+    const float Norm = std::fmod(std::fmod(AzDeg, 360.0f) + 360.0f, 360.0f);
+    const int   Idx  = static_cast<int>(std::lround(Norm / 45.0f)) % 8;
+    return Dirs[static_cast<std::size_t>(Idx)];
+}
+
 } // namespace
 
 void EnvironmentLightInspector::UpdateHemisphereSurface(const EnvironmentLightInstanceData& Instance)
 {
-    uint64_t Key = 0xE11B0001ull ^ (static_cast<uint64_t>(Instance.SourcePresetIndex) << 8u);
+    uint64_t Key = 0xE11B0002ull ^ (static_cast<uint64_t>(Instance.SourcePresetIndex) << 8u);
     Key = InspectorPrimitives::MixRevisionFloat(Key, Instance.RotationDegrees);
     Key = InspectorPrimitives::MixRevisionFloat(Key, Instance.GainScale);
+    Key = InspectorPrimitives::MixRevisionFloat(Key, Instance.ExposureEv);
+    Key = InspectorPrimitives::MixRevisionFloat(Key, Instance.Saturation);
+    Key = InspectorPrimitives::MixRevisionFloat(Key, Instance.GroundBounce);
     Key = InspectorPrimitives::MixRevisionFloat(Key, Instance.SkyRadiance.R);
     Key = InspectorPrimitives::MixRevisionFloat(Key, Instance.SkyRadiance.G);
     Key = InspectorPrimitives::MixRevisionFloat(Key, Instance.SkyRadiance.B);
 
-    // Exact 268 x 144 sky-dome side view + top-view blue compass (2x crisp: 536 x 288)
     const uint32_t W = 536u, H = 288u;
-    InspectorGpuBakeSpec GpuSpec { InspectorGpuBakeMode::EnvironmentDome, 0u, { Instance.GainScale, Instance.RotationDegrees, 0.0f, 0.0f } };
+    const EnvSourceSpec& Src = EnvSources[std::min(4u, Instance.SourcePresetIndex)];
+    const float ExposureGain = std::clamp(std::max(0.0f, Instance.GainScale) * std::pow(2.0f, Instance.ExposureEv), 0.1f, 3.0f);
+    const float AzDeg = std::fmod(std::fmod(Src.PatchAzDeg + Instance.RotationDegrees, 360.0f) + 360.0f, 360.0f);
+
+    InspectorGpuBakeSpec GpuSpec { InspectorGpuBakeMode::EnvironmentDome, 0u, { ExposureGain, Instance.RotationDegrees, 0.0f, 0.0f } };
     HemispherePreview.EnsureUpdatedGpu(Key, W, H, GpuSpec, [&](std::vector<uint8_t>& Pixels)
     {
         const float SideCx = 166.0f, SideCy = 216.0f, SideR = 132.0f;
         const float TopCx  = 416.0f, TopCy  = 144.0f, TopR  = 86.0f;
-        const float AzRad  = (135.0f + Instance.RotationDegrees) * Frontier::Constants::DegToRadFloat;
-        const float SunTx  = TopCx + std::sin(AzRad) * TopR * 0.56f;
-        const float SunTy  = TopCy - std::cos(AzRad) * TopR * 0.56f;
+        const float AzRad  = AzDeg * (Frontier::Constants::PiFloat / 180.0f);
+        const float ElFrac = std::clamp((90.0f - Src.PatchElDeg) / 90.0f, 0.12f, 0.92f);
+        const float SunTx  = TopCx + std::sin(AzRad) * TopR * ElFrac;
+        const float SunTy  = TopCy - std::cos(AzRad) * TopR * ElFrac;
+        const float SunSx  = SideCx + std::sin(AzRad) * std::cos(Src.PatchElDeg * Frontier::Constants::PiFloat / 180.0f) * SideR * 0.72f;
+        const float SunSy  = SideCy - std::sin(Src.PatchElDeg * Frontier::Constants::PiFloat / 180.0f) * SideR * 0.86f;
+
+        ColorRgba Zen = Src.ZenithRgb;
+        ColorRgba Hor = Src.HorizonRgb;
+        if (Instance.SourcePresetIndex == 4u)
+        {
+            const uint8_t TR = ClampByteEl(std::pow(std::clamp(Instance.SkyRadiance.R, 0.0f, 1.0f), 1.0f / 2.2f) * 255.0f);
+            const uint8_t TG = ClampByteEl(std::pow(std::clamp(Instance.SkyRadiance.G, 0.0f, 1.0f), 1.0f / 2.2f) * 255.0f);
+            const uint8_t TB = ClampByteEl(std::pow(std::clamp(Instance.SkyRadiance.B, 0.0f, 1.0f), 1.0f / 2.2f) * 255.0f);
+            Zen = Hor = { TR, TG, TB, 255u };
+        }
 
         for (uint32_t Y = 0u; Y < H; ++Y)
         {
@@ -49,27 +99,29 @@ void EnvironmentLightInspector::UpdateHemisphereSurface(const EnvironmentLightIn
             {
                 float R = 21.0f, G = 21.0f, B = 23.0f;
 
-                // Left: Side-view sky dome + ground slab + central shaded probe sphere
                 const float SDX = static_cast<float>(X) - SideCx;
                 const float SDY = static_cast<float>(Y) - SideCy;
                 const float SD  = std::sqrt(SDX * SDX + SDY * SDY);
                 if (SDY <= 0.0f && SD <= SideR)
                 {
                     const float Elev = std::clamp(-SDY / SideR, 0.0f, 1.0f);
-                    R = 198.0f * (1.0f - Elev) + 84.0f  * Elev;
-                    G = 216.0f * (1.0f - Elev) + 148.0f * Elev;
-                    B = 234.0f * (1.0f - Elev) + 214.0f * Elev;
-                    // Sun glow on right slope
-                    const float SunGlow = std::exp(-std::hypot(SDX - 64.0f, SDY + 62.0f) / 36.0f) * 48.0f;
-                    R += SunGlow; G += SunGlow; B += SunGlow * 0.85f;
+                    R = (static_cast<float>(Hor.Red)   * (1.0f - Elev) + static_cast<float>(Zen.Red)   * Elev);
+                    G = (static_cast<float>(Hor.Green) * (1.0f - Elev) + static_cast<float>(Zen.Green) * Elev);
+                    B = (static_cast<float>(Hor.Blue)  * (1.0f - Elev) + static_cast<float>(Zen.Blue)  * Elev);
+                    if (Src.HasPatch)
+                    {
+                        const float SunGlow = std::exp(-std::hypot(static_cast<float>(X) - SunSx, static_cast<float>(Y) - SunSy) / 34.0f) * 56.0f;
+                        R += SunGlow; G += SunGlow * 0.96f; B += SunGlow * 0.82f;
+                    }
                     if (SD > SideR - 2.0f) { R = 165.0f; G = 198.0f; B = 232.0f; }
                 }
-                // Ground bar under dome
                 if (SDY > 0.0f && SDY <= 22.0f && std::fabs(SDX) <= SideR + 8.0f)
                 {
-                    R = 96.0f; G = 88.0f; B = 80.0f;
+                    const float GB = 0.55f + Instance.GroundBounce * 0.9f;
+                    R = static_cast<float>(Src.GroundRgb.Red)   * GB;
+                    G = static_cast<float>(Src.GroundRgb.Green) * GB;
+                    B = static_cast<float>(Src.GroundRgb.Blue)  * GB;
                 }
-                // Shaded white probe sphere resting on ground
                 const float PDX = static_cast<float>(X) - SideCx;
                 const float PDY = static_cast<float>(Y) - (SideCy - 24.0f);
                 const float PD  = std::sqrt(PDX * PDX + PDY * PDY);
@@ -77,28 +129,30 @@ void EnvironmentLightInspector::UpdateHemisphereSurface(const EnvironmentLightIn
                 {
                     const float NX = PDX / 26.0f, NY = PDY / 26.0f;
                     const float NZ = std::sqrt(std::max(0.0f, 1.0f - NX * NX - NY * NY));
-                    const float L  = std::clamp(NX * 0.42f - NY * 0.58f + NZ * 0.68f, 0.15f, 1.0f);
-                    const float Spec = std::pow(std::max(0.0f, NX * 0.25f - NY * 0.45f + NZ * 0.86f), 14.0f) * 0.45f;
-                    R = 65.0f + L * 185.0f + Spec * 70.0f;
-                    G = 72.0f + L * 185.0f + Spec * 70.0f;
-                    B = 82.0f + L * 182.0f + Spec * 70.0f;
+                    const float L  = std::clamp(NX * std::sin(AzRad) * 0.45f - NY * 0.58f + NZ * 0.68f, 0.16f, 1.0f);
+                    const float Spec = Instance.SpecularEnabled ? (std::pow(std::max(0.0f, NX * 0.25f - NY * 0.45f + NZ * 0.86f), 14.0f) * 0.48f) : 0.0f;
+                    R = 62.0f + L * 185.0f + Spec * 72.0f;
+                    G = 70.0f + L * 185.0f + Spec * 72.0f;
+                    B = 80.0f + L * 182.0f + Spec * 72.0f;
                 }
 
-                // Right: Top-view sky compass disc
                 const float TDX = static_cast<float>(X) - TopCx;
                 const float TDY = static_cast<float>(Y) - TopCy;
                 const float TD  = std::sqrt(TDX * TDX + TDY * TDY);
                 if (TD <= TopR)
                 {
                     const float T = TD / TopR;
-                    R = 88.0f  * (1.0f - T) + 214.0f * T;
-                    G = 152.0f * (1.0f - T) + 226.0f * T;
-                    B = 216.0f * (1.0f - T) + 238.0f * T;
-                    const float SDot = std::hypot(static_cast<float>(X) - SunTx, static_cast<float>(Y) - SunTy);
-                    const float SG = std::exp(-SDot / 18.0f) * 95.0f;
-                    R += SG; G += SG; B += SG * 0.9f;
-                    if (SDot < 6.0f) { R = 255.0f; G = 255.0f; B = 248.0f; }
-                    if (TD < 4.5f)   { R = 18.0f;  G = 22.0f;  B = 28.0f;  }
+                    R = static_cast<float>(Zen.Red)   * (1.0f - T) + static_cast<float>(Hor.Red)   * T;
+                    G = static_cast<float>(Zen.Green) * (1.0f - T) + static_cast<float>(Hor.Green) * T;
+                    B = static_cast<float>(Zen.Blue)  * (1.0f - T) + static_cast<float>(Hor.Blue)  * T;
+                    if (Src.HasPatch)
+                    {
+                        const float SDot = std::hypot(static_cast<float>(X) - SunTx, static_cast<float>(Y) - SunTy);
+                        const float SG   = std::exp(-SDot / 18.0f) * 95.0f;
+                        R += SG; G += SG; B += SG * 0.90f;
+                        if (SDot < 5.5f) { R = 255.0f; G = 255.0f; B = 246.0f; }
+                    }
+                    if (TD < 4.5f) { R = 18.0f; G = 22.0f; B = 28.0f; }
                 }
 
                 const std::size_t Off = (static_cast<std::size_t>(Y) * W + X) * 4u;
@@ -117,112 +171,166 @@ float EnvironmentLightInspector::Construct(
     ViewportDisplaySettings* /*DisplaySettings*/,
     const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched)
 {
-    const float WideX = LeftX;
-    const float WideW = InnerWidth;
     static constexpr std::array<const char*, 2u> Pages = {{ "Overview", "Settings" }};
-    float CursorY = InspectorPrimitives::ConstructPageStrip(Surface, WideX, TopY, WideW, Pages, ActivePage, Input, OutPageSwitched);
-    const float PadX  = std::clamp(WideW * 0.065f, 14.0f, 22.0f);
-    const float BodyX = WideX + PadX;
-    const float BodyW = std::max(100.0f, WideW - PadX * 2.0f);
-    const Point2D Cursor { Input.PrimaryPointer.X, Input.PrimaryPointer.Y };
+    const float PageTopY = InspectorPrimitives::ConstructPageStrip(
+        Surface, LeftX, TopY, InnerWidth, Pages, Carousel, Input, OutPageSwitched);
 
-    static constexpr std::array<const char*, 5u> SourceNames = {{
-        "Sky atmosphere", "HDRI Studio", "HDRI Overcast", "HDRI Sunset", "Uniform colour"
+    static constexpr std::array<const char*, 5u> SourceChoices = {{
+        "Sky atmosphere",
+        "HDRI \xC2\xB7 studio",
+        "HDRI \xC2\xB7 overcast",
+        "HDRI \xC2\xB7 sunset",
+        "Uniform colour",
     }};
 
-    if (ActivePage == 0u)
-    {
-        UpdateHemisphereSurface(Instance);
-        // TAB 1: OVERVIEW — Sky dome (h = 400) + Quick controls (5 switches)
-        const Rectangle2D DomeCard { WideX, CursorY, WideW, 400.0f };
-        InspectorPrimitives::ConstructSectionSurface(Surface, DomeCard, "Sky dome", SourceNames[std::min(Instance.SourcePresetIndex, 4u)], InspectorMetrics::DimInk);
-
-        const float LuxK = 12.0f * std::max(0.05f, Instance.GainScale);
-        char LuxBuf[24]{};
-        std::snprintf(LuxBuf, sizeof(LuxBuf), "%.0fk", LuxK);
-        (void)InspectorPrimitives::ConstructMetricReadout(Surface, BodyX, DomeCard.Y + 56.0f, LuxBuf, "lx on a level surface", nullptr, 38.0f);
-
-        // Dark sky-dome + compass well
-        const Rectangle2D Well { BodyX - 3.0f, DomeCard.Y + 110.0f, BodyW + 6.0f, 160.0f };
-        HemispherePreview.Present(Surface, Well, InspectorMetrics::PreviewRadius, ColorRgba{ 255u, 255u, 255u, 255u }, InspectorPreviewFitMode::Contain, ColorRgba{ 21u, 21u, 23u, 255u });
-        Surface.StrokeRectangle(Well, ColorRgba{ 255u, 255u, 255u, 14u }, InspectorMetrics::PreviewRadius, 1.0f);
-        // Compass letters & captions matching environment-light__0
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 12.0f,  Well.Bottom() - 15.0f }, 8.0f, InspectorMetrics::DimInk, "W");
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 44.0f,  Well.Bottom() - 15.0f }, 8.0f, InspectorMetrics::DimInk, "side view \xC2\xB7 looking north");
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 144.0f, Well.Bottom() - 15.0f }, 8.0f, InspectorMetrics::DimInk, "E");
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 172.0f, Well.Bottom() - 15.0f }, 8.0f, InspectorMetrics::DimInk, "top view \xC2\xB7 rings 30\xC2\xB0 / 60\xC2\xB0");
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 206.0f, Well.Y + 10.0f }, 8.4f, InspectorMetrics::MutedInk, "N");
-
-        // 3 KPI tiles: KEY LIGHT SE · 38°, DIRECT 55%, BOUNCE 30%
-        const float KpiY = Well.Bottom() + 12.0f;
-        const float KpiGap = 8.0f;
-        const float KpiW = std::floor((BodyW - KpiGap * 2.0f) / 3.0f);
-        char BounceBuf[16]{};
-        std::snprintf(BounceBuf, sizeof(BounceBuf), "%.0f%%", Instance.GroundBounce * 100.0f);
-        const std::array<std::pair<const char*, const char*>, 3u> Kpis = {{
-            { "KEY LIGHT", "SE \xC2\xB7 38\xC2\xB0" },
-            { "DIRECT",    "55%" },
-            { "BOUNCE",    BounceBuf },
-        }};
-        for (uint32_t I = 0u; I < 3u; ++I)
+    return InspectorPrimitives::ConstructCarouselPages(
+        Surface, LeftX, PageTopY, InnerWidth, 2u, Carousel, ActiveDragId, Input, OutPageSwitched,
+        [&](uint32_t PageIdx, float PageLeftX, const PaneInputReading& PageInput) -> float
         {
-            const Rectangle2D T { BodyX + static_cast<float>(I) * (KpiW + KpiGap), KpiY, KpiW, 54.0f };
-            Surface.FillRectangle(T, ColorRgba{ 26u, 26u, 27u, 255u }, 12.0f);
-            Surface.StrokeRectangle(T, ColorRgba{ 255u, 255u, 255u, 14u }, 12.0f, 1.0f);
-            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { T.X + 10.0f, T.Y + 9.0f }, 8.4f, InspectorMetrics::DimInk, Kpis[I].first);
-            WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { T.X + 10.0f, T.Y + 27.0f }, 14.0f, InspectorMetrics::HeadingInk, Kpis[I].second);
-        }
+            float CursorY = PageTopY;
+            const float PadX  = std::clamp(InnerWidth * 0.065f, 14.0f, 22.0f);
+            const float BodyX = PageLeftX + PadX;
+            const float BodyW = std::max(100.0f, InnerWidth - PadX * 2.0f);
+            const Point2D Cursor { PageInput.PrimaryPointer.X, PageInput.PrimaryPointer.Y };
 
-        (void)InspectorPrimitives::ConstructWrappedParagraph(
-            Surface, BodyX, KpiY + 64.0f, BodyW, 10.2f, 14.8f, InspectorMetrics::DimInk,
-            "Light arriving from the whole sky \xC2\xB7 drag to rotate the environment. Diagram of the authored values; not the native renderer.");
-        CursorY = DomeCard.Bottom() + InspectorMetrics::SectionGap;
+            const uint32_t SrcIdx    = std::min(4u, Instance.SourcePresetIndex);
+            const EnvSourceSpec& Src = EnvSources[SrcIdx];
 
-        // Quick controls (4 / 5 on: Enabled, Diffuse, Specular, Shadows, Use sun)
-        const std::array<InspectorQuickSwitchSpec, 5u> Quick = {{
-            { "Enabled",  InspectorSwitchSymbol::Eye,       Entry.VisibilityEnabled, false },
-            { "Diffuse",  InspectorSwitchSymbol::Orbit,     Instance.IndirectGi,     false },
-            { "Specular", InspectorSwitchSymbol::Stars,     true,                    false },
-            { "Shadows",  InspectorSwitchSymbol::Shadow,    true,                    false },
-            { "Use sun",  InspectorSwitchSymbol::Sun,       false,                   false },
-        }};
-        int32_t Clicked = -1;
-        CursorY = InspectorPrimitives::ConstructQuickSwitchSection(Surface, WideX, CursorY, WideW, Quick, Input, Clicked);
-        if (Clicked == 0)      { Entry.VisibilityEnabled = !Entry.VisibilityEnabled; OutMutated = true; }
-        else if (Clicked == 1) { Instance.IndirectGi = !Instance.IndirectGi; OutMutated = true; }
-    }
-    else
-    {
-        // TAB 2: SETTINGS — Card 1 Source (h = 283), Card 2 Response (h = 379)
-        const Rectangle2D SrcCard { WideX, CursorY, WideW, 283.0f };
-        InspectorPrimitives::ConstructSectionSurface(Surface, SrcCard, "Source");
-        float SY = SrcCard.Y + 68.0f;
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { BodyX, SY }, 11.4f, InspectorMetrics::MutedInk, "Source");
-        const Rectangle2D Drop { BodyX, SY + 18.0f, BodyW, 34.0f };
-        Surface.FillRectangle(Drop, ColorRgba{ 12u, 12u, 12u, 255u }, InspectorMetrics::ControlRadius);
-        Surface.StrokeRectangle(Drop, ColorRgba{ 255u, 255u, 255u, 18u }, InspectorMetrics::ControlRadius, 1.0f);
-        WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Drop.X + 16.0f, Drop.Y + 10.5f }, 12.2f, InspectorMetrics::HeadingInk, SourceNames[std::min(Instance.SourcePresetIndex, 4u)]);
-        const Point2D Ch { Drop.Right() - 16.0f, Drop.Center().Y };
-        Surface.StrokeLine({ Ch.X - 4.0f, Ch.Y - 2.0f }, { Ch.X, Ch.Y + 2.5f }, InspectorMetrics::HeadingInk, 1.5f);
-        Surface.StrokeLine({ Ch.X, Ch.Y + 2.5f }, { Ch.X + 4.0f, Ch.Y - 2.0f }, InspectorMetrics::HeadingInk, 1.5f);
-        if (Drop.Contains(Cursor) && Input.PrimaryPointer.Pressed) { Instance.SourcePresetIndex = (Instance.SourcePresetIndex + 1u) % 5u; OutMutated = true; }
+            if (PageIdx == 0u)
+            {
+                UpdateHemisphereSurface(Instance);
+                const Rectangle2D DomeCard { PageLeftX, CursorY, InnerWidth, 404.0f };
+                InspectorPrimitives::ConstructSectionSurface(Surface, DomeCard, "Sky dome", Src.Name, InspectorMetrics::DimInk);
 
-        SY = Drop.Bottom() + 20.0f;
-        SY = InspectorPrimitives::ConstructColourFieldRow(Surface, BodyX, SY, BodyW, 8500u, "Colour", Instance.SkyRadiance, ActiveDragId, Input, OutMutated);
-        (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, SY + 6.0f, BodyW, 8501u, "Rotation", "\xC2\xB0", "%.0f", 0.0f, 360.0f, Instance.RotationDegrees, ActiveDragId, Input, OutMutated);
-        CursorY = SrcCard.Bottom() + InspectorMetrics::SectionGap;
+                const float Lux = Src.BaseLux * std::max(0.0f, Instance.GainScale) * std::pow(2.0f, Instance.ExposureEv);
+                char LuxBuf[24]{};
+                if (Lux >= 10000.0f) std::snprintf(LuxBuf, sizeof(LuxBuf), "%.0fk", std::round(Lux / 100.0f) * 0.1f);
+                else                 std::snprintf(LuxBuf, sizeof(LuxBuf), "%.0f",  std::round(Lux));
+                (void)InspectorPrimitives::ConstructMetricReadout(Surface, BodyX, DomeCard.Y + 56.0f, LuxBuf, "lx on a level surface", nullptr, 38.0f);
 
-        const Rectangle2D RespCard { WideX, CursorY, WideW, 379.0f };
-        InspectorPrimitives::ConstructSectionSurface(Surface, RespCard, "Response");
-        float RY = RespCard.Y + 68.0f;
-        RY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, RY, BodyW, 8502u, "Intensity",     "\xC3\x97", "%.2g", 0.0f, 4.0f, Instance.GainScale,    ActiveDragId, Input, OutMutated);
-        RY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, RY, BodyW, 8503u, "Exposure",      "EV",       "%.2g", -4.0f, 4.0f, Instance.ExposureEv,  ActiveDragId, Input, OutMutated);
-        RY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, RY, BodyW, 8504u, "Saturation",    "",         "%.2g", 0.0f, 2.0f, Instance.Saturation,   ActiveDragId, Input, OutMutated);
-        (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, RY, BodyW, 8505u, "Ground bounce", "",        "%.2g", 0.0f, 1.0f, Instance.GroundBounce, ActiveDragId, Input, OutMutated);
-        CursorY = RespCard.Bottom() + InspectorMetrics::SectionGap;
-    }
+                // Interactive Sky-dome + Top-view compass well (drag horizontally to rotate environment!)
+                const Rectangle2D Well { BodyX - 3.0f, DomeCard.Y + 110.0f, BodyW + 6.0f, 160.0f };
+                if (Well.Contains(Cursor) && PageInput.PrimaryPointer.Pressed)
+                {
+                    ActiveDragId     = 8510u;
+                    DomeDragStartX   = Cursor.X;
+                    DomeDragStartRot = Instance.RotationDegrees;
+                }
+                if (ActiveDragId == 8510u)
+                {
+                    if (PageInput.PrimaryPointer.Down)
+                    {
+                        const float DeltaDeg = (Cursor.X - DomeDragStartX) * 1.25f;
+                        const float NextRot  = std::round(std::fmod(std::fmod(DomeDragStartRot + DeltaDeg, 360.0f) + 360.0f, 360.0f));
+                        if (std::fabs(NextRot - Instance.RotationDegrees) > 0.5f)
+                        {
+                            Instance.RotationDegrees = NextRot;
+                            UpdateHemisphereSurface(Instance);
+                            OutMutated = true;
+                        }
+                    }
+                    else
+                    {
+                        ActiveDragId = 0u;
+                    }
+                }
 
-    return CursorY;
+                HemispherePreview.Present(Surface, Well, InspectorMetrics::PreviewRadius, ColorRgba{ 255u, 255u, 255u, 255u }, InspectorPreviewFitMode::Contain, ColorRgba{ 21u, 21u, 23u, 255u });
+                Surface.StrokeRectangle(Well, ColorRgba{ 255u, 255u, 255u, 14u }, InspectorMetrics::PreviewRadius, 1.0f);
+
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 12.0f,  Well.Bottom() - 15.0f }, 8.0f, InspectorMetrics::DimInk, "W");
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 42.0f,  Well.Bottom() - 15.0f }, 8.0f, InspectorMetrics::DimInk, "side view \xC2\xB7 looking north");
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 144.0f, Well.Bottom() - 15.0f }, 8.0f, InspectorMetrics::DimInk, "E");
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 170.0f, Well.Bottom() - 15.0f }, 8.0f, InspectorMetrics::DimInk, "top view \xC2\xB7 rings 30\xC2\xB0 / 60\xC2\xB0");
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 210.0f, Well.Y + 9.0f }, 8.4f, InspectorMetrics::MutedInk, "N");
+                WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { Well.X + 210.0f, Well.Bottom() - 28.0f }, 8.0f, InspectorMetrics::DimInk, "S");
+
+                // 3 KPI tiles: KEY LIGHT, DIRECT, BOUNCE
+                const float KpiY   = Well.Bottom() + 12.0f;
+                const float KpiGap = 8.0f;
+                const float KpiW   = std::floor((BodyW - KpiGap * 2.0f) / 3.0f);
+                char KeyBuf[32]{}, DirBuf[16]{}, BounceBuf[16]{};
+                if (Src.HasPatch)
+                {
+                    const float Az = std::fmod(std::fmod(Src.PatchAzDeg + Instance.RotationDegrees, 360.0f) + 360.0f, 360.0f);
+                    std::snprintf(KeyBuf, sizeof(KeyBuf), "%s \xC2\xB7 %.0f\xC2\xB0", CompassOctant(Az), Src.PatchElDeg);
+                    std::snprintf(DirBuf, sizeof(DirBuf), "%d%%", Src.DirectSharePct);
+                }
+                else
+                {
+                    std::snprintf(KeyBuf, sizeof(KeyBuf), "Even");
+                    std::snprintf(DirBuf, sizeof(DirBuf), "0%%");
+                }
+                std::snprintf(BounceBuf, sizeof(BounceBuf), "%.0f%%", Instance.GroundBounce * 100.0f);
+
+                const std::array<std::pair<const char*, const char*>, 3u> Kpis = {{
+                    { "KEY LIGHT", KeyBuf },
+                    { "DIRECT",    DirBuf },
+                    { "BOUNCE",    BounceBuf },
+                }};
+                for (uint32_t I = 0u; I < 3u; ++I)
+                {
+                    const Rectangle2D T { BodyX + static_cast<float>(I) * (KpiW + KpiGap), KpiY, KpiW, 54.0f };
+                    Surface.FillRectangle(T, ColorRgba{ 26u, 26u, 27u, 255u }, 12.0f);
+                    Surface.StrokeRectangle(T, ColorRgba{ 255u, 255u, 255u, 14u }, 12.0f, 1.0f);
+                    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { T.X + 10.0f, T.Y + 9.0f }, 8.4f, InspectorMetrics::DimInk, Kpis[I].first);
+                    WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { T.X + 10.0f, T.Y + 27.0f }, 13.6f, InspectorMetrics::HeadingInk, Kpis[I].second);
+                }
+
+                (void)InspectorPrimitives::ConstructWrappedParagraph(
+                    Surface, BodyX, KpiY + 64.0f, BodyW, 10.2f, 14.8f, InspectorMetrics::DimInk,
+                    "Light arriving from the whole sky \xC2\xB7 drag to rotate the environment. Diagram of the authored values; not the native renderer.");
+                CursorY = DomeCard.Bottom() + InspectorMetrics::SectionGap;
+
+                // Quick controls (4 / 5 on: Enabled, Diffuse, Specular, Ambient occlusion, Visible to camera)
+                const std::array<InspectorQuickSwitchSpec, 5u> Quick = {{
+                    { "Enabled",           InspectorSwitchSymbol::Eye,                Entry.VisibilityEnabled,   false },
+                    { "Diffuse",           InspectorSwitchSymbol::GlobalIllumination, Instance.IndirectGi,       false },
+                    { "Specular",          InspectorSwitchSymbol::Starburst,          Instance.SpecularEnabled,  false },
+                    { "Ambient occlusion", InspectorSwitchSymbol::Shadow,             Instance.AmbientOcclusion, false },
+                    { "Visible to camera", InspectorSwitchSymbol::Eye,                Instance.VisibleToCamera,  false },
+                }};
+                int32_t Clicked = -1;
+                CursorY = InspectorPrimitives::ConstructQuickSwitchSection(Surface, PageLeftX, CursorY, InnerWidth, Quick, PageInput, Clicked);
+                if (Clicked == 0)      { Entry.VisibilityEnabled   = !Entry.VisibilityEnabled;   OutMutated = true; }
+                else if (Clicked == 1) { Instance.IndirectGi       = !Instance.IndirectGi;       OutMutated = true; }
+                else if (Clicked == 2) { Instance.SpecularEnabled  = !Instance.SpecularEnabled;  OutMutated = true; }
+                else if (Clicked == 3) { Instance.AmbientOcclusion = !Instance.AmbientOcclusion; OutMutated = true; }
+                else if (Clicked == 4) { Instance.VisibleToCamera  = !Instance.VisibleToCamera;  OutMutated = true; }
+
+                CursorY = InspectorPrimitives::ConstructInteractiveTagsCard(
+                    Surface, PageLeftX, CursorY, InnerWidth, Instance.Tags, PageInput, OutMutated);
+                CursorY = InspectorPrimitives::ConstructInteractiveNotesCard(
+                    Surface, PageLeftX, CursorY, InnerWidth, Instance.NoteCards, Entry.AuthorNotes, PageInput, OutMutated);
+                return CursorY;
+            }
+
+            // PageIdx == 1u: SETTINGS — Source + Response
+            const Rectangle2D SrcCard { PageLeftX, CursorY, InnerWidth, 290.0f };
+            InspectorPrimitives::ConstructSectionSurface(Surface, SrcCard, "Source");
+            float SY = SrcCard.Y + 68.0f;
+            uint32_t PickSrc = SrcIdx;
+            bool SrcChanged  = false;
+            SY = InspectorPrimitives::ConstructSelectFieldRow(
+                Surface, BodyX, SY, BodyW, "Source", SourceChoices, PickSrc, PageInput, SrcChanged);
+            if (SrcChanged)
+            {
+                Instance.SourcePresetIndex = PickSrc;
+                OutMutated                 = true;
+            }
+            SY = InspectorPrimitives::ConstructColourFieldRow(Surface, BodyX, SY, BodyW, 8500u, "Colour", Instance.SkyRadiance, ActiveDragId, PageInput, OutMutated);
+            (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, SY + 4.0f, BodyW, 8501u, "Rotation", "\xC2\xB0", "%.0f", 0.0f, 360.0f, Instance.RotationDegrees, ActiveDragId, PageInput, OutMutated);
+            CursorY = SrcCard.Bottom() + InspectorMetrics::SectionGap;
+
+            const Rectangle2D RespCard { PageLeftX, CursorY, InnerWidth, 382.0f };
+            InspectorPrimitives::ConstructSectionSurface(Surface, RespCard, "Response");
+            float RY = RespCard.Y + 68.0f;
+            RY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, RY, BodyW, 8502u, "Intensity",     "x",  "%.2g",  0.0f, 4.0f, Instance.GainScale,    ActiveDragId, PageInput, OutMutated);
+            RY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, RY, BodyW, 8503u, "Exposure",      "EV", "%.2g", -4.0f, 4.0f, Instance.ExposureEv,   ActiveDragId, PageInput, OutMutated);
+            RY = InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, RY, BodyW, 8504u, "Saturation",    "",   "%.2g",  0.0f, 2.0f, Instance.Saturation,   ActiveDragId, PageInput, OutMutated);
+            (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, BodyX, RY, BodyW, 8505u, "Ground bounce","",   "%.2g",  0.0f, 1.0f, Instance.GroundBounce, ActiveDragId, PageInput, OutMutated);
+            return RespCard.Bottom() + InspectorMetrics::SectionGap;
+        });
 }
 
 } // namespace Frontier

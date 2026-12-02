@@ -51,6 +51,31 @@ enum class InspectorSwitchSymbol : uint8_t
     Shadow       = 17u,// [-] - Cast-shadow projection symbol
     Physics      = 18u,// [-] - Dynamic physics motion symbol
     PostFx       = 19u,// [-] - Optical post-effect aperture symbol
+    Starburst    = 20u,// [-] - 8-point diffraction starburst symbol
+    Anamorphic         = 21u,// [-] - Horizontal anamorphic streak + central oval symbol
+    Streaks            = 22u,// [-] - Fanned horizontal flare rays symbol
+    MotionTrack        = 23u,// [-] - Motion-blur speed lines + forward play triangle symbol
+    Rain               = 24u,// [-] - Slanted rain streaks symbol
+    CloudSpawn         = 25u,// [-] - Cloud with downward spawn arrow symbol
+    Collision          = 26u,// [-] - Ground plane + splash bounce symbol
+    Tripod             = 27u,// [-] - Camera tripod legs + mount head symbol
+    Focus              = 28u,// [-] - Focus reticle corners + center dot symbol
+    Vignette           = 29u,// [-] - Frame corners + inner vignette oval symbol
+    GlobalIllumination = 30u,// [-] - Indirect bounce ray symbol
+    Image              = 31u,// [-] - Landscape image / mask preview symbol
+    SplitColumns       = 32u,// [-] - Split RGB channel drift symbol
+    RainbowArc         = 33u,// [-] - Chromatic / rainbow arc symbol
+    PlayTriangle       = 34u,// [-] - Animated frame playback triangle symbol
+    SignalBars         = 35u,// [-] - CRT phosphor mask / diagnostics triad bars symbol
+};
+
+enum class InspectorCardMark : uint8_t
+{
+    None           = 0u, // [-] - No card title glyph
+    Sun            = 1u, // [-] - Solar rays mark (#dbbd85)
+    Sparkles       = 2u, // [-] - Sparkles / blackbody temperature mark (#dbbd85)
+    CelestialOrbit = 3u, // [-] - Orbital ring / dynamic settings mark (#dbbd85)
+    Bake           = 4u, // [-] - Bake LUT export mark (#dbbd85)
 };
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -59,12 +84,12 @@ enum class InspectorSwitchSymbol : uint8_t
 
 namespace InspectorMetrics
 {
-    inline constexpr float     PaneInsetX          = 18.0f; // [px] - Responsive baseline horizontal pane inset
-    inline constexpr float     SectionRadius       = 12.0f; // [px] - Subtle precision section corner radius
-    inline constexpr float     SectionPadTop       = 20.0f; // [px] - Section top inner padding
-    inline constexpr float     SectionPadX         = 18.0f; // [px] - Section horizontal inner padding
-    inline constexpr float     SectionPadBottom    = 18.0f; // [px] - Section bottom inner padding
-    inline constexpr float     SectionGap          = 12.0f; // [px] - Vertical gap between sections
+    inline constexpr float     PaneInsetX          = 30.0f; // [px] - Exact ProjectZero .specialized-inspector horizontal inset (30px -> 280px at 340px dock)
+    inline constexpr float     SectionRadius       = 25.0f; // [px] - Exact .environment-live .property-card 25px corner radius
+    inline constexpr float     SectionPadTop       = 23.0f; // [px] - Exact .property-card top inner padding (23px)
+    inline constexpr float     SectionPadX         = 25.0f; // [px] - Exact .property-card 1px border + 24px horizontal inner padding
+    inline constexpr float     SectionPadBottom    = 22.0f; // [px] - Exact .property-card bottom inner padding (22px)
+    inline constexpr float     SectionGap          = 16.0f; // [px] - Exact .property-card bottom margin (16px)
     inline constexpr float     PageStripHeight     = 34.0f; // [px] - Numbered page strip height
     inline constexpr float     QuickTileHeight     = 92.0f; // [px] - Quick switch tile baseline height
     inline constexpr float     QuickTileRadius     = 9.0f;  // [px] - Subtle quick switch tile corner radius
@@ -77,25 +102,60 @@ namespace InspectorMetrics
 
     inline constexpr ColorRgba SectionFill         { 32u,  32u,  32u,  255u }; // [-] - rgb(32, 32, 32)
     inline constexpr ColorRgba SectionBorder       { 255u, 255u, 255u, 8u   }; // [-] - rgba(255, 255, 255, 0.03)
+    inline constexpr ColorRgba CardMarkGold        { 219u, 189u, 133u, 255u }; // [-] - #dbbd85 card header glyph ink
     inline constexpr ColorRgba HeadingInk          { 202u, 202u, 202u, 255u }; // [-] - rgb(202, 202, 202)
     inline constexpr ColorRgba MutedInk            { 145u, 145u, 145u, 255u }; // [-] - rgb(145, 145, 145)
     inline constexpr ColorRgba DimInk              { 108u, 108u, 108u, 255u }; // [-] - rgb(108, 108, 108)
-    inline constexpr ColorRgba PageStepFill        { 28u,  28u,  31u,  255u }; // [-] - rgb(28, 28, 31)
-    inline constexpr ColorRgba PageRailFill        { 20u,  20u,  22u,  255u }; // [-] - rgb(20, 20, 22)
-    inline constexpr ColorRgba PageTabOpenFill     { 52u,  52u,  58u,  255u }; // [-] - rgb(52, 52, 58)
-    inline constexpr ColorRgba PageNumOpenFill     { 236u, 236u, 239u, 255u }; // [-] - rgb(236, 236, 239)
-    inline constexpr ColorRgba PageNumClosedFill   { 42u,  42u,  46u,  255u }; // [-] - rgb(42, 42, 46)
+    inline constexpr ColorRgba PageStepFill        { 28u,  28u,  31u,  255u }; // [-] - #1c1c1f
+    inline constexpr ColorRgba PageRailFill        { 20u,  20u,  22u,  255u }; // [-] - #141416
+    inline constexpr ColorRgba PageTabOpenFill     { 52u,  52u,  58u,  255u }; // [-] - #34343a
+    inline constexpr ColorRgba PageNumOpenFill     { 236u, 236u, 239u, 255u }; // [-] - #ececef
+    inline constexpr ColorRgba PageNumClosedFill   { 42u,  42u,  46u,  255u }; // [-] - #2a2a2e
     inline constexpr ColorRgba QuickActiveGreen    { 91u,  219u, 135u, 255u }; // [-] - rgb(91, 219, 135)
     inline constexpr ColorRgba QuickWellActiveFill { 26u,  58u,  38u,  255u }; // [-] - Emerald active switch icon well
     inline constexpr ColorRgba QuickWellIdleFill   { 44u,  44u,  47u,  255u }; // [-] - Neutral inactive switch icon well
     inline constexpr ColorRgba ToggleOnFill        { 52u,  199u, 89u,  255u }; // [-] - rgb(52, 199, 89)
     inline constexpr ColorRgba ToggleOffFill       { 60u,  60u,  60u,  255u }; // [-] - rgb(60, 60, 60)
-    inline constexpr ColorRgba TagFill             { 36u,  48u,  63u,  255u }; // [-] - rgb(36, 48, 63)
-    inline constexpr ColorRgba TagInk              { 188u, 216u, 255u, 255u }; // [-] - rgb(188, 216, 255)
+    inline constexpr ColorRgba TagFill             { 36u,  48u,  63u,  255u }; // [-] - #24303f
+    inline constexpr ColorRgba TagInk              { 188u, 216u, 255u, 255u }; // [-] - #bcd8ff
     inline constexpr ColorRgba NotesFill           { 22u,  22u,  22u,  255u }; // [-] - rgb(22, 22, 22)
     inline constexpr ColorRgba NotesBorder         { 51u,  51u,  51u,  255u }; // [-] - rgb(51, 51, 51)
     inline constexpr ColorRgba ChamberDark         { 4u,   5u,   8u,   255u }; // [-] - Deep dark optical chamber
 } // namespace InspectorMetrics
+
+// Sliding PageCarousel state (1:1 PageCarousel.jsx/.css: 0.32s dual-page cubic-bezier horizontal slide + smooth pill rail scroll)
+struct InspectorPageCarouselState
+{
+    static constexpr double SlideDurationSeconds = 0.32;
+
+    uint32_t ActivePage         = 0u;
+    uint32_t LeavingPage        = UINT32_MAX;
+    int32_t  SlideDirection     = 0;     // +1 = next (slides left, incoming from +42%), -1 = previous (slides right, incoming from -42%)
+    double   SlideStartSeconds  = -1.0;
+    float    SimulatedProgress  = -1.0f; // >= 0 overrides wall-clock progress [0..1] for deterministic slide verification
+    float    RailScrollX        = 0.0f;
+    double   LastRailTimeSec    = -1.0;
+    bool     RailInitialized    = false;
+    bool     SwipeTracking      = false;
+    bool     SwipeCommitted     = false;
+    Point2D  SwipeOrigin        {};
+
+    void SelectPage(uint32_t NextPage, uint32_t PageCount, bool Animate = true) noexcept;
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress01) noexcept;
+    void ClearSimulation() noexcept { SimulatedProgress = -1.0f; LeavingPage = UINT32_MAX; SlideDirection = 0; }
+    [[nodiscard]] float QuerySlideProgress01() const noexcept;
+    [[nodiscard]] bool  QuerySliding() const noexcept;
+};
+
+struct InspectorNoteCardItem
+{
+    std::string Title        = "Note";
+    std::string Body         {};
+    ColorRgba   TextColor    { 214u, 214u, 214u, 255u };
+    uint32_t    FontSizePx   = 12u;
+    bool        SettingsOpen = false;
+    bool        Focused      = false;
+};
 
 struct InspectorQuickSwitchSpec
 {
@@ -256,7 +316,7 @@ void ConstructSwitchSymbol(
     const char* Title,
     const char* Subtitle) noexcept;
 
-// Exact 1:1 port of PageCarousel.jsx + InspectorTabs.jsx: < | (1) Overview (2) ... | > | 1 / N
+// Themed inspector page strip: < | (1) Overview (2) ... | > | 1 / N
 [[nodiscard]] float ConstructPageStrip(
     PixelSpace&                  Surface,
     float                        LeftX,
@@ -267,13 +327,46 @@ void ConstructSwitchSymbol(
     const PaneInputReading&      Input,
     bool&                        OutPageSwitched) noexcept;
 
-// Exact 1:1 rounded property section surface (25px radius, rgb(32,32,32), 23/24/22 padding)
+// Sliding PageCarousel strip (1:1 PageCarousel.jsx/.css with smooth rail centering & 0.32s slide trigger)
+[[nodiscard]] float ConstructPageStrip(
+    PixelSpace&                  Surface,
+    float                        LeftX,
+    float                        TopY,
+    float                        InnerWidth,
+    std::span<const char* const> PageLabels,
+    InspectorPageCarouselState&  InOutCarousel,
+    const PaneInputReading&      Input,
+    bool&                        OutPageSwitched) noexcept;
+
+// Sliding PageCarousel viewport: renders outgoing + incoming pages simultaneously with cubic-bezier 42% slide & horizontal swipe
+[[nodiscard]] float ConstructCarouselPages(
+    PixelSpace&                                                                           Surface,
+    float                                                                                 LeftX,
+    float                                                                                 TopY,
+    float                                                                                 InnerWidth,
+    uint32_t                                                                              PageCount,
+    InspectorPageCarouselState&                                                           InOutCarousel,
+    uint32_t                                                                              ActiveDragId,
+    const PaneInputReading&                                                               Input,
+    bool&                                                                                 InOutPageSwitched,
+    const std::function<float(uint32_t PageIndex, float PageLeftX, const PaneInputReading& PageInput)>& ConstructPageCallback);
+
+// Crisp 16x16 gold (#dbbd85) card title mark glyph
+void ConstructCardMarkGlyph(
+    PixelSpace&       Surface,
+    InspectorCardMark Mark,
+    Point2D           TopLeft,
+    float             SizePx = 16.0f,
+    ColorRgba         Ink    = InspectorMetrics::CardMarkGold) noexcept;
+
+// Exact 1:1 rounded property section surface (25px radius, rgb(32,32,32), 23/24/22 padding + optional #dbbd85 mark glyph)
 void ConstructSectionSurface(
-    PixelSpace& Surface,
-    Rectangle2D Bounds,
-    const char* Title,
-    const char* RightText   = nullptr,
-    ColorRgba   RightInk    = InspectorMetrics::MutedInk) noexcept;
+    PixelSpace&       Surface,
+    Rectangle2D       Bounds,
+    const char*       Title,
+    const char*       RightText = nullptr,
+    ColorRgba         RightInk  = InspectorMetrics::MutedInk,
+    InspectorCardMark Mark      = InspectorCardMark::None) noexcept;
 
 // Large Light metric reading + muted unit + optional caption
 [[nodiscard]] float ConstructMetricReadout(
@@ -670,6 +763,50 @@ void ConstructDashedSegment(
     bool&                   OutBakeClicked,
     bool&                   OutLoadClicked) noexcept;
 
+// Exact 1:1 ProjectZero .world-quick-presence QuickControls ("QUICK CONTROLS · TAP A CELL TO TOGGLE", 4-col #1b1c1d 15px tiles, 25x25 ✓/– seats)
+[[nodiscard]] float ConstructWorldPresenceQuickControls(
+    PixelSpace&                               Surface,
+    float                                     LeftX,
+    float                                     TopY,
+    float                                     InnerWidth,
+    std::span<const InspectorQuickSwitchSpec> Switches,
+    const PaneInputReading&                   Input,
+    int32_t&                                  OutClickedIndex) noexcept;
+
+// Exact 1:1 HTML <label class="field"><span>Label</span><select>...</select></label> pill dropdown row
+[[nodiscard]] float ConstructSelectFieldRow(
+    PixelSpace&                  Surface,
+    float                        LeftX,
+    float                        TopY,
+    float                        InnerWidth,
+    const char*                  Label,
+    std::span<const char* const> Options,
+    uint32_t&                    InOutSelectedIndex,
+    const PaneInputReading&      Input,
+    bool&                        OutChanged,
+    bool                         Disabled = false) noexcept;
+
+// Interactive Tags card (.tags-card: #24303f/#bcd8ff chips with × remove button + "+ Add tag" pill)
+[[nodiscard]] float ConstructInteractiveTagsCard(
+    PixelSpace&               Surface,
+    float                     LeftX,
+    float                     TopY,
+    float                     InnerWidth,
+    std::vector<std::string>& InOutTags,
+    const PaneInputReading&   Input,
+    bool&                     OutMutated) noexcept;
+
+// Interactive Notes card (NotesCards.jsx/.css: "1 note" + "+ Add note", per-note header + ⚙ settings + − remove + #191919 editor)
+[[nodiscard]] float ConstructInteractiveNotesCard(
+    PixelSpace&                         Surface,
+    float                               LeftX,
+    float                               TopY,
+    float                               InnerWidth,
+    std::vector<InspectorNoteCardItem>& InOutNoteCards,
+    std::string&                        InOutLegacyPlainNotes,
+    const PaneInputReading&             Input,
+    bool&                               OutMutated) noexcept;
+
 // Frame capture scope for hover-zone dirty gating, scroll-clip culling, and drag-cadence bake throttling
 void BeginInspectorCaptureScope(
     RetainedCanvasCache* ActiveCache,
@@ -681,6 +818,9 @@ void RegisterInteractiveRect(Rectangle2D LogicalBounds) noexcept;
 [[nodiscard]] bool QueryVisibleInScrollClip(Rectangle2D LogicalBounds) noexcept;
 void NoteInteractiveDragActive(bool Active) noexcept;
 [[nodiscard]] bool QueryInteractiveDragActive() noexcept;
+void ResetCarouselFrameAnimationFlag() noexcept;
+void NoteCarouselAnimatingNow() noexcept;
+[[nodiscard]] bool QueryAnyCarouselAnimating() noexcept;
 
 // Bottom 45px inspector footer bar
 void ConstructInspectorFooter(

@@ -321,6 +321,8 @@ private:
     Rectangle2D                         LastHostBoundsPhysical{ 0.0f, 0.0f, 1840.0f, 980.0f };          // [px]  - Last host viewport physical bounds
     float                               LastSafeScale         = 1.0f;                                   // [-]   - Last rendered DPI safe scale
     RetainedCanvasCache                 RetainedCanvas        {};                                       // [-]   - Cached ImDrawList snapshot for settled shelf
+    std::vector<std::size_t>            CachedFilteredIndices {};                                       // [idx] - Cached filtered ThumbnailRepository indices
+    uint64_t                            CachedFilterSignature = 0ull;                                   // [sig] - Dirty hash for CachedFilteredIndices
 };
 
 } // namespace Frontier

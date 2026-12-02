@@ -422,29 +422,36 @@ void CameraSettingsInspector::UpdateRendererHeroSurface(const CameraSettingsData
 }
 
 float CameraSettingsInspector::Construct(
-    PixelSpace& Surface, float LeftX, float TopY, float InnerWidth,
+    PixelSpace& Surface, float OuterLeftX, float TopY, float InnerWidth,
     OutlinerRecordEntry& Entry, CameraSettingsData& Data,
+    OutlinerPanel& Outliner,
     ViewportDisplaySettings* DisplaySettings,
-    const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched)
+    const PaneInputReading& OuterInput, bool& OutMutated, bool& OutPageSwitched)
 {
-    const float PadX  = std::clamp(InnerWidth * 0.065f, 14.0f, 22.0f);
-    const float BodyW = std::max(100.0f, InnerWidth - PadX * 2.0f);
-    const Point2D Cur { Input.PrimaryPointer.X, Input.PrimaryPointer.Y };
-    const bool Clicked = Input.PrimaryPointer.Pressed;
+    const Point2D OuterCur { OuterInput.PrimaryPointer.X, OuterInput.PrimaryPointer.Y };
+    const bool OuterClicked = OuterInput.PrimaryPointer.Pressed;
 
-    // 1:1 HTML Editor Camera component banner right above the page carousel
-    float CursorY = TopY;
+    // 1:1 Project Zero owner camera link banner right above the page carousel
+    float StripTopY = TopY;
     {
-        const Rectangle2D Banner { LeftX, CursorY, InnerWidth, 62.0f };
-        const bool Hov = Banner.Contains(Cur);
+        const char* OwnerTitle = "Editor Camera";
+        if (Entry.EnclosingToken.Valid())
+        {
+            if (const OutlinerRecordEntry* Owner = Outliner.FindEntry(Entry.EnclosingToken))
+            {
+                if (!Owner->Title.empty()) OwnerTitle = Owner->Title.c_str();
+            }
+        }
+        const Rectangle2D Banner { OuterLeftX, StripTopY, InnerWidth, 62.0f };
+        const bool Hov = Banner.Contains(OuterCur);
         Surface.FillRectangle(Banner, Hov ? ColorRgba{ 26u, 27u, 31u, 255u } : ColorRgba{ 20u, 21u, 24u, 255u }, InspectorMetrics::SectionRadius);
         Surface.StrokeRectangle(Banner, ColorRgba{ 255u, 255u, 255u, 18u }, InspectorMetrics::SectionRadius, 1.0f);
         InspectorPrimitives::ConstructSwitchSymbol(
             Surface, InspectorSwitchSymbol::CameraLens, { Banner.X + 24.0f, Banner.Center().Y }, 18.0f,
             ColorRgba{ 166u, 170u, 178u, 255u }, ColorRgba{ 20u, 21u, 24u, 255u });
         WorkspaceAppearance::ConstructWeightedText(
-            Surface, FontWeightClass::Medium, { Banner.X + 46.0f, Banner.Y + 11.0f }, 12.2f, InspectorMetrics::HeadingInk, "Editor Camera");
-        const float TitleW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Medium, 12.2f, "Editor Camera");
+            Surface, FontWeightClass::Medium, { Banner.X + 46.0f, Banner.Y + 11.0f }, 12.2f, InspectorMetrics::HeadingInk, OwnerTitle);
+        const float TitleW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Medium, 12.2f, OwnerTitle);
         Surface.StrokeLine({ Banner.X + 46.0f, Banner.Y + 25.5f }, { Banner.X + 46.0f + TitleW, Banner.Y + 25.5f }, ColorRgba{ 220u, 224u, 232u, 150u }, 1.0f);
         WorkspaceAppearance::ConstructTruncatedText(
             Surface, FontWeightClass::Regular, { Banner.X + 46.0f, Banner.Y + 29.0f }, InnerWidth - 78.0f, 9.6f, InspectorMetrics::DimInk,
@@ -452,11 +459,15 @@ float CameraSettingsInspector::Construct(
         const float ChevX = Banner.Right() - 16.0f, ChevY = Banner.Center().Y;
         Surface.StrokeLine({ ChevX - 3.0f, ChevY - 4.0f }, { ChevX + 1.5f, ChevY }, ColorRgba{ 140u, 144u, 152u, 255u }, 1.3f);
         Surface.StrokeLine({ ChevX + 1.5f, ChevY }, { ChevX - 3.0f, ChevY + 4.0f }, ColorRgba{ 140u, 144u, 152u, 255u }, 1.3f);
-        CursorY = Banner.Bottom() + 14.0f;
+        if (Hov && OuterClicked && Entry.EnclosingToken.Valid())
+        {
+            Outliner.SelectSingle(Entry.EnclosingToken);
+        }
+        StripTopY = Banner.Bottom() + 14.0f;
     }
 
     // Per-engine page strips matching HTML RenderComponents.jsx 1:1
-    static constexpr std::array<const char*, 5u> PbrPages    = {{ "Overview", "Shadows", "Reflections", "AO", "Output" }};
+    static constexpr std::array<const char*, 5u> PbrPages    = {{ "Overview", "Shadows", "Lighting", "AO", "Output" }};
     static constexpr std::array<const char*, 5u> SdfPages    = {{ "Overview", "Shadows", "GI", "AO", "Output" }};
     static constexpr std::array<const char*, 7u> RayPages    = {{ "Overview", "Tracer", "GI", "Shadows", "AO", "Reflections", "Output" }};
     static constexpr std::array<const char*, 3u> MatCapPages = {{ "Overview", "Studio", "Output" }};
@@ -466,13 +477,25 @@ float CameraSettingsInspector::Construct(
     else if (Data.RendererIndex == 2u) ActivePages = RayPages;
     else if (Data.RendererIndex == 3u) ActivePages = MatCapPages;
 
-    if (ActivePage >= static_cast<uint32_t>(ActivePages.size())) ActivePage = 0u;
-    CursorY = InspectorPrimitives::ConstructPageStrip(Surface, LeftX, CursorY, InnerWidth, ActivePages, ActivePage, Input, OutPageSwitched);
+    const uint32_t PageCount = static_cast<uint32_t>(ActivePages.size());
+    if (Carousel.ActivePage >= PageCount) Carousel.ActivePage = 0u;
+    const float PageTopY = InspectorPrimitives::ConstructPageStrip(
+        Surface, OuterLeftX, StripTopY, InnerWidth, ActivePages, Carousel, OuterInput, OutPageSwitched);
 
     const auto SyncLiveNow = [&]() noexcept
     {
         InspectorInstanceRegister::SyncCameraSettingsToDisplay(Data, DisplaySettings);
     };
+
+    return InspectorPrimitives::ConstructCarouselPages(
+        Surface, OuterLeftX, PageTopY, InnerWidth, PageCount, Carousel, ActiveDragId, OuterInput, OutPageSwitched,
+        [&](uint32_t ActivePage, float LeftX, const PaneInputReading& Input) -> float
+        {
+    float CursorY = PageTopY;
+    const float PadX  = std::clamp(InnerWidth * 0.065f, 14.0f, 22.0f);
+    const float BodyW = std::max(100.0f, InnerWidth - PadX * 2.0f);
+    const Point2D Cur { Input.PrimaryPointer.X, Input.PrimaryPointer.Y };
+    const bool Clicked = Input.PrimaryPointer.Pressed;
 
     const auto ConstructHiZGtaoSection = [&](float Top) -> float
     {
@@ -676,7 +699,7 @@ float CameraSettingsInspector::Construct(
             Surface, FontWeightClass::Regular, { Stage.Center().X - SubW * 0.5f, Stage.Y + 154.0f }, Stage.Width - 16.0f, 9.6f, ColorRgba{ 146u, 150u, 158u, 255u }, HeroSubtitles[EIdx]);
 
         // Centered capability chips inside hero stage ([Shadows] [GI] [AO])
-        static constexpr std::array<const char*, 3u> PbrChips = {{ "Shadows", "Reflections", "AO" }};
+        static constexpr std::array<const char*, 3u> PbrChips = {{ "Shadows", "Lighting", "AO" }};
         static constexpr std::array<const char*, 3u> SdfChips = {{ "Shadows", "GI", "AO" }};
         static constexpr std::array<const char*, 5u> RayChips = {{ "Tracer", "GI", "Shadows", "AO", "Refl" }};
         static constexpr std::array<const char*, 2u> McChips  = {{ "Studio", "Output" }};
@@ -729,7 +752,7 @@ float CameraSettingsInspector::Construct(
             {
                 Data.RendererIndex     = I;
                 Data.DebugChannelIndex = 0u;
-                ActivePage             = 0u;
+                Carousel.SelectPage(0u, 7u, false);
                 OutMutated             = true;
                 OutPageSwitched        = true;
                 SyncLiveNow();
@@ -762,42 +785,42 @@ float CameraSettingsInspector::Construct(
         if (EIdx == 0u)
         {
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Shadows", ShadowLine, true, Input, NavClick);
-            if (NavClick) { ActivePage = 1u; OutPageSwitched = true; }
-            SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Reflections", Data.PbrReflectionsEnabled ? "WideTree · specular" : "Off", true, Input, NavClick);
-            if (NavClick) { ActivePage = 2u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(1u, PageCount, true); OutPageSwitched = true; }
+            SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Lighting", Data.LtcAreaLightsEnabled ? "Area lights on \xC2\xB7 WideTree" : "Area lights off", true, Input, NavClick);
+            if (NavClick) { Carousel.SelectPage(2u, PageCount, true); OutPageSwitched = true; }
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "AO", AoLine, true, Input, NavClick);
-            if (NavClick) { ActivePage = 3u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(3u, PageCount, true); OutPageSwitched = true; }
             (void)InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Output", OutLine, false, Input, NavClick);
-            if (NavClick) { ActivePage = 4u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(4u, PageCount, true); OutPageSwitched = true; }
         }
         else if (EIdx == 1u)
         {
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Shadows", SurfelShadowLine, true, Input, NavClick);
-            if (NavClick) { ActivePage = 1u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(1u, PageCount, true); OutPageSwitched = true; }
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "GI", GiLine, true, Input, NavClick);
-            if (NavClick) { ActivePage = 2u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(2u, PageCount, true); OutPageSwitched = true; }
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "AO", AoLine, true, Input, NavClick);
-            if (NavClick) { ActivePage = 3u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(3u, PageCount, true); OutPageSwitched = true; }
             (void)InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Output", OutLine, false, Input, NavClick);
-            if (NavClick) { ActivePage = 4u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(4u, PageCount, true); OutPageSwitched = true; }
         }
         else if (EIdx == 2u)
         {
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Tracer", TracerLine, true, Input, NavClick);
-            if (NavClick) { ActivePage = 1u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(1u, PageCount, true); OutPageSwitched = true; }
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "GI", GiLine, true, Input, NavClick);
-            if (NavClick) { ActivePage = 2u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(2u, PageCount, true); OutPageSwitched = true; }
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "AO", AoLine, true, Input, NavClick);
-            if (NavClick) { ActivePage = 4u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(4u, PageCount, true); OutPageSwitched = true; }
             (void)InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Output", OutLine, false, Input, NavClick);
-            if (NavClick) { ActivePage = 6u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(6u, PageCount, true); OutPageSwitched = true; }
         }
         else
         {
             SY = InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Studio", "Clay · spherical normal", true, Input, NavClick);
-            if (NavClick) { ActivePage = 1u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(1u, PageCount, true); OutPageSwitched = true; }
             (void)InspectorPrimitives::ConstructNavigationRow(Surface, LeftX + PadX, SY, BodyW, "Output", OutLine, false, Input, NavClick);
-            if (NavClick) { ActivePage = 2u; OutPageSwitched = true; }
+            if (NavClick) { Carousel.SelectPage(2u, PageCount, true); OutPageSwitched = true; }
         }
         CursorY = SumSec.Bottom() + InspectorMetrics::SectionGap;
 
@@ -905,8 +928,21 @@ float CameraSettingsInspector::Construct(
         }
         else if (ActivePage == 2u)
         {
-            const Rectangle2D S { LeftX, CursorY, InnerWidth, 224.0f };
-            InspectorPrimitives::ConstructSectionSurface(Surface, S, "Reflections & sky fill");
+            const Rectangle2D DirSec { LeftX, CursorY, InnerWidth, 198.0f };
+            InspectorPrimitives::ConstructSectionSurface(Surface, DirSec, "Direct lighting");
+            float DY = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
+            bool LocalDir = false;
+            DY = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, DY, BodyW, "LTC area lights", Data.LtcAreaLightsEnabled, Input, LocalDir);
+            static constexpr std::array<const char*, 2u> EmitterModes = {{ "Shadowed", "Unshadowed" }};
+            int32_t PickEm = -1;
+            DY = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, DY, BodyW, "AREA EMITTERS", EmitterModes, std::min(Data.AreaEmittersMode, 1u), Input, PickEm);
+            if (PickEm >= 0) { Data.AreaEmittersMode = static_cast<uint32_t>(PickEm); LocalDir = true; }
+            (void)InspectorPrimitives::ConstructWrappedParagraph(Surface, LeftX + PadX, DY + 2.0f, BodyW, 9.6f, 13.6f, InspectorMetrics::DimInk, "Polygon lights shaded via Linearly Transformed Cosines.");
+            if (LocalDir) { OutMutated = true; SyncLiveNow(); }
+            CursorY = DirSec.Bottom() + InspectorMetrics::SectionGap;
+
+            const Rectangle2D S { LeftX, CursorY, InnerWidth, 248.0f };
+            InspectorPrimitives::ConstructSectionSurface(Surface, S, "Reflections");
             float Y = CursorY + InspectorMetrics::SectionPadTop + 28.0f;
             bool Local = false;
             Y = InspectorPrimitives::ConstructToggleFieldRow(Surface, LeftX + PadX, Y, BodyW, "Specular reflections", Data.PbrReflectionsEnabled, Input, Local);
@@ -914,7 +950,8 @@ float CameraSettingsInspector::Construct(
             int32_t PickR = -1;
             Y = InspectorPrimitives::ConstructSegmentTrack(Surface, LeftX + PadX, Y, BodyW, "REFLECTION SOURCE", ReflSrc, std::min(Data.ReflectionSourceIndex, 1u), Input, PickR);
             if (PickR >= 0) { Data.ReflectionSourceIndex = static_cast<uint32_t>(PickR); Local = true; }
-            (void)InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8703u, "Sky fill gain", "x", "%.2f", 0.0f, 3.0f, Data.PbrFillGain, ActiveDragId, Input, Local);
+            Y = InspectorPrimitives::ConstructScalarFieldRow(Surface, LeftX + PadX, Y, BodyW, 8703u, "Sky fill gain", "x", "%.2f", 0.0f, 3.0f, Data.PbrFillGain, ActiveDragId, Input, Local);
+            (void)InspectorPrimitives::ConstructWrappedParagraph(Surface, LeftX + PadX, Y + 2.0f, BodyW, 9.6f, 13.6f, InspectorMetrics::DimInk, "Hybrid SSR + environment probes; Ray traced replaces these.");
             if (Local) { OutMutated = true; SyncLiveNow(); }
             CursorY = S.Bottom() + InspectorMetrics::SectionGap;
         }
@@ -1153,11 +1190,27 @@ float CameraSettingsInspector::Construct(
             OutMutated = true;
             SyncLiveNow();
         }
-        CursorY = FootRow.Bottom() + 12.0f;
+        CursorY = FootRow.Bottom() + 14.0f;
     }
 
-    (void)Entry;
+    if (ActivePage == 0u)
+    {
+        const std::array<InspectorQuickSwitchSpec, 2u> Quick = {{
+            { "Anti-aliasing", InspectorSwitchSymbol::Focus,     Data.SpatialAntiAliasing,  false },
+            { "Area lights",   InspectorSwitchSymbol::Starburst, Data.LtcAreaLightsEnabled, false },
+        }};
+        int32_t QuickClicked = -1;
+        CursorY = InspectorPrimitives::ConstructQuickSwitchSection(
+            Surface, LeftX, CursorY, InnerWidth, Quick, Input, QuickClicked);
+        if (QuickClicked == 0)      { Data.SpatialAntiAliasing  = !Data.SpatialAntiAliasing;  OutMutated = true; SyncLiveNow(); }
+        else if (QuickClicked == 1) { Data.LtcAreaLightsEnabled = !Data.LtcAreaLightsEnabled; OutMutated = true; SyncLiveNow(); }
+
+        CursorY = InspectorPrimitives::ConstructInteractiveNotesCard(
+            Surface, LeftX, CursorY, InnerWidth, Data.NoteCards, Entry.AuthorNotes, Input, OutMutated);
+    }
+
     return CursorY;
+        });
 }
 
 } // namespace Frontier

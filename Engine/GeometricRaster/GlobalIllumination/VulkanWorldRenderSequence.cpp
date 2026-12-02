@@ -217,8 +217,15 @@ struct WorldViewportUniformBlockStd140
     GpuCockpitDisplaySurfaceStd140 CockpitDisplays[4]             {}; // [0]=HMI, [1]=Cluster, [2]=WindshieldHUD, [3]=OnScreenHUD
     uint32_t                     GiPortalCounts[4]                {}; // x=EmissiveClusters, y=Reserved, z=Surfels, w=Portals|(ClipRanges<<8)
     uint32_t                     SurfelStepControl[4]             {}; // x=SurfelPhase, y=EmissiveTris, z=Flags, w=CwbvhTlasNodeCount
+    float                        PostProcessBloomChromatic[4]     {}; // x=BloomIntensity, y=ChromaticAmount, z=ChromaticRadialFalloff, w=SpatialPostPassActive
+    float                        PostProcessGrainParams[4]        {}; // x=GrainAmount, y=GrainSize, z=GrainColor, w=GrainLumaWeight
+    float                        PostProcessLensScanParams[4]     {}; // x=LensDistortionK1, y=LensDistortionScale, z=ScanlinesAmount, w=ScanlinesDensity
+    float                        PostProcessSharpenTime[4]        {}; // x=SharpenAmount, y=SharpenRadius, z=SharpenThreshold, w=EffectTimeSeconds
+    float                        PostProcessShimmerParams[4]      {}; // x=HeatShimmerAmount, y=HeatShimmerSpeed, z=HeatShimmerScale, w=Reserved
+    float                        PostProcessGlitchParams[4]       {}; // x=GlitchAmount, y=GlitchBlockSize, z=GlitchColorSplit, w=Reserved
+    float                        PostProcessRainbowParams[4]      {}; // x=RainbowIntensity, y=RainbowPrimaryRadiusDeg, z=RainbowSecondaryStrength, w=Reserved
 };
-static_assert(sizeof(WorldViewportUniformBlockStd140) == 3440u, "WorldViewportUniformBlockStd140 must equal 3440 bytes.");
+static_assert(sizeof(WorldViewportUniformBlockStd140) == 3552u, "WorldViewportUniformBlockStd140 must equal 3552 bytes.");
 
 struct GpuClusterTriAttrib32
 {
@@ -9374,13 +9381,61 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.PostProcessParams[2] = std::clamp(Config.PostProcessContrast, 0.25f, 2.5f);
     Uniforms.PostProcessParams[3] = std::clamp(Config.PostProcessVignette, 0.0f, 1.0f);
 
-    // Motion Blur post-pass parameters (0.000 ms overhead when disabled; shader compiled lazily on first use)
+    // Sub-effect & Rainbow post-process parameters
+    const bool SpatialSubEffectsRequested =
+        (Config.DebugChannel == 0u) &&
+        ((Config.ChromaticAberrationAmount > 1.0e-4f) ||
+         (std::fabs(Config.LensDistortionK1) > 1.0e-4f) ||
+         (std::fabs(Config.LensDistortionScale - 1.0f) > 1.0e-4f) ||
+         (Config.SharpenAmount > 1.0e-4f) ||
+         (Config.HeatShimmerAmount > 1.0e-4f) ||
+         (Config.GlitchAmount > 1.0e-4f));
+
+    // Motion Blur + Spatial Post-Process pass (0.000 ms overhead when disabled; shader compiled lazily on first use)
     const bool MotionBlurRequested =
         Config.MotionBlurEnabled &&
         Config.DebugChannel == 0u &&
         Config.MotionBlurIntensity > 1.0e-4f &&
         Config.MotionBlurShutterAngleDeg > 0.5f;
-    const bool MotionBlurActive = MotionBlurRequested && EnsureMotionBlurProgram();
+    const bool SpatialPostPassActive =
+        (MotionBlurRequested || SpatialSubEffectsRequested) && EnsureMotionBlurProgram();
+    const bool MotionBlurActive = MotionBlurRequested && SpatialPostPassActive;
+
+    Uniforms.PostProcessBloomChromatic[0] = std::clamp(Config.PostProcessBloomIntensity, 0.0f, 2.0f);
+    Uniforms.PostProcessBloomChromatic[1] = std::clamp(Config.ChromaticAberrationAmount, 0.0f, 1.0f);
+    Uniforms.PostProcessBloomChromatic[2] = Config.ChromaticRadialFalloff ? 1.0f : 0.0f;
+    Uniforms.PostProcessBloomChromatic[3] = SpatialPostPassActive ? 1.0f : 0.0f;
+
+    Uniforms.PostProcessGrainParams[0] = std::clamp(Config.FilmGrainAmount, 0.0f, 1.0f);
+    Uniforms.PostProcessGrainParams[1] = std::clamp(Config.FilmGrainSize, 0.5f, 3.0f);
+    Uniforms.PostProcessGrainParams[2] = Config.FilmGrainColor ? 1.0f : 0.0f;
+    Uniforms.PostProcessGrainParams[3] = std::clamp(Config.FilmGrainLumaWeight, 0.0f, 1.0f);
+
+    Uniforms.PostProcessLensScanParams[0] = std::clamp(Config.LensDistortionK1, -0.5f, 0.5f);
+    Uniforms.PostProcessLensScanParams[1] = std::clamp(Config.LensDistortionScale, 0.5f, 1.5f);
+    Uniforms.PostProcessLensScanParams[2] = std::clamp(Config.ScanlinesAmount, 0.0f, 1.0f);
+    Uniforms.PostProcessLensScanParams[3] = std::clamp(Config.ScanlinesDensity, 0.25f, 4.0f);
+
+    Uniforms.PostProcessSharpenTime[0] = std::clamp(Config.SharpenAmount, 0.0f, 2.0f);
+    Uniforms.PostProcessSharpenTime[1] = std::clamp(Config.SharpenRadius, 0.5f, 3.0f);
+    Uniforms.PostProcessSharpenTime[2] = std::clamp(Config.SharpenThreshold, 0.0f, 0.25f);
+    Uniforms.PostProcessSharpenTime[3] = static_cast<float>(FrameIndex % 360000u) * (1.0f / 60.0f);
+
+    Uniforms.PostProcessShimmerParams[0] = std::clamp(Config.HeatShimmerAmount, 0.0f, 1.0f);
+    Uniforms.PostProcessShimmerParams[1] = std::clamp(Config.HeatShimmerSpeed, 0.0f, 5.0f);
+    Uniforms.PostProcessShimmerParams[2] = std::clamp(Config.HeatShimmerScale, 0.2f, 4.0f);
+    Uniforms.PostProcessShimmerParams[3] = 0.0f;
+
+    Uniforms.PostProcessGlitchParams[0] = std::clamp(Config.GlitchAmount, 0.0f, 1.0f);
+    Uniforms.PostProcessGlitchParams[1] = std::clamp(Config.GlitchBlockSize, 2.0f, 64.0f);
+    Uniforms.PostProcessGlitchParams[2] = std::clamp(Config.GlitchColorSplit, 0.0f, 1.0f);
+    Uniforms.PostProcessGlitchParams[3] = 0.0f;
+
+    Uniforms.PostProcessRainbowParams[0] = std::clamp(Config.RainbowIntensity, 0.0f, 2.0f);
+    Uniforms.PostProcessRainbowParams[1] = std::clamp(Config.RainbowPrimaryRadiusDeg, 36.0f, 48.0f);
+    Uniforms.PostProcessRainbowParams[2] = std::clamp(Config.RainbowSecondaryStrength, 0.0f, 1.0f);
+    Uniforms.PostProcessRainbowParams[3] = 0.0f;
+
     const float ShutterNorm = std::clamp(Config.MotionBlurShutterAngleDeg / 360.0f, 0.01f, 1.0f);
     Uniforms.MotionBlurParams0[0] = MotionBlurActive ? 1.0f : 0.0f;
     Uniforms.MotionBlurParams0[1] = ShutterNorm * std::clamp(Config.MotionBlurIntensity, 0.0f, 3.0f);
@@ -10132,7 +10187,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         }
     }
 
-    if (MotionBlurActive)
+    if (SpatialPostPassActive)
     {
         VkMemoryBarrier CompositeToBlur {};
         CompositeToBlur.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;

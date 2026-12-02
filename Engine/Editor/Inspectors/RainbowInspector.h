@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                            RAINBOWINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Rainbow Inspector (3 tabs: Overview, Bow, Baking)
+// 🧩 1:1 Project Zero parity port of Rainbow Inspector (3 sliding tabs: Overview, Bow, Baking)
 
 #pragma once
 
@@ -22,16 +22,26 @@ public:
         OutlinerRecordEntry& Entry, RainbowInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex, bool Animate = false) noexcept
+    {
+        Carousel.SelectPage(PageIndex, 3u, Animate);
+    }
+
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress01) noexcept
+    {
+        Carousel.ConfigureSimulatedSlide(FromPage, ToPage, Direction, Progress01);
+    }
+
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
+    [[nodiscard]] uint32_t QueryPreviewUploads() const noexcept { return RainbowPreview.QueryUploadCount(); }
 
 private:
-    void UpdateRainbowSurface(const RainbowInstanceData& Instance);
+    void UpdateRainbowSurface(const RainbowInstanceData& Instance, bool Visible);
 
-    uint32_t                ActivePage           = 0u;
-    uint32_t                ActiveDragId         = 0u;
-    bool                    AlexanderBandEnabled = true;
-    float                   MinimumPathMeters    = 250.0f;
-    InspectorPreviewSurface RainbowPreview       {};
+    InspectorPageCarouselState Carousel       {};
+    uint32_t                   ActiveDragId   = 0u;
+    InspectorPreviewSurface    RainbowPreview {};
 };
 
 } // namespace Frontier

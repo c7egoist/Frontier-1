@@ -158,9 +158,16 @@ void BuildLobby3RacingGarageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lo
     const InstanceToken CamFolder = Ctx.CreateFolderEntry("Camera Rigs", "Editor camera & pit garage camera rigs", {});
     (void)Ctx.AppendCameraEntity("Editor Camera", "Unrestricted 3D editor navigation camera", ConvertHtmlPositionToWorldZUp(4.95f, 1.52f, 5.85f), { 35.0f, 36.0f, 0.1f, 2500.0f, true }, CamFolder, true);
 
-    Scene.Atmosphere.Medium.AtmosphereEnabled = false;
-    Scene.Atmosphere.Solar.SolarEnabled       = true;
-    Scene.Atmosphere.Clouds.CloudsEnabled     = true;
+    for (auto& M : Scene.Atmosphere.Moons)
+    {
+        M.Visible = false;
+    }
+    Scene.Atmosphere.Stars.StarfieldEnabled           = false;
+    Scene.Atmosphere.LocalCloud.LocalEnabled          = false;
+    Scene.Atmosphere.Clouds.CloudShadow.ShadowEnabled = false;
+    Scene.Atmosphere.Medium.AtmosphereEnabled         = false;
+    Scene.Atmosphere.Solar.SolarEnabled               = true;
+    Scene.Atmosphere.Clouds.CloudsEnabled             = true;
     Scene.Sun.DirectionToSun                   = NormalizeAxis({ -0.45f, 0.65f, 0.60f }, { 0.0f, 0.0f, 1.0f });
     Scene.Sun.SolarIrradiance                  = { 3.2f, 2.8f, 2.3f };
     Scene.SkyRadiance                          = { 0.18f, 0.24f, 0.34f };

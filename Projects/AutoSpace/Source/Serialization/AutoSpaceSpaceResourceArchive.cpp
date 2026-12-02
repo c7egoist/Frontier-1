@@ -9,6 +9,7 @@
 #include "Engine/Codecs/GeometryCodec.h"
 #include "Engine/Codecs/MaterialCodec.h"
 #include "Engine/Codecs/PhotometrySpaceCodec.h"
+#include "Engine/Codecs/VolumetricSpaceCodec.h"
 #include "Engine/Codecs/WorldSpaceCodec.h"
 #include "Engine/Constants/MathConstants.h"
 #include "Engine/DistanceFieldSpace/LocalSignedDistanceVolume.h"
@@ -560,6 +561,27 @@ bool AutoSpaceSpaceResourceArchive::LoadLobbyFromDisk(
 
     OutBundle = {};
     OutSummary.WorldSpaceFilePath = WorldPath;
+
+    // Start from an explicit zero-phantom atmosphere baseline before decoding lobby .VolumetricSpace & .PhotometrySpace
+    for (auto& M : OutBundle.Scene.Atmosphere.Moons)
+    {
+        M.Visible = false;
+    }
+    OutBundle.Scene.Atmosphere.Clouds.CloudsEnabled             = false;
+    OutBundle.Scene.Atmosphere.Clouds.CloudShadow.ShadowEnabled = false;
+    OutBundle.Scene.Atmosphere.LocalCloud.LocalEnabled          = false;
+    OutBundle.Scene.Atmosphere.Stars.StarfieldEnabled           = false;
+
+    if (!WorldDoc.EnvironmentVolumetricPath.empty())
+    {
+        Frontier::Codecs::VolumetricSpaceDocumentModel VolDoc {};
+        std::string                                    VolDiag {};
+        if (Frontier::Codecs::VolumetricSpaceDecoder::DecodeFromFile(ProjectRoot / WorldDoc.EnvironmentVolumetricPath, VolDoc, VolDiag))
+        {
+            OutBundle.Scene.Atmosphere  = VolDoc.Atmosphere;
+            OutBundle.Scene.SkyRadiance = VolDoc.FallbackSkyRadiance;
+        }
+    }
 
     // 1. Load MaterialPalette from .MaterialSpace files preserving exact slot ordinals 0..N-1
     //    (CompactMaterialRegister starts with slot 0 pre-populated, so slot 0 uses UpdateMaterialSlot!)

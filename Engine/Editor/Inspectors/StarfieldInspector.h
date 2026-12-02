@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                           STARFIELDINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Stars (Starfield) Inspector (4 tabs: Overview, Motion, Renderer, Baking)
+// 🧩 1:1 Project Zero Editor parity for Stars (Starfield) Inspector (4 tabs: Overview, Motion, Renderer, Baking + sliding PageCarousel)
 
 #pragma once
 
@@ -22,18 +22,23 @@ public:
         OutlinerRecordEntry& Entry, StarfieldInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
-    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return ActivePage; }
+    void SetActivePage(uint32_t PageIndex) noexcept { Carousel.SelectPage(PageIndex, 4u, false); }
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
+    [[nodiscard]] InspectorPageCarouselState& AccessCarousel() noexcept { return Carousel; }
+    [[nodiscard]] const InspectorPageCarouselState& QueryCarousel() const noexcept { return Carousel; }
+
+    [[nodiscard]] uint32_t QueryStarChartUploads() const noexcept { return StarChart.QueryUploadCount(); }
     [[nodiscard]] uint32_t QueryStarSheetUploads() const noexcept { return StarSheetBake.QueryUploadCount(); }
 
 private:
     void UpdateStarChartSurface(const GeometricRaster::StarfieldConfiguration& Stars);
-    void UpdateStarSheetSurface(const GeometricRaster::StarfieldConfiguration& Stars, bool EntryVisible);
+    void UpdateStarSheetSurface(const GeometricRaster::StarfieldConfiguration& Stars, uint32_t ResolutionIndex, bool EntryVisible);
 
-    uint32_t                ActivePage    = 0u;
-    uint32_t                ActiveDragId  = 0u;
-    InspectorPreviewSurface StarChart     {};
-    InspectorPreviewSurface StarSheetBake {};
+    InspectorPageCarouselState Carousel      {};
+    uint32_t                   ActiveDragId  = 0u;
+    float                      HeroDragLastX = 0.0f;
+    InspectorPreviewSurface    StarChart     {};
+    InspectorPreviewSurface    StarSheetBake {};
 };
 
 } // namespace Frontier

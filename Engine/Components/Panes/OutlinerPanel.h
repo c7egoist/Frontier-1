@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Frontier
@@ -304,6 +305,7 @@ private:
     double                                                     LastRealtimeCanvasLatchSec = -1.0;           // [s]   - Last ImGui time RealtimeText invalidated retained canvas
     std::string                                                LatchedRealtimeCanvasText  {};             // [-]   - 2 Hz latched FPS text for retained-canvas signature
     const ThumbnailSheetRepository*                            IconSheetRepository        = nullptr;      // [-]   - Non-owning baked specimen tile sheet for per-row icons
+    mutable std::unordered_map<uint64_t, std::size_t>          TokenIndexCache            {};             // [id]  - Self-validating O(1) Token -> Entries index cache
 };
 
 //------------------------------------------------------------------------------------------------------------------------

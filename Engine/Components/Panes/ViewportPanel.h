@@ -129,6 +129,17 @@ struct ViewportDisplaySettings
     float    CameraApertureFStop   = 2.8f;   // [f/]  - Active viewport camera aperture [1.2..22]
     float    CameraFocusDistanceM  = 6.0f;   // [m]   - Active viewport camera focus distance [0.3..100]
     float    CameraRollDegrees     = 0.0f;   // [deg] - Active viewport camera Dutch roll [-45..45]
+    float    CameraNearClipMeters  = 0.10f;  // [m]   - Active viewport camera near clip plane [0.01..5]
+    float    CameraFarClipMeters   = 5000.0f;// [m]   - Active viewport camera far clip plane [50..50000]
+    float    CameraFlySpeedMps     = 6.0f;   // [m/s] - Viewport WASD fly speed [0.5..60]
+    float    CameraSprintMultiplier = 2.5f;  // [x]   - Shift sprint fly speed multiplier [1..8]
+    float    CameraPitchLimitDeg   = 89.0f;  // [deg] - Pitch clamp angle [45..89.5]
+    bool     CameraLagAuthored         = false; // [-] - True once user explicitly edits Camera Lag in CameraInspector
+    bool     CameraLocationLagEnabled  = false; // [-] - Smooth camera position lag toggle
+    float    CameraLocationLagSpeed    = 10.0f; // [Hz]- Smooth camera position lag rate [0.5..30]
+    bool     CameraRotationLagEnabled  = false; // [-] - Smooth camera rotation lag toggle
+    float    CameraRotationLagSpeed    = 10.0f; // [Hz]- Smooth camera rotation lag rate [0.5..30]
+    float    CameraMaxLagDistanceM     = 0.0f;  // [m] - Optional maximum lag tether distance (0 = unclamped)
     uint32_t PathTraceTargetSpp    = 256u;   // [spp] - Progressive PT convergence target (0 = render continuously, no cap)
     uint32_t PathTraceBatchSpp     = 1u;     // [spp] - PT samples accumulated per frame (1/2/4/8, HTML lab parity)
     uint32_t PathTraceMaxBounces   = 3u;     // [cnt] - Path tracer maximum bounce depth [1..8]
@@ -139,6 +150,29 @@ struct ViewportDisplaySettings
     float    PostProcessSaturation = 1.0f;   // [x]   - Post-process colour saturation [0..2.0]
     float    PostProcessContrast   = 1.0f;   // [x]   - Post-process tonal contrast [0.5..2.0]
     float    PostProcessVignette   = 0.0f;   // [0-1] - Post-process optical vignette darkening [0..1.0]
+    float    PostProcessBloomIntensity = 0.0f; // [0-2] - Post-process highlight glow shoulder [0..2.0]
+    float    ChromaticAberrationAmount = 0.0f; // [0-1] - Radial RGB dispersion amount [0..1.0]
+    bool     ChromaticRadialFalloff    = true; // [-]   - Radial edge weighting for chromatic fringe
+    float    FilmGrainAmount           = 0.0f; // [0-1] - Luminance-weighted film grain strength [0..1.0]
+    float    FilmGrainSize             = 1.0f; // [px]  - Film grain texel scale [0.5..3.0]
+    bool     FilmGrainColor            = false;// [-]   - Independent RGB dye grain vs monochrome silver
+    float    FilmGrainLumaWeight       = 0.65f;// [0-1] - Midtone/shadow weighting of grain [0..1.0]
+    float    LensDistortionK1          = 0.0f; // [-]   - Barrel (<0) / pincushion (>0) radial warp [-0.5..0.5]
+    float    LensDistortionScale       = 1.0f; // [x]   - Post-warp zoom compensation [0.5..1.5]
+    float    ScanlinesAmount           = 0.0f; // [0-1] - CRT scanline & phosphor mask strength [0..1.0]
+    float    ScanlinesDensity          = 1.0f; // [x]   - Scanline vertical frequency multiplier [0.25..4.0]
+    float    SharpenAmount             = 0.0f; // [0-2] - Unsharp-mask edge contrast boost [0..2.0]
+    float    SharpenRadius             = 1.0f; // [px]  - Unsharp-mask sample radius [0.5..3.0]
+    float    SharpenThreshold          = 0.02f;// [0-1] - Edge luma delta threshold [0..0.25]
+    float    HeatShimmerAmount         = 0.0f; // [0-1] - Rising-air thermal UV refraction [0..1.0]
+    float    HeatShimmerSpeed          = 1.2f; // [Hz]  - Thermal plume upward speed [0..5.0]
+    float    HeatShimmerScale          = 1.0f; // [x]   - Thermal eddy spatial frequency [0.2..4.0]
+    float    GlitchAmount              = 0.0f; // [0-1] - Digital scanblock tear & channel split [0..1.0]
+    float    GlitchBlockSize           = 16.0f;// [px]  - Digital tear block height [2..64]
+    float    GlitchColorSplit          = 0.35f;// [0-1] - Glitch RGB channel separation [0..1.0]
+    float    RainbowIntensity          = 0.0f; // [0-2] - Antisolar primary/secondary spectral bow gain [0..2.0]
+    float    RainbowPrimaryRadiusDeg   = 42.0f;// [deg] - Antisolar primary rainbow cone angle [36..48]
+    float    RainbowSecondaryStrength  = 0.35f;// [0-1] - Secondary 51-deg bow relative intensity [0..1.0]
     bool     MotionBlurEnabled     = false;  // [-]   - GPU motion blur pass toggle
     uint32_t MotionBlurStyleIndex  = 0u;     // [idx] - 0=CameraVelocity, 1=DirectionalShutter, 2=RadialZoom
     float    MotionBlurShutterAngleDeg = 180.0f; // [deg] - Rotary shutter angle [1..360]

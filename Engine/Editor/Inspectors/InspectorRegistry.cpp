@@ -52,6 +52,13 @@ enum class ResolvedInspectorTarget : uint8_t
     NativeGeometry     = 29u,
     ImportedGeometry   = 30u,
     ProceduralGeometry = 31u,
+    HeatShimmer        = 32u,
+    Glitch             = 33u,
+    ChromaticAberration = 34u,
+    FilmGrain          = 35u,
+    LensDistortion     = 36u,
+    Scanlines          = 37u,
+    Sharpen            = 38u,
 };
 
 [[nodiscard]] bool ContainsCaseFold(std::string_view Haystack, std::string_view Needle) noexcept
@@ -167,6 +174,13 @@ enum class ResolvedInspectorTarget : uint8_t
     if (Tag == "env:environment-light") return ResolvedInspectorTarget::EnvironmentLight;
     if (Tag == "env:post-process")      return ResolvedInspectorTarget::PostProcess;
     if (Tag == "env:exposure")          return ResolvedInspectorTarget::Exposure;
+    if (Tag == "env:heat-shimmer")      return ResolvedInspectorTarget::HeatShimmer;
+    if (Tag == "env:glitch")            return ResolvedInspectorTarget::Glitch;
+    if (Tag == "env:chromatic-aberration") return ResolvedInspectorTarget::ChromaticAberration;
+    if (Tag == "env:film-grain")        return ResolvedInspectorTarget::FilmGrain;
+    if (Tag == "env:lens-distortion")   return ResolvedInspectorTarget::LensDistortion;
+    if (Tag == "env:scanlines")         return ResolvedInspectorTarget::Scanlines;
+    if (Tag == "env:sharpen")           return ResolvedInspectorTarget::Sharpen;
     if (Tag == "camera:perspective")    return ResolvedInspectorTarget::Camera;
     if (Tag.rfind("light:", 0u) == 0u)  return ClassifyLuminaireEntry(Entry);
     if (Tag.rfind("geom:", 0u) == 0u)   return ClassifyGeometryEntry(Entry);
@@ -180,6 +194,13 @@ enum class ResolvedInspectorTarget : uint8_t
     if (MatchAny("atmosphere"))                                   return ResolvedInspectorTarget::Atmosphere;
     if (MatchAny("lens flare"))                                   return ResolvedInspectorTarget::LensFlare;
     if (MatchAny("motion blur"))                                  return ResolvedInspectorTarget::MotionBlur;
+    if (MatchAny("heat shimmer"))                                 return ResolvedInspectorTarget::HeatShimmer;
+    if (MatchAny("glitch"))                                       return ResolvedInspectorTarget::Glitch;
+    if (MatchAny("chromatic aberration"))                         return ResolvedInspectorTarget::ChromaticAberration;
+    if (MatchAny("film grain"))                                   return ResolvedInspectorTarget::FilmGrain;
+    if (MatchAny("lens distortion"))                              return ResolvedInspectorTarget::LensDistortion;
+    if (MatchAny("scanline"))                                     return ResolvedInspectorTarget::Scanlines;
+    if (MatchAny("sharpen"))                                      return ResolvedInspectorTarget::Sharpen;
     if (MatchAny("exposure"))                                     return ResolvedInspectorTarget::Exposure;
     if (MatchAny("post process"))                                 return ResolvedInspectorTarget::PostProcess;
     if (MatchAny("environment light") || MatchAny("sky dome"))    return ResolvedInspectorTarget::EnvironmentLight;
@@ -204,7 +225,7 @@ enum class ResolvedInspectorTarget : uint8_t
     }
 }
 
-[[nodiscard]] const char* ResolveSubtitle(ResolvedInspectorTarget Target, const OutlinerRecordEntry& /*Entry*/) noexcept
+[[nodiscard]] const char* ResolveSubtitle(ResolvedInspectorTarget Target, const OutlinerRecordEntry& Entry) noexcept
 {
     switch (Target)
     {
@@ -222,7 +243,7 @@ enum class ResolvedInspectorTarget : uint8_t
         case ResolvedInspectorTarget::GodRays:            return GodRaysInspector::QuerySubtitle();
         case ResolvedInspectorTarget::Precipitation:      return PrecipitationInspector::QuerySubtitle();
         case ResolvedInspectorTarget::Rainbow:            return RainbowInspector::QuerySubtitle();
-        case ResolvedInspectorTarget::Camera:             return CameraInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::Camera:             return (Entry.Title != "Editor Camera" && !Entry.Subtitle.empty()) ? Entry.Subtitle.c_str() : CameraInspector::QuerySubtitle();
         case ResolvedInspectorTarget::CameraSettings:     return CameraSettingsInspector::QuerySubtitle();
         case ResolvedInspectorTarget::LensFlare:          return LensFlareInspector::QuerySubtitle();
         case ResolvedInspectorTarget::MotionBlur:         return MotionBlurInspector::QuerySubtitle();
@@ -236,6 +257,13 @@ enum class ResolvedInspectorTarget : uint8_t
         case ResolvedInspectorTarget::EnvironmentLight:   return EnvironmentLightInspector::QuerySubtitle();
         case ResolvedInspectorTarget::PostProcess:        return PostProcessInspector::QuerySubtitle();
         case ResolvedInspectorTarget::Exposure:           return ExposureInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::HeatShimmer:        return HeatShimmerInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::Glitch:             return GlitchInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::ChromaticAberration:return ChromaticAberrationInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::FilmGrain:          return FilmGrainInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::LensDistortion:     return LensDistortionInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::Scanlines:          return ScanlinesInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::Sharpen:            return SharpenInspector::QuerySubtitle();
         case ResolvedInspectorTarget::AnalyticPrimitive:  return AnalyticPrimitiveInspector::QuerySubtitle();
         case ResolvedInspectorTarget::ImportedGeometry:   return ImportedGeometryInspector::QuerySubtitle();
         case ResolvedInspectorTarget::ProceduralGeometry: return ProceduralGeometryInspector::QuerySubtitle();
@@ -295,6 +323,7 @@ bool InspectorRegistry::ConstructActiveInspector(
     const char* ActiveSubtitle = UseProjectBlueprint ? ProjectBp->Subtitle.c_str() : ResolveSubtitle(Target, *Entry);
 
     InspectorPrimitives::ResetTooltipQueue();
+    InspectorPrimitives::ResetCarouselFrameAnimationFlag();
 
     Surface.FillRectangle(PaneBounds, ColorRgba{ 18u, 18u, 18u, 255u }, 0.0f);
     Surface.StrokeLine({ PaneBounds.X + 0.5f, PaneBounds.Y }, { PaneBounds.X + 0.5f, PaneBounds.Bottom() }, ColorRgba{ 255u, 255u, 255u, 14u }, 1.0f);
@@ -315,18 +344,48 @@ bool InspectorRegistry::ConstructActiveInspector(
         ScrollView.Advance(ScrollClip, -1.0f, Input.PrimaryPointer, Input.WheelDeltaY, 42.0f);
     const float ScrollOffsetY = ScrollRes.DisplayOffsetY;
 
-    const float PadX       = std::clamp(PaneBounds.Width * 0.055f, 10.0f, InspectorMetrics::PaneInsetX);
-    const float InnerLeft  = PaneBounds.X + PadX;
-    const float InnerWidth = std::max(140.0f, PaneBounds.Width - PadX * 2.0f);
+    const bool IsFolderLayout =
+        !UseProjectBlueprint && (Target == ResolvedInspectorTarget::Folder);
+    const bool IsGenericPostLayout =
+        !UseProjectBlueprint &&
+        (Target == ResolvedInspectorTarget::PostProcess         ||
+         Target == ResolvedInspectorTarget::MotionBlur          ||
+         Target == ResolvedInspectorTarget::Exposure            ||
+         Target == ResolvedInspectorTarget::HeatShimmer         ||
+         Target == ResolvedInspectorTarget::Glitch              ||
+         Target == ResolvedInspectorTarget::ChromaticAberration ||
+         Target == ResolvedInspectorTarget::FilmGrain           ||
+         Target == ResolvedInspectorTarget::LensDistortion      ||
+         Target == ResolvedInspectorTarget::Scanlines           ||
+         Target == ResolvedInspectorTarget::Sharpen             ||
+         Target == ResolvedInspectorTarget::EnvironmentLight    ||
+         Target == ResolvedInspectorTarget::PointLight          ||
+         Target == ResolvedInspectorTarget::SpotLight           ||
+         Target == ResolvedInspectorTarget::IesLight            ||
+         Target == ResolvedInspectorTarget::AreaLight           ||
+         Target == ResolvedInspectorTarget::TubeLight           ||
+         Target == ResolvedInspectorTarget::LedLight            ||
+         Target == ResolvedInspectorTarget::LedStrip);
+
+    const float TargetInsetX = IsFolderLayout ? 22.0f : (IsGenericPostLayout ? 14.0f : InspectorMetrics::PaneInsetX);
+    const float TopInsetY    = IsFolderLayout ? 24.0f : (IsGenericPostLayout ? 16.0f : 32.0f);
+    const float PadX         = (PaneBounds.Width >= 336.0f)
+        ? TargetInsetX
+        : std::clamp(PaneBounds.Width * (IsGenericPostLayout ? 0.042f : 0.088f), 10.0f, TargetInsetX);
+    const float InnerLeft    = PaneBounds.X + PadX;
+    const float InnerWidth   = std::max(140.0f, PaneBounds.Width - PadX * 2.0f);
 
     Surface.PushClip(ScrollClip);
-    float CursorY = PaneBounds.Y + 32.0f - ScrollOffsetY;
+    float CursorY = PaneBounds.Y + TopInsetY - ScrollOffsetY;
 
-    // Dynamic breadcrumb from actual enclosing Outliner hierarchy (zero hardcoded folder names!)
-    const std::string Breadcrumb = InspectorInstanceRegister::ResolveEnclosingBreadcrumb(Outliner, Entry->Token);
-    CursorY = InspectorPrimitives::ConstructInspectorHeader(
-        Surface, InnerLeft, CursorY, InnerWidth,
-        Breadcrumb.c_str(), Entry->Title.c_str(), ActiveSubtitle);
+    // Dynamic breadcrumb from actual enclosing Outliner hierarchy (FolderInspector renders .collection-heading directly)
+    if (!IsFolderLayout)
+    {
+        const std::string Breadcrumb = InspectorInstanceRegister::ResolveEnclosingBreadcrumb(Outliner, Entry->Token);
+        CursorY = InspectorPrimitives::ConstructInspectorHeader(
+            Surface, InnerLeft, CursorY, InnerWidth,
+            Breadcrumb.c_str(), Entry->Title.c_str(), ActiveSubtitle);
+    }
 
     bool LocalMutated = false;
     bool PageSwitched = false;
@@ -358,7 +417,7 @@ bool InspectorRegistry::ConstructActiveInspector(
         case ResolvedInspectorTarget::Lunar:
         {
             const uint32_t Ord = ComputeMoonDisplayOrdinal(Outliner, Entry->Token);
-            CursorY = Lunar.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessLunar(Entry->Token, Scene, Ord), Ord, Input, LocalMutated, PageSwitched);
+            CursorY = Lunar.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessLunar(Entry->Token, Scene, Ord), Scene.Atmosphere.Solar, Ord, Input, LocalMutated, PageSwitched);
             break;
         }
         case ResolvedInspectorTarget::Starfield:
@@ -389,7 +448,7 @@ bool InspectorRegistry::ConstructActiveInspector(
             CursorY = Camera.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessCamera(Entry->Token, Scene), Outliner, Instances, Scene, DisplaySettings, Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::CameraSettings:
-            CursorY = CameraSettings.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessCameraSettings(Entry->Token), DisplaySettings, Input, LocalMutated, PageSwitched);
+            CursorY = CameraSettings.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessCameraSettings(Entry->Token), Outliner, DisplaySettings, Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::LensFlare:
             CursorY = LensFlare.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessLensFlare(Entry->Token, Scene), Input, LocalMutated, PageSwitched);
@@ -422,10 +481,31 @@ bool InspectorRegistry::ConstructActiveInspector(
             CursorY = EnvironmentLight.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessEnvironmentLight(Entry->Token, Scene), DisplaySettings, Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::PostProcess:
-            CursorY = PostProcess.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessPostProcess(Entry->Token), DisplaySettings, Input, LocalMutated, PageSwitched);
+            CursorY = PostProcess.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessPostProcess(Entry->Token), Outliner, DisplaySettings, Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::Exposure:
             CursorY = Exposure.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessExposure(Entry->Token), DisplaySettings, Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::HeatShimmer:
+            CursorY = HeatShimmer.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessHeatShimmer(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::Glitch:
+            CursorY = Glitch.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessGlitch(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::ChromaticAberration:
+            CursorY = ChromaticAberration.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessChromaticAberration(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::FilmGrain:
+            CursorY = FilmGrain.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessFilmGrain(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::LensDistortion:
+            CursorY = LensDistortion.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessLensDistortion(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::Scanlines:
+            CursorY = Scanlines.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessScanlines(Entry->Token), Input, LocalMutated, PageSwitched);
+            break;
+        case ResolvedInspectorTarget::Sharpen:
+            CursorY = Sharpen.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessSharpen(Entry->Token), Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::AnalyticPrimitive:
             CursorY = AnalyticPrimitive.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessAnalyticPrimitive(Entry->Token, *Entry, Scene), Scene, Input, LocalMutated, PageSwitched);
@@ -472,7 +552,7 @@ uint64_t InspectorRegistry::QueryActiveSignature() const noexcept
     Sig = RetainedCanvasCache::MixHash(Sig, LastEntryId);
     Sig = RetainedCanvasCache::MixHash(Sig, static_cast<uint64_t>(std::llround(ScrollView.QueryDisplayOffset() * 4.0f)));
     Sig = RetainedCanvasCache::MixHash(Sig, static_cast<uint64_t>(std::llround(ScrollView.QueryTargetOffset() * 4.0f)));
-    if (ScrollView.QueryAnimating())
+    if (ScrollView.QueryAnimating() || InspectorPrimitives::QueryAnyCarouselAnimating())
     {
         const uint64_t Tick = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count() >> 14);
         Sig = RetainedCanvasCache::MixHash(Sig, Tick);
