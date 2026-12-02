@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                         ENVIRONMENTLIGHTINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Standalone multi-instance Environment Light Inspector (Sky hemisphere radiance, gain & indirect GI)
+// 🧩 1:1 Project Zero parity port of Environment Light Inspector (2 tabs: Overview, Settings)
 
 #pragma once
 
@@ -23,15 +23,27 @@ public:
         ViewportDisplaySettings* DisplaySettings,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex) noexcept { Carousel.SelectPage(PageIndex, 2u, false); }
+
+    void ConfigureSimulatedSlide(uint32_t FromPage, uint32_t ToPage, int32_t Direction, float Progress) noexcept
+    {
+        Carousel.ConfigureSimulatedSlide(FromPage, ToPage, Direction, Progress);
+    }
+
+    void ClearSimulation() noexcept { Carousel.ClearSimulation(); }
+
+    [[nodiscard]] bool     QueryCarouselAnimating() const noexcept { return Carousel.QuerySliding(); }
+    [[nodiscard]] uint32_t QueryActivePage() const noexcept { return Carousel.ActivePage; }
     [[nodiscard]] uint32_t QueryPreviewUploads() const noexcept { return HemispherePreview.QueryUploadCount(); }
 
 private:
     void UpdateHemisphereSurface(const EnvironmentLightInstanceData& Instance);
 
-    uint32_t                ActivePage        = 0u;
-    uint32_t                ActiveDragId      = 0u;
-    InspectorPreviewSurface HemispherePreview {};
+    InspectorPageCarouselState Carousel          {};
+    uint32_t                   ActiveDragId      = 0u;
+    float                      DomeDragStartX    = 0.0f;
+    float                      DomeDragStartRot  = 0.0f;
+    InspectorPreviewSurface    HemispherePreview {};
 };
 
 } // namespace Frontier

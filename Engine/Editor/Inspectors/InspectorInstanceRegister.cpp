@@ -599,7 +599,13 @@ EnvironmentLightInstanceData& InspectorInstanceRegister::AccessEnvironmentLight(
     OutlinerSlotToken Token, const GeometricRaster::WorldSceneSpecification& Scene)
 {
     auto [It, Inserted] = EnvironmentLights.try_emplace(Token.Identifier);
-    if (Inserted) It->second.SkyRadiance = Scene.SkyRadiance;
+    if (Inserted)
+    {
+        if (Scene.SkyRadiance.R > 0.01f || Scene.SkyRadiance.G > 0.01f || Scene.SkyRadiance.B > 0.01f)
+        {
+            It->second.SkyRadiance = { 0.3467f, 0.4564f, 0.6038f }; // Project Zero #9FB4CC default
+        }
+    }
     return It->second;
 }
 

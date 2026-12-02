@@ -175,19 +175,64 @@ struct RainbowInstanceData
 
 struct CameraInstanceData
 {
-    float    FocalLengthMm       = 35.0f;
-    float    SensorWidthMm       = 36.0f;
-    uint32_t SensorGateIndex     = 0u;    // [0..3] - Full 36mm, Super 35, Med 44mm, APS-C
-    float    ApertureFStop       = 2.8f;
-    float    FocusDistanceMeters = 6.0f;
-    uint32_t RigPresetIndex      = 0u;    // [0..2] - Cinema, Rig, Compact
-    bool     TripodMounted       = true;  // [-]    - true = On tripod (fixed), false = Floating (crane/drone/rig)
-    float    MountHeightMeters   = 1.45f; // [m]    - Camera mount height above ground
-    float    CameraRollDegrees   = 0.0f;  // [deg]  - Dutch roll angle (Floating mount)
-    bool     AimAtShowcase       = true;  // [-]    - Auto-aim pitch & yaw at scene focal subject
-    bool     MotionBlurEnabled   = false;
-    float    ShutterAngleDegrees = 180.0f;
-    GeometricRaster::LensFlareConfiguration LensFlare {};
+    float                              FocalLengthMm       = 35.0f;
+    float                              SensorWidthMm       = 36.0f;
+    uint32_t                           SensorGateIndex     = 0u;    // [0..4] - Full frame, Super 35, Medium format, APS-C, Micro 4/3
+    float                              ApertureFStop       = 2.8f;
+    float                              FocusDistanceMeters = 10.0f;
+    uint32_t                           RigPresetIndex      = 2u;    // [0..2] - 0=Film, 1=Digital, 2=Mirrorless
+    bool                               RigInitialized      = false;
+    bool                               TripodMounted       = true;  // [-]    - true = On tripod (fixed), false = Floating (crane/drone/rig)
+    float                              MountHeightMeters   = 1.30f; // [m]    - Camera mount height above ground
+    float                              CameraRollDegrees   = 0.0f;  // [deg]  - Dutch roll angle (Floating mount)
+    Mathematics::Axis3D                MountPositionMeters { -2.5f, 1.3f, 1.7f };
+    Mathematics::Axis3D                MountAngleDegrees   { -8.0f, -34.0f, 0.0f };
+    bool                               MountPositionCustom = false;
+    bool                               MountAngleCustom    = false;
+    bool                               AimAtShowcase       = true;  // [-]    - Auto-aim pitch & yaw at scene focal subject
+    bool                               DepthOfFieldEnabled = false;
+    bool                               VignetteEnabled     = false;
+    bool                               LocationLagEnabled  = false;
+    bool                               RotationLagEnabled  = false;
+    bool                               MotionBlurEnabled   = false;
+    float                              ShutterAngleDegrees = 180.0f;
+
+    // Render tab toggles + XeGTAO strength
+    bool                               ToggleReflections   = true;
+    bool                               ToggleAntiAliasing  = true;
+    bool                               ToggleRaytracing    = true;
+    bool                               ToggleXeGtao        = true;
+    bool                               ToggleAtmosphere    = true;
+    bool                               ToggleClouds        = true;
+    bool                               ToggleCloudShadows  = true;
+    bool                               ToggleStars         = true;
+    float                              XeGtaoStrength      = 1.00f;
+
+    // §9 Specification controls
+    uint32_t                           CameraModeIndex     = 0u; // Orbit, Fly, Follow
+    uint32_t                           ProjectionIndex     = 0u; // Perspective, Orthographic
+    uint32_t                           ProjPresetIndex     = 0u; // Free, Isometric, Top, Front, Right
+    float                              OrthoWidthM         = 20.0f;
+    float                              NearClipM           = 0.1f;
+    float                              FarClipM            = 20000.0f;
+    float                              FlySpeed            = 1.0f;
+    float                              SprintMultiplier    = 3.0f;
+    float                              PitchLimitDeg       = 87.0f;
+    float                              MoveSmoothing       = 10.0f;
+    float                              LookSmoothing       = 14.0f;
+    float                              FollowSpring        = 8.0f;
+    float                              LocationLagSpeed    = 10.0f;
+    float                              RotationLagSpeed    = 10.0f;
+    float                              MaxLagDistanceM     = 2.0f;
+    float                              MaxBlurRadiusPx     = 16.0f;
+    float                              BokehBlades         = 0.0f;
+    float                              VignetteIntensity   = 0.35f;
+    float                              VignetteSmoothness  = 0.50f;
+    float                              VignetteRoundness   = 1.00f;
+
+    GeometricRaster::LensFlareConfiguration LensFlare      {};
+    std::vector<std::string>           Tags                { "camera" };
+    std::vector<InspectorNoteCardItem> NoteCards           { InspectorNoteCardItem{} };
 };
 
 // Camera Settings (F77/F78): linked end-to-end to ViewportDisplaySettings -> WorldRenderConfiguration -> WorldViewportRadiometricCompute.slang
@@ -254,6 +299,17 @@ struct CameraSettingsData
     int32_t  ClusterForcedLodLevel   = -1;     // [idx]  - -1=Auto, 0..3=Forced LOD tier
     bool     ClusterWireframeOverlay = false;  // [-]    - Analytical triangle edge wireframe overlay
     uint32_t DebugChannelIndex       = 0u;     // [0..22]- Shader debug inspection channel
+
+    // Project Zero PBR / CameraSettings authored additions
+    bool     LtcAreaLightsEnabled    = true;
+    bool     HalfResShadows          = false;
+    bool     PlaneFilterEnabled      = true;
+    uint32_t ShadowMapResIndex       = 1u;     // 0 = 1024^2, 1 = 2048^2
+    float    PenumbraSoftness        = 1.00f;
+    float    PcssTaps                = 16.0f;
+    float    ContactTraceRays        = 2.0f;
+    uint32_t AreaEmittersMode        = 0u;     // 0 = Shadowed, 1 = Unshadowed
+    std::vector<InspectorNoteCardItem> NoteCards { InspectorNoteCardItem{} };
 };
 
 struct LensFlareInstanceData
@@ -404,14 +460,19 @@ struct LedStripData
 // Luminaire 8: Environment Sky / HDRI Light
 struct EnvironmentLightInstanceData
 {
-    uint32_t               SourcePresetIndex  = 0u;       // [0..4]- Sky atmosphere, HDRI Studio, HDRI Overcast, HDRI Sunset, Uniform colour
-    Mathematics::LinearRGB SkyRadiance        { 0.42f, 0.56f, 0.78f };
-    float                  RotationDegrees    = 0.0f;     // [deg] - Environment azimuth rotation
-    float                  GainScale          = 1.0f;     // [x]   - Intensity multiplier
-    float                  ExposureEv         = 0.0f;     // [EV]  - Exposure offset [-4..+4]
-    float                  Saturation         = 1.0f;     // [x]   - Chromatic saturation [0..2]
-    float                  GroundBounce       = 0.30f;    // [0-1] - Lower hemisphere bounce reflectance
-    bool                   IndirectGi         = true;
+    uint32_t                           SourcePresetIndex  = 0u;       // [0..4]- Sky atmosphere, HDRI · studio, HDRI · overcast, HDRI · sunset, Uniform colour
+    Mathematics::LinearRGB             SkyRadiance        { 0.3467f, 0.4564f, 0.6038f }; // #9FB4CC
+    float                              RotationDegrees    = 0.0f;     // [deg] - Environment azimuth rotation
+    float                              GainScale          = 1.0f;     // [x]   - Intensity multiplier
+    float                              ExposureEv         = 0.0f;     // [EV]  - Exposure offset [-4..+4]
+    float                              Saturation         = 1.0f;     // [x]   - Chromatic saturation [0..2]
+    float                              GroundBounce       = 0.30f;    // [0-1] - Lower hemisphere bounce reflectance
+    bool                               IndirectGi         = true;     // Diffuse
+    bool                               SpecularEnabled    = true;
+    bool                               AmbientOcclusion   = true;
+    bool                               VisibleToCamera    = false;
+    std::vector<std::string>           Tags               { "lighting", "sky" };
+    std::vector<InspectorNoteCardItem> NoteCards          { InspectorNoteCardItem{} };
 };
 
 struct PostProcessInstanceData

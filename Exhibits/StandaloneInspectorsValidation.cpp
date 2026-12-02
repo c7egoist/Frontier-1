@@ -443,12 +443,12 @@ int main()
         std::fabs(CamSet.PbrFillGain - 1.65f) < 1e-4f && std::fabs(CamSet.PathTraceTargetSpp - 128.0f) < 1e-4f,
         "Switching Camera Settings renderer preserves per-renderer parameters independently");
 
-    // 5. F78 Camera Mount page (Page 2 / 5: On tripod vs Floating diagram + XYZ table)
+    // 5. F78 Camera Mount page (Page 3 / 6 on placed scene cameras: On tripod vs Floating diagram + XYZ table)
     auto& CamInst = Reg.AccessCamera(CameraTok, Bundle.Scene);
     CamInst.TripodMounted = false; // Floating crane / rig
     CamInst.MountHeightMeters = 2.4f;
     CamInst.CameraRollDegrees = -8.0f;
-    Inspectors.QueryCamera().SetActivePage(1u); // F78 Mount page (Page 2 / 5)
+    Inspectors.QueryCamera().SetActivePage(2u); // Mount page (index 2 on 6-tab scene cameras)
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, CameraTok, OutDir / "28-Camera-Mount.png"), "28-Camera-Mount.png");
     Inspectors.QueryCamera().SetActivePage(0u);
 
@@ -1538,6 +1538,108 @@ title = "Overview"
             RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, WorldFolderTok, 340, 980,  FolderParityDir / "tab-1-overview-viewport.png") &&
             RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, WorldFolderTok, 340, 2320, FolderParityDir / "tab-1-overview-full.png"),
             "Folder parity (World collection: 13 entries, 8 Visible / 5 Hidden, Composition, Browse contents, Collection notes) rendered");
+
+        // 27. Project Zero 1:1 Environment Light parity suite (2 tabs: Overview, Settings)
+        const auto EnvLightParityDir = RepoRoot / "_ClaudeScratch/cpp-envlight-parity";
+        std::filesystem::create_directories(EnvLightParityDir, DirEc);
+        const OutlinerSlotToken PzEnvLightTok = AppendEntry(Outliner, "Environment Light", "Image-based sky light", "env:environment-light", ConstructSlotCategory::LayerGroup, WorldFolderTok);
+        Reg.AccessEnvironmentLight(PzEnvLightTok, Bundle.Scene) = EnvironmentLightInstanceData{};
+
+        auto& EnvLightUi = Inspectors.QueryEnvironmentLight();
+        EnvLightUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEnvLightTok, 340, 980,  EnvLightParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEnvLightTok, 340, 1280, EnvLightParityDir / "tab-1-overview-full.png"),
+            "Environment Light parity Tab 1 (Overview) viewport + full-scroll rendered");
+        EnvLightUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEnvLightTok, 340, 980, EnvLightParityDir / "tab-2-settings-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEnvLightTok, 340, 980, EnvLightParityDir / "tab-2-settings-full.png"),
+            "Environment Light parity Tab 2 (Settings) viewport + full-scroll rendered");
+        EnvLightUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool EnvLightSlideOk = EnvLightUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEnvLightTok, 340, 980, EnvLightParityDir / "carousel-slide-0-to-1-p45.png");
+        EnvLightUi.ClearSimulation();
+        EnvLightUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(EnvLightSlideOk, "Environment Light PageCarousel dual-page horizontal slide rendered");
+
+        // 28. Project Zero 1:1 Editor Camera (5 tabs) + Cine Camera (6 tabs with Mount) parity suite
+        const auto CamParityDir  = RepoRoot / "_ClaudeScratch/cpp-camera-parity";
+        const auto CineParityDir = RepoRoot / "_ClaudeScratch/cpp-cine-parity";
+        const auto CsParityDir   = RepoRoot / "_ClaudeScratch/cpp-camsettings-parity";
+        std::filesystem::create_directories(CamParityDir, DirEc);
+        std::filesystem::create_directories(CineParityDir, DirEc);
+        std::filesystem::create_directories(CsParityDir, DirEc);
+
+        const OutlinerSlotToken PzEdCamTok = AppendEntry(Outliner, "Editor Camera", "Permanent editor navigation camera", "optics:camera", ConstructSlotCategory::OpticsCamera, OutlinerSlotToken{});
+        const OutlinerSlotToken PzEdCsTok  = CameraInspector::AttachCameraComponent(Outliner, Reg, Bundle.Scene, PzEdCamTok, "env:camera-settings");
+        const OutlinerSlotToken PzCineTok  = AppendEntry(Outliner, "Cine Camera", "Placed scene camera", "optics:camera", ConstructSlotCategory::OpticsCamera, OutlinerSlotToken{});
+        DisplaySettings = ViewportDisplaySettings{};
+
+        auto& CamUi = Inspectors.QueryCamera();
+        CamUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCamTok, 340, 980,  CamParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCamTok, 340, 1460, CamParityDir / "tab-1-overview-full.png"),
+            "Editor Camera parity Tab 1 (Overview) viewport + full-scroll rendered");
+        CamUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCamTok, 340, 980, CamParityDir / "tab-2-components-full.png"),
+            "Editor Camera parity Tab 2 (Components) rendered");
+        CamUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCamTok, 340, 1220, CamParityDir / "tab-3-focus-full.png"),
+            "Editor Camera parity Tab 3 (Focus) rendered");
+        CamUi.SetActivePage(3u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCamTok, 340, 1260, CamParityDir / "tab-4-body-full.png"),
+            "Editor Camera parity Tab 4 (Body) rendered");
+        CamUi.SetActivePage(4u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCamTok, 340, 3020, CamParityDir / "tab-5-render-full.png"),
+            "Editor Camera parity Tab 5 (Render + Specification controls) rendered");
+
+        // Cine Camera Mount tab (page index 2 on 6-tab cameras)
+        CamUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzCineTok, 340, 1220, CineParityDir / "tab-3-mount-full.png"),
+            "Cine Camera parity Tab 3 (Mount + Position + angle) rendered");
+        CamUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool CamSlideOk = CamUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCamTok, 340, 980, CamParityDir / "carousel-slide-0-to-1-p45.png");
+        CamUi.ClearSimulation();
+        CamUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(CamSlideOk, "Camera PageCarousel dual-page horizontal slide rendered");
+
+        // 29. Project Zero 1:1 Camera Settings parity suite (5 PBR tabs + owner camera link + Quick controls + Notes)
+        auto& CsUi = Inspectors.QueryCameraSettings();
+        Reg.AccessCameraSettings(PzEdCsTok) = CameraSettingsData{};
+        CsUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCsTok, 340, 1680, CsParityDir / "tab-1-overview-full.png"),
+            "Camera Settings parity Tab 1 (Overview + Quick controls + Notes) rendered");
+        CsUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCsTok, 340, 1020, CsParityDir / "tab-2-shadows-full.png"),
+            "Camera Settings parity Tab 2 (Shadows) rendered");
+        CsUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCsTok, 340, 920, CsParityDir / "tab-3-lighting-full.png"),
+            "Camera Settings parity Tab 3 (Lighting) rendered");
+        CsUi.SetActivePage(3u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCsTok, 340, 1020, CsParityDir / "tab-4-ao-full.png"),
+            "Camera Settings parity Tab 4 (AO) rendered");
+        CsUi.SetActivePage(4u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCsTok, 340, 1280, CsParityDir / "tab-5-output-full.png"),
+            "Camera Settings parity Tab 5 (Output) rendered");
+        CsUi.ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool CsSlideOk = CsUi.QueryCarouselAnimating() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzEdCsTok, 340, 980, CsParityDir / "carousel-slide-0-to-1-p45.png");
+        CsUi.ClearSimulation();
+        CsUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(CsSlideOk, "Camera Settings PageCarousel dual-page horizontal slide rendered");
     }
 
     AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");

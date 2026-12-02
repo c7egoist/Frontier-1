@@ -204,7 +204,7 @@ enum class ResolvedInspectorTarget : uint8_t
     }
 }
 
-[[nodiscard]] const char* ResolveSubtitle(ResolvedInspectorTarget Target, const OutlinerRecordEntry& /*Entry*/) noexcept
+[[nodiscard]] const char* ResolveSubtitle(ResolvedInspectorTarget Target, const OutlinerRecordEntry& Entry) noexcept
 {
     switch (Target)
     {
@@ -222,7 +222,7 @@ enum class ResolvedInspectorTarget : uint8_t
         case ResolvedInspectorTarget::GodRays:            return GodRaysInspector::QuerySubtitle();
         case ResolvedInspectorTarget::Precipitation:      return PrecipitationInspector::QuerySubtitle();
         case ResolvedInspectorTarget::Rainbow:            return RainbowInspector::QuerySubtitle();
-        case ResolvedInspectorTarget::Camera:             return CameraInspector::QuerySubtitle();
+        case ResolvedInspectorTarget::Camera:             return (Entry.Title != "Editor Camera" && !Entry.Subtitle.empty()) ? Entry.Subtitle.c_str() : CameraInspector::QuerySubtitle();
         case ResolvedInspectorTarget::CameraSettings:     return CameraSettingsInspector::QuerySubtitle();
         case ResolvedInspectorTarget::LensFlare:          return LensFlareInspector::QuerySubtitle();
         case ResolvedInspectorTarget::MotionBlur:         return MotionBlurInspector::QuerySubtitle();
@@ -320,9 +320,10 @@ bool InspectorRegistry::ConstructActiveInspector(
         !UseProjectBlueprint && (Target == ResolvedInspectorTarget::Folder);
     const bool IsGenericPostLayout =
         !UseProjectBlueprint &&
-        (Target == ResolvedInspectorTarget::PostProcess ||
-         Target == ResolvedInspectorTarget::MotionBlur  ||
-         Target == ResolvedInspectorTarget::Exposure);
+        (Target == ResolvedInspectorTarget::PostProcess      ||
+         Target == ResolvedInspectorTarget::MotionBlur       ||
+         Target == ResolvedInspectorTarget::Exposure         ||
+         Target == ResolvedInspectorTarget::EnvironmentLight);
 
     const float TargetInsetX = IsFolderLayout ? 22.0f : (IsGenericPostLayout ? 14.0f : InspectorMetrics::PaneInsetX);
     const float TopInsetY    = IsFolderLayout ? 24.0f : (IsGenericPostLayout ? 16.0f : 32.0f);
@@ -405,7 +406,7 @@ bool InspectorRegistry::ConstructActiveInspector(
             CursorY = Camera.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessCamera(Entry->Token, Scene), Outliner, Instances, Scene, DisplaySettings, Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::CameraSettings:
-            CursorY = CameraSettings.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessCameraSettings(Entry->Token), DisplaySettings, Input, LocalMutated, PageSwitched);
+            CursorY = CameraSettings.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessCameraSettings(Entry->Token), Outliner, DisplaySettings, Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::LensFlare:
             CursorY = LensFlare.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessLensFlare(Entry->Token, Scene), Input, LocalMutated, PageSwitched);
