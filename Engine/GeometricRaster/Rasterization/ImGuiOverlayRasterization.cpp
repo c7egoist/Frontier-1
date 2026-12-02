@@ -8,6 +8,7 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/GeometricRaster/Rasterization/ImGuiOverlayRasterization.h"
+#include "Engine/Constants/EngineConstants.h"
 
 #if !defined(__ANDROID__)
 #ifndef GLFW_INCLUDE_NONE
@@ -65,19 +66,19 @@ struct ImGuiPushConstants
     {
         return 0ull;
     }
-    uint64_t Hash = 14695981039346656037ull;
+    uint64_t Hash = Frontier::Constants::Fnv1a64OffsetBasis;
     std::size_t Idx = 0u;
     for (; Idx + sizeof(uint64_t) <= TotalBytes; Idx += sizeof(uint64_t))
     {
         uint64_t Word = 0ull;
         std::memcpy(&Word, Bytes + Idx, sizeof(Word));
         Hash ^= Word;
-        Hash *= 1099511628211ull;
+        Hash *= Frontier::Constants::Fnv1a64Prime;
     }
     for (; Idx < TotalBytes; ++Idx)
     {
         Hash ^= static_cast<uint64_t>(Bytes[Idx]);
-        Hash *= 1099511628211ull;
+        Hash *= Frontier::Constants::Fnv1a64Prime;
     }
     Hash ^= static_cast<uint64_t>(TotalBytes);
     return (Hash == 0ull) ? 1ull : Hash;
@@ -623,7 +624,7 @@ bool ImGuiOverlayRasterization::ConstructRasterResources(VkFormat TargetFormat, 
     return VertexStreamBuffer.BufferHandle != VK_NULL_HANDLE && FallbackDescriptor != VK_NULL_HANDLE;
 }
 
-void ImGuiOverlayRasterization::DestroyTargetAttachments() noexcept
+void ImGuiOverlayRasterization::DestroyTargetAttachments(bool PreserveSwapchainForHandoff) noexcept
 {
     if (BoundDevice == nullptr || !BoundDevice->Ready())
     {
@@ -644,7 +645,14 @@ void ImGuiOverlayRasterization::DestroyTargetAttachments() noexcept
         }
     }
     ImagesInFlightSignals.clear();
-    vkDeviceWaitIdle(LogicalVk);
+    if (PreserveSwapchainForHandoff)
+    {
+        (void)vkQueueWaitIdle(BoundDevice->AccessQueue());
+    }
+    else
+    {
+        vkDeviceWaitIdle(LogicalVk);
+    }
 
     for (VkSemaphore Sem : RenderDoneSemaphores)
     {
@@ -674,7 +682,7 @@ void ImGuiOverlayRasterization::DestroyTargetAttachments() noexcept
     SwapchainViews.clear();
     SwapchainImages.clear();
 
-    if (SwapchainHandle != VK_NULL_HANDLE && vkDestroySwapchainKHR != nullptr)
+    if (!PreserveSwapchainForHandoff && SwapchainHandle != VK_NULL_HANDLE && vkDestroySwapchainKHR != nullptr)
     {
         vkDestroySwapchainKHR(LogicalVk, SwapchainHandle, nullptr);
         SwapchainHandle = VK_NULL_HANDLE;
@@ -685,7 +693,10 @@ void ImGuiOverlayRasterization::DestroyTargetAttachments() noexcept
 
 bool ImGuiOverlayRasterization::RebuildSwapchainOrOffscreenTarget(uint32_t WidthPx, uint32_t HeightPx)
 {
-    DestroyTargetAttachments();
+    const bool LiveHandoff = Stats.LiveWindowSwapchain && (WindowSurface != VK_NULL_HANDLE) && (SwapchainHandle != VK_NULL_HANDLE);
+    DestroyTargetAttachments(LiveHandoff);
+    VkSwapchainKHR OldSwapchain = LiveHandoff ? SwapchainHandle : VK_NULL_HANDLE;
+    SwapchainHandle = VK_NULL_HANDLE;
     const VkDevice LogicalVk = BoundDevice->AccessDevice();
     WidthPx                  = std::max(16u, WidthPx);
     HeightPx                 = std::max(16u, HeightPx);
@@ -727,7 +738,7 @@ bool ImGuiOverlayRasterization::RebuildSwapchainOrOffscreenTarget(uint32_t Width
         ScSpec.preTransform     = Caps.currentTransform;
         ScSpec.compositeAlpha   = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
         VkPresentModeKHR ChosenPresentMode = VK_PRESENT_MODE_FIFO_KHR;
-        if (vkGetPhysicalDeviceSurfacePresentModesKHR != nullptr)
+        if (!RequestedVSyncFifo && vkGetPhysicalDeviceSurfacePresentModesKHR != nullptr)
         {
             uint32_t ModeCount = 0u;
             vkGetPhysicalDeviceSurfacePresentModesKHR(BoundDevice->AccessPhysicalDevice(), WindowSurface, &ModeCount, nullptr);
@@ -756,10 +767,19 @@ bool ImGuiOverlayRasterization::RebuildSwapchainOrOffscreenTarget(uint32_t Width
                 }
             }
         }
-        ScSpec.presentMode      = ChosenPresentMode;
-        ScSpec.clipped          = VK_TRUE;
+        ActivePresentMode         = ChosenPresentMode;
+        PendingPresentModeRebuild = false;
+        ScSpec.presentMode        = ChosenPresentMode;
+        ScSpec.clipped            = VK_TRUE;
+        ScSpec.oldSwapchain       = OldSwapchain;
 
-        if (vkCreateSwapchainKHR(LogicalVk, &ScSpec, nullptr, &SwapchainHandle) != VK_SUCCESS)
+        const VkResult CreateScRes = vkCreateSwapchainKHR(LogicalVk, &ScSpec, nullptr, &SwapchainHandle);
+        if (OldSwapchain != VK_NULL_HANDLE && vkDestroySwapchainKHR != nullptr)
+        {
+            vkDestroySwapchainKHR(LogicalVk, OldSwapchain, nullptr);
+            OldSwapchain = VK_NULL_HANDLE;
+        }
+        if (CreateScRes != VK_SUCCESS)
         {
             return false;
         }
@@ -1091,7 +1111,8 @@ bool ImGuiOverlayRasterization::PresentImGuiBatches(
 
     TargetWidthPx  = std::max(16u, TargetWidthPx);
     TargetHeightPx = std::max(16u, TargetHeightPx);
-    if (TargetWidthPx != Stats.WidthPx || TargetHeightPx != Stats.HeightPx || TargetAttachments.empty())
+    if (TargetWidthPx != Stats.WidthPx || TargetHeightPx != Stats.HeightPx ||
+        TargetAttachments.empty() || (PendingPresentModeRebuild && Stats.LiveWindowSwapchain))
     {
         if (!RebuildSwapchainOrOffscreenTarget(TargetWidthPx, TargetHeightPx))
         {
@@ -1380,8 +1401,9 @@ bool ImGuiOverlayRasterization::PresentImGuiBatches(
     }
     else
     {
-        const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(CommandBuffer);
-        const bool SyncOk = BoundDevice->AwaitTimelineTick(SyncPoint);
+        const uint64_t SyncPoint     = BoundDevice->DispatchCommandBufferAsync(CommandBuffer);
+        const uint64_t SyncTimeoutNs = BoundDevice->QueryHardwareAccelerated() ? 5000000000ull : 60000000000ull;
+        const bool     SyncOk        = BoundDevice->AwaitTimelineTick(SyncPoint, SyncTimeoutNs);
         BoundDevice->FreeCommandBuffer(CommandBuffer);
         if (!SyncOk)
         {

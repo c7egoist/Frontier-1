@@ -52,7 +52,7 @@ int main()
         uint32_t StripPage = 0u;
         bool StripSwitched = false;
         (void)InspectorPrimitives::ConstructPageStrip(StripSurface, 10.0f, 130.0f, 250.0f, StripPages, StripPage, {}, StripSwitched);
-        const ColorRgba ExpectedStep = ControlAppearance::Colors().SectionSurface.ToRgba8();
+        const ColorRgba ExpectedStep = InspectorMetrics::PageStepFill;
         const ImU32 StepFill = IM_COL32(ExpectedStep.Red, ExpectedStep.Green, ExpectedStep.Blue, ExpectedStep.Alpha);
         const bool StripMatch = DrawList->VtxBuffer.Size > StripVertex && DrawList->VtxBuffer[StripVertex].col == StepFill;
         if (!Match || !Changed || !StripMatch) std::printf("FAIL: theme or strip color for preset %u\n", static_cast<unsigned>(Preset));

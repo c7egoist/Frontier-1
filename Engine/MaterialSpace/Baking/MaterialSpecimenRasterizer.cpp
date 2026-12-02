@@ -10,6 +10,7 @@
 #include "Engine/MaterialSpace/Baking/MaterialSpecimenRasterizer.h"
 #include "Engine/Constants/MathConstants.h"
 #include "Engine/MaterialSpace/Scattering/OpenPbrSurfaceScattering.h"
+#include "Engine/ColourSpace/TransferFunction.h"
 
 #include <algorithm>
 #include <array>
@@ -72,14 +73,6 @@ namespace
     return SampleStudioEnvironmentRadiance(RayDir);
 }
 
-[[nodiscard]] uint8_t EncodeAcesSrgbByte(float LinearVal) noexcept
-{
-    const float X = std::max(0.0f, LinearVal * 0.85f);
-    // Narkowicz ACES filmic curve
-    const float Mapped = std::clamp((X * (2.51f * X + 0.03f)) / (X * (2.43f * X + 0.59f) + 0.14f), 0.0f, 1.0f);
-    const float Srgb   = (Mapped <= 0.0031308f) ? (12.92f * Mapped) : (1.055f * std::pow(Mapped, 1.0f / 2.4f) - 0.055f);
-    return static_cast<uint8_t>(std::lround(std::clamp(Srgb, 0.0f, 1.0f) * 255.0f));
-}
 
 } // namespace
 
@@ -267,9 +260,9 @@ SpecimenPreviewImage RasterizeMaterialSpecimenPreview(
             const float EdgeCoverage = TransparentBackground
                 ? std::clamp(std::sqrt(Disc) / std::max(0.01f, InvRes * 2.2f), 0.0f, 1.0f)
                 : 1.0f;
-            Image.Rgba8[PixelBase + 0u] = EncodeAcesSrgbByte(PixelLinear.R);
-            Image.Rgba8[PixelBase + 1u] = EncodeAcesSrgbByte(PixelLinear.G);
-            Image.Rgba8[PixelBase + 2u] = EncodeAcesSrgbByte(PixelLinear.B);
+            Image.Rgba8[PixelBase + 0u] = Frontier::ColourSpace::EncodeAcesSrgbByte(PixelLinear.R);
+            Image.Rgba8[PixelBase + 1u] = Frontier::ColourSpace::EncodeAcesSrgbByte(PixelLinear.G);
+            Image.Rgba8[PixelBase + 2u] = Frontier::ColourSpace::EncodeAcesSrgbByte(PixelLinear.B);
             Image.Rgba8[PixelBase + 3u] = static_cast<uint8_t>(std::lround(EdgeCoverage * 255.0f));
         }
     }

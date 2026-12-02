@@ -9,6 +9,7 @@
 
 #include "Engine/GeometricRaster/ComponentEditor/ComponentViewportRenderer.h"
 #include "Engine/Constants/MathConstants.h"
+#include "Engine/Mathematics/CoordinateSpace.h"
 
 #include <volk.h>
 #if defined(__GNUC__) || defined(__clang__)
@@ -37,7 +38,6 @@ namespace Frontier::GeometricRaster::ComponentEditor
 namespace
 {
 
-constexpr float DegToRad = static_cast<float>(Constants::Pi) / 180.0f;
 
 //------------------------------------------------------------------------------------------------------------------------
 //                                                  SHADER STRUCT LAYOUTS
@@ -110,9 +110,9 @@ struct Mat4
 
 [[nodiscard]] Mat4 Mat4FromTransform(const ComponentClass::ComponentTransform& T) noexcept
 {
-    const float RX = T.RotationDegrees.X * DegToRad;
-    const float RY = T.RotationDegrees.Y * DegToRad;
-    const float RZ = T.RotationDegrees.Z * DegToRad;
+    const float RX = T.RotationDegrees.X * Frontier::Constants::DegToRadFloat;
+    const float RY = T.RotationDegrees.Y * Frontier::Constants::DegToRadFloat;
+    const float RZ = T.RotationDegrees.Z * Frontier::Constants::DegToRadFloat;
     const float CX = std::cos(RX), SX = std::sin(RX);
     const float CY = std::cos(RY), SY = std::sin(RY);
     const float CZ = std::cos(RZ), SZ = std::sin(RZ);
@@ -141,35 +141,22 @@ struct Mat4
     Mathematics::Axis3D Target,
     Mathematics::Axis3D UpRef) noexcept
 {
-    auto Norm = [](Mathematics::Axis3D V) -> Mathematics::Axis3D
-    {
-        const float L = std::sqrt(V.X * V.X + V.Y * V.Y + V.Z * V.Z);
-        return (L > 1.0e-6f) ? Mathematics::Axis3D{ V.X / L, V.Y / L, V.Z / L } : Mathematics::Axis3D{ 0.0f, 0.0f, 1.0f };
-    };
-    auto Cross = [](Mathematics::Axis3D A, Mathematics::Axis3D B) -> Mathematics::Axis3D
-    {
-        return { A.Y * B.Z - A.Z * B.Y, A.Z * B.X - A.X * B.Z, A.X * B.Y - A.Y * B.X };
-    };
-    auto Dot = [](Mathematics::Axis3D A, Mathematics::Axis3D B) -> float
-    {
-        return A.X * B.X + A.Y * B.Y + A.Z * B.Z;
-    };
-
-    const Mathematics::Axis3D F = Norm({ Target.X - Eye.X, Target.Y - Eye.Y, Target.Z - Eye.Z });
-    const Mathematics::Axis3D S = Norm(Cross(F, UpRef));
-    const Mathematics::Axis3D U = Cross(S, F);
+    Mathematics::Axis3D S {};
+    Mathematics::Axis3D U {};
+    Mathematics::Axis3D F {};
+    Mathematics::EvaluateOrthonormalCameraBasis(Eye, Target, UpRef, S, U, F);
 
     Mat4 R {};
-    R.M[0]  = S.X;  R.M[1]  = S.Y;  R.M[2]  = S.Z;  R.M[3]  = -Dot(S, Eye);
-    R.M[4]  = U.X;  R.M[5]  = U.Y;  R.M[6]  = U.Z;  R.M[7]  = -Dot(U, Eye);
-    R.M[8]  = -F.X; R.M[9]  = -F.Y; R.M[10] = -F.Z; R.M[11] = Dot(F, Eye);
+    R.M[0]  = S.X;  R.M[1]  = S.Y;  R.M[2]  = S.Z;  R.M[3]  = -Mathematics::EvaluateDot(S, Eye);
+    R.M[4]  = U.X;  R.M[5]  = U.Y;  R.M[6]  = U.Z;  R.M[7]  = -Mathematics::EvaluateDot(U, Eye);
+    R.M[8]  = -F.X; R.M[9]  = -F.Y; R.M[10] = -F.Z; R.M[11] = Mathematics::EvaluateDot(F, Eye);
     R.M[15] = 1.0f;
     return R;
 }
 
 [[nodiscard]] Mat4 Mat4PerspectiveVulkan(float VerticalFovDeg, float Aspect, float NearZ, float FarZ) noexcept
 {
-    const float F = 1.0f / std::tan((VerticalFovDeg * DegToRad) * 0.5f);
+    const float F = 1.0f / std::tan((VerticalFovDeg * Frontier::Constants::DegToRadFloat) * 0.5f);
     Mat4 R {};
     R.M[0]  = F / std::max(Aspect, 0.1f);
     R.M[5]  = -F; // Vulkan clip Y points down
@@ -872,7 +859,7 @@ ComponentViewportCamera ComponentViewportRenderer::ComputeFramedCameraForClass(
         const float DY = MaxB.Y - MinB.Y;
         const float DZ = MaxB.Z - MinB.Z;
         const float Radius = std::max(0.5f * std::sqrt(DX * DX + DY * DY + DZ * DZ), 0.5f);
-        Cam.DistanceMeters = (Radius / std::sin((Cam.VerticalFovDeg * DegToRad) * 0.5f)) * 0.88f;
+        Cam.DistanceMeters = (Radius / std::sin((Cam.VerticalFovDeg * Frontier::Constants::DegToRadFloat) * 0.5f)) * 0.88f;
     }
     return Cam;
 }
@@ -1033,7 +1020,7 @@ ComponentViewportOutput ComponentViewportRenderer::RenderClassViewport(
         GpuL.DirectionCosine[1] = WDir.Y;
         GpuL.DirectionCosine[2] = WDir.Z;
         GpuL.DirectionCosine[3] = (Lgt->Form == ComponentClass::LightSourceCategory::SpotBeam)
-            ? std::cos(Lgt->ConeAngleDegrees * DegToRad)
+            ? std::cos(Lgt->ConeAngleDegrees * Frontier::Constants::DegToRadFloat)
             : -2.0f;
         GpuL.ColorIntensity[0]  = Lgt->LinearColourRGB.X;
         GpuL.ColorIntensity[1]  = Lgt->LinearColourRGB.Y;
@@ -1309,7 +1296,7 @@ ComponentViewportOutput ComponentViewportRenderer::RenderClassViewport(
                     const auto* Lgt = ClassDef.Storage.InspectLight(H.Token);
                     if (Lgt == nullptr || Lgt->Form != ComponentClass::LightSourceCategory::SpotBeam) continue;
                     const float BeamLen = std::min(Lgt->AttenuationRangeMeters * 0.35f, 3.4f);
-                    const float BeamRad = std::tan(Lgt->ConeAngleDegrees * DegToRad) * BeamLen;
+                    const float BeamRad = std::tan(Lgt->ConeAngleDegrees * Frontier::Constants::DegToRadFloat) * BeamLen;
                     auto ConeVerts = ComponentGizmoGeometry::BuildSpotBeamCone(BeamLen, BeamRad, 28u);
                     const VkBuffer ConeVb = Impl->UploadTransientVertices(ConeVerts);
                     ComponentSurfacePushConstantsGpu Push {};

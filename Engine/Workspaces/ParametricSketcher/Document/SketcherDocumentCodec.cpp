@@ -9,6 +9,7 @@
 
 #include "Engine/Workspaces/ParametricSketcher/Document/SketcherDocumentCodec.h"
 
+#include "Engine/Codecs/SolidArcContainerCodec.h"
 #include "Engine/GeometrySpace/Parametric/Diagnostics/OperationTrace.h"
 #include "Engine/GeometrySpace/Parametric/Exchange/ExchangePath.h"
 
@@ -17,6 +18,8 @@
 
 #include <toml++/toml.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -179,6 +182,7 @@ constexpr int64_t FormatVersion = 1;                                            
             Table.insert("SizeAnchors", EncodeReferences(Step.SizeAnchors));
             Table.insert("AnchorSizes", std::move(Sizes));
         }
+        if (Step.ClampOverlapEnabled) Table.insert("ClampOverlap", true);
         break;
     case FeatureStepCategory::FaceOperation:
         Table.insert("Operation", static_cast<int64_t>(Step.Operation));
@@ -804,9 +808,14 @@ SketcherDocumentFile DecodeSketcherDocument(const std::string& Text)
 {
     SketcherDocumentFile File;
     toml::table          Root;
+    constexpr std::string_view BoundaryMarker = "\n# === FRONTIER_BINARY_BOUNDARY ===\n";
+    const std::size_t          BoundaryPos    = Text.find(BoundaryMarker);
+    const std::string_view     TomlSlice      = (BoundaryPos != std::string::npos)
+        ? std::string_view(Text).substr(0u, BoundaryPos)
+        : std::string_view(Text);
     try
     {
-        Root = toml::parse(Text);
+        Root = toml::parse(TomlSlice);
     }
     catch (const toml::parse_error& Failure)
     {
@@ -924,6 +933,7 @@ SketcherDocumentFile DecodeSketcherDocument(const std::string& Text)
                 for (const toml::node& Size : *Sizes) Step.AnchorSizes.push_back(DecodeValue(toml::node_view<const toml::node>{ Size }));
                 if (Step.AnchorSizes.size() != Step.SizeAnchors.size()) { File.Refusal = Step.Label + " has " + std::to_string(Step.AnchorSizes.size()) + " vertex sizes for " + std::to_string(Step.SizeAnchors.size()) + " vertices"; return File; }
             }
+            Step.ClampOverlapEnabled = View["ClampOverlap"].value_or(false);
             if (const toml::array* Points = View["Points"].as_array())
             {
                 for (const toml::node& Point : *Points) Step.Points.push_back(DecodeVector(toml::node_view<const toml::node>{ Point }, Vector3{ std::nan(""), 0.0, 0.0 }));
@@ -1138,12 +1148,62 @@ bool SaveSketcherDocument(const SketcherDocument& Document, const std::string& P
     FRONTIER_TRACE_SCOPE("File", "Save · " + Path);
     // 📝 The folder is created on first save (a fresh install has no autosave folder yet); failure shows as a closed stream.
     const std::filesystem::path Target = GeometrySpace::Parametric::ResolveUtf8Path(Path);
+    std::string LowerExt = Target.extension().string();
+    std::transform(LowerExt.begin(), LowerExt.end(), LowerExt.begin(), [](unsigned char Ch) { return static_cast<char>(std::tolower(Ch)); });
+    if (LowerExt == ".solidarc")
+    {
+        GeometrySpace::Parametric::SolidArcCompileSettings CompileSettings {};
+        CompileSettings.AuditSampleCount = 0u; // Fast interactive Ctrl+S; explicit export / validation runs full WindingNumber audit
+        std::string Diagnostic {};
+        return Codecs::SolidArcContainerEncoder::EncodeDocumentToFile(
+            Document,
+            Target,
+            CompileSettings,
+            {},
+            nullptr,
+            Diagnostic);
+    }
+
     std::error_code Failure;
     if (Target.has_parent_path()) std::filesystem::create_directories(Target.parent_path(), Failure);
     std::ofstream Stream(Target, std::ios::binary);
     if (!Stream) return false;
     Stream << EncodeSketcherDocument(Document);
     return static_cast<bool>(Stream);
+}
+
+bool WriteSketcherEncodedTextAtomically(const std::string& EncodedText, const std::string& Path)
+{
+    if (Path.empty()) return false;
+    const std::filesystem::path Target = GeometrySpace::Parametric::ResolveUtf8Path(Path);
+    std::error_code Failure;
+    if (Target.has_parent_path()) std::filesystem::create_directories(Target.parent_path(), Failure);
+
+    std::filesystem::path TempPath = Target;
+    TempPath += ".autosave.tmp";
+    {
+        std::ofstream Stream(TempPath, std::ios::binary | std::ios::trunc);
+        if (!Stream) return false;
+        Stream.write(EncodedText.data(), static_cast<std::streamsize>(EncodedText.size()));
+        Stream.flush();
+        if (!Stream) return false;
+    }
+
+    std::filesystem::rename(TempPath, Target, Failure);
+    if (Failure)
+    {
+        std::error_code FallbackFailure;
+        std::filesystem::copy_file(TempPath, Target, std::filesystem::copy_options::overwrite_existing, FallbackFailure);
+        std::filesystem::remove(TempPath, FallbackFailure);
+        return !FallbackFailure;
+    }
+    return true;
+}
+
+bool SaveSketcherRecoveryAutosave(const SketcherDocument& Document, const std::string& Path)
+{
+    FRONTIER_TRACE_SCOPE("File", "Autosave · " + Path);
+    return WriteSketcherEncodedTextAtomically(EncodeSketcherDocument(Document), Path);
 }
 
 SketcherDocumentFile LoadSketcherDocumentFile(const std::string& Path)

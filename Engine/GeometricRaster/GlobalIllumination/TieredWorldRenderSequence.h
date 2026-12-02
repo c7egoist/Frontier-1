@@ -9,21 +9,19 @@
 //                                                        INCLUDES
 //------------------------------------------------------------------------------------------------------------------------
 
-#include "Engine/DistanceFieldSpace/ArticulatedCapsuleRig.h"
-#include "Engine/DistanceFieldSpace/LocalSignedDistanceVolume.h"
 #include "Engine/GeometricRaster/Atmosphere/VolumetricCloudSequence.h"
-#include "Engine/GeometricRaster/DirectLighting/HybridConeShadowSequence.h"
 #include "Engine/GeometricRaster/DirectLighting/LinearCosineLightIntegration.h"
-#include "Engine/GeometricRaster/DirectLighting/SdfEmissivePenumbraSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/SpecularReflectionSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/StokesContourIrradianceSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/SurfelRadiosityLatticeSequence.h"
+#include "Engine/World/PortalSystem.h"
 #include "Engine/MaterialSpace/CompactMaterialRegister.h"
 #include "Engine/MaterialSpace/MaterialSurfaceLayer/BounceLayerSummary.h"
 #include "Engine/SpatialAcceleration/ClusterPyramid.h"
 #include "Engine/SpatialAcceleration/CompressedWideTree.h"
 #include "Engine/SpatialAcceleration/WideBoundingTree.h"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -37,24 +35,45 @@ namespace Frontier::GeometricRaster
 
 enum class WorldRenderTier : uint8_t
 {
-    Tier1GtxCalibrated    = 0u, // [-] - OpenPbrDirect + ContactPcss shadows + BVH4/Sky reflections (Zero GI)
-    Tier2RtxDeterministic = 1u, // [-] - OpenPbrDirect + WideTreeRayQuery shadows + BVH4/Sky reflections (Zero GI)
+    Tier1GtxCalibrated    = 0u, // [-] - OpenPbrDirect + ContactPcss shadows + BVH/Sky reflections (Zero GI)
+    Tier2RtxDeterministic = 1u, // [-] - OpenPbrDirect + WideTreeRayQuery shadows + BVH/Sky reflections (Zero GI)
 };
 
 enum class WorldRenderEngine : uint8_t
 {
-    MatCap                     = 0u, // [-] - Order 1: Studio MatCap Normal/Roughness Shading (Zero GI, Zero SDF)
-    OpenPbrDirect              = 1u, // [-] - Order 1: Standalone Direct OpenPBR + LTC + .ies + Shadow Lab (Zero GI, Zero SDF)
-    RealTimeGiGtxLowEnd        = 2u, // [-] - Order 2: GtxLowEnd Hybrid Cone Shadow (<=3.7 MB C0 SDF + Capsule Rig) + Stokes/Surfel GI
-    RealTimeGiHighEnd          = 3u, // [-] - Order 2: HighEnd 0 MB SDF + BVH4 Vogel Shadows + Skinned BVH4 Refit + Dual-Cascade GI
+    MatCap                     = 0u, // [-] - Order 1: Studio MatCap Normal/Roughness Shading (Zero GI)
+    OpenPbrDirect              = 1u, // [-] - Order 1: Standalone Direct OpenPBR + LTC + .ies + Deterministic Direct Shadows
+    SurfelGi                   = 2u, // [-] - Order 2: Adaptive 3D Surfel GI + Hi-Z GTAO + 4-Tier Hybrid Direct + SVGF (Zero SDF)
+    RealTimeGiHighEnd          = 3u, // [-] - Order 2: High-End CWBVH8 Real-Time GI + Temporal SVGF (Zero SDF)
     PathTracerGameRealtime     = 4u, // [-] - Order 3: Unified Deterministic Path Tracer (GameRealtime: Blue-Noise (0,m,2) + A-Trous + Reprojection)
-    PathTracerSceneFinalRender = 5u, // [-] - Order 3: Unified Deterministic Path Tracer (SceneFinalRender: Shared (0,m,2) exact convergence)
+    PathTracerSceneFinalRender = 5u, // [-] - Order 3: Unified Deterministic Path Tracer (SceneFinalRender: Exact progressive convergence)
+};
+
+enum class SurfelGiQualityTier : uint8_t
+{
+    LowStaticBaked  = 0u, // [-] - Low: Baked .Irradiance surfel lookup + Hi-Z GTAO
+    MidDynamicHiZ   = 1u, // [-] - Mid: Dynamic adaptive 3D Surfel GI + Hi-Z GTAO + bent normals
+    HighFullDynamic = 2u, // [-] - High: High-density dynamic Surfel GI + glossy CWBVH8 specular GI + SVGF
 };
 
 enum class RealTimeGiCandidate : uint8_t
 {
-    StokesContour   = 0u, // [-] - Candidate 1: Sutherland-Hodgman Clipped Spherical-Polygon Stokes Contour + Bounce Patches
-    SurfelRadiosity = 1u, // [-] - Candidate 2: 2-Bounce Bunnell Disk Radiosity + Dual-Cascade C1-Hermite Octahedral Lattice
+    StokesContour   = 0u, // [-] - Candidate 1: Closed-form Stokes contour + virtual diffuse bounce patches
+    SurfelRadiosity = 1u, // [-] - Candidate 2: Adaptive 3D Surfel Radiosity GI
+};
+
+enum class SurfelReflectionMode : uint8_t
+{
+    GlossyHalfResRis = 0u, // [-] - Half-res 2x2 blue-noise M=4 GGX RIS + full-res BRDF denoiser (P3 default)
+    BvhDirectFullRes = 1u, // [-] - Full-res 1-ray direct CWBVH8 mirror/lobe reflection (zero Pass 4d denoise overhead)
+    SurfelCacheFast  = 2u, // [-] - 0-ray 3D Surfel SH1 directional specular cache (fastest low-end mode)
+};
+
+enum class SurfelDirectLightingMode : uint8_t
+{
+    HybridFourTier      = 0u, // [-] - 4-Tier Deterministic Hybrid: Dedicated Sun + Near Top-4 + CubeGridPodAtlas + StaticToroidalClipmap (default)
+    ExactDirectAll      = 1u, // [-] - Dedicated Sun + Exact Near Top-4 Local Lights (disables mid/far pod/clipmap substitution for A/B reference)
+    SunAndAnalytical    = 2u, // [-] - Dedicated Sun ray + analytical LTC/IES + baked Pods/Clipmap + GTAO micro-shadows (ultra-fast GTX mode)
 };
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -63,12 +82,14 @@ enum class RealTimeGiCandidate : uint8_t
 
 struct WorldRenderConfiguration
 {
-    WorldRenderEngine                     Engine              = WorldRenderEngine::OpenPbrDirect;
-    SolarShadowAlgorithm                  ShadowAlgorithm     = SolarShadowAlgorithm::WideTreeRayQuery;
-    SpecularReflectionSource              ReflectionSource    = SpecularReflectionSource::WideTreeRaytrace;
+    WorldRenderEngine                     Engine                 = WorldRenderEngine::OpenPbrDirect;
+    SolarShadowAlgorithm                  ShadowAlgorithm        = SolarShadowAlgorithm::WideTreeRayQuery;
+    SpecularReflectionSource              ReflectionSource       = SpecularReflectionSource::WideTreeRaytrace;
+    SurfelReflectionMode                  SurfelReflectionMethod = SurfelReflectionMode::GlossyHalfResRis;
+    SurfelDirectLightingMode              SurfelDirectLighting   = SurfelDirectLightingMode::HybridFourTier;
     RealTimeGiCandidate                   GiCandidate         = RealTimeGiCandidate::SurfelRadiosity;
-    DirectLighting::SdfShadowPenumbraMode SdfPenumbraMode     = DirectLighting::SdfShadowPenumbraMode::AnalyticSdfConePenumbra;
-    uint32_t                              DebugChannel           = 0u;   // [0..27] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23=LightErrorX8, 24=ToroidalClipmap, 25=StaticVsDynamic, 26=CubeGridPodsLod, 27=SplitCompare
+    SurfelGiQualityTier                   SurfelGiTier        = SurfelGiQualityTier::MidDynamicHiZ;
+    uint32_t                              DebugChannel           = 0u;   // [0..37] - 0=Lit, 1..16=Modular, 17..22=Nanite, 23..27=UnifiedLight, 28=HiZGtaoVis, 29=HiZGtaoBentN, 30..37=SurfelGI Modes 1..8
     UnifiedLightingMode                   LightingMode           = UnifiedLightingMode::UnifiedAll3;
     LightClipmapScalePreset               LightClipmapScale      = LightClipmapScalePreset::Auto;
     bool                                  AutoBakeStaticClipmap  = true;  // [-]    - Automatically re-bake dirty static clipmap slabs on static edit or toroidal scroll
@@ -76,16 +97,26 @@ struct WorldRenderConfiguration
     float                                 StaticClipmapErrorGate = 0.18f; // [-]    - Static toroidal clipmap high-error cell promotion gate
     float                                 LightErrorHeatmapGain  = 8.0f;  // [x]    - Amplification factor for DebugChannel 23 (Error x8)
     bool                                  ReflectionsEnabled     = true;  // [-]    - Specular reflection toggle
-    bool                                  RaytracingEnabled      = true; // [-]     - Hardware/BVH raytracing toggle
-    bool                                  XeGtaoEnabled          = false; // [-]    - XeGTAO screen-space AO for direct PBR (no GI contribution)
-    float                                 XeGtaoStrength         = 1.0f;  // [x]    - XeGTAO occlusion strength multiplier [0..2]
-    uint32_t                              XeGtaoSliceCount       = 4u;    // [cnt]  - XeGTAO directional slices [2..8]
-    uint32_t                              XeGtaoStepsPerSide     = 4u;    // [cnt]  - XeGTAO horizon march steps per side [2..8]
-    float                                 XeGtaoSearchRadiusM    = 0.85f; // [m]    - XeGTAO world-space search radius [0.25..3.0]
-    uint32_t                              SdfConeSteps           = 6u;    // [cnt]  - GDF voxel cone GI march steps [3..12]
-    float                                 SdfGiIntensity         = 1.0f;  // [x]    - GDF voxel cone GI indirect scale [0..2.5]
-    float                                 SdfAoRadiusM           = 1.55f; // [m]    - SDF UDF ambient occlusion reach [0.35..3.0]
-    float                                 SdfAoContrast          = 1.50f; // [x]    - SDF UDF ambient occlusion contrast exponent [0.40..3.0]
+    bool                                  RaytracingEnabled      = true;  // [-]    - Hardware/BVH raytracing toggle
+    bool                                  HiZGtaoEnabled         = true;  // [-]    - Hi-Z GTAO screen-space horizon AO + bent normals
+    float                                 HiZGtaoStrength        = 1.0f;  // [x]    - Hi-Z GTAO occlusion strength multiplier [0..2]
+    uint32_t                              HiZGtaoSliceCount      = 4u;    // [cnt]  - Hi-Z GTAO directional slices [2..8]
+    uint32_t                              HiZGtaoStepsPerSide    = 4u;    // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
+    float                                 HiZGtaoSearchRadiusM   = 0.85f; // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
+    float                                 SurfelGiIntensity      = 1.0f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
+    float                                 SurfelMaxTraceDistanceM = 18.0f; // [m]   - Surfel hemisphere BVH gather reach [4..64]
+    uint32_t                              SurfelGiRenderMode      = 0u;    // [0..8] - Adaptive 3D Surfel GI Diagnostic/Render Mode: 0=Full, 1=GI, 2=Shadows, 3=Direct, 4=Discs, 5=Refl, 6=Coverage, 7=Split, 8=LOD
+    bool                                  SurfelFreezeRadiosity   = false; // [-]    - Freeze Pass 2b surfel radiosity integration (0 ms GI compute)
+    bool                                  SurfelContactRayEnabled = true;  // [-]    - Short-range CWBVH8 sub-surfel crevice contact AO ray
+    float                                 SurfelContactRayRangeM  = 0.42f; // [m]    - Short-range crevice contact ray reach [0..1.5]
+    bool                                  SurfelDynamicSceneMode  = false; // [-]    - Dynamic scene responsiveness mode (faster history decay)
+    float                                 SurfelReflectionStrength = 1.0f; // [x]    - Hybrid CWBVH8 glossy/clearcoat reflection multiplier [0..2]
+    float                                 SurfelShadowSoftness    = 1.0f;  // [x]    - Area/emissive penumbra softness multiplier [0.2..2.5]
+    float                                 SurfelSplitRatio        = 0.50f; // [0-1]  - Mode 7 split-screen wipe position [0.05..0.95]
+    float                                 SurfelLodDetail         = 1.0f;  // [x]    - Adaptive Nanite-style Surfel LOD detail multiplier [0.25..2.0]
+    float                                 SurfelBaseSpacingM      = 0.24f; // [m]    - Adaptive Surfel finest lattice spacing [0.10..0.60]
+    uint32_t                              SurfelWarmupBounces     = 8u;    // [cnt]  - Initial multi-bounce warmup sweeps on scene load [2..12]
+    uint32_t                              EmissiveShadowRayBudget = 2u;   // [cnt]  - Emissive shadow/visibility ray budget [1..8]
     uint32_t                              MatcapChannelIndex     = 0u;    // [idx]  - MatCap channel: 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
     float                                 MatcapRimGain          = 0.35f; // [0-1]  - MatCap grazing rim boost [0..1]
     uint32_t                              QualityTier            = 1u;    // [0..4] - Quality tier
@@ -117,6 +148,37 @@ struct WorldRenderConfiguration
     float                                 SelectionOutlineWidthPx      = 2.0f;                // [px]  - Silhouette outline thickness in pixels [1..3]
 };
 
+// Pixel-exact GPU Object-ID + Linear-Depth pick result (Unreal HitProxy / Blender GPU-ID architecture)
+struct GpuViewportPickResult
+{
+    bool     Valid                = false;       // [-]   - True when GPU ID/depth buffer was read back cleanly
+    bool     Hit                  = false;       // [-]   - True when a scene cluster instance was hit (false = Sky)
+    bool     UsedNeighborhoodPick = false;       // [-]   - True when resolved via 5x5 spiral tolerance around cursor
+    uint32_t ClusterInstanceIndex = UINT32_MAX;  // [idx] - Exact Scene.ClusterInstances[] index
+    float    DepthMeters          = 1.0e6f;      // [m]   - Linear view/ray hit depth in meters
+    float    WorldHitX            = 0.0f;        // [m]   - World-space hit position X (exact when available)
+    float    WorldHitY            = 0.0f;        // [m]   - World-space hit position Y
+    float    WorldHitZ            = 0.0f;        // [m]   - World-space hit position Z
+    uint32_t SampledPixelX        = 0u;          // [px]  - Pixel coordinate that produced the hit
+    uint32_t SampledPixelY        = 0u;          // [px]  - Pixel coordinate that produced the hit
+    float    ReadbackMs           = 0.0f;        // [ms]  - End-to-end GPU readback latency for this click
+};
+
+struct CockpitDisplaySurfaceSpec
+{
+    bool                 Enabled          = false;                  // [-]   - Activates display surface sampling / optical composite
+    bool                 AdditiveOptical  = false;                  // [-]   - True for windshield additive optical glass HUD
+    Mathematics::Axis3D  OriginWorld      { 0.0f, 0.0f, 0.0f };     // [m]   - World bottom-left corner of display rectangle
+    Mathematics::Axis3D  RightAxisWorld   { 1.0f, 0.0f, 0.0f };     // [-]   - Unit vector from left (u=0) to right (u=1)
+    Mathematics::Axis3D  UpAxisWorld      { 0.0f, 0.0f, 1.0f };     // [-]   - Unit vector from bottom (v=0) to top (v=1)
+    float                WidthMeters      = 0.36f;                  // [m]   - Physical width along RightAxisWorld
+    float                HeightMeters     = 0.20f;                  // [m]   - Physical height along UpAxisWorld
+    float                LuminanceGain    = 1.65f;                  // [x]   - Linear HDR screen emission multiplier
+    uint32_t             WidthPx          = 0u;                     // [px]  - Texture region width in CockpitDisplayAtlasRgba8
+    uint32_t             HeightPx         = 0u;                     // [px]  - Texture region height in CockpitDisplayAtlasRgba8
+    uint32_t             TexelOffset      = 0u;                     // [idx] - Starting uint32 RGBA8 offset inside CockpitDisplayAtlasRgba8
+};
+
 struct WorldSceneSpecification
 {
     std::vector<RigidClusterInstance>                           ClusterInstances    {};
@@ -134,10 +196,13 @@ struct WorldSceneSpecification
     Mathematics::LinearRGB                                      SkyRadiance         { 0.15f, 0.21f, 0.32f };
     WorldAtmosphereConfiguration                                Atmosphere          {};
 
-    // Order 2 GtxLowEnd-ONLY optional distance-field & capsule rig bindings (strictly ignored / 0 MB on RealTimeGiHighEnd)
-    DistanceFieldSpace::RigidLocalVolumePlacement               GtxVehicleVolume    {};
-    DistanceFieldSpace::ArticulatedCapsuleRig                   GtxCharacterRig     {};
-    std::vector<DistanceFieldSpace::ClosedOccluderBox>          GtxInteriorBoxes    {};
+    // Live dynamic cockpit & HUD display atlas: [0]=In-Car HMI, [1]=Dashboard Cluster, [2]=Windshield Glass HUD, [3]=On-Screen Overlay HUD
+    std::array<CockpitDisplaySurfaceSpec, 4u>                   CockpitDisplays               {};
+    std::vector<uint32_t>                                       CockpitDisplayAtlasRgba8      {};
+    uint64_t                                                    CockpitDisplayAtlasGeneration = 0ull;
+
+    // Exact multi-world 2D planar portals (Rectangle / Circle / Hexagon / RegularPolygon / CustomCutout)
+    std::vector<World::PortalPairSpecification>                 Portals                       {};
 };
 
 struct WorldRenderOutput

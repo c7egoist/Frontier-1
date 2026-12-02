@@ -9,7 +9,6 @@
 //                                                        INCLUDES
 //------------------------------------------------------------------------------------------------------------------------
 
-#include "Engine/DistanceFieldSpace/LocalSignedDistanceVolume.h"
 #include "Engine/GeometricRaster/Visibility/DepthPyramidSequence.h"
 #include "Engine/SpatialAcceleration/ClusterPyramid.h"
 
@@ -24,16 +23,16 @@ namespace Frontier::GeometricRaster
 //                                                       CONSTANTS
 //------------------------------------------------------------------------------------------------------------------------
 
-inline constexpr uint32_t DistanceShapeBakedVolume   = 0u;      // [-]   - Sampled from 3D LocalSignedDistanceVolume grid
-inline constexpr uint32_t DistanceShapeBox           = 1u;      // [-]   - Exact analytical oriented box primitive
-inline constexpr uint32_t DistanceShapeSphere        = 2u;      // [-]   - Exact analytical sphere primitive
-inline constexpr uint32_t DistanceShapeCylinder      = 3u;      // [-]   - Exact analytical vertical cylinder primitive
-inline constexpr uint32_t DistanceShapeCone          = 4u;      // [-]   - Exact analytical cone primitive
-inline constexpr uint32_t DistanceShapeTorus         = 5u;      // [-]   - Exact analytical torus primitive
-inline constexpr uint32_t DistanceShapeExcluded      = 6u;      // [-]   - Thin foliage/scatter excluded from GDF baking
+inline constexpr uint32_t DistanceShapeBakedVolume   = 0u;      // [-]   - Legacy shape tag (unused at runtime)
+inline constexpr uint32_t DistanceShapeBox           = 1u;      // [-]   - Analytical oriented box primitive tag
+inline constexpr uint32_t DistanceShapeSphere        = 2u;      // [-]   - Analytical sphere primitive tag
+inline constexpr uint32_t DistanceShapeCylinder      = 3u;      // [-]   - Analytical vertical cylinder primitive tag
+inline constexpr uint32_t DistanceShapeCone          = 4u;      // [-]   - Analytical cone primitive tag
+inline constexpr uint32_t DistanceShapeTorus         = 5u;      // [-]   - Analytical torus primitive tag
+inline constexpr uint32_t DistanceShapeExcluded      = 6u;      // [-]   - Excluded scatter/foliage tag
 
 inline constexpr uint32_t InstanceMaterialSlotMask   = 0xFFFFu; // [mask] - Packed 16-bit CompactMaterialRegister slot mask
-inline constexpr uint32_t InstanceActiveBitShift     = 16u;     // [idx]  - Bit shift marking active GDF instance entry
+inline constexpr uint32_t InstanceActiveBitShift     = 16u;     // [idx]  - Bit shift marking active instance entry
 inline constexpr uint32_t InstanceGroundSlabBitShift = 17u;     // [idx]  - Bit shift marking analytic ground-plane slab
 inline constexpr float    UnsetAnalyticGroundPlaneZ  = -1.0e9f; // [m]    - Inactive datum when no ground slab exists
 inline constexpr float    ValidAnalyticGroundFloorZ  = -1.0e8f; // [m]    - Lower validity threshold for ground datum Z
@@ -50,11 +49,16 @@ struct RigidClusterInstance
     float                                                UniformScale        = 1.0f;                     // [-]   - Uniform rigid world scale
     uint16_t                                             MaterialSlot        = 0u;                       // [idx] - CompactMaterialRegister slot
     bool                                                 TransparentGlass    = false;                    // [-]   - Routed to 2-layer glass depth-peel rasterization
-    float                                                RotationZDegrees    = 0.0f;                     // [deg] - Rigid Z-up yaw rotation
+    float                                                RotationXDegrees    = 0.0f;                     // [deg] - Rigid X-axis roll rotation (local first)
+    float                                                RotationYDegrees    = 0.0f;                     // [deg] - Rigid Y-axis pitch / axle spin rotation
+    float                                                RotationZDegrees    = 0.0f;                     // [deg] - Rigid Z-up yaw / steering rotation (world last)
     Mathematics::Axis3D                                  NonUniformScale     { 1.0f, 1.0f, 1.0f };       // [-]   - Full 3-axis rigid scale
     Mathematics::Axis3D                                  LocalHalfExtents    { 0.5f, 0.5f, 0.5f };       // [m]   - Unscaled local half-extents / shape radii
-    uint32_t                                             AnalyticalShapeCode = DistanceShapeBakedVolume; // [-]   - DistanceShape* volume or analytical primitive tag
-    const DistanceFieldSpace::LocalSignedDistanceVolume* LocalSdfVolume      = nullptr;                  // [-]   - Optional per-asset local distance volume
+    uint32_t                                             AnalyticalShapeCode = DistanceShapeBakedVolume; // [-]   - Analytical primitive shape tag
+    bool                                                 CastShadows         = true;                     // [-]   - False excludes receiver/fixture geometry from shadow rays
+    bool                                                 VisibilityEnabled   = true;                     // [-]   - False hides instance completely from primary/shadow/reflection rays
+    bool                                                 ClipPlaneEnabled    = false;                    // [-]   - Enables exact world-space half-space clipping (straddling portals)
+    float                                                ClipPlaneWorld[4]   { 0.0f, 0.0f, 1.0f, 1.0e6f }; // [m] - Keep points with dot(P, N) + D >= 0
 };
 
 struct VisibleClusterCommand

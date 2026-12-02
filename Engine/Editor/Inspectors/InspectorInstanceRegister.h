@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Frontier
 {
@@ -151,7 +152,7 @@ struct CameraInstanceData
 // Camera Settings (F77/F78): linked end-to-end to ViewportDisplaySettings -> WorldRenderConfiguration -> WorldViewportRadiometricCompute.slang
 struct CameraSettingsData
 {
-    uint32_t RendererIndex           = 0u;     // [0..3] - 0=PBR (OpenPbrDirect), 1=SDF (RealTimeGiGtxLowEnd), 2=Ray (BVH4/PathTracer), 3=MatCap
+    uint32_t RendererIndex           = 0u;     // [0..3] - 0=PBR (OpenPbrDirect), 1=Surfel GI (SurfelGi), 2=Ray (CWBVH8/PathTracer), 3=MatCap
     uint32_t QualityTierIndex        = 3u;     // [0..4] - Low, Medium, Standard, High, Ultra (ViewportDisplaySettings::QualityTier)
 
     // PBR raster settings (OpenPbrDirect)
@@ -162,21 +163,30 @@ struct CameraSettingsData
     uint32_t ReflectionSourceIndex   = 0u;     // [0..1] - 0=BVH4 Raytrace, 1=Sky Environment
     float    PbrFillGain             = 1.00f;  // [x]    - Sky dome fill gain [0..3] (.slang EvaluateSkyDome)
 
-    // Real XeGTAO screen-space ambient occlusion (.slang EvaluateGroundTruthAmbientOcclusion)
-    bool     XeGtaoEnabled           = false;  // [-]    - Enable XeGTAO screen-space AO
-    float    XeGtaoStrength          = 1.00f;  // [x]    - XeGTAO power exponent [0..2]
-    float    XeGtaoSliceCount        = 4.0f;   // [cnt]  - XeGTAO directional slices [2..8]
-    float    XeGtaoStepsPerSide      = 4.0f;   // [cnt]  - XeGTAO horizon march steps per side [2..8]
-    float    XeGtaoSearchRadiusM     = 0.85f;  // [m]    - XeGTAO world-space search radius [0.25..3.0]
+    // Real Hi-Z GTAO screen-space ambient occlusion (.slang EvaluateGroundTruthAmbientOcclusion)
+    bool     HiZGtaoEnabled          = true;   // [-]    - Enable Hi-Z GTAO screen-space AO + bent normals
+    float    HiZGtaoStrength         = 1.00f;  // [x]    - Hi-Z GTAO power exponent [0..2]
+    float    HiZGtaoSliceCount       = 4.0f;   // [cnt]  - Hi-Z GTAO directional slices [2..8]
+    float    HiZGtaoStepsPerSide     = 4.0f;   // [cnt]  - Hi-Z GTAO horizon march steps per side [2..8]
+    float    HiZGtaoSearchRadiusM    = 0.85f;  // [m]    - Hi-Z GTAO world-space search radius [0.25..3.0]
 
-    // SDF tracing settings (RealTimeGiGtxLowEnd)
-    uint32_t SdfPenumbraIndex        = 3u;     // [0..5] - 0=PointSdf, 1=AnalyticCone, 2=Clipmap, 3=ConeGi, 4=HybridSobol, 5=McRef96
-    uint32_t GiCandidateIndex        = 1u;     // [0..1] - 0=StokesContour, 1=SurfelRadiosity
-    float    SdfConeSteps            = 6.0f;   // [cnt]  - GDF voxel cone GI march steps [3..12] (.slang EvaluateGdfVoxelConeGi)
-    float    SdfGiIntensity          = 1.00f;  // [x]    - GDF voxel cone GI intensity [0..2.5]
-    float    SdfAoRadiusM            = 1.55f;  // [m]    - SDF UDF ambient occlusion reach [0.35..3.5]
-    float    SdfAoContrast           = 1.50f;  // [x]    - SDF UDF ambient occlusion contrast [0.40..3.5]
-    float    SdfFillGain             = 1.00f;  // [x]    - Sky dome ambient fill [0..3]
+    // Surfel GI settings (WorldRenderEngine::SurfelGi — 6-Pass Adaptive 3D Surfel GI)
+    uint32_t SurfelGiTierIndex        = 1u;     // [0..2] - 0=LowStaticBaked, 1=MidDynamicHiZ, 2=HighFullDynamic
+    uint32_t GiCandidateIndex         = 1u;     // [0..1] - 0=StokesContour, 1=SurfelRadiosity
+    uint32_t SurfelGiRenderMode       = 0u;     // [0..8] - 0=Full, 1=GI, 2=Shadows, 3=Direct, 4=Discs, 5=Refl, 6=Coverage, 7=Split, 8=LOD
+    bool     SurfelFreezeRadiosity    = false;  // [-]    - Freeze Pass 2b surfel radiosity (0 ms GI)
+    bool     SurfelContactRayEnabled  = true;   // [-]    - Short-range CWBVH8 contact AO ray
+    float    SurfelContactRayRangeM   = 0.42f;  // [m]    - Contact ray reach [0..1.5]
+    bool     SurfelDynamicSceneMode   = false;  // [-]    - Faster history decay for dynamic motion
+    float    SurfelReflectionStrength = 1.00f;  // [x]    - CWBVH8 glossy/clearcoat reflection multiplier [0..2]
+    float    SurfelShadowSoftness     = 1.00f;  // [x]    - Area/emissive penumbra softness [0.2..2.5]
+    float    SurfelSplitRatio         = 0.50f;  // [0-1]  - Mode 7 split-screen wipe position [0.05..0.95]
+    float    SurfelLodDetail          = 1.00f;  // [x]    - Adaptive Surfel LOD detail multiplier [0.25..2.0]
+    float    SurfelBaseSpacingM       = 0.24f;  // [m]    - Finest Surfel lattice spacing [0.10..0.60]
+    float    SurfelGiIntensity        = 1.00f;  // [x]    - Surfel GI indirect bounce intensity [0..2.5]
+    float    SurfelMaxTraceDistanceM  = 18.0f;  // [m]    - Surfel hemisphere BVH gather reach [4..64]
+    float    EmissiveShadowRayBudget  = 2.0f;   // [cnt]  - Emissive ReSTIR shadow/visibility ray budget [1..8]
+    float    SurfelFillGain           = 1.00f;  // [x]    - Sky dome ambient fill [0..3]
 
     // Ray traced & Path Tracer settings (RealTimeGiHighEnd=3, PathTracerGameRealtime=4, PathTracerSceneFinalRender=5)
     uint32_t RayTracerIndex          = 1u;     // [0..2] - 0=BVH4 High-End GI, 1=Path Tracer Realtime, 2=Path Tracer Final
@@ -373,7 +383,6 @@ struct NativeGeometryData
     uint32_t               LodTierCount       = 3u;
     float                  LodPixelError      = 1.25f;  // [px]  - Per-instance cluster LOD cut budget
     float                  CreaseAngleDegrees = 49.0f;  // [deg] - Smooth normal crease threshold
-    bool                   LocalSdfEnabled    = true;   // [-]   - Participates in local SDF occlusion/collision
     bool                   DoubleSided        = false;  // [-]   - Disable backface culling
 };
 
@@ -390,7 +399,6 @@ struct ImportedGeometryData
     uint32_t               TriangleCount       = 48200u;
     uint32_t               UvChannelCount      = 2u;
     bool                   BuildClusterPyramid = true;
-    bool                   BuildLocalSdf       = true;
     bool                   RecomputeNormals    = false;
     uint32_t               ImportRevision      = 1u;
 };
@@ -453,6 +461,12 @@ public:
     NativeGeometryData&           AccessNativeGeometry(OutlinerSlotToken Token, const OutlinerRecordEntry& Entry, const GeometricRaster::WorldSceneSpecification& Scene);
     ImportedGeometryData&         AccessImportedGeometry(OutlinerSlotToken Token, const OutlinerRecordEntry& Entry, const GeometricRaster::WorldSceneSpecification& Scene);
     ProceduralGeometryData&       AccessProceduralGeometry(OutlinerSlotToken Token, const OutlinerRecordEntry& Entry, const GeometricRaster::WorldSceneSpecification& Scene);
+
+    // Removes any Inspector instance state whose OutlinerSlotToken no longer exists in Outliner (prevents ghost Inspector entries)
+    uint32_t PruneOrphanedEntries(const OutlinerPanel& Outliner) noexcept;
+
+    // Total number of live per-entry Inspector records across all categories
+    [[nodiscard]] uint32_t QueryTrackedEntryCount() const noexcept;
 
     // Combines ALL visible Outliner instances across ALL folders into WorldSceneSpecification & ViewportDisplaySettings
     void CombineIntoScene(

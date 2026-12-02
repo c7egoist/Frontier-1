@@ -299,7 +299,7 @@ inline float ConstructGeometryPages(
             if (L0Tris > 0u) LiveTris = L0Tris;
             LiveLods = std::max(1u, MaxLod + 1u);
         }
-        LiveHasSdf = (Inst.LocalSdfVolume != nullptr);
+        LiveHasSdf = false;
     }
 
     const float Wx = std::max(0.01f, Desc.WidthMeters * Entry.ScaleX);

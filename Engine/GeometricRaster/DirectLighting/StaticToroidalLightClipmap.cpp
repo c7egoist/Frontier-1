@@ -9,6 +9,9 @@
 
 #include "Engine/GeometricRaster/DirectLighting/StaticToroidalLightClipmap.h"
 #include "Engine/GeometricRaster/DirectLighting/CubeGridPodAtlas.h"
+#include "Engine/Constants/MathConstants.h"
+#include "Engine/Mathematics/LinearColors.h"
+#include "Engine/Mathematics/ScalarMath.h"
 
 #include <algorithm>
 #include <chrono>
@@ -21,7 +24,6 @@ namespace Frontier::GeometricRaster
 namespace
 {
 
-inline constexpr float PiF = 3.14159265358979323846f;
 
 [[nodiscard]] uint32_t WrapToroidalIndex(int32_t Coord, uint32_t Resolution) noexcept
 {
@@ -34,11 +36,6 @@ inline constexpr float PiF = 3.14159265358979323846f;
     return static_cast<uint32_t>(Mod);
 }
 
-[[nodiscard]] float SmoothStep(float Edge0, float Edge1, float X) noexcept
-{
-    const float T = std::clamp((X - Edge0) / std::max(1.0e-5f, Edge1 - Edge0), 0.0f, 1.0f);
-    return T * T * (3.0f - 2.0f * T);
-}
 
 struct FloorEvalAccumulator
 {
@@ -62,23 +59,34 @@ struct FloorEvalAccumulator
         {
             continue;
         }
-        const float Lx = Src.PositionWorld[0] - WorldX;
         const float Ly = Src.PositionWorld[1] - 0.02f;
-        const float Lz = Src.PositionWorld[2] - WorldZ;
-        const float DistSq = Lx * Lx + Ly * Ly + Lz * Lz + 0.35f;
-        const float Dist = std::sqrt(DistSq);
-        const float InvD = 1.0f / Dist;
-        const float Wx = Lx * InvD, Wy = Ly * InvD, Wz = Lz * InvD;
-        if (Wy <= 0.0f)
+        if (Ly <= 0.0f)
         {
             continue;
         }
-
-        const float Window = EvaluateQuarticInfluenceWindow(Dist, Src.InfluenceRadiusM);
+        const float InfR = Src.InfluenceRadiusM;
+        if (InfR <= 1.0e-4f)
+        {
+            continue;
+        }
+        const float Lx     = Src.PositionWorld[0] - WorldX;
+        const float Lz     = Src.PositionWorld[2] - WorldZ;
+        const float DistSq = Lx * Lx + Ly * Ly + Lz * Lz + 0.35f;
+        const float InfSq  = InfR * InfR;
+        if (DistSq >= InfSq)
+        {
+            continue;
+        }
+        const float NormSq      = DistSq / InfSq;
+        const float QuarticTerm = 1.0f - NormSq * NormSq;
+        const float Window      = QuarticTerm * QuarticTerm;
         if (Window <= 1.0e-4f)
         {
             continue;
         }
+
+        const float InvD = 1.0f / std::sqrt(DistSq);
+        const float Wx = Lx * InvD, Wy = Ly * InvD, Wz = Lz * InvD;
 
         const auto Candela = EvaluateRawSourceCandela(Src, { -Wx, -Wy, -Wz });
         if (Candela[0] + Candela[1] + Candela[2] <= 1.0e-5f)
@@ -92,11 +100,11 @@ struct FloorEvalAccumulator
             continue;
         }
 
-        const float Atten = (Wy * Vis * Window) / (DistSq * PiF);
+        const float Atten = (Wy * Vis * Window) / (DistSq * Frontier::Constants::PiFloat);
         const float R = Candela[0] * Atten;
         const float G = Candela[1] * Atten;
         const float B = Candela[2] * Atten;
-        const float Lum = 0.2126f * R + 0.7152f * G + 0.0722f * B;
+        const float Lum = Frontier::Mathematics::EvaluateRec709Luminance(R, G, B);
 
         Acc.Irr[0] += R;
         Acc.Irr[1] += G;
@@ -297,29 +305,54 @@ bool StaticToroidalLightClipmap::UpdateAutomatic(
     }
     else if (FocusScrolled)
     {
-        // Incremental Toroidal Dirty-Slab Scroll: re-bake ONLY newly entered boundary cells in FineCascade!
+        // Incremental Toroidal Dirty-Slab Scroll: visit ONLY newly entered boundary slabs in O(|DeltaX|*R + |DeltaZ|*R)
         const int32_t OldMinX = FineCascade.OriginCellX - HalfFine;
         const int32_t OldMaxX = FineCascade.OriginCellX + HalfFine - 1;
         const int32_t OldMinZ = FineCascade.OriginCellZ - HalfFine;
         const int32_t OldMaxZ = FineCascade.OriginCellZ + HalfFine - 1;
+
+        const int32_t NewMinX = NewFineOriginX - HalfFine;
+        const int32_t NewMaxX = NewFineOriginX + HalfFine - 1;
+        const int32_t NewMinZ = NewFineOriginZ - HalfFine;
+        const int32_t NewMaxZ = NewFineOriginZ + HalfFine - 1;
+
+        const int32_t OvMinX = std::max(NewMinX, OldMinX);
+        const int32_t OvMaxX = std::min(NewMaxX, OldMaxX);
+        const int32_t OvMinZ = std::max(NewMinZ, OldMinZ);
+        const int32_t OvMaxZ = std::min(NewMaxZ, OldMaxZ);
 
         FineCascade.OriginCellX  = NewFineOriginX;
         FineCascade.OriginCellZ  = NewFineOriginZ;
         FineCascade.CenterWorldX = static_cast<float>(NewFineOriginX) * FineCascade.CellSizeMeters;
         FineCascade.CenterWorldZ = static_cast<float>(NewFineOriginZ) * FineCascade.CellSizeMeters;
 
-        for (int32_t Dz = -HalfFine; Dz < HalfFine; ++Dz)
+        for (int32_t Wz = NewMinZ; Wz < OvMinZ; ++Wz)
         {
-            const int32_t Wz = NewFineOriginZ + Dz;
-            for (int32_t Dx = -HalfFine; Dx < HalfFine; ++Dx)
+            for (int32_t Wx = NewMinX; Wx <= NewMaxX; ++Wx)
             {
-                const int32_t Wx = NewFineOriginX + Dx;
-                const bool WasInsideOld = (Wx >= OldMinX && Wx <= OldMaxX && Wz >= OldMinZ && Wz <= OldMaxZ);
-                if (!WasInsideOld)
-                {
-                    BakeSingleCell(FineCascade, Wx, Wz, StaticSources, VisibilityFn);
-                    ++UpdatedCells;
-                }
+                BakeSingleCell(FineCascade, Wx, Wz, StaticSources, VisibilityFn);
+                ++UpdatedCells;
+            }
+        }
+        for (int32_t Wz = OvMaxZ + 1; Wz <= NewMaxZ; ++Wz)
+        {
+            for (int32_t Wx = NewMinX; Wx <= NewMaxX; ++Wx)
+            {
+                BakeSingleCell(FineCascade, Wx, Wz, StaticSources, VisibilityFn);
+                ++UpdatedCells;
+            }
+        }
+        for (int32_t Wz = OvMinZ; Wz <= OvMaxZ; ++Wz)
+        {
+            for (int32_t Wx = NewMinX; Wx < OvMinX; ++Wx)
+            {
+                BakeSingleCell(FineCascade, Wx, Wz, StaticSources, VisibilityFn);
+                ++UpdatedCells;
+            }
+            for (int32_t Wx = OvMaxX + 1; Wx <= NewMaxX; ++Wx)
+            {
+                BakeSingleCell(FineCascade, Wx, Wz, StaticSources, VisibilityFn);
+                ++UpdatedCells;
             }
         }
         ++Telemetry.TotalDirtySlabScrollCount;
@@ -351,7 +384,7 @@ ToroidalClipmapSample StaticToroidalLightClipmap::SampleAtWorldXZ(float WorldX, 
     const float Fu = (WorldX - (FineCascade.CenterWorldX - FineCascade.HalfSpanMeters)) / (2.0f * FineCascade.HalfSpanMeters);
     const float Fv = (WorldZ - (FineCascade.CenterWorldZ - FineCascade.HalfSpanMeters)) / (2.0f * FineCascade.HalfSpanMeters);
     const float EdgeDist = std::min({ Fu, 1.0f - Fu, Fv, 1.0f - Fv });
-    const float FineW = SmoothStep(0.0f, 0.14f, EdgeDist);
+    const float FineW = Frontier::Mathematics::EvaluateSmoothStep(0.0f, 0.14f, EdgeDist);
     Out.FineWeight = FineW;
 
     const ToroidalClipmapCell CoarseCell = SampleCascadeNearestWrapped(CoarseCascade, WorldX, WorldZ);

@@ -47,6 +47,15 @@ public:
         GeometricRaster::VulkanInterchange* boundDevice,
         const std::filesystem::path&        compiledShaderDirectory);
 
+    /// Records the live Vulkan device and shader directory for deferred on-demand compilation when simulation starts,
+    /// avoiding eager startup compilation of all 31 Fluid/Particle/Deformable/Overlay shaders while the editor is Idle.
+    void DeferVulkanAttachment(
+        GeometricRaster::VulkanInterchange* boundDevice,
+        const std::filesystem::path&        compiledShaderDirectory) noexcept;
+
+    /// Ensures deferred Vulkan simulation & overlay pipelines are compiled once simulation actually activates.
+    [[nodiscard]] bool EnsureVulkanAttached(WorldSimulationSession& worldSession);
+
     /// Composites active GPU simulation domains (Fluid 3D volume, Particle cloud, Deformable mesh) over `worldSourceView`
     /// with zero CPU readback. Returns `worldSourceView` unchanged when no GPU simulation domain is active.
     [[nodiscard]] VkImageView CompositeOverWorldImage(
@@ -71,11 +80,14 @@ public:
     [[nodiscard]] SimulationViewportOverlayPass&       AccessOverlayPass() noexcept { return OverlayPass_; }
 
 private:
-    SimulationViewportOverlayPass OverlayPass_              {};
-    SimulationGpuRenderFeedPacket ReusableFeedPacket_       {};
-    bool                          LastToolbarActive_        = false;
-    bool                          LastToolbarPaused_        = false;
-    bool                          HeroSurfaceUploaded_      = false;
+    SimulationViewportOverlayPass        OverlayPass_              {};
+    SimulationGpuRenderFeedPacket        ReusableFeedPacket_       {};
+    GeometricRaster::VulkanInterchange*  DeferredDevice_           = nullptr;
+    std::filesystem::path                DeferredShaderDir_        {};
+    bool                                 VulkanAttached_           = false;
+    bool                                 LastToolbarActive_        = false;
+    bool                                 LastToolbarPaused_        = false;
+    bool                                 HeroSurfaceUploaded_      = false;
 };
 
 } // namespace Frontier::SimulationSpace

@@ -25,6 +25,7 @@
 #include "Engine/Input/ImGuiInputAdapter.h"
 #include "Engine/Input/InputExtension.h"
 #include "Engine/Windowing/PlatformWindow.h"
+#include "Engine/Codecs/LosslessPngEncoder.h"
 #include "Engine/Workspaces/Fracture/FractureWorkspaceHost.h"
 #include "Engine/Workspaces/Material/MaterialWorkspaceHost.h"
 #include "Engine/Workspaces/ParametricSketcher/Interface/SketcherWorkspaceHost.h"
@@ -49,6 +50,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -56,6 +58,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -107,111 +110,10 @@ struct Win32HighResTimerScope
 };
 #endif
 
-void AppendBigEndian32(std::vector<uint8_t>& Buffer, uint32_t Word)
-{
-    Buffer.push_back(static_cast<uint8_t>((Word >> 24u) & 0xFFu));
-    Buffer.push_back(static_cast<uint8_t>((Word >> 16u) & 0xFFu));
-    Buffer.push_back(static_cast<uint8_t>((Word >> 8u) & 0xFFu));
-    Buffer.push_back(static_cast<uint8_t>(Word & 0xFFu));
-}
 
-[[nodiscard]] uint32_t ComputeAdler32(const std::vector<uint8_t>& Bytes) noexcept
-{
-    uint32_t S1 = 1u;
-    uint32_t S2 = 0u;
-    for (const uint8_t Byte : Bytes)
-    {
-        S1 = (S1 + Byte) % 65521u;
-        S2 = (S2 + S1) % 65521u;
-    }
-    return (S2 << 16u) | S1;
-}
 
-[[nodiscard]] uint32_t ComputeCrc32(const uint8_t* Bytes, std::size_t Length) noexcept
-{
-    uint32_t Crc = 0xFFFFFFFFu;
-    for (std::size_t Idx = 0u; Idx < Length; ++Idx)
-    {
-        Crc ^= Bytes[Idx];
-        for (uint32_t Bit = 0u; Bit < 8u; ++Bit)
-        {
-            Crc = (Crc & 1u) != 0u ? ((Crc >> 1u) ^ 0xEDB88320u) : (Crc >> 1u);
-        }
-    }
-    return ~Crc;
-}
 
-void AppendPngChunk(std::vector<uint8_t>& Stream, const char Type[4], const std::vector<uint8_t>& Body)
-{
-    AppendBigEndian32(Stream, static_cast<uint32_t>(Body.size()));
-    const std::size_t TypeStart = Stream.size();
-    Stream.insert(Stream.end(), Type, Type + 4);
-    Stream.insert(Stream.end(), Body.begin(), Body.end());
-    AppendBigEndian32(Stream, ComputeCrc32(Stream.data() + TypeStart, 4u + Body.size()));
-}
 
-[[nodiscard]] bool WriteLosslessRgbaPng(
-    const std::filesystem::path& OutputPath,
-    const std::vector<uint8_t>&  RgbaPixels,
-    uint32_t                     WidthPx,
-    uint32_t                     HeightPx)
-{
-    if (WidthPx == 0u || HeightPx == 0u || RgbaPixels.size() < static_cast<std::size_t>(WidthPx) * HeightPx * 4u)
-    {
-        return false;
-    }
-    if (OutputPath.has_parent_path())
-    {
-        std::error_code Ec {};
-        std::filesystem::create_directories(OutputPath.parent_path(), Ec);
-    }
-
-    std::vector<uint8_t> RawScanlines {};
-    RawScanlines.reserve(static_cast<std::size_t>(HeightPx) * (1u + static_cast<std::size_t>(WidthPx) * 4u));
-    for (uint32_t Row = 0u; Row < HeightPx; ++Row)
-    {
-        RawScanlines.push_back(0u);
-        const std::size_t Start = static_cast<std::size_t>(Row) * WidthPx * 4u;
-        RawScanlines.insert(
-            RawScanlines.end(),
-            RgbaPixels.begin() + static_cast<std::ptrdiff_t>(Start),
-            RgbaPixels.begin() + static_cast<std::ptrdiff_t>(Start + WidthPx * 4u));
-    }
-
-    std::vector<uint8_t> Zlib { 0x78u, 0x01u };
-    std::size_t          Offset = 0u;
-    while (Offset < RawScanlines.size())
-    {
-        const uint16_t BlockLen = static_cast<uint16_t>(std::min<std::size_t>(RawScanlines.size() - Offset, 65535u));
-        const bool     Last     = (Offset + BlockLen == RawScanlines.size());
-        const uint16_t Neg      = static_cast<uint16_t>(~BlockLen);
-        Zlib.push_back(Last ? 0x01u : 0x00u);
-        Zlib.push_back(static_cast<uint8_t>(BlockLen & 0xFFu));
-        Zlib.push_back(static_cast<uint8_t>((BlockLen >> 8u) & 0xFFu));
-        Zlib.push_back(static_cast<uint8_t>(Neg & 0xFFu));
-        Zlib.push_back(static_cast<uint8_t>((Neg >> 8u) & 0xFFu));
-        Zlib.insert(Zlib.end(), RawScanlines.begin() + static_cast<std::ptrdiff_t>(Offset), RawScanlines.begin() + static_cast<std::ptrdiff_t>(Offset + BlockLen));
-        Offset += BlockLen;
-    }
-    AppendBigEndian32(Zlib, ComputeAdler32(RawScanlines));
-
-    std::vector<uint8_t> Png { 137u, 80u, 78u, 71u, 13u, 10u, 26u, 10u };
-    std::vector<uint8_t> Ihdr {};
-    AppendBigEndian32(Ihdr, WidthPx);
-    AppendBigEndian32(Ihdr, HeightPx);
-    Ihdr.insert(Ihdr.end(), { 8u, 6u, 0u, 0u, 0u });
-    AppendPngChunk(Png, "IHDR", Ihdr);
-    AppendPngChunk(Png, "IDAT", Zlib);
-    AppendPngChunk(Png, "IEND", {});
-
-    std::ofstream Out(OutputPath, std::ios::binary | std::ios::trunc);
-    if (!Out)
-    {
-        return false;
-    }
-    Out.write(reinterpret_cast<const char*>(Png.data()), static_cast<std::streamsize>(Png.size()));
-    return Out.good();
-}
 
 } // namespace
 
@@ -472,6 +374,27 @@ int LaunchDesktopWorkspace(
             InitialOptions.OpenProjectBrowser      = false;
             InitialOptions.OpenWorldEditor         = true;
         }
+        else if (Arg.starts_with("--lobby="))
+        {
+            const std::string_view LobbyArg = Arg.substr(8u);
+            if (LobbyArg == "2" || LobbyArg == "forest")
+            {
+                InitialOptions.StartupProjectSceneVariantIndex = 1u;
+            }
+            else if (LobbyArg == "3" || LobbyArg == "garage")
+            {
+                InitialOptions.StartupProjectSceneVariantIndex = 2u;
+            }
+            else
+            {
+                InitialOptions.StartupProjectSceneVariantIndex = 0u;
+            }
+        }
+        else if (Arg.starts_with("--scene-variant="))
+        {
+            InitialOptions.StartupProjectSceneVariantIndex =
+                static_cast<uint32_t>(std::max(0, std::atoi(std::string(Arg.substr(16u)).c_str())));
+        }
     }
 
 #if defined(_WIN32)
@@ -695,6 +618,12 @@ int LaunchDesktopWorkspace(
     auto& InputParticipant        = *InputParticipantPtr;
     InputParticipant.Initialize();
     GeometricRaster::ImGuiOverlayRasterization SwapchainPresenter {};
+    RenderPresentationSettings                 ActiveRenderSettings {};
+    auto ApplyHostRenderSettings = [&](const RenderPresentationSettings& Settings)
+    {
+        ActiveRenderSettings = Settings;
+        SwapchainPresenter.SetPresentModePreference(Settings.PresentMode == PresentSyncMode::VSyncFifo);
+    };
 
 #if FRONTIER_EDITOR_ENABLED
     std::unique_ptr<Workspaces::MaterialWorkspaceHost>           MaterialHostPtr;
@@ -736,6 +665,15 @@ int LaunchDesktopWorkspace(
         StandaloneControlCentre.AccessDraftAppearance().Theme = ThemePreset::Dark;
         StandaloneControlCentre.ApplyDraftAppearanceImmediate();
         StandaloneControlCentre.AccessNotificationStream().ClearPending();
+        StandaloneControlCentre.ConfigureRenderSettingsCallback(
+            [&](const RenderPresentationSettings& Settings)
+            {
+                ApplyHostRenderSettings(Settings);
+                if (EditorStackReady && EditorLoopPtr)
+                {
+                    EditorLoopPtr->AccessControlCentre().ConfigureRenderSettings(Settings, false);
+                }
+            });
         SharedThemeInitialized = true;
     };
 
@@ -765,8 +703,20 @@ int LaunchDesktopWorkspace(
         ProjectBrowserInitialized = true;
     };
 
-    auto EnsureEditorLifecycleReady = [&](const std::filesystem::path& ProjectSpaceFile, std::string_view ProjectTitle, bool BlankPlaneSkyScene = false) -> bool
+    auto EnsureEditorLifecycleReady = [&](
+        const std::filesystem::path& ProjectSpaceFile,
+        std::string_view             ProjectTitle,
+        bool                         BlankPlaneSkyScene = false,
+        uint32_t                     SceneVariantIndex  = 0u) -> bool
     {
+        const std::filesystem::path EffectiveProjectPath =
+            ProjectSpaceFile.empty() ? InitialOptions.StartupProjectSpacePath : ProjectSpaceFile;
+        std::string ResolvedTitle(ProjectTitle);
+        if (ResolvedTitle.empty() && !EffectiveProjectPath.empty())
+        {
+            ResolvedTitle = EffectiveProjectPath.stem().string();
+        }
+
         const bool JustInitialized = !EditorStackReady;
         if (!EditorStackReady)
         {
@@ -777,23 +727,32 @@ int LaunchDesktopWorkspace(
             Lifecycle::EditorStartupConfiguration EditorCfg {};
             EditorCfg.WindowDescriptor = Windowing::WindowConfigurationDescriptor::ConstructApplicationWindow(
                 InitialOptions.WindowTitle, InitialOptions.InitialWidthPx, InitialOptions.InitialHeightPx);
-            EditorCfg.FontRepositoryRoot      = RepositoryRootPath / "EngineContent/FontsArchives";
-            EditorCfg.ProjectSpacePath        = ProjectSpaceFile.empty() ? InitialOptions.StartupProjectSpacePath : ProjectSpaceFile;
-            EditorCfg.PopulateShowcaseScene   = true;
+            EditorCfg.FontRepositoryRoot         = RepositoryRootPath / "EngineContent/FontsArchives";
+            EditorCfg.ProjectSpacePath           = EffectiveProjectPath;
+            EditorCfg.ProjectSceneVariantIndex   = SceneVariantIndex;
+            EditorCfg.PopulateShowcaseScene      = true;
             EditorCfg.PopulateBlankPlaneSkyScene = BlankPlaneSkyScene;
             EditorCfg.PopulateApocalypticCityScene = InitialOptions.OpenApocalypticCity;
-            EditorCfg.VulkanDevice            = &DeviceInterchange;
-            EditorCfg.ImGuiPresenter          = &SwapchainPresenter;
-            EditorCfg.CompiledShaderDirectory = CompiledShaderDir;
+            EditorCfg.VulkanDevice               = &DeviceInterchange;
+            EditorCfg.ImGuiPresenter             = &SwapchainPresenter;
+            EditorCfg.CompiledShaderDirectory    = CompiledShaderDir;
+            EditorCfg.EventPumpCallback          = [&]() { DesktopWindow.PollOperatingEvents(InputParticipant); };
             if (!EditorLoopPtr->Initialize(EditorCfg))
             {
                 std::fprintf(stderr, "[FrontierHost] EditorLifecycle initialization failed.\n");
                 return false;
             }
+            EditorLoopPtr->AccessControlCentre().ConfigureRenderSettingsCallback(
+                [&](const RenderPresentationSettings& Settings)
+                {
+                    ApplyHostRenderSettings(Settings);
+                    StandaloneControlCentre.ConfigureRenderSettings(Settings, false);
+                });
             EditorLoopPtr->AssignReturnToProjectBrowserCallback(
                 [&]()
                 {
                     EnsureProjectBrowserReady();
+                    DesktopWindow.ApplyTitle(InitialOptions.WindowTitle);
                     CurrentSurface = ActiveHostSurface::ProjectBrowserSurface;
                 });
             auto& EditorBrowserPanel = EditorLoopPtr->AccessContentBrowser().AccessPanel();
@@ -807,13 +766,14 @@ int LaunchDesktopWorkspace(
         {
             EditorLoopPtr->PopulateBlankPlaneSkySession();
         }
-        else if (!JustInitialized && !ProjectSpaceFile.empty() && EditorStackReady)
+        else if (!JustInitialized && !EffectiveProjectPath.empty() && EditorStackReady)
         {
-            EditorLoopPtr->OpenProjectSpaceSession(ProjectSpaceFile);
+            EditorLoopPtr->OpenProjectSpaceSession(EffectiveProjectPath, 640u, 384u, SceneVariantIndex);
         }
-        if (!ProjectTitle.empty())
+        if (!ResolvedTitle.empty())
         {
-            EditorLoopPtr->ConfigureActiveProjectTitle(ProjectTitle);
+            EditorLoopPtr->ConfigureActiveProjectTitle(ResolvedTitle);
+            DesktopWindow.ApplyTitle("Frontier — " + ResolvedTitle);
         }
         return true;
     };
@@ -1084,6 +1044,7 @@ int LaunchDesktopWorkspace(
             SketcherBrowserPtr->AccessPanel().ConfigureWorkspaceDomain(WorkspaceCategory::GeometryCad);
             SketcherBrowserPtr->AccessPanel().ConfigureShelfExtent(ContentShelfExtent::Closed, true);
             SketcherHostPtr->AttachContentBrowserPanel(&SketcherBrowserPtr->AccessPanel());
+            SketcherHostPtr->AttachImGuiPresenter(&SwapchainPresenter);
 
             (void)SketcherDockPtr->Initialize(
                 Windowing::WindowConfigurationDescriptor::ConstructApplicationWindow(
@@ -1187,7 +1148,11 @@ int LaunchDesktopWorkspace(
                 }
                 else
                 {
-                    if (EnsureEditorLifecycleReady(Directive.SelectedFilePath, Directive.ProjectTitle, Directive.BlankPlaneSkyScene))
+                    if (EnsureEditorLifecycleReady(
+                            Directive.SelectedFilePath,
+                            Directive.ProjectTitle,
+                            Directive.BlankPlaneSkyScene,
+                            Directive.SceneVariantIndex))
                     {
                         CurrentSurface = ActiveHostSurface::WorldEditorSurface;
                     }
@@ -1209,7 +1174,11 @@ int LaunchDesktopWorkspace(
     }
     else if (CurrentSurface == ActiveHostSurface::WorldEditorSurface)
     {
-        if (!EnsureEditorLifecycleReady(InitialOptions.StartupProjectSpacePath, {}))
+        if (!EnsureEditorLifecycleReady(
+                InitialOptions.StartupProjectSpacePath,
+                {},
+                false,
+                InitialOptions.StartupProjectSceneVariantIndex))
         {
             ImGui::DestroyContext(GuiCtx);
             return 1;
@@ -1307,6 +1276,7 @@ int LaunchDesktopWorkspace(
     StandaloneControlCentre.AccessDraftAppearance().Theme = ThemePreset::Dark;
     StandaloneControlCentre.ApplyDraftAppearanceImmediate();
     StandaloneControlCentre.AccessNotificationStream().ClearPending();
+    StandaloneControlCentre.ConfigureRenderSettingsCallback(ApplyHostRenderSettings);
     StandaloneBrowserPanel.AttachThemeRepository(&StandaloneControlCentre.QueryThemeRepository());
 
     Workspaces::PatternStampWorkspaceHost& ActiveDevVectorHost =
@@ -1426,16 +1396,20 @@ int LaunchDesktopWorkspace(
         const auto   NowTick = std::chrono::steady_clock::now();
         const double Dt      = std::clamp(std::chrono::duration<double>(NowTick - LastTick).count(), 1.0e-4, 0.050);
         LastTick             = NowTick;
-        float        UiBuildMs = 0.0f;
+        float        EventPollMs = 0.0f;
+        float        UiBuildMs   = 0.0f;
 
         uint32_t SurfaceW = InitialOptions.InitialWidthPx;
         uint32_t SurfaceH = InitialOptions.InitialHeightPx;
 
 #if !defined(__ANDROID__)
+        const auto PollStart = std::chrono::steady_clock::now();
         InputParticipant.BeginTick();
         DesktopWindow.PollOperatingEvents(InputParticipant);
         (void)InputParticipant.TickExchange();
         Input::InputExtension::AssignActiveExtension(&InputParticipant);
+        EventPollMs = static_cast<float>(
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - PollStart).count());
 
         const auto Extent = DesktopWindow.InspectExtent();
         if (Extent.SurfacePixelWidth == 0u || Extent.SurfacePixelHeight == 0u)
@@ -1614,6 +1588,7 @@ int LaunchDesktopWorkspace(
                      !Io.WantTextInput &&
                      !DesktopWindow.CloseRequested())
             {
+                DesktopWindow.WaitOperatingEventsTimeout(0.016);
                 continue;
             }
         }
@@ -1950,7 +1925,7 @@ int LaunchDesktopWorkspace(
                 std::chrono::duration<double, std::milli>(PresentEnd - PresentStart).count());
             const float TotalFrameMs = static_cast<float>(
                 std::chrono::duration<double, std::milli>(PresentEnd - NowTick).count());
-            EditorLoopPtr->RecordFramePresentationTiming(UiBuildMs, PresentMs, TotalFrameMs);
+            EditorLoopPtr->RecordFramePresentationTiming(UiBuildMs, PresentMs, TotalFrameMs, EventPollMs);
             WorldDispatchedThisTick = EditorLoopPtr->QueryLatestViewportTiming().WorldDispatched;
         }
 #else
@@ -1976,6 +1951,25 @@ int LaunchDesktopWorkspace(
         }
         (void)WorldDispatchedThisTick;
 #endif
+        if (ActiveRenderSettings.FrameRateCapHz > 0u && InitialOptions.BoundedStepLimit == 0u)
+        {
+            const auto TargetPeriod = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(1.0 / static_cast<double>(ActiveRenderSettings.FrameRateCapHz)));
+            const auto TargetDeadline = NowTick + TargetPeriod;
+            const auto ClockNow       = std::chrono::steady_clock::now();
+            if (ClockNow < TargetDeadline)
+            {
+                constexpr auto SpinGuard = std::chrono::microseconds(1200);
+                if (TargetDeadline - ClockNow > SpinGuard)
+                {
+                    std::this_thread::sleep_until(TargetDeadline - SpinGuard);
+                }
+                while (std::chrono::steady_clock::now() < TargetDeadline)
+                {
+                    std::this_thread::yield();
+                }
+            }
+        }
         ++ExecutedSteps;
     }
 
@@ -1985,7 +1979,7 @@ int LaunchDesktopWorkspace(
         uint32_t             CapW = 0u;
         uint32_t             CapH = 0u;
         if (!SwapchainPresenter.ReadbackLastPresentedRgba(CapturedRgba, CapW, CapH) ||
-            !WriteLosslessRgbaPng(InitialOptions.CapturePngOutputPath, CapturedRgba, CapW, CapH))
+            !Frontier::Codecs::WriteLosslessRgba8PngFile(InitialOptions.CapturePngOutputPath, CapW, CapH, CapturedRgba))
         {
             std::fprintf(stderr, "[FrontierHost] Failed to capture presented swapchain PNG.\n");
             SwapchainPresenter.TeardownOverlay();

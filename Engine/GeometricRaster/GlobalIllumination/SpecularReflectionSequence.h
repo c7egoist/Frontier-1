@@ -42,7 +42,7 @@ struct SpecularSecondaryGiContext
 {
     const GlobalIllumination::StokesContourIrradianceSequence* StokesIrradiance = nullptr;
     const GlobalIllumination::SurfelRadiosityLatticeSequence*  SurfelLattice    = nullptr;
-    const DirectLighting::HybridOccluderEnvironment*           OccluderEnv      = nullptr;
+    const SpatialAcceleration::CompressedWideTree*             SceneBvh         = nullptr;
     GlobalIllumination::StokesContourTierSettings              StokesSettings   {};
     GlobalIllumination::SurfelLatticeTierSettings              SurfelSettings   {};
 };

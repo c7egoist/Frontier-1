@@ -12,6 +12,7 @@
 #include "Engine/GeometricRaster/Atmosphere/LensFlareSequence.h"
 #include "Engine/GeometricRaster/GlobalIllumination/DeterministicPathTraceSequence.h"
 #include "Engine/MaterialSpace/Scattering/BlackbodyEmission.h"
+#include "Engine/ColourSpace/TransferFunction.h"
 
 #include <algorithm>
 #include <array>
@@ -23,11 +24,6 @@ namespace Frontier::GeometricRaster
 namespace
 {
 
-[[nodiscard]] float EncodeLinearToSrgb(float LinearVal) noexcept
-{
-    const float C = std::clamp(LinearVal, 0.0f, 1.0f);
-    return (C <= 0.0031308f) ? (12.92f * C) : (1.055f * std::pow(C, 1.0f / 2.4f) - 0.055f);
-}
 
 [[nodiscard]] float EvaluateTriangularSrgbDither(uint32_t PX, uint32_t PY) noexcept
 {
@@ -39,18 +35,13 @@ namespace
 
 [[nodiscard]] uint8_t EncodeLinearToSrgbByteDithered(float LinearVal, float TpdfDither) noexcept
 {
-    const float S = std::clamp(EncodeLinearToSrgb(LinearVal) + TpdfDither, 0.0f, 1.0f);
+    const float S = std::clamp(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(LinearVal) + TpdfDither, 0.0f, 1.0f);
     return static_cast<uint8_t>(std::round(S * 255.0f));
 }
 
 [[nodiscard]] Mathematics::LinearRGB ApplyAcesFilmic(Mathematics::LinearRGB Hdr) noexcept
 {
-    const auto Curve = [](float X) noexcept -> float
-    {
-        const float V = std::max(0.0f, X * 0.85f);
-        return std::clamp((V * (2.51f * V + 0.03f)) / (V * (2.43f * V + 0.59f) + 0.14f), 0.0f, 1.0f);
-    };
-    return { Curve(Hdr.R), Curve(Hdr.G), Curve(Hdr.B) };
+    return Frontier::ColourSpace::ApplyAcesFilmicRgb(Hdr, 0.85f);
 }
 
 [[nodiscard]] bool QueryAnyEnvironmentBodyActive(const WorldAtmosphereConfiguration& Atmo) noexcept
@@ -89,10 +80,10 @@ namespace
 
 [[nodiscard]] float EvaluateCloudIgn(uint32_t PX, uint32_t PY) noexcept
 {
-    const float DotV = static_cast<float>(PX) * 0.06711056f + static_cast<float>(PY) * 0.00583715f;
-    const float F1   = DotV - std::floor(DotV);
-    const float F2   = 52.9829189f * F1;
-    return F2 - std::floor(F2);
+    const uint32_t X = PX & 3u;
+    const uint32_t Y = PY & 3u;
+    const uint32_t B = ((X ^ Y) & 1u) * 8u + (Y & 1u) * 4u + (((X ^ Y) >> 1u) & 1u) * 2u + ((Y >> 1u) & 1u);
+    return (static_cast<float>(B) + 0.5f) * 0.0625f;
 }
 
 struct CpuDownsampledCloudField
@@ -127,6 +118,8 @@ struct CpuDownsampledCloudField
         RgbaT.assign(static_cast<std::size_t>(WidthPx) * HeightPx, { 0.0f, 0.0f, 0.0f, 1.0f });
 
         const auto SolarSolved = CelestialEphemerisSolver::SolveSolarEphemeris(Atmo.Solar);
+        const Mathematics::LinearRGB LiveSkyAmb = VolumetricCloudSequence::ComputeHemisphericalSkyAmbient(
+            SkySeq, SolarSolved.WorldDirectionToSun, Atmo.Medium.AtmosphereEnabled, Scene.SkyRadiance);
         WorldAtmosphereConfiguration DeckOnlyAtmo = Atmo;
         DeckOnlyAtmo.LocalCloud.LocalEnabled = false;
         DeckOnlyAtmo.LocalClouds.clear();
@@ -143,17 +136,13 @@ struct CpuDownsampledCloudField
                 {
                     continue;
                 }
-                const auto LowAngleDir = Mathematics::NormalizeAxis({ RayDir.X, RayDir.Y, std::max(0.05f, RayDir.Z) });
-                const auto LowAngleSky = Atmo.Medium.AtmosphereEnabled
-                    ? SkySeq.SampleSkyViewDirection(LowAngleDir)
-                    : EvaluateSkyDome(LowAngleDir, Scene.SkyRadiance, nullptr, nullptr);
                 float CloudTrans = 1.0f;
                 const auto CloudRad = VolumetricCloudSequence::EvaluateVolumetricCloudsWithWind(
                     Basis.CameraOrigin,
                     RayDir,
                     SolarSolved.WorldDirectionToSun,
                     Scene.Sun.SolarIrradiance,
-                    LowAngleSky,
+                    LiveSkyAmb,
                     DeckOnlyAtmo,
                     CloudTrans,
                     EvaluateCloudIgn(CX, CY));
@@ -310,10 +299,8 @@ struct CpuDownsampledCloudField
         };
     }
 
-    const auto LowAngleDir = Mathematics::NormalizeAxis({ RayDir.X, RayDir.Y, std::max(0.05f, RayDir.Z) });
-    const auto LowAngleSky = MediumActive
-        ? SkySeq.SampleSkyViewDirection(LowAngleDir)
-        : EvaluateSkyDome(LowAngleDir, Scene.SkyRadiance, nullptr, nullptr);
+    const Mathematics::LinearRGB LiveSkyAmb = VolumetricCloudSequence::ComputeHemisphericalSkyAmbient(
+        SkySeq, SolarSolved.WorldDirectionToSun, MediumActive, Scene.SkyRadiance);
     WorldAtmosphereConfiguration DeckOnlyAtmo = Atmo;
     DeckOnlyAtmo.LocalCloud.LocalEnabled      = false;
     DeckOnlyAtmo.LocalClouds.clear();
@@ -322,7 +309,7 @@ struct CpuDownsampledCloudField
         RayDir,
         SolarSolved.WorldDirectionToSun,
         Scene.Sun.SolarIrradiance,
-        LowAngleSky,
+        LiveSkyAmb,
         DeckOnlyAtmo,
         CloudTrans,
         PixelJitter01);
@@ -644,7 +631,7 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
             NextCam.DistanceMeters     = Dist;
             NextCam.PitchRadians       = std::asin(std::clamp(Delta.Y / Dist, -0.9999f, 0.9999f));
             NextCam.YawRadians         = std::atan2(Delta.X, Delta.Z);
-            NextCam.FieldOfViewDegrees = std::clamp(CurrentCamera.VerticalFovRadians * 57.2957795f, 10.0f, 120.0f);
+            NextCam.FieldOfViewDegrees = std::clamp(CurrentCamera.VerticalFovRadians * Frontier::Constants::RadToDegFloat, 10.0f, 120.0f);
 
             const auto& PrevCam = AttachedPathTracer->AccessConfiguration().Camera;
             const bool CamChanged =
@@ -823,80 +810,24 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
     }
 
     //====================================================================================================================
-    // ENGINE 1/2/3: OPENPBR DIRECT + ORDER 2 TIERED REAL-TIME GI (GtxLowEnd Hybrid SDF vs HighEnd 0-MB-SDF BVH4)
+    // ENGINE 1/2/3: OPENPBR DIRECT + ORDER 2 PURE-BVH REAL-TIME GI (Surfel GI & High-End CWBVH8, 0 MB SDF)
     //====================================================================================================================
     const bool Order2Active =
-        (Config.Engine == WorldRenderEngine::RealTimeGiGtxLowEnd ||
+        (Config.Engine == WorldRenderEngine::SurfelGi ||
          Config.Engine == WorldRenderEngine::RealTimeGiHighEnd);
     const bool HighEndZeroSdf = (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd);
-
-    if (Config.Engine == WorldRenderEngine::RealTimeGiGtxLowEnd &&
-        PreparedScene.GtxVehicleVolume.ActiveToggle &&
-        PreparedScene.GtxVehicleVolume.VolumeAsset != nullptr)
-    {
-        Result.SdfAllocatedBytes = PreparedScene.GtxVehicleVolume.VolumeAsset->QueryCompactMemoryBytes();
-    }
 
     const SolarShadowAlgorithm EffectiveShadowAlgo = HighEndZeroSdf
         ? SolarShadowAlgorithm::WideTreeRayQuery
         : Config.ShadowAlgorithm;
 
-    DirectLighting::HybridOccluderEnvironment Order2Occluders {};
+    const SpatialAcceleration::CompressedWideTree* Order2SceneBvh =
+        (!PreparedScene.CompressedSceneTree.Primitives.empty()) ? &PreparedScene.CompressedSceneTree : nullptr;
     GlobalIllumination::StokesContourIrradianceSequence Order2Stokes {};
     GlobalIllumination::SurfelRadiosityLatticeSequence  Order2Surfels {};
     GlobalIllumination::StokesContourTierSettings       StokesSettings {};
     GlobalIllumination::SurfelLatticeTierSettings       SurfelSettings {};
     std::vector<Mathematics::LinearRGB>                 MatEmissionBySlot {};
-    std::vector<float>                                  GtxSolarVisibility {};
-
-    if (Order2Active && !PreparedScene.CompressedSceneTree.Primitives.empty())
-    {
-        Order2Occluders.SceneBvh            = &PreparedScene.CompressedSceneTree;
-        Order2Occluders.ForbidDistanceField = HighEndZeroSdf;
-        if (!HighEndZeroSdf)
-        {
-            Order2Occluders.InteriorBoxes    = PreparedScene.GtxInteriorBoxes;
-            Order2Occluders.VehiclePlacement = PreparedScene.GtxVehicleVolume;
-            Order2Occluders.CharacterRig     = &PreparedScene.GtxCharacterRig;
-
-            // Precompute GtxLowEnd SDF Directional Shadow (Modes 0..5, defaulting to Candidate 1 AnalyticSdfConePenumbra)
-            if (std::max({ PreparedScene.Sun.SolarIrradiance.R, PreparedScene.Sun.SolarIrradiance.G, PreparedScene.Sun.SolarIrradiance.B }) > 1.0e-4f)
-            {
-                GtxSolarVisibility.assign(TotalPixels, 1.0f);
-                const Mathematics::Axis3D UnitSun   = Mathematics::NormalizeAxis(PreparedScene.Sun.DirectionToSun, { 0.0f, 0.0f, 1.0f });
-                const float               TanSunRad = std::tan(std::clamp(PreparedScene.Sun.SunAngularRadiusRadians, 1.0e-4f, 0.25f));
-
-                DirectLighting::DualCascadeClipmapVolume OptionalClipmap {};
-                const bool NeedsVoxelClipmap =
-                    (Config.SdfPenumbraMode == DirectLighting::SdfShadowPenumbraMode::VoxelSdfClipmapPenumbra ||
-                     Config.SdfPenumbraMode == DirectLighting::SdfShadowPenumbraMode::VoxelSdfPenumbraPlusConeGi);
-                if (NeedsVoxelClipmap)
-                {
-                    const Mathematics::Axis3D FocusCenter =
-                        (PreparedScene.SceneTree.RootBoundsMin + PreparedScene.SceneTree.RootBoundsMax) * 0.5f;
-                    OptionalClipmap.BuildFromHybridEnvironment(Order2Occluders, FocusCenter, 2.2f, 3.6f);
-                }
-
-                for (std::size_t Off = 0u; Off < TotalPixels; ++Off)
-                {
-                    const auto& Hit = PrimarySamples[Off];
-                    if (Hit.ValidHit && Hit.MaterialSlot < MatCount)
-                    {
-                        const uint32_t PixelKey = static_cast<uint32_t>(Off * 2654435761u + 0x9E3779B9u);
-                        GtxSolarVisibility[Off] = DirectLighting::EvaluateWorldDirectionalSdfShadow(
-                            Config.SdfPenumbraMode,
-                            Order2Occluders,
-                            NeedsVoxelClipmap ? &OptionalClipmap : nullptr,
-                            Hit.WorldPosition,
-                            Hit.TangentFrame.NormalZ,
-                            UnitSun,
-                            TanSunRad,
-                            PixelKey);
-                    }
-                }
-            }
-        }
-    }
 
     Result.DirectLighting = LinearCosineLightIntegration::EvaluateDirectLightingFrameWithAlgorithm(
         EffectiveShadowAlgo,
@@ -914,10 +845,10 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
         { 0.0f, 0.0f, 0.0f },
         PreparedScene.PhotometricRadiators,
         PreparedScene.PhotometricProfiles,
-        GtxSolarVisibility,
+        {},
         Order2Active);
 
-    if (Order2Active && !PreparedScene.CompressedSceneTree.Primitives.empty())
+    if (Order2Active && Order2SceneBvh != nullptr)
     {
         std::vector<Mathematics::LinearRGB> MatAlbedoBySlot(MatCount);
         MatEmissionBySlot.resize(MatCount);
@@ -933,7 +864,7 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
             MatEmissionBySlot[M] = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(AuthMat.PorosityLight);
         }
 
-        StokesSettings.HighEndZeroSdfTier = HighEndZeroSdf;
+        StokesSettings.HighEndZeroSdfTier = true;
         StokesSettings.SunDirection       = Mathematics::NormalizeAxis(PreparedScene.Sun.DirectionToSun, { 0.0f, 0.0f, 1.0f });
         StokesSettings.SunRadiance        = {
             PreparedScene.Sun.SolarIrradiance.R,
@@ -941,7 +872,7 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
             PreparedScene.Sun.SolarIrradiance.B,
         };
         StokesSettings.AreaLights         = PreparedScene.AreaLights;
-        SurfelSettings.HighEndZeroSdfTier = HighEndZeroSdf;
+        SurfelSettings.HighEndZeroSdfTier = true;
         SurfelSettings.SunDirection       = Mathematics::NormalizeAxis(PreparedScene.Sun.DirectionToSun, { 0.0f, 0.0f, 1.0f });
         SurfelSettings.SunRadiance        = {
             PreparedScene.Sun.SolarIrradiance.R,
@@ -953,20 +884,20 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
         if (Config.GiCandidate == RealTimeGiCandidate::StokesContour)
         {
             Order2Stokes.BuildFromScene(
-                PreparedScene.CompressedSceneTree.Primitives, MatAlbedoBySlot, MatEmissionBySlot, Order2Occluders, StokesSettings);
+                PreparedScene.CompressedSceneTree.Primitives, MatAlbedoBySlot, MatEmissionBySlot, Order2SceneBvh, StokesSettings);
         }
         else
         {
             Order2Surfels.BuildRelaxedLatticeFromScene(
-                PreparedScene.CompressedSceneTree.Primitives, MatAlbedoBySlot, MatEmissionBySlot, Order2Occluders, SurfelSettings);
+                PreparedScene.CompressedSceneTree.Primitives, MatAlbedoBySlot, MatEmissionBySlot, Order2SceneBvh, SurfelSettings);
         }
     }
 
     SpecularSecondaryGiContext SpecGiContext {};
     const SpecularSecondaryGiContext* SpecGiPtr = nullptr;
-    if (Order2Active && !PreparedScene.CompressedSceneTree.Primitives.empty())
+    if (Order2Active && Order2SceneBvh != nullptr)
     {
-        SpecGiContext.OccluderEnv    = &Order2Occluders;
+        SpecGiContext.SceneBvh       = Order2SceneBvh;
         SpecGiContext.StokesSettings = StokesSettings;
         SpecGiContext.SurfelSettings = SurfelSettings;
         if (Config.GiCandidate == RealTimeGiCandidate::StokesContour)
@@ -993,6 +924,36 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
         PreparedScene.SkyRadiance,
         PreparedScene.AreaLights,
         SpecGiPtr);
+
+    const Mathematics::LinearRGB HemisphericalAmbient = VolumetricCloudSequence::ComputeHemisphericalSkyAmbient(
+        SkySequence, PreparedScene.Sun.DirectionToSun, PreparedScene.Atmosphere.Medium.AtmosphereEnabled, PreparedScene.SkyRadiance);
+    const Mathematics::LinearRGB CloudSolarIrradiance {
+        PreparedScene.Sun.SolarIrradiance.R * 0.44f,
+        PreparedScene.Sun.SolarIrradiance.G * 0.44f,
+        PreparedScene.Sun.SolarIrradiance.B * 0.44f
+    };
+
+    std::vector<LocalMediaLampSample> MediaLampList {};
+    for (const auto& Rad : PreparedScene.PhotometricRadiators)
+    {
+        if (MediaLampList.size() >= 12u) break;
+        LocalMediaLampSample S {};
+        S.WorldPosition = Rad.PositionWorld;
+        S.BeamDirection = Rad.BeamAxis;
+        S.RadianceRgb   = Rad.PeakIntensityRgb;
+        S.ReachMeters   = std::max(2.0f, Rad.RangeMeters);
+        MediaLampList.push_back(S);
+    }
+    for (const auto& AL : PreparedScene.AreaLights)
+    {
+        if (MediaLampList.size() >= 12u) break;
+        const float Area = 4.0f * std::max(0.05f, AL.HalfWidthMeters) * std::max(0.05f, AL.HalfHeightMeters);
+        LocalMediaLampSample S {};
+        S.WorldPosition = AL.CenterWorld;
+        S.RadianceRgb   = { AL.EmittedRadiance.R * Area * 1.5f, AL.EmittedRadiance.G * Area * 1.5f, AL.EmittedRadiance.B * Area * 1.5f };
+        S.ReachMeters   = 40.0f;
+        MediaLampList.push_back(S);
+    }
 
     for (uint32_t PY = 0u; PY < Result.HeightPx; ++PY)
     {
@@ -1041,9 +1002,9 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
                     Dbg = EvaluateDebugChannelColor(Config.DebugChannel, CurBasis.CameraOrigin, Hit, Mat, ResolveHitLodLevel(PreparedScene, Hit), Hit.InstanceOrdinal * 4096u + Hit.ClusterOrdinal);
                 }
                 Result.CompositeLinearHdr[Off] = Dbg;
-                Result.DisplayRgba8[Off * 4u + 0u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Dbg.R) * 255.0f));
-                Result.DisplayRgba8[Off * 4u + 1u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Dbg.G) * 255.0f));
-                Result.DisplayRgba8[Off * 4u + 2u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Dbg.B) * 255.0f));
+                Result.DisplayRgba8[Off * 4u + 0u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Dbg.R) * 255.0f));
+                Result.DisplayRgba8[Off * 4u + 1u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Dbg.G) * 255.0f));
+                Result.DisplayRgba8[Off * 4u + 2u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Dbg.B) * 255.0f));
                 Result.DisplayRgba8[Off * 4u + 3u] = 255u;
                 continue;
             }
@@ -1051,16 +1012,15 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
             Mathematics::LinearRGB FinalHdr = Result.DirectLighting.DirectHdrRadiance[Off];
             if (Hit.ValidHit && Hit.MaterialSlot < MatCount)
             {
-                if (PreparedScene.Atmosphere.Clouds.CloudsEnabled &&
-                    PreparedScene.Atmosphere.Clouds.CloudShadow.ShadowEnabled &&
+                if (((PreparedScene.Atmosphere.Clouds.CloudsEnabled && PreparedScene.Atmosphere.Clouds.CloudShadow.ShadowEnabled) ||
+                     PreparedScene.Atmosphere.LocalCloud.LocalEnabled ||
+                     !PreparedScene.Atmosphere.LocalClouds.empty()) &&
                     PreparedScene.AreaLights.empty())
                 {
-                    const float CloudShadowT = VolumetricCloudSequence::EvaluateSolarCloudTransmittance(
+                    const float CloudShadowT = VolumetricCloudSequence::EvaluateAllSolarCloudTransmittance(
                         Hit.WorldPosition,
                         PreparedScene.Sun.DirectionToSun,
-                        PreparedScene.Atmosphere.Clouds,
-                        PreparedScene.Atmosphere.Medium.PlanetRadiusMeters,
-                        PreparedScene.Atmosphere.SimulationSeconds);
+                        PreparedScene.Atmosphere);
                     FinalHdr = FinalHdr * CloudShadowT;
                 }
                 const auto& Mat = PreparedScene.MaterialRegister.InspectAuthoredMaterial(Hit.MaterialSlot);
@@ -1070,14 +1030,14 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
                                          (1.0f - Mat.Transmission.TransmissionWeight) *
                                          Mat.Diffuse.BaseWeight;
 
-                if (Order2Active && !PreparedScene.CompressedSceneTree.Primitives.empty())
+                if (Order2Active && Order2SceneBvh != nullptr)
                 {
                     const Mathematics::LinearRGB TotalGiE =
                         (Config.GiCandidate == RealTimeGiCandidate::StokesContour)
                             ? Order2Stokes.EvaluateTotalIrradiance(
-                                  Hit.WorldPosition, Hit.TangentFrame.NormalZ, Order2Occluders, StokesSettings)
+                                  Hit.WorldPosition, Hit.TangentFrame.NormalZ, Order2SceneBvh, StokesSettings)
                             : Order2Surfels.EvaluateTotalIrradiance(
-                                  Hit.WorldPosition, Hit.TangentFrame.NormalZ, Order2Occluders, SurfelSettings);
+                                  Hit.WorldPosition, Hit.TangentFrame.NormalZ, Order2SceneBvh, SurfelSettings);
 
                     const float AoMod = 0.45f + 0.55f * DiffAo;
                     const Mathematics::LinearRGB IndirectRgb {
@@ -1132,43 +1092,74 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
                 const float NdcY = 1.0f - ((static_cast<float>(PY) + 0.5f) / static_cast<float>(Result.HeightPx)) * 2.0f;
                 const Mathematics::Axis3D RayDir = Mathematics::NormalizeAxis(
                     CurBasis.ForwardAxis + CurBasis.RightAxis * (NdcX * CurBasis.TanHalfFovX) + CurBasis.UpAxis * (NdcY * CurBasis.TanHalfFovY));
-                const float HitDist = (Hit.ValidHit && VisTargets.GlassPeelFront64[Off] == 0ull)
-                    ? Mathematics::EvaluateLength(Hit.WorldPosition - CurBasis.CameraOrigin)
-                    : 3500.0f;
-                const float CloudDist = (Hit.ValidHit && VisTargets.GlassPeelFront64[Off] == 0ull) ? HitDist : 60000.0f;
-                const float Ign = EvaluateCloudIgn(PX, PY);
+                const bool  HasHit     = (Hit.ValidHit && VisTargets.GlassPeelFront64[Off] == 0ull);
+                const float SurfaceM   = HasHit ? Mathematics::EvaluateLength(Hit.WorldPosition - CurBasis.CameraOrigin) : 60000.0f;
+                const float GodRayDist = HasHit ? SurfaceM : 3500.0f;
+                const float Ign        = EvaluateCloudIgn(PX, PY);
 
-                const auto& Atmo = PreparedScene.Atmosphere;
-                const Mathematics::LinearRGB SkyForVol = Atmo.Medium.AtmosphereEnabled
-                    ? SkySequence.SampleSkyViewDirection(RayDir)
-                    : EvaluateSkyDome(RayDir, PreparedScene.SkyRadiance, nullptr, nullptr);
+                const auto& Atmo          = PreparedScene.Atmosphere;
+                const bool AnalyticFogActive = !Atmo.Medium.OrbitalViewEnabled &&
+                                            (Atmo.Fog.HeightFog.Enabled || Atmo.Fog.AerialFog.Enabled);
+                const bool LocalMediaActive  = !Atmo.Medium.OrbitalViewEnabled &&
+                                            (Atmo.LocalCloud.LocalEnabled || !Atmo.LocalClouds.empty() || !Atmo.Fog.LocalFogs.empty());
 
-                if (Atmo.LocalCloud.LocalEnabled || !Atmo.LocalClouds.empty())
+                if (AnalyticFogActive || LocalMediaActive)
                 {
-                    float LocalCloudT = 1.0f;
-                    const auto LocalCloudR = VolumetricCloudSequence::EvaluateLocalCloudsOverSegment(
-                        CurBasis.CameraOrigin, RayDir, CloudDist, PreparedScene.Sun.DirectionToSun,
-                        PreparedScene.Sun.SolarIrradiance, SkyForVol, Atmo, LocalCloudT, Ign);
-                    FinalHdr = {
-                        FinalHdr.R * LocalCloudT + LocalCloudR.R,
-                        FinalHdr.G * LocalCloudT + LocalCloudR.G,
-                        FinalHdr.B * LocalCloudT + LocalCloudR.B,
-                    };
-                }
+                    const float HLen = std::sqrt(RayDir.X * RayDir.X + RayDir.Y * RayDir.Y);
+                    const float Hx   = (HLen > 1.0e-4f) ? (RayDir.X / HLen) : 1.0f;
+                    const float Hy   = (HLen > 1.0e-4f) ? (RayDir.Y / HLen) : 0.0f;
+                    const auto  LowBandDir = Mathematics::NormalizeAxis({ Hx, Hy, 0.025f });
+                    const Mathematics::LinearRGB LowBandGlow = Atmo.Medium.AtmosphereEnabled
+                        ? SkySequence.SampleSkyViewDirection(LowBandDir)
+                        : HemisphericalAmbient;
 
-                if (!Atmo.Medium.OrbitalViewEnabled &&
-                    (Atmo.Fog.HeightFog.Enabled || Atmo.Fog.AerialFog.Enabled || !Atmo.Fog.LocalFogs.empty()))
-                {
-                    const auto FogRes = VolumetricFogSequence::EvaluateVolumetricFog(
-                        CurBasis.CameraOrigin, RayDir, HitDist, PreparedScene.Sun.DirectionToSun,
-                        PreparedScene.Sun.SolarIrradiance, SkyForVol, Atmo.Fog, Atmo.Wind,
-                        Atmo.Clouds.WindSpeedMetersPerSecond, Atmo.Clouds.WindBearingDegrees,
-                        Atmo.SimulationSeconds, Ign);
-                    FinalHdr = {
-                        FinalHdr.R * FogRes.Transmittance + FogRes.InScatterHdr.R,
-                        FinalHdr.G * FogRes.Transmittance + FogRes.InScatterHdr.G,
-                        FinalHdr.B * FogRes.Transmittance + FogRes.InScatterHdr.B,
-                    };
+                    // 1. Analytic Media: Exp² Height Fog + Spectral Rayleigh/Mie Aerial Perspective (elevation-aware sky/horizon path!)
+                    if (AnalyticFogActive)
+                    {
+                        const float MediaDist = HasHit
+                            ? SurfaceM
+                            : VolumetricFogSequence::ComputeSkyFogPathMeters(CurBasis.CameraOrigin.Z, RayDir.Z, Atmo.Fog.HeightFog, Atmo.Fog.AerialFog);
+                        const auto AnalyticRes = VolumetricFogSequence::EvaluateAnalyticAtmosphericMedia(
+                            CurBasis.CameraOrigin,
+                            RayDir,
+                            MediaDist,
+                            PreparedScene.Sun.DirectionToSun,
+                            CloudSolarIrradiance,
+                            HemisphericalAmbient,
+                            LowBandGlow,
+                            Atmo.Fog,
+                            Atmo.Wind,
+                            Atmo.Clouds.WindSpeedMetersPerSecond,
+                            Atmo.Clouds.WindBearingDegrees,
+                            Atmo.SimulationSeconds);
+                        FinalHdr = {
+                            FinalHdr.R * AnalyticRes.TransmittanceRgb.R + AnalyticRes.InScatterHdr.R,
+                            FinalHdr.G * AnalyticRes.TransmittanceRgb.G + AnalyticRes.InScatterHdr.G,
+                            FinalHdr.B * AnalyticRes.TransmittanceRgb.B + AnalyticRes.InScatterHdr.B,
+                        };
+                    }
+
+                    // 2. Unified Local Media: Single combined march across ALL LocalFogs + LocalClouds with shared shadow + lamp scatter
+                    if (LocalMediaActive)
+                    {
+                        const float LocalMaxDist = HasHit ? SurfaceM : 5000.0f;
+                        const auto LocalRes = VolumetricCloudSequence::EvaluateUnifiedLocalMedia(
+                            CurBasis.CameraOrigin,
+                            RayDir,
+                            LocalMaxDist,
+                            PreparedScene.Sun.DirectionToSun,
+                            CloudSolarIrradiance,
+                            HemisphericalAmbient,
+                            LowBandGlow,
+                            Atmo,
+                            MediaLampList,
+                            Ign);
+                        FinalHdr = {
+                            FinalHdr.R * LocalRes.Transmittance + LocalRes.InScatterHdr.R,
+                            FinalHdr.G * LocalRes.Transmittance + LocalRes.InScatterHdr.G,
+                            FinalHdr.B * LocalRes.Transmittance + LocalRes.InScatterHdr.B,
+                        };
+                    }
                 }
 
                 if (Atmo.Fog.GodRays.Enabled && Atmo.Fog.GodRays.Intensity > 1.0e-4f)
@@ -1187,7 +1178,7 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
                         return VolumetricCloudSequence::EvaluateAllSolarCloudTransmittance(P, SDir, Atmo);
                     };
                     FinalHdr = FinalHdr + VolumetricFogSequence::EvaluateVolumetricGodRays(
-                        CurBasis.CameraOrigin, RayDir, HitDist, PreparedScene.Sun.DirectionToSun,
+                        CurBasis.CameraOrigin, RayDir, GodRayDist, PreparedScene.Sun.DirectionToSun,
                         PreparedScene.Sun.SolarIrradiance, Atmo.Fog, Atmo.Wind,
                         Atmo.Clouds.WindSpeedMetersPerSecond, Atmo.Clouds.WindBearingDegrees,
                         Atmo.SimulationSeconds,

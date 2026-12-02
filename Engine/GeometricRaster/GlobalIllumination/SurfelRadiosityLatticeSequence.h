@@ -9,7 +9,6 @@
 //                                                        INCLUDES
 //------------------------------------------------------------------------------------------------------------------------
 
-#include "Engine/GeometricRaster/DirectLighting/HybridConeShadowSequence.h"
 #include "Engine/GeometricRaster/DirectLighting/LinearCosineLightIntegration.h"
 #include "Engine/GeometricRaster/GlobalIllumination/StokesContourIrradianceSequence.h"
 #include "Engine/Mathematics/AxisCoordinates.h"
@@ -64,7 +63,7 @@ public:
         std::span<const SpatialAcceleration::RayTrianglePrimitive> Primitives,
         std::span<const Mathematics::LinearRGB>                    MaterialDiffuseAlbedos,
         std::span<const Mathematics::LinearRGB>                    MaterialEmissiveRadiance,
-        const DirectLighting::HybridOccluderEnvironment&           Occluders,
+        const SpatialAcceleration::CompressedWideTree*             SceneBvh,
         const SurfelLatticeTierSettings&                           Settings);
 
     [[nodiscard]] Mathematics::LinearRGB EvaluateIndirectIrradiance(
@@ -72,10 +71,10 @@ public:
         Mathematics::Axis3D ShadingNormal) const noexcept;
 
     [[nodiscard]] Mathematics::LinearRGB EvaluateTotalIrradiance(
-        Mathematics::Axis3D                              ShadingPos,
-        Mathematics::Axis3D                              ShadingNormal,
-        const DirectLighting::HybridOccluderEnvironment& Occluders,
-        const SurfelLatticeTierSettings&                 Settings) const noexcept;
+        Mathematics::Axis3D                            ShadingPos,
+        Mathematics::Axis3D                            ShadingNormal,
+        const SpatialAcceleration::CompressedWideTree* SceneBvh,
+        const SurfelLatticeTierSettings&               Settings) const noexcept;
 
     [[nodiscard]] const std::vector<RadiositySurfaceElement>& InspectSurfels() const noexcept      { return Surfels; }
     [[nodiscard]] const IrradianceCascadeGrid&                InspectInnerCascade() const noexcept { return InnerCascade; }

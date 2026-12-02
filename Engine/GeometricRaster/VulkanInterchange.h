@@ -14,6 +14,7 @@
 #endif
 #include <volk.h>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -46,6 +47,23 @@ struct DeviceImageResource
     uint32_t       DepthPx      = 1u;                     // [px]  - Image depth (1 for 2D, >1 for 3D volumes)
 };
 
+struct PooledImage2DRequest
+{
+    DeviceImageResource* Target     = nullptr;
+    uint32_t             WidthPx    = 0u;
+    uint32_t             HeightPx   = 0u;
+    VkFormat             Format     = VK_FORMAT_UNDEFINED;
+    VkImageUsageFlags    UsageMask  = 0u;
+    VkImageAspectFlags   AspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    uint32_t             MipLevels  = 1u;
+};
+
+struct PooledMemoryPool
+{
+    std::vector<VkDeviceMemory> MemoryBlocks {};          // [-] - Sub-allocated DEVICE_LOCAL memory slabs
+    uint64_t                    TotalAllocatedBytes = 0ull; // [B] - Combined bytes across slabs
+};
+
 class VulkanInterchange
 {
 public:
@@ -75,9 +93,29 @@ public:
     [[nodiscard]] VkSemaphore      AccessTimelineSemaphore() const noexcept { return TimelineSyncHandle; }
     [[nodiscard]] std::string_view QueryAdapterName() const noexcept     { return AdapterName; }
     [[nodiscard]] bool             QueryHardwareAccelerated() const noexcept { return HardwareAccelerated; }
+    [[nodiscard]] uint64_t         QueryDeviceLocalVramBytes() const noexcept { return DeviceLocalVramBytes; }
     [[nodiscard]] bool             QueryHardwareRayQuerySupported() const noexcept { return HardwareRayQuerySupported; }
     [[nodiscard]] bool             QueryUsesKhrDynamicRendering() const noexcept { return DynamicRenderingEnabled; }
     [[nodiscard]] bool             QueryUsesKhrSynchronization2() const noexcept { return Synchronization2Enabled; }
+    [[nodiscard]] bool             QueryMultiDrawIndirectSupported() const noexcept { return MultiDrawIndirectEnabled; }
+    [[nodiscard]] bool             QueryDrawIndirectCountSupported() const noexcept { return DrawIndirectCountEnabled; }
+    [[nodiscard]] bool             QueryGeometryShaderSupported() const noexcept { return GeometryShaderEnabled; }
+    void                           CmdDrawIndirectCount(
+        VkCommandBuffer       CmdBuffer,
+        VkBuffer              IndirectBuffer,
+        VkDeviceSize          IndirectOffset,
+        VkBuffer              CountBuffer,
+        VkDeviceSize          CountOffset,
+        uint32_t              MaxDrawCount,
+        uint32_t              StrideBytes) const noexcept;
+    void                           CmdDrawIndexedIndirectCount(
+        VkCommandBuffer       CmdBuffer,
+        VkBuffer              IndirectBuffer,
+        VkDeviceSize          IndirectOffset,
+        VkBuffer              CountBuffer,
+        VkDeviceSize          CountOffset,
+        uint32_t              MaxDrawCount,
+        uint32_t              StrideBytes) const noexcept;
     [[nodiscard]] uint32_t         QueryAccelerationScratchAlignment() const noexcept { return AccelerationScratchAlignment; }
     [[nodiscard]] float            QueryTimestampPeriodNs() const noexcept { return TimestampPeriodNs; }
     [[nodiscard]] uint32_t         QueryTimestampValidBits() const noexcept { return TimestampValidBits; }
@@ -97,7 +135,15 @@ public:
         uint32_t              HeightPx,
         VkFormat              Format,
         VkImageUsageFlags     UsageMask,
-        VkImageAspectFlags    AspectMask) const;
+        VkImageAspectFlags    AspectMask,
+        uint32_t              MipLevels = 1u) const;
+
+    [[nodiscard]] VkImageView CreateImageView2DMip(
+        VkImage               ImageHandle,
+        VkFormat              Format,
+        uint32_t              BaseMipLevel,
+        uint32_t              LevelCount,
+        VkImageAspectFlags    AspectMask = VK_IMAGE_ASPECT_COLOR_BIT) const;
 
     [[nodiscard]] DeviceImageResource AllocateImage3D(
         uint32_t              WidthPx,
@@ -117,6 +163,11 @@ public:
 
     void ReleaseImage2D(DeviceImageResource& Resource) const noexcept;
 
+    [[nodiscard]] bool AllocateImage2DGroupPooled(
+        std::span<const PooledImage2DRequest> Requests,
+        PooledMemoryPool&                     OutPool) const;
+    void ReleasePooledMemoryPool(PooledMemoryPool& Pool) const noexcept;
+
     [[nodiscard]] VkShaderModule LoadShaderBinary(const std::filesystem::path& SpirvFilePath) const;
 
     [[nodiscard]] VkCommandBuffer BeginSingleTimeCommands() const;
@@ -124,8 +175,17 @@ public:
     [[nodiscard]] uint64_t        DispatchCommandBufferAsync(VkCommandBuffer CmdBuffer);
     [[nodiscard]] bool            QueryTimelineReached(uint64_t TargetTimelineTick) const noexcept;
     [[nodiscard]] bool            AwaitTimelineTick(uint64_t TargetTimelineTick, uint64_t TimeoutNanoseconds = 5000000000ull) const noexcept;
+    [[nodiscard]] uint64_t        QueryCurrentTimelineTick() const noexcept { return (NextTimelineTick > 1ull) ? (NextTimelineTick - 1ull) : 0ull; }
+    [[nodiscard]] bool            QueryDeviceLost() const noexcept { return DeviceLostObserved.load(std::memory_order_relaxed); }
+    [[nodiscard]] VkResult        QueryLastSubmitResult() const noexcept { return LastSubmitResult.load(std::memory_order_relaxed); }
+
+    [[nodiscard]] VkPipelineCache      AccessSharedPipelineCache() const noexcept { return SharedPipelineCache; }
+    [[nodiscard]] std::vector<uint8_t> ExportSharedIsaRepositoryBytes() const;
+    void                               MergeExternalIsaRepository(VkPipelineCache ExternalRepository) noexcept;
+    void                               PersistSharedPipelineCache() const noexcept;
 
 private:
+    void                          InitializeSharedPipelineCache() noexcept;
     [[nodiscard]] uint32_t SelectMemoryTypeIndex(uint32_t TypeFilterBits, VkMemoryPropertyFlags Properties) const noexcept;
 
     void*            DynamicLoaderLibrary           = nullptr;        // [-]     - dlopen handle when SwiftShader loader is used
@@ -135,7 +195,12 @@ private:
     VkQueue          PrimaryQueue                   = VK_NULL_HANDLE; // [-]     - Unified graphics + compute + transfer queue
     VkCommandPool    PrimaryCommandAllocator        = VK_NULL_HANDLE; // [-]     - Resettable command buffer pool
     VkSemaphore      TimelineSyncHandle             = VK_NULL_HANDLE; // [-]     - Monotonic Vulkan Timeline Semaphore
+    VkPipelineCache  SharedPipelineCache            = VK_NULL_HANDLE; // [-]     - Single device-wide persistent ISA pipeline cache
+    std::filesystem::path SharedPipelineCachePath   {};               // [-]     - Driver-UUID validated cache path in OS temp directory
     uint64_t         NextTimelineTick               = 1ull;           // [count] - Next timeline signal counter
+    uint64_t         DeviceLocalVramBytes           = 0ull;           // [B]     - Sum of VK_MEMORY_HEAP_DEVICE_LOCAL_BIT heaps
+    mutable std::atomic<bool>     DeviceLostObserved { false };       // [-]     - Latched true on VK_ERROR_DEVICE_LOST
+    mutable std::atomic<VkResult> LastSubmitResult   { VK_SUCCESS };  // [-]     - Most recent vkQueueSubmit VkResult
     uint32_t         QueueOrdinal                   = 0u;             // [idx]   - Selected queue family index
     uint32_t         AccelerationScratchAlignment   = 256u;           // [B]     - minAccelerationStructureScratchOffsetAlignment
     float            TimestampPeriodNs              = 1.0f;           // [ns]    - Nanoseconds per GPU timestamp tick
@@ -145,6 +210,9 @@ private:
     bool             HardwareRayQuerySupported      = false;          // [-]     - True when VK_KHR_acceleration_structure + VK_KHR_ray_query active
     bool             DynamicRenderingEnabled        = false;          // [-]     - True when VK_KHR_dynamic_rendering is active
     bool             Synchronization2Enabled        = false;          // [-]     - True when VK_KHR_synchronization2 is active
+    bool             MultiDrawIndirectEnabled       = false;          // [-]     - True when VkPhysicalDeviceFeatures::multiDrawIndirect is enabled
+    bool             DrawIndirectCountEnabled       = false;          // [-]     - True when Vulkan 1.2 drawIndirectCount / VK_KHR_draw_indirect_count is enabled
+    bool             GeometryShaderEnabled          = false;          // [-]     - True when geometryShader (fragment SV_PrimitiveID) is enabled
     std::string      AdapterName                    { "Uninitialized" }; // [-]  - Physical device name
 };
 

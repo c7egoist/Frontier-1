@@ -90,6 +90,16 @@
       "verified": true,
       "purpose": "Cross-platform Zstandard decompression for SolidArc Blender (.blend) reference vehicle import",
       "witness": "lib/zstd.h"
+    },
+    {
+      "name": "tinybvh",
+      "repository": "jbikker/tinybvh",
+      "revision": "58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2",
+      "url": "https://codeload.github.com/jbikker/tinybvh/tar.gz/58439efd892f6738f7ffc4e7fcf3cd50ecb9a3b2",
+      "sha256": "e3fd310e89607a78ffa79ab09c8058b333ae3d087f2272d50bbf16a02857def7",
+      "verified": true,
+      "purpose": "Single-header MIT 8-wide quantized CWBVH8 + SBVH + two-level TLAS/BLAS ray acceleration",
+      "witness": "tiny_bvh.h"
     }
   ]
 }

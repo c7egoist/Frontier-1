@@ -3,6 +3,8 @@
 ============================================================================================================================================*/
 
 #include "Engine/SimulationSpace/SimulationReplayRecorder.h"
+#include "Engine/Constants/EngineConstants.h"
+#include "Engine/Serialization/DependencyOrder/ContentHashCalculator.h"
 
 #include <cstring>
 #include <fstream>
@@ -14,18 +16,10 @@ namespace
 {
 
 constexpr char     kMagic[4]    = { 'F', 'S', 'R', 'P' };
-constexpr uint64_t kFnvOffset64 = 14695981039346656037ull;
-constexpr uint64_t kFnvPrime64  = 1099511628211ull;
+constexpr uint64_t kFnvOffset64 = Frontier::Constants::Fnv1a64OffsetBasis;
+constexpr uint64_t kFnvPrime64  = Frontier::Constants::Fnv1a64Prime;
 
-inline void HashBytes(uint64_t& h, const void* data, size_t bytes) noexcept
-{
-    const auto* p = static_cast<const uint8_t*>(data);
-    for (size_t i = 0u; i < bytes; ++i)
-    {
-        h ^= static_cast<uint64_t>(p[i]);
-        h *= kFnvPrime64;
-    }
-}
+inline void HashBytes(uint64_t& h, const void* ptr, size_t bytes) noexcept { h = Frontier::Serialization::MixFnv1a64Bytes(h, ptr, bytes); }
 
 struct ReplayBinaryHeader
 {

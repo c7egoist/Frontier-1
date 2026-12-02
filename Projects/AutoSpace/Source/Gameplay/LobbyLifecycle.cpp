@@ -10,9 +10,11 @@
 #include "Source/Gameplay/LobbyLifecycle.h"
 
 #include "Engine/Codecs/PhotometrySpaceCodec.h"
+#include "Engine/Constants/MathConstants.h"
 #include "Engine/Mathematics/CoordinateSpace.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -56,9 +58,31 @@ void LobbyLifecycle::ClearLobbyObjects() noexcept
         HeroPhysics->Finalize();
     }
     HeroPhysics.reset();
-    HeroVehiclePhysicsActive = false;
-    HeroVehicleEntityToken   = {};
-    HeroVehicleSpawnZUp      = {};
+    HeroVehiclePhysicsActive     = false;
+    HeroVehicleEntityToken       = {};
+    HeroPortalCloneEntityToken   = {};
+    HeroVehicleClusterIdx        = UINT32_MAX;
+    HeroPortalCloneClusterIdx    = UINT32_MAX;
+    HeroWheelEntityTokens        = {};
+    HeroWheelClusterIndices      = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    HeroPortalCloneWheelTokens   = {};
+    HeroPortalCloneWheelClusterIndices = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    HeroWheelLocalHubsZUp        = {};
+    HeroSettledWheelCompM        = { 0.0f, 0.0f, 0.0f, 0.0f };
+    HeroWheelLastRollDeg         = { 0.0f, 0.0f, 0.0f, 0.0f };
+    HeroWheelLastPitchDeg        = { 0.0f, 0.0f, 0.0f, 0.0f };
+    HeroWheelLastSteerOffsetDeg  = { 0.0f, 0.0f, 0.0f, 0.0f };
+    HeroWheelLastSuspDeltaZ      = { 0.0f, 0.0f, 0.0f, 0.0f };
+    HeroVehicleBakedYawDeg       = 0.0f;
+    HeroVehicleSpawnZUp          = {};
+    HeroCurrentPositionZUp       = {};
+    HeroCurrentYawZUpDegrees     = 0.0f;
+    HeroSettledChassisHeightY    = 0.41715f;
+    HeroVehicleSpec              = {};
+    DynamicEmissiveOrbToken      = {};
+    DynamicEmissiveOrbClusterIdx = UINT32_MAX;
+    DynamicEmissiveOrbMatSlot    = 0u;
+    WorldScene.Portals.clear();
 
     // Destroy RAII CategoryInstanceHandles before clearing WorldRegister or unbinding Outliner
     ManagedCategoryHandles.clear();
@@ -192,49 +216,51 @@ bool LobbyLifecycle::InitializeAndBuild(
         case StudioLobbyId::StudioLobby3RacingGarage:
             BuildLobby3RacingGarageLevel(*this, ActivePolicy);
             break;
+        case StudioLobbyId::StudioLobby4TrainingGround:
+            BuildLobby4TrainingGroundLevel(*this, ActivePolicy);
+            break;
         case StudioLobbyId::StudioLobby1Cyclorama:
         default:
             BuildLobby1CycloramaLevel(*this, ActivePolicy);
             break;
     }
 
+    // Spawn the moving, color-cycling dynamic emissive GI orb across Studio Lobbies 1..3 (keep Level 4 Training Ground unobstructed)
+    if (ActivePolicy.SelectedLobby != StudioLobbyId::StudioLobby4TrainingGround)
+    {
+        DynamicEmissiveOrbMatSlot = MaterialPalette.Resolve(StudioMaterialCode::DynamicEmissiveOrb);
+        const uint32_t LobbyVariant = static_cast<uint32_t>(ActivePolicy.SelectedLobby);
+        Axis3D InitialPos {};
+        Frontier::Mathematics::LinearRGB InitialRgb {};
+        float InitialNits = 26000.0f;
+        EvaluateDynamicEmissiveOrbState(LobbyVariant, 0.0, InitialPos, InitialRgb, InitialNits);
+        const InstanceToken LightingFolder = FolderTokens.empty() ? InstanceToken{} : FolderTokens.front();
+        DynamicEmissiveOrbToken = AppendSurfaceEntity(
+            "fx-emissive-orb",
+            "Dynamic Emissive Orb",
+            "Live orbiting emissive GI sphere (color-cycling)",
+            BuildDynamicEmissiveOrbSurface(MaterialPalette, 0.24f),
+            InitialPos,
+            DynamicEmissiveOrbMatSlot,
+            LightingFolder,
+            false);
+        if (!WorldScene.ClusterInstances.empty())
+        {
+            DynamicEmissiveOrbClusterIdx = static_cast<uint32_t>(WorldScene.ClusterInstances.size() - 1u);
+            auto& OrbInst                = WorldScene.ClusterInstances[DynamicEmissiveOrbClusterIdx];
+            OrbInst.AnalyticalShapeCode  = 2u; // Exact analytical sphere SDF
+            OrbInst.LocalHalfExtents     = { 0.24f, 0.24f, 0.24f };
+        }
+        UpdateDynamicEmissiveOrb(0.0);
+    }
+
     (void)SceneSyncBridge.FlushRebuiltTransformsToScene(WorldRegister, WorldScene);
     FinalizeWorldSceneAcceleration();
 
-    if (ActivePolicy.EnableHeroVehiclePhysics && ControlVehicleClassReady && HeroVehicleEntityToken.QueryValid())
-    {
-        using namespace Frontier::SimulationSpace::PhysicsSpace;
-        PhysicsSimulationParameters PhysParams {};
-        PhysParams.GravityMps2 = { 0.0f, -9.80665f, 0.0f };
-        PhysParams.FixedStepHz = 120.0f;
-        HeroPhysics = std::make_unique<PhysicsExtension>(PhysParams);
-        if (HeroPhysics->Initialize())
-        {
-            RigidBodyDescriptor FloorDesc {};
-            FloorDesc.Shape.ShapeCategory     = CollisionShapeCategory::Box;
-            FloorDesc.Shape.HalfExtentsMeters = { 500.0f, 0.5f, 500.0f };
-            FloorDesc.MotionCategory          = RigidMotionCategory::Static;
-            FloorDesc.PositionMeters          = { 0.0f, -0.5f, 0.0f };
-            FloorDesc.CollisionChannel        = static_cast<uint16_t>(CollisionLayerChannel::StaticEnvironment);
-            (void)HeroPhysics->IssueRigidBody(FloorDesc);
+    HeroCurrentPositionZUp      = HeroVehicleSpawnZUp;
+    HeroCurrentYawZUpDegrees    = 0.0f;
 
-            VehicleRigSpecification Spec =
-                VehiclePhysicsRig::ConstructSpecificationFromControlVehicle(ControlVehicleClass.ClassDefinition);
-            Spec.WheelContactMode          = WheelContactQueryMode::HeroThreeLaneFanArc;
-            Spec.BindAttachmentConstraints = true;
-
-            HeroVehicleRig = std::make_unique<VehiclePhysicsRig>();
-            const Axis3D SpawnYUp = ConvertVectorBetweenBases(
-                HeroVehicleSpawnZUp,
-                WorldCoordinateBasis::RightHandedZUp,
-                WorldCoordinateBasis::RightHandedYUp);
-            constexpr float ChassisGroundOffsetY = 0.41715f;
-            HeroVehiclePhysicsActive = HeroVehicleRig->Initialize(
-                *HeroPhysics,
-                Spec,
-                { SpawnYUp.X, SpawnYUp.Y + ChassisGroundOffsetY, SpawnYUp.Z });
-        }
-    }
+    InitializeHeroVehicleSimulation();
 
     if (ActivePolicy.EnableEngineParticles && !ParticleClouds.empty())
     {
@@ -335,8 +361,10 @@ InstanceToken LobbyLifecycle::AppendSurfaceEntity(
     bool             CastShadows)
 {
     auto Asset = std::make_unique<LobbyGeometryAsset>();
-    Asset->StableId = std::string(StableId);
-    Asset->Network  = std::move(BuiltMesh.Network);
+    Asset->StableId     = std::string(StableId);
+    Asset->DisplayTitle = std::string(OutlinerTitle);
+    Asset->Subtitle     = std::string(Subtitle);
+    Asset->Network      = std::move(BuiltMesh.Network);
     TotalMeshTriangles += static_cast<uint32_t>(Asset->Network.Faces.size());
 
     Frontier::SpatialAcceleration::ClusterLodBakeConfiguration BakeCfg {};
@@ -344,6 +372,7 @@ InstanceToken LobbyLifecycle::AppendSurfaceEntity(
     BakeCfg.LockMaterialBoundaries    = true;
     BakeCfg.AuthoredFaceCornerNormals = std::move(BuiltMesh.AuthoredCornerNormals);
     (void)Asset->Pyramid.BuildFromPolygonNetwork(Asset->Network, BakeCfg);
+    Asset->Pyramid.AnalyticalCapsules = std::move(BuiltMesh.LocalAnalyticalCapsules);
 
     RigidClusterInstance Inst {};
     Inst.PyramidAsset        = &Asset->Pyramid;
@@ -353,6 +382,7 @@ InstanceToken LobbyLifecycle::AppendSurfaceEntity(
     Inst.NonUniformScale     = { 1.0f, 1.0f, 1.0f };
     Inst.RotationZDegrees    = 0.0f;
     Inst.MaterialSlot        = FallbackMaterialSlot;
+    Inst.CastShadows         = CastShadows;
 
     const uint32_t ClusterIdx = static_cast<uint32_t>(WorldScene.ClusterInstances.size());
     WorldScene.ClusterInstances.push_back(Inst);
@@ -381,7 +411,34 @@ InstanceToken LobbyLifecycle::AppendSurfaceEntity(
     if (StableId == "vehicle-hero")
     {
         HeroVehicleEntityToken = Tok;
+        HeroVehicleClusterIdx  = ClusterIdx;
         HeroVehicleSpawnZUp    = WorldTranslation;
+    }
+    else if (StableId == "vehicle-hero-portal-clone")
+    {
+        HeroPortalCloneEntityToken = Tok;
+        HeroPortalCloneClusterIdx  = ClusterIdx;
+    }
+    else if (StableId == "vehicle-hero-wheel-fl" || StableId == "vehicle-hero-wheel-fr" ||
+             StableId == "vehicle-hero-wheel-rl" || StableId == "vehicle-hero-wheel-rr")
+    {
+        const uint32_t CornerIdx =
+            (StableId == "vehicle-hero-wheel-fl") ? 0u :
+            (StableId == "vehicle-hero-wheel-fr") ? 1u :
+            (StableId == "vehicle-hero-wheel-rl") ? 2u : 3u;
+        HeroWheelEntityTokens[CornerIdx]   = Tok;
+        HeroWheelClusterIndices[CornerIdx] = ClusterIdx;
+        HeroWheelLocalHubsZUp[CornerIdx]   = WorldTranslation - HeroVehicleSpawnZUp;
+    }
+    else if (StableId == "vehicle-hero-portal-clone-wheel-fl" || StableId == "vehicle-hero-portal-clone-wheel-fr" ||
+             StableId == "vehicle-hero-portal-clone-wheel-rl" || StableId == "vehicle-hero-portal-clone-wheel-rr")
+    {
+        const uint32_t CornerIdx =
+            (StableId == "vehicle-hero-portal-clone-wheel-fl") ? 0u :
+            (StableId == "vehicle-hero-portal-clone-wheel-fr") ? 1u :
+            (StableId == "vehicle-hero-portal-clone-wheel-rl") ? 2u : 3u;
+        HeroPortalCloneWheelTokens[CornerIdx]         = Tok;
+        HeroPortalCloneWheelClusterIndices[CornerIdx] = ClusterIdx;
     }
     ManagedCategoryHandles.push_back(std::move(Handle));
     return Tok;
@@ -540,7 +597,7 @@ void LobbyLifecycle::FinalizeWorldSceneAcceleration()
                 Prim.Edge02           = P2 - P0;
                 Prim.PrimitiveOrdinal = static_cast<uint32_t>(WorldPrims.size());
                 Prim.MaterialOrdinal  = (Tri.MaterialOrdinal != 0u) ? Tri.MaterialOrdinal : Inst.MaterialSlot;
-                Prim.OpaqueMask       = 1u;
+                Prim.OpaqueMask       = Inst.CastShadows ? 1u : 0u;
                 WorldPrims.push_back(Prim);
 
                 SpatialAcceleration::TriangleSmoothNormals SN {};
@@ -555,10 +612,542 @@ void LobbyLifecycle::FinalizeWorldSceneAcceleration()
     (void)WorldScene.SceneTree.BuildFromTrianglePrimitivesWithNormals(WorldPrims, WorldNormals);
 }
 
+void LobbyLifecycle::UpdateDynamicEmissiveOrb(double ElapsedSeconds) noexcept
+{
+    if (DynamicEmissiveOrbClusterIdx == UINT32_MAX ||
+        DynamicEmissiveOrbClusterIdx >= WorldScene.ClusterInstances.size())
+    {
+        return;
+    }
+
+    const uint32_t LobbyVariant = static_cast<uint32_t>(ActivePolicy.SelectedLobby);
+    Axis3D OrbPos {};
+    Frontier::Mathematics::LinearRGB OrbRgb {};
+    float OrbNits = 26000.0f;
+    EvaluateDynamicEmissiveOrbState(LobbyVariant, ElapsedSeconds, OrbPos, OrbRgb, OrbNits);
+
+    auto& Inst               = WorldScene.ClusterInstances[DynamicEmissiveOrbClusterIdx];
+    Inst.PreviousTranslation = Inst.WorldTranslation;
+    Inst.WorldTranslation    = OrbPos;
+
+    if (DynamicEmissiveOrbToken.QueryValid())
+    {
+        (void)WorldRegister.AssignWorldTransform(DynamicEmissiveOrbToken, OrbPos.X, OrbPos.Y, OrbPos.Z);
+    }
+
+    if (DynamicEmissiveOrbMatSlot > 0u &&
+        DynamicEmissiveOrbMatSlot < WorldScene.MaterialRegister.QuerySlotCount())
+    {
+        Frontier::MaterialSpace::SurfaceMaterial Mat =
+            WorldScene.MaterialRegister.InspectAuthoredMaterial(DynamicEmissiveOrbMatSlot);
+        Mat.Diffuse.BaseColor                        = OrbRgb;
+        Mat.PorosityLight.EmissionTint               = OrbRgb;
+        Mat.PorosityLight.EmissionLuminanceNits      = OrbNits;
+        Mat.PorosityLight.BlackbodyTemperatureKelvin = 0.0f;
+        (void)WorldScene.MaterialRegister.UpdateMaterialSlot(DynamicEmissiveOrbMatSlot, Mat);
+    }
+}
+
+void LobbyLifecycle::InitializeHeroVehicleSimulation() noexcept
+{
+    if (HeroVehicleRig && HeroPhysics)
+    {
+        HeroVehicleRig->Finalize(*HeroPhysics);
+    }
+    HeroVehicleRig.reset();
+    if (HeroPhysics)
+    {
+        HeroPhysics->Finalize();
+    }
+    HeroPhysics.reset();
+    HeroVehiclePhysicsActive = false;
+
+    if (!ActivePolicy.EnableHeroVehiclePhysics || !ControlVehicleClassReady || !HeroVehicleEntityToken.QueryValid())
+    {
+        return;
+    }
+
+    using namespace Frontier::SimulationSpace::PhysicsSpace;
+    PhysicsSimulationParameters PhysParams {};
+    PhysParams.GravityMps2 = { 0.0f, -9.80665f, 0.0f };
+    PhysParams.FixedStepHz = 120.0f;
+    HeroPhysics = std::make_unique<PhysicsExtension>(PhysParams);
+    if (!HeroPhysics->Initialize())
+    {
+        HeroPhysics.reset();
+        return;
+    }
+
+    RigidBodyDescriptor FloorDesc {};
+    FloorDesc.Shape.ShapeCategory     = CollisionShapeCategory::Box;
+    FloorDesc.Shape.HalfExtentsMeters = { 500.0f, 0.5f, 500.0f };
+    FloorDesc.MotionCategory          = RigidMotionCategory::Static;
+    FloorDesc.PositionMeters          = { 0.0f, -0.5f, 0.0f };
+    FloorDesc.CollisionChannel        = static_cast<uint16_t>(CollisionLayerChannel::StaticEnvironment);
+    (void)HeroPhysics->IssueRigidBody(FloorDesc);
+
+    // Register World B's elevated proving deck collider in Jolt (Z_world = +18 m -> Y_jolt = +18 m, X = +160, Z_jolt = -80)
+    if (!WorldScene.Portals.empty())
+    {
+        RigidBodyDescriptor WorldBDeck {};
+        WorldBDeck.Shape.ShapeCategory     = CollisionShapeCategory::Box;
+        WorldBDeck.Shape.HalfExtentsMeters = { 65.0f, 0.5f, 65.0f };
+        WorldBDeck.MotionCategory          = RigidMotionCategory::Static;
+        WorldBDeck.PositionMeters          = { 0.0f, -0.5f, 680.0f };
+        WorldBDeck.CollisionChannel        = static_cast<uint16_t>(CollisionLayerChannel::StaticEnvironment);
+        (void)HeroPhysics->IssueRigidBody(WorldBDeck);
+    }
+
+    switch (ActivePolicy.SelectedLobby)
+    {
+        case StudioLobbyId::StudioLobby1Cyclorama:     HeroVehicleBakedYawDeg = -16.0f;  break;
+        case StudioLobbyId::StudioLobby2ForestStage:   HeroVehicleBakedYawDeg = -22.0f;  break;
+        case StudioLobbyId::StudioLobby3RacingGarage:  HeroVehicleBakedYawDeg = -146.0f; break;
+        case StudioLobbyId::StudioLobby4TrainingGround:
+        default:                                       HeroVehicleBakedYawDeg = 0.0f;    break;
+    }
+
+    HeroVehicleSpec =
+        VehiclePhysicsRig::ConstructSpecificationFromControlVehicle(ControlVehicleClass.ClassDefinition);
+    HeroVehicleSpec.WheelContactMode          = WheelContactQueryMode::HeroThreeLaneFanArc;
+    HeroVehicleSpec.BindAttachmentConstraints = true;
+
+    HeroVehicleRig = std::make_unique<VehiclePhysicsRig>();
+    const Axis3D SpawnYUp = ConvertVectorBetweenBases(
+        HeroVehicleSpawnZUp,
+        WorldCoordinateBasis::RightHandedZUp,
+        WorldCoordinateBasis::RightHandedYUp);
+    constexpr float InitialChassisOffsetY = 0.41715f;
+    HeroVehiclePhysicsActive = HeroVehicleRig->Initialize(
+        *HeroPhysics,
+        HeroVehicleSpec,
+        { SpawnYUp.X, SpawnYUp.Y + InitialChassisOffsetY, SpawnYUp.Z });
+
+    if (!HeroVehiclePhysicsActive)
+    {
+        return;
+    }
+
+    // Bind live multi-world portals to split-portal Jolt suspension & center-of-mass transit
+    HeroVehicleRig->AssignActivePortals(WorldScene.Portals);
+
+    // Orient Jolt chassis body to match showcase baked heading in Lobbies 1..3 so W drives forward along the hood
+    if (std::fabs(HeroVehicleBakedYawDeg) > 1.0e-3f)
+    {
+        const float HalfRad = 0.5f * HeroVehicleBakedYawDeg * Frontier::Constants::DegToRadFloat;
+        const RigidOrientationQuaternion YawQ { 0.0f, std::sin(HalfRad), 0.0f, std::cos(HalfRad) };
+        HeroPhysics->TeleportBody(
+            HeroVehicleRig->QueryChassisBodyToken(),
+            { SpawnYUp.X, SpawnYUp.Y + InitialChassisOffsetY, SpawnYUp.Z },
+            YawQ);
+    }
+
+    // Settle suspension cleanly onto deck so tyres rest flush at startup
+    VehicleControlDirective SettleBrake {};
+    SettleBrake.Category        = VehicleDirectiveCategory::DriverInput;
+    SettleBrake.BrakeNormalized = 0.50f;
+    (void)HeroVehicleRig->SubmitControlDirective(SettleBrake);
+    constexpr double SettleDt = 1.0 / 120.0;
+    for (int Step = 0; Step < 45; ++Step)
+    {
+        HeroVehicleRig->StepOnPhysicsThread(*HeroPhysics, SettleDt);
+        HeroPhysics->Tick(SettleDt);
+    }
+
+    VehicleControlDirective ReleaseControls {};
+    ReleaseControls.Category = VehicleDirectiveCategory::DriverInput;
+    (void)HeroVehicleRig->SubmitControlDirective(ReleaseControls);
+
+    HeroSettledChassisHeightY = InitialChassisOffsetY;
+    HeroSettledWheelCompM     = { 0.0f, 0.0f, 0.0f, 0.0f };
+    if (const auto SettledReading = HeroVehicleRig->AcquireVehicleReading(); SettledReading.Valid())
+    {
+        HeroSettledChassisHeightY = std::max(0.10f, SettledReading->WorldPositionMeters.Y - SpawnYUp.Y);
+        for (uint32_t C = 0u; C < 4u; ++C)
+        {
+            HeroSettledWheelCompM[C] = SettledReading->Corners[C].SuspensionCompressionM;
+        }
+    }
+
+    HeroCurrentPositionZUp   = HeroVehicleSpawnZUp;
+    HeroCurrentYawZUpDegrees = HeroVehicleBakedYawDeg;
+    (void)WorldRegister.AssignWorldTransform(
+        HeroVehicleEntityToken,
+        HeroVehicleSpawnZUp.X,
+        HeroVehicleSpawnZUp.Y,
+        HeroVehicleSpawnZUp.Z,
+        0.0f,
+        0.0f,
+        0.0f);
+    if (const auto SettledReading = HeroVehicleRig->AcquireVehicleReading(); SettledReading.Valid())
+    {
+        SyncHeroWheelTransforms(&(*SettledReading));
+    }
+    else
+    {
+        SyncHeroWheelTransforms(nullptr);
+    }
+    SyncHeroPortalStraddlingProjection();
+    (void)SceneSyncBridge.FlushRebuiltTransformsToScene(WorldRegister, WorldScene);
+}
+
+void LobbyLifecycle::ResetHeroVehicleToSpawn() noexcept
+{
+    InitializeHeroVehicleSimulation();
+}
+
+void LobbyLifecycle::SelectActivePortalShape(Frontier::World::PortalApertureShapeCategory Shape) noexcept
+{
+    using namespace Frontier::World;
+    if (WorldScene.Portals.empty())
+    {
+        return;
+    }
+    auto& P = WorldScene.Portals[0];
+    P.Shape = Shape;
+    if (Shape == PortalApertureShapeCategory::Rectangle)
+    {
+        P.HalfWidthMeters       = 2.75f;
+        P.HalfHeightMeters      = 1.75f;
+        P.Entry.CenterWorld.Z   = 1.75f;
+        P.Exit.CenterWorld.Z    = 1.75f;
+    }
+    else if (Shape == PortalApertureShapeCategory::Circle)
+    {
+        P.HalfWidthMeters       = 2.35f;
+        P.HalfHeightMeters      = 2.15f;
+        P.Entry.CenterWorld.Z   = 2.15f;
+        P.Exit.CenterWorld.Z    = 2.15f;
+    }
+    else if (Shape == PortalApertureShapeCategory::Hexagon)
+    {
+        P.HalfWidthMeters       = 2.85f;
+        P.HalfHeightMeters      = 1.80f;
+        P.Entry.CenterWorld.Z   = 1.56f;
+        P.Exit.CenterWorld.Z    = 1.56f;
+    }
+    else if (Shape == PortalApertureShapeCategory::RegularPolygon)
+    {
+        P.PolygonSides          = 8u;
+        P.HalfWidthMeters       = 2.65f;
+        P.HalfHeightMeters      = 1.95f;
+        P.Entry.CenterWorld.Z   = 1.82f;
+        P.Exit.CenterWorld.Z    = 1.82f;
+    }
+    else
+    {
+        // Concave asymmetric 2D shield/star-arch cutout proving arbitrary 2D polygon shapes!
+        P.HalfWidthMeters       = 2.85f;
+        P.HalfHeightMeters      = 2.10f;
+        P.Entry.CenterWorld.Z   = 1.85f;
+        P.Exit.CenterWorld.Z    = 1.85f;
+        P.CustomPolygonUv       = {
+            { -2.45f, -1.85f },
+            {  2.45f, -1.85f },
+            {  2.75f,  0.15f },
+            {  1.65f,  0.65f },
+            {  2.05f,  1.65f },
+            {  0.00f,  2.08f },
+            { -2.05f,  1.65f },
+            { -1.65f,  0.65f },
+            { -2.75f,  0.15f }
+        };
+    }
+    P.NormalizeAxes();
+    if (HeroVehicleRig)
+    {
+        HeroVehicleRig->AssignActivePortals(WorldScene.Portals);
+    }
+    SyncHeroPortalStraddlingProjection();
+}
+
+void LobbyLifecycle::CycleActivePortalShape() noexcept
+{
+    using namespace Frontier::World;
+    if (WorldScene.Portals.empty())
+    {
+        return;
+    }
+    switch (WorldScene.Portals[0].Shape)
+    {
+        case PortalApertureShapeCategory::Hexagon:        SelectActivePortalShape(PortalApertureShapeCategory::Circle); break;
+        case PortalApertureShapeCategory::Circle:         SelectActivePortalShape(PortalApertureShapeCategory::Rectangle); break;
+        case PortalApertureShapeCategory::Rectangle:      SelectActivePortalShape(PortalApertureShapeCategory::CustomCutout); break;
+        case PortalApertureShapeCategory::CustomCutout:   SelectActivePortalShape(PortalApertureShapeCategory::RegularPolygon); break;
+        case PortalApertureShapeCategory::RegularPolygon:
+        default:                                          SelectActivePortalShape(PortalApertureShapeCategory::Hexagon); break;
+    }
+}
+
+void LobbyLifecycle::SyncHeroWheelTransforms(
+    const Frontier::SimulationSpace::PhysicsSpace::VehicleReading* Reading) noexcept
+{
+    const float VisualDeltaYaw = HeroCurrentYawZUpDegrees - HeroVehicleBakedYawDeg;
+    const float YawRad         = VisualDeltaYaw * Frontier::Constants::DegToRadFloat;
+    const float CosZ           = std::cos(YawRad);
+    const float SinZ           = std::sin(YawRad);
+
+    for (uint32_t C = 0u; C < 4u; ++C)
+    {
+        if (!HeroWheelEntityTokens[C].QueryValid())
+        {
+            continue;
+        }
+        float SteerRad  = 0.0f;
+        float SpinRad   = 0.0f;
+        float CamberRad = 0.0f;
+        float SuspDeltaZ = 0.0f;
+        if (Reading != nullptr)
+        {
+            const auto& Corner = Reading->Corners[C];
+            SteerRad   = Corner.SteerAngleRad;
+            SpinRad    = Corner.SpinAngleRad;
+            CamberRad  = Corner.DynamicCamberRad;
+            SuspDeltaZ = std::clamp(Corner.SuspensionCompressionM - HeroSettledWheelCompM[C], -0.10f, 0.10f);
+        }
+
+        const Axis3D& Hub = HeroWheelLocalHubsZUp[C];
+        const float WorldX = HeroCurrentPositionZUp.X + (CosZ * Hub.X - SinZ * Hub.Y);
+        const float WorldY = HeroCurrentPositionZUp.Y + (SinZ * Hub.X + CosZ * Hub.Y);
+        const float WorldZ = HeroCurrentPositionZUp.Z + Hub.Z + SuspDeltaZ;
+
+        // R = Rz(Yaw) * Ry(Pitch) * Rx(Roll):
+        // 1) Roll (X) applies physical camber tilt,
+        // 2) Pitch (Y) spins the tyre/rim concentrically around its local axle (+SpinAngleRad = forward roll!),
+        // 3) Yaw (Z) steers the wheel around world +Z (Jolt +SteerAngleRad = steer right -> -Z yaw in RH Z-up!).
+        const float CamberSign = ((C & 1u) == 0u) ? -1.0f : 1.0f;
+        const float RollXDeg   = CamberSign * CamberRad * Frontier::Constants::RadToDegFloat;
+        const float PitchYDeg  = SpinRad * Frontier::Constants::RadToDegFloat;
+        const float SteerOffDeg = -SteerRad * Frontier::Constants::RadToDegFloat;
+        const float YawZDeg    = VisualDeltaYaw + SteerOffDeg;
+
+        HeroWheelLastRollDeg[C]        = RollXDeg;
+        HeroWheelLastPitchDeg[C]       = PitchYDeg;
+        HeroWheelLastSteerOffsetDeg[C] = SteerOffDeg;
+        HeroWheelLastSuspDeltaZ[C]     = SuspDeltaZ;
+
+        (void)WorldRegister.AssignWorldTransform(
+            HeroWheelEntityTokens[C],
+            WorldX,
+            WorldY,
+            WorldZ,
+            RollXDeg,
+            PitchYDeg,
+            YawZDeg);
+    }
+}
+
+void LobbyLifecycle::SyncHeroPortalStraddlingProjection() noexcept
+{
+    if (HeroVehicleClusterIdx >= WorldScene.ClusterInstances.size())
+    {
+        return;
+    }
+    auto& HeroInst = WorldScene.ClusterInstances[HeroVehicleClusterIdx];
+    const bool HasClone = (HeroPortalCloneClusterIdx < WorldScene.ClusterInstances.size());
+
+    auto ClearWheelClipPlanes = [&]() noexcept
+    {
+        for (uint32_t C = 0u; C < 4u; ++C)
+        {
+            if (HeroWheelClusterIndices[C] < WorldScene.ClusterInstances.size())
+            {
+                WorldScene.ClusterInstances[HeroWheelClusterIndices[C]].ClipPlaneEnabled = false;
+            }
+            if (HeroPortalCloneWheelClusterIndices[C] < WorldScene.ClusterInstances.size())
+            {
+                auto& CloneWheel = WorldScene.ClusterInstances[HeroPortalCloneWheelClusterIndices[C]];
+                CloneWheel.VisibilityEnabled = false;
+                CloneWheel.ClipPlaneEnabled  = false;
+            }
+        }
+    };
+
+    if (WorldScene.Portals.empty())
+    {
+        HeroInst.ClipPlaneEnabled = false;
+        if (HasClone)
+        {
+            WorldScene.ClusterInstances[HeroPortalCloneClusterIdx].VisibilityEnabled = false;
+            WorldScene.ClusterInstances[HeroPortalCloneClusterIdx].ClipPlaneEnabled  = false;
+        }
+        ClearWheelClipPlanes();
+        return;
+    }
+
+    const auto Overlap = Frontier::World::EvaluateVehiclePortalOverlap(
+        WorldScene.Portals,
+        HeroCurrentPositionZUp,
+        HeroCurrentYawZUpDegrees,
+        2.38f,
+        0.98f,
+        0.72f);
+
+    if (Overlap.OverlapActive)
+    {
+        HeroInst.ClipPlaneEnabled = true;
+        for (int K = 0; K < 4; ++K)
+        {
+            HeroInst.ClipPlaneWorld[K] = Overlap.ClipPlanePrimary[K];
+        }
+        for (uint32_t C = 0u; C < 4u; ++C)
+        {
+            if (HeroWheelClusterIndices[C] < WorldScene.ClusterInstances.size())
+            {
+                auto& WheelInst = WorldScene.ClusterInstances[HeroWheelClusterIndices[C]];
+                WheelInst.ClipPlaneEnabled = true;
+                for (int K = 0; K < 4; ++K)
+                {
+                    WheelInst.ClipPlaneWorld[K] = Overlap.ClipPlanePrimary[K];
+                }
+            }
+        }
+        if (HasClone && HeroPortalCloneEntityToken.QueryValid())
+        {
+            auto& CloneInst = WorldScene.ClusterInstances[HeroPortalCloneClusterIdx];
+            CloneInst.VisibilityEnabled = true;
+            CloneInst.ClipPlaneEnabled  = true;
+            for (int K = 0; K < 4; ++K)
+            {
+                CloneInst.ClipPlaneWorld[K] = Overlap.ClipPlaneClone[K];
+            }
+            const float CloneDeltaYaw = Overlap.CloneYawZUpDegrees - HeroVehicleBakedYawDeg;
+            (void)WorldRegister.AssignWorldTransform(
+                HeroPortalCloneEntityToken,
+                Overlap.ClonePositionWorld.X,
+                Overlap.ClonePositionWorld.Y,
+                Overlap.ClonePositionWorld.Z,
+                0.0f,
+                0.0f,
+                CloneDeltaYaw);
+
+            const float CloneYawRad = CloneDeltaYaw * Frontier::Constants::DegToRadFloat;
+            const float CloneCosZ   = std::cos(CloneYawRad);
+            const float CloneSinZ   = std::sin(CloneYawRad);
+            for (uint32_t C = 0u; C < 4u; ++C)
+            {
+                if (HeroPortalCloneWheelClusterIndices[C] < WorldScene.ClusterInstances.size() &&
+                    HeroPortalCloneWheelTokens[C].QueryValid())
+                {
+                    auto& CloneWheel = WorldScene.ClusterInstances[HeroPortalCloneWheelClusterIndices[C]];
+                    CloneWheel.VisibilityEnabled = true;
+                    CloneWheel.ClipPlaneEnabled  = true;
+                    for (int K = 0; K < 4; ++K)
+                    {
+                        CloneWheel.ClipPlaneWorld[K] = Overlap.ClipPlaneClone[K];
+                    }
+                    const Axis3D& Hub = HeroWheelLocalHubsZUp[C];
+                    const float Wx = Overlap.ClonePositionWorld.X + (CloneCosZ * Hub.X - CloneSinZ * Hub.Y);
+                    const float Wy = Overlap.ClonePositionWorld.Y + (CloneSinZ * Hub.X + CloneCosZ * Hub.Y);
+                    const float Wz = Overlap.ClonePositionWorld.Z + Hub.Z + HeroWheelLastSuspDeltaZ[C];
+                    (void)WorldRegister.AssignWorldTransform(
+                        HeroPortalCloneWheelTokens[C],
+                        Wx,
+                        Wy,
+                        Wz,
+                        HeroWheelLastRollDeg[C],
+                        HeroWheelLastPitchDeg[C],
+                        CloneDeltaYaw + HeroWheelLastSteerOffsetDeg[C]);
+                }
+            }
+        }
+    }
+    else
+    {
+        HeroInst.ClipPlaneEnabled = false;
+        if (HasClone)
+        {
+            WorldScene.ClusterInstances[HeroPortalCloneClusterIdx].VisibilityEnabled = false;
+            WorldScene.ClusterInstances[HeroPortalCloneClusterIdx].ClipPlaneEnabled  = false;
+        }
+        ClearWheelClipPlanes();
+    }
+}
+
+void LobbyLifecycle::PlaceHeroVehicleForPortalStraddleTest(float PenetrationMeters) noexcept
+{
+    if (!HeroVehiclePhysicsActive || !HeroPhysics || !HeroVehicleRig || WorldScene.Portals.empty())
+    {
+        return;
+    }
+    const auto& P = WorldScene.Portals[0];
+    // Position car center so nose protrudes PenetrationMeters past World A Entry plane (X = 11.5 - 2.38 + PenetrationMeters)
+    const Axis3D TargetZUp {
+        P.Entry.CenterWorld.X - 2.38f + PenetrationMeters,
+        P.Entry.CenterWorld.Y,
+        0.0f
+    };
+    const Axis3D TargetYUp = ConvertVectorBetweenBases(
+        TargetZUp,
+        WorldCoordinateBasis::RightHandedZUp,
+        WorldCoordinateBasis::RightHandedYUp);
+    const Frontier::SimulationSpace::PhysicsSpace::RigidOrientationQuaternion IdentityQ { 0.0f, 0.0f, 0.0f, 1.0f };
+    HeroPhysics->TeleportBody(
+        HeroVehicleRig->QueryChassisBodyToken(),
+        { TargetYUp.X, TargetYUp.Y + HeroSettledChassisHeightY, TargetYUp.Z },
+        IdentityQ);
+    HeroPhysics->AssignBodyVelocity(HeroVehicleRig->QueryChassisBodyToken(), { 0.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f });
+
+    // Run 6 fixed physics substeps so front wheels query World B (Y = 18 m, friction 0.48) and rear wheels query World A (Y = 0 m, friction 1.12)!
+    Frontier::SimulationSpace::PhysicsSpace::VehicleControlDirective HoldBrake {};
+    HoldBrake.Category        = Frontier::SimulationSpace::PhysicsSpace::VehicleDirectiveCategory::DriverInput;
+    HoldBrake.BrakeNormalized = 0.65f;
+    (void)HeroVehicleRig->SubmitControlDirective(HoldBrake);
+    for (int S = 0; S < 6; ++S)
+    {
+        HeroVehicleRig->StepOnPhysicsThread(*HeroPhysics, 1.0 / 120.0);
+        HeroPhysics->Tick(1.0 / 120.0);
+    }
+
+    HeroCurrentPositionZUp   = TargetZUp;
+    HeroCurrentYawZUpDegrees = 0.0f;
+    (void)WorldRegister.AssignWorldTransform(
+        HeroVehicleEntityToken, TargetZUp.X, TargetZUp.Y, TargetZUp.Z, 0.0f, 0.0f, 0.0f);
+    if (const auto StraddleReading = HeroVehicleRig->AcquireVehicleReading(); StraddleReading.Valid())
+    {
+        SyncHeroWheelTransforms(&(*StraddleReading));
+    }
+    else
+    {
+        SyncHeroWheelTransforms(nullptr);
+    }
+    SyncHeroPortalStraddlingProjection();
+    (void)SceneSyncBridge.FlushRebuiltTransformsToScene(WorldRegister, WorldScene);
+}
+
+uint32_t LobbyLifecycle::QueryHeroPortalTransitCount() const noexcept
+{
+    return HeroVehicleRig ? HeroVehicleRig->QueryPortalTransitCount() : 0u;
+}
+
+uint32_t LobbyLifecycle::QueryHeroWheelPortalSide(uint32_t CornerIdx) const noexcept
+{
+    return HeroVehicleRig ? HeroVehicleRig->QueryWheelPortalSide(CornerIdx) : 0u;
+}
+
+void LobbyLifecycle::QueryHeroVehicleWorldPose(
+    Axis3D& OutPositionZUp,
+    float&  OutYawZUpDegrees) const noexcept
+{
+    OutPositionZUp   = HeroCurrentPositionZUp;
+    OutYawZUpDegrees = HeroCurrentYawZUpDegrees;
+}
+
+void LobbyLifecycle::ApplySimulationTime(double ElapsedSeconds) noexcept
+{
+    SimulationClockSeconds = std::max(0.0, ElapsedSeconds);
+    WorldScene.Atmosphere.SimulationSeconds = static_cast<float>(SimulationClockSeconds);
+    UpdateDynamicEmissiveOrb(SimulationClockSeconds);
+    (void)SceneSyncBridge.FlushRebuiltTransformsToScene(WorldRegister, WorldScene);
+}
+
 void LobbyLifecycle::TickSimulation(double FixedDeltaSeconds) noexcept
 {
     SimulationClockSeconds += FixedDeltaSeconds;
+    WorldScene.Atmosphere.SimulationSeconds = static_cast<float>(SimulationClockSeconds);
     const float Dt = static_cast<float>(std::clamp(FixedDeltaSeconds, 0.001, 0.05));
+
+    UpdateDynamicEmissiveOrb(SimulationClockSeconds);
 
     if (HeroVehiclePhysicsActive && HeroPhysics && HeroVehicleRig && HeroVehicleEntityToken.QueryValid())
     {
@@ -572,17 +1161,47 @@ void LobbyLifecycle::TickSimulation(double FixedDeltaSeconds) noexcept
         const auto Reading = HeroVehicleRig->AcquireVehicleReading();
         if (Reading.Valid())
         {
-            constexpr float ChassisGroundOffsetY = 0.41715f;
-            const Axis3D WorldZUp = ConvertVectorBetweenBases(
+            Axis3D WorldZUp = ConvertVectorBetweenBases(
                 { Reading->WorldPositionMeters.X,
-                  Reading->WorldPositionMeters.Y - ChassisGroundOffsetY,
+                  Reading->WorldPositionMeters.Y - HeroSettledChassisHeightY,
                   Reading->WorldPositionMeters.Z },
                 WorldCoordinateBasis::RightHandedYUp,
                 WorldCoordinateBasis::RightHandedZUp);
-            (void)WorldRegister.AssignWorldTransform(HeroVehicleEntityToken, WorldZUp.X, WorldZUp.Y, WorldZUp.Z);
+            WorldZUp.Z = std::max(0.0f, WorldZUp.Z);
+
+            // Extract chassis world yaw around +Z from Jolt Y-up orientation quaternion (+X forward)
+            const auto& Q = Reading->WorldOrientation;
+            const Axis3D FwdYUp {
+                1.0f - 2.0f * (Q.Y * Q.Y + Q.Z * Q.Z),
+                2.0f * (Q.X * Q.Y + Q.W * Q.Z),
+                2.0f * (Q.X * Q.Z - Q.W * Q.Y)
+            };
+            const Axis3D FwdZUp = ConvertVectorBetweenBases(
+                FwdYUp,
+                WorldCoordinateBasis::RightHandedYUp,
+                WorldCoordinateBasis::RightHandedZUp);
+            const float YawZUpDeg = std::atan2(FwdZUp.Y, FwdZUp.X) * Frontier::Constants::RadToDegFloat;
+
+            HeroCurrentPositionZUp   = WorldZUp;
+            HeroCurrentYawZUpDegrees = YawZUpDeg;
+
+            const float VisualDeltaYaw = YawZUpDeg - HeroVehicleBakedYawDeg;
+            (void)WorldRegister.AssignWorldTransform(
+                HeroVehicleEntityToken,
+                WorldZUp.X,
+                WorldZUp.Y,
+                WorldZUp.Z,
+                0.0f,
+                0.0f,
+                VisualDeltaYaw);
+
+            SyncHeroWheelTransforms(&(*Reading));
+            SyncHeroPortalStraddlingProjection();
         }
     }
 
+    // Flush dirty world transforms (including HeroVehicle live position & yaw) BEFORE simulation clears rebuild flags!
+    (void)SceneSyncBridge.FlushRebuiltTransformsToScene(WorldRegister, WorldScene);
     (void)World::ExecuteWorldSimulationSequence(WorldRegister, Dt, true);
     (void)SceneSyncBridge.FlushRebuiltTransformsToScene(WorldRegister, WorldScene);
 

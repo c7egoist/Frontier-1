@@ -13,6 +13,7 @@
 #include "Engine/GeometrySpace/Parametric/Intersection/CurveSurfaceIntersection.h"
 #include "Engine/GeometrySpace/Parametric/Intersection/IntersectionCurve.h"
 #include "Engine/GeometrySpace/Parametric/Local/RedundantConnectivity.h"
+#include "Engine/Constants/MathConstants.h"
 
 #include <algorithm>
 #include <array>
@@ -151,7 +152,7 @@ namespace
             if (Values[Index] > Before || Values[Index] > After) continue;
             double Left = Low + (High - Low) * (Index - 1) / SampleCount;                    // [-] - Bracket
             double Right = Low + (High - Low) * (Index + 1) / SampleCount;                   // [-] - Bracket
-            constexpr double Golden = 0.6180339887498949;                                    // [-] - (√5 − 1)/2
+            constexpr double Golden = Frontier::Constants::InverseGoldenRatio;                                    // [-] - (√5 − 1)/2
             for (int Iteration = 0; Iteration < 80; ++Iteration)
             {
                 const double Inner = Right - Golden * (Right - Left);                        // [-] - Lower probe
@@ -1280,6 +1281,14 @@ BooleanOutcome AssembleBoolean(ModelPartition& Partition, const GeneralFuseOutco
 
 static BooleanOutcome ComputeBooleanUntraced(ModelPartition& Partition, BodyToken First, BodyToken Second, BooleanOperation Operation, const GeneralFuseSettings& Settings, GeneralFuseStatistics* Statistics)
 {
+    const bool SolidOperationCondition = Operation == BooleanOperation::Union || Operation == BooleanOperation::Intersection
+                                      || Operation == BooleanOperation::Difference || Operation == BooleanOperation::ReversedDifference;
+    if (SolidOperationCondition && (Partition.Bodies.Resolve(First).Category == BodyCategory::Sheet || Partition.Bodies.Resolve(Second).Category == BodyCategory::Sheet))
+    {
+        BooleanOutcome Refused;
+        Refused.Refusal = "Boolean: solid boolean requires closed solid bodies (an argument is an open sheet)";
+        return Refused;
+    }
     const GeneralFuseOutcome Fuse = RunGeneralFuse(Partition, First, Second, Settings);
     if (Statistics != nullptr) *Statistics = Fuse.Statistics;
     return AssembleBoolean(Partition, Fuse, Operation, Settings.MaximalFacesEnabled);

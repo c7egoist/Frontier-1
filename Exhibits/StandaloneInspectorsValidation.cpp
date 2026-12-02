@@ -353,33 +353,41 @@ int main()
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, HeightFog1Tok, OutDir / "09-HeightFog-Overview.png"), "09-HeightFog-Overview.png");
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, CameraTok, OutDir / "10-Camera-Overview.png"), "10-Camera-Overview.png");
 
-    // All 8 Lighting Inspectors visual exhibits + pure-vector zero-upload proofs
+    // All 8 Lighting Inspectors visual exhibits + retained single-upload stability proofs
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PointLightTok, OutDir / "11-PointLight-Overview.png"), "11-PointLight-Overview.png");
-    AllOk &= VerifyRequirement(Inspectors.QueryPointLight().QueryPreviewUploads() == 0u, "Point Light radial falloff blueprint runs pure-vector (0 uploads)");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PointLightTok, OutDir / "11-PointLight-Overview.png");
+    AllOk &= VerifyRequirement(Inspectors.QueryPointLight().QueryPreviewUploads() == 1u, "Point Light radial falloff preview stays at 1 retained upload");
 
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, SpotLightTok, OutDir / "20-SpotLight-Overview.png"), "20-SpotLight-Overview.png");
-    AllOk &= VerifyRequirement(Inspectors.QuerySpotLight().QueryPreviewUploads() == 0u, "Spot Light beam envelope blueprint runs pure-vector (0 uploads)");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, SpotLightTok, OutDir / "20-SpotLight-Overview.png");
+    AllOk &= VerifyRequirement(Inspectors.QuerySpotLight().QueryPreviewUploads() == 1u, "Spot Light beam envelope preview stays at 1 retained upload");
 
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, IesLightTok, OutDir / "21-IesLight-Overview.png"), "21-IesLight-Overview.png");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, IesLightTok, OutDir / "21-IesLight-Overview.png");
     AllOk &= VerifyRequirement(
-        Inspectors.QueryIesLight().QueryPreviewUploads() == 0u &&
+        Inspectors.QueryIesLight().QueryPreviewUploads() == 1u &&
         Reg.AccessIesLight(IesLightTok, *Outliner.FindEntry(IesLightTok)).ProfilePresetIndex == 3u,
-        "IES Light auto-detects ECE Low Beam polar lobe & runs pure-vector (0 uploads)");
+        "IES Light auto-detects ECE Low Beam polar lobe & stays at 1 retained upload");
 
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, AreaLightTok, OutDir / "22-AreaLight-Overview.png"), "22-AreaLight-Overview.png");
-    AllOk &= VerifyRequirement(Inspectors.QueryAreaLight().QueryPreviewUploads() == 0u, "Area/Softbox Light aperture blueprint runs pure-vector (0 uploads)");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, AreaLightTok, OutDir / "22-AreaLight-Overview.png");
+    AllOk &= VerifyRequirement(Inspectors.QueryAreaLight().QueryPreviewUploads() == 1u, "Area/Softbox Light aperture preview stays at 1 retained upload");
 
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, TubeLightTok, OutDir / "23-TubeLight-Overview.png"), "23-TubeLight-Overview.png");
-    AllOk &= VerifyRequirement(Inspectors.QueryTubeLight().QueryPreviewUploads() == 0u, "Tube Light linear radiance blueprint runs pure-vector (0 uploads)");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, TubeLightTok, OutDir / "23-TubeLight-Overview.png");
+    AllOk &= VerifyRequirement(Inspectors.QueryTubeLight().QueryPreviewUploads() == 1u, "Tube Light linear radiance preview stays at 1 retained upload");
 
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, LedLightTok, OutDir / "24-LedLight-Overview.png"), "24-LedLight-Overview.png");
-    AllOk &= VerifyRequirement(Inspectors.QueryLedLight().QueryPreviewUploads() == 0u, "LED Emitter COB die-array blueprint runs pure-vector (0 uploads)");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, LedLightTok, OutDir / "24-LedLight-Overview.png");
+    AllOk &= VerifyRequirement(Inspectors.QueryLedLight().QueryPreviewUploads() == 1u, "LED Emitter COB die-array preview stays at 1 retained upload");
 
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, LedStripTok, OutDir / "25-LedStrip-Overview.png"), "25-LedStrip-Overview.png");
-    AllOk &= VerifyRequirement(Inspectors.QueryLedStrip().QueryPreviewUploads() == 0u, "LED Strip ribbon blueprint runs pure-vector (0 uploads)");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, LedStripTok, OutDir / "25-LedStrip-Overview.png");
+    AllOk &= VerifyRequirement(Inspectors.QueryLedStrip().QueryPreviewUploads() == 1u, "LED Strip ribbon preview stays at 1 retained upload");
 
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, EnvLightTok, OutDir / "12-EnvironmentLight-Overview.png"), "12-EnvironmentLight-Overview.png");
-    AllOk &= VerifyRequirement(Inspectors.QueryEnvironmentLight().QueryPreviewUploads() == 0u, "Environment Light hemisphere blueprint runs pure-vector (0 uploads)");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, EnvLightTok, OutDir / "12-EnvironmentLight-Overview.png");
+    AllOk &= VerifyRequirement(Inspectors.QueryEnvironmentLight().QueryPreviewUploads() == 1u, "Environment Light hemisphere preview stays at 1 retained upload");
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PostFxTok, OutDir / "13-PostProcess-Overview.png"), "13-PostProcess-Overview.png");
 
     // All 4 Geometry Categories visual exhibits + retained preview upload-count proofs
@@ -418,9 +426,10 @@ int main()
 
     // 4. F77/F78 Camera Settings Inspector (Render Type Hero + 4-col A/B/C/D + BudgetBar + Tracer)
     AllOk &= VerifyRequirement(RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, CamSetTok, OutDir / "26-CameraSettings-Overview.png"), "26-CameraSettings-Overview.png");
+    (void)RenderInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, CamSetTok, OutDir / "26-CameraSettings-Overview.png");
     AllOk &= VerifyRequirement(
-        Inspectors.QueryCameraSettings().QueryPreviewUploads() == 0u,
-        "Camera Settings Render Type hero runs pure-vector (0 uploads)");
+        Inspectors.QueryCameraSettings().QueryPreviewUploads() == 1u,
+        "Camera Settings Render Type hero stays at 1 retained upload");
 
     auto& CamSet = Reg.AccessCameraSettings(CamSetTok);
     CamSet.PbrFillGain = 1.65f;

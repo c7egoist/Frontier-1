@@ -12,6 +12,8 @@
 #include "Engine/GeometrySpace/Analysis/CurvatureAnalysis.h"
 #include "Engine/MaterialSpace/EnergyCompensation/DirectionalAlbedoIntegral.h"
 #include "Engine/MaterialSpace/Scattering/BlackbodyEmission.h"
+#include "Engine/Mathematics/LinearColors.h"
+#include "Engine/ColourSpace/TransferFunction.h"
 
 #include <algorithm>
 #include <array>
@@ -42,20 +44,10 @@ namespace
     return CrossZ * ThetaOverSin;
 }
 
-[[nodiscard]] float EncodeLinearToSrgb(float LinearVal) noexcept
-{
-    const float C = std::clamp(LinearVal, 0.0f, 1.0f);
-    return (C <= 0.0031308f) ? (12.92f * C) : (1.055f * std::pow(C, 1.0f / 2.4f) - 0.055f);
-}
 
 [[nodiscard]] Mathematics::LinearRGB ApplyAcesFilmic(Mathematics::LinearRGB Hdr) noexcept
 {
-    const auto Curve = [](float X) noexcept -> float
-    {
-        const float V = std::max(0.0f, X * 0.85f);
-        return std::clamp((V * (2.51f * V + 0.03f)) / (V * (2.43f * V + 0.59f) + 0.14f), 0.0f, 1.0f);
-    };
-    return { Curve(Hdr.R), Curve(Hdr.G), Curve(Hdr.B) };
+    return Frontier::ColourSpace::ApplyAcesFilmicRgb(Hdr, 0.85f);
 }
 
 } // namespace
@@ -203,28 +195,80 @@ Mathematics::LinearRGB LinearCosineLightIntegration::EvaluateVisibilityGatedQuad
     }
     const float DiffuseFormFactor = IntegrateClippedQuadCosineFormFactor(DiffuseLocal);
 
-    // 2. GGX-Fitted Inverse LTC Transform M^{-1} mapping rough GGX lobe into canonical cosine distribution!
-    const float Alpha = std::clamp(Mat.Specular.Roughness * Mat.Specular.Roughness, 0.004f, 1.0f);
-    const float SinV  = std::sqrt(std::max(0.0f, 1.0f - NdotV * NdotV));
-    // Rational fit to Heitz 2016 M^{-1} shear & anisotropic width parameters (exact mirror peak at R + roughness widening!)
-    const float InvScaleX = 1.0f / std::max(0.04f, Alpha * (0.85f + 0.15f * NdotV));
-    const float InvScaleY = 1.0f / std::max(0.04f, Alpha);
-    const float ShearXZ   = -SinV / std::max(0.08f, NdotV + Alpha);
+    // 2. Dominant-Lobe GGX LTC Transform aligned strictly to mirror reflection R = (-SinV, 0, +NdotV) blended to N at high roughness!
+    const float Alpha    = std::clamp(Mat.Specular.Roughness * Mat.Specular.Roughness, 0.004f, 1.0f);
+    const float SinV     = std::sqrt(std::max(0.0f, 1.0f - NdotV * NdotV));
+    const float DomBlend = (1.0f - Alpha) * (std::sqrt(std::max(0.0f, 1.0f - Alpha)) + Alpha);
+    const Mathematics::Axis3D LobeZ = Mathematics::NormalizeAxis(
+        { -SinV * DomBlend, 0.0f, (1.0f - DomBlend) + DomBlend * NdotV },
+        { 0.0f, 0.0f, 1.0f });
+    const Mathematics::Axis3D LobeX { LobeZ.Z, 0.0f, -LobeZ.X };
+    const float InvScaleX = 1.0f / std::max(0.03f, Alpha * (1.15f + 0.45f * NdotV));
+    const float InvScaleY = 1.0f / std::max(0.03f, Alpha * (1.35f + 0.25f * NdotV));
 
-    std::array<Mathematics::Axis3D, 4u> SpecularLocal {};
+    // Clip diffuse quad to upper hemisphere Z >= 0 first, then map into the mirror-centered GGX cosine lobe
+    std::array<Mathematics::Axis3D, 8u> HorizonPoly {};
+    uint32_t HorizonCount = 0u;
     for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
     {
-        const Mathematics::Axis3D D = DiffuseLocal[Idx];
-        // Reflect/shear around view mirror direction in (T1, T2, N) frame & scale by 1/Alpha!
-        const float MirrorX = -D.X * NdotV + D.Z * SinV;
-        const float MirrorZ =  D.X * SinV  + D.Z * NdotV;
-        SpecularLocal[Idx] = {
-            (MirrorX + ShearXZ * MirrorZ * Alpha) * InvScaleX,
-            D.Y * InvScaleY,
-            MirrorZ,
-        };
+        const Mathematics::Axis3D Cur  = DiffuseLocal[Idx];
+        const Mathematics::Axis3D Next = DiffuseLocal[(Idx + 1u) & 3u];
+        const bool CurAbove            = (Cur.Z >= 0.0f);
+        const bool NextAbove           = (Next.Z >= 0.0f);
+        if (CurAbove) HorizonPoly[HorizonCount++] = Cur;
+        if (CurAbove != NextAbove)
+        {
+            const float T = Cur.Z / (Cur.Z - Next.Z);
+            Mathematics::Axis3D Hit = Cur + (Next - Cur) * T;
+            Hit.Z = 0.0f;
+            HorizonPoly[HorizonCount++] = Hit;
+        }
     }
-    const float SpecFormFactor = IntegrateClippedQuadCosineFormFactor(SpecularLocal);
+
+    float SpecFormFactor = 0.0f;
+    if (HorizonCount >= 3u)
+    {
+        std::array<Mathematics::Axis3D, 8u> SpecClipped {};
+        uint32_t SpecCount = 0u;
+        for (uint32_t Idx = 0u; Idx < HorizonCount; ++Idx)
+        {
+            const Mathematics::Axis3D D0 = HorizonPoly[Idx];
+            const Mathematics::Axis3D D1 = HorizonPoly[(Idx + 1u) % HorizonCount];
+            const Mathematics::Axis3D C0 {
+                Mathematics::EvaluateDot(D0, LobeX) * InvScaleX,
+                D0.Y * InvScaleY,
+                Mathematics::EvaluateDot(D0, LobeZ),
+            };
+            const Mathematics::Axis3D C1 {
+                Mathematics::EvaluateDot(D1, LobeX) * InvScaleX,
+                D1.Y * InvScaleY,
+                Mathematics::EvaluateDot(D1, LobeZ),
+            };
+            const bool A0 = (C0.Z >= 0.0f);
+            const bool A1 = (C1.Z >= 0.0f);
+            if (A0) SpecClipped[SpecCount++] = C0;
+            if (A0 != A1)
+            {
+                const float T = C0.Z / (C0.Z - C1.Z);
+                Mathematics::Axis3D Hit = C0 + (C1 - C0) * T;
+                Hit.Z = 0.0f;
+                SpecClipped[SpecCount++] = Hit;
+            }
+        }
+        if (SpecCount >= 3u)
+        {
+            for (uint32_t Idx = 0u; Idx < SpecCount; ++Idx)
+            {
+                SpecClipped[Idx] = Mathematics::NormalizeAxis(SpecClipped[Idx], { 0.0f, 0.0f, 1.0f });
+            }
+            float ContourSum = 0.0f;
+            for (uint32_t Idx = 0u; Idx < SpecCount; ++Idx)
+            {
+                ContourSum += IntegrateSphericalPolygonEdgeZ(SpecClipped[Idx], SpecClipped[(Idx + 1u) % SpecCount]);
+            }
+            SpecFormFactor = std::clamp(std::fabs(ContourSum) / Constants::TauFloat, 0.0f, 1.0f);
+        }
+    }
 
     // Combine with 4 KB DirectionalAlbedoSheet & F0/F82 Fresnel!
     const auto& AlbedoSheet = MaterialSpace::InspectGlobalDirectionalAlbedoSheet();
@@ -279,7 +323,7 @@ struct DirectEmissiveTri
         if (Prim.MaterialOrdinal >= MatCount) continue;
         const auto& Mat = MaterialRegister.InspectAuthoredMaterial(Prim.MaterialOrdinal);
         const auto Emit = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(Mat.PorosityLight);
-        if ((0.2126f * Emit.R + 0.7152f * Emit.G + 0.0722f * Emit.B) <= 1.0e-5f) continue;
+        if (Frontier::Mathematics::EvaluateRec709Luminance(Emit) <= 1.0e-5f) continue;
 
         const Mathematics::Axis3D P0 = Prim.Corner0;
         const Mathematics::Axis3D P1 = Prim.Corner0 + Prim.Edge01;
@@ -602,7 +646,7 @@ DirectLightingOutput LinearCosineLightIntegration::EvaluateDirectLightingFrameWi
             for (uint32_t RIdx = 0u; RIdx < AoRays; ++RIdx)
             {
                 const float U1    = (static_cast<float>(RIdx) + 0.5f) / static_cast<float>(AoRays);
-                const float Phi   = static_cast<float>(RIdx) * 2.39996323f + RotOffset;
+                const float Phi   = static_cast<float>(RIdx) * Frontier::Constants::GoldenAngleRadiansFloat + RotOffset;
                 const float SinT  = std::sqrt(U1);
                 const float CosT  = std::sqrt(std::max(0.0f, 1.0f - U1));
                 const Mathematics::Axis3D LocalRay { SinT * std::cos(Phi), SinT * std::sin(Phi), CosT };
@@ -705,9 +749,9 @@ DirectLightingOutput LinearCosineLightIntegration::EvaluateDirectLightingFrameWi
                     SkyFillRadiance.B * 0.50f,
                 };
                 const auto Tone = ApplyAcesFilmic(Out.DirectHdrRadiance[Off]);
-                Out.ToneMappedSrgb8[Off * 4u + 0u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Tone.R) * 255.0f));
-                Out.ToneMappedSrgb8[Off * 4u + 1u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Tone.G) * 255.0f));
-                Out.ToneMappedSrgb8[Off * 4u + 2u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Tone.B) * 255.0f));
+                Out.ToneMappedSrgb8[Off * 4u + 0u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.R) * 255.0f));
+                Out.ToneMappedSrgb8[Off * 4u + 1u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.G) * 255.0f));
+                Out.ToneMappedSrgb8[Off * 4u + 2u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.B) * 255.0f));
                 continue;
             }
 
@@ -853,9 +897,9 @@ DirectLightingOutput LinearCosineLightIntegration::EvaluateDirectLightingFrameWi
 
             Out.DirectHdrRadiance[Off] = Hdr;
             const auto Tone = ApplyAcesFilmic(Hdr);
-            Out.ToneMappedSrgb8[Off * 4u + 0u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Tone.R) * 255.0f));
-            Out.ToneMappedSrgb8[Off * 4u + 1u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Tone.G) * 255.0f));
-            Out.ToneMappedSrgb8[Off * 4u + 2u] = static_cast<uint8_t>(std::round(EncodeLinearToSrgb(Tone.B) * 255.0f));
+            Out.ToneMappedSrgb8[Off * 4u + 0u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.R) * 255.0f));
+            Out.ToneMappedSrgb8[Off * 4u + 1u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.G) * 255.0f));
+            Out.ToneMappedSrgb8[Off * 4u + 2u] = static_cast<uint8_t>(std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.B) * 255.0f));
         }
     }
     };

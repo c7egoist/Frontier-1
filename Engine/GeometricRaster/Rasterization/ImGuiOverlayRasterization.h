@@ -84,6 +84,28 @@ public:
         return Stats;
     }
 
+    void SetPresentModePreference(bool VSyncFifoEnabled) noexcept
+    {
+        if (RequestedVSyncFifo != VSyncFifoEnabled)
+        {
+            RequestedVSyncFifo = VSyncFifoEnabled;
+            if (Stats.LiveWindowSwapchain)
+            {
+                PendingPresentModeRebuild = true;
+            }
+        }
+    }
+
+    [[nodiscard]] bool QueryVSyncFifoEnabled() const noexcept
+    {
+        return RequestedVSyncFifo;
+    }
+
+    [[nodiscard]] VkPresentModeKHR QueryActivePresentMode() const noexcept
+    {
+        return ActivePresentMode;
+    }
+
     [[nodiscard]] std::string_view QueryLastPresentationDiagnostic() const noexcept
     {
         return LastPresentationDiagnostic;
@@ -110,7 +132,7 @@ private:
     [[nodiscard]] bool RebuildSwapchainOrOffscreenTarget(uint32_t WidthPx, uint32_t HeightPx);
     [[nodiscard]] bool InitializeUpstreamImGuiBackend(std::string* OptionalDiagnostic);
     void               TeardownUpstreamImGuiBackend() noexcept;
-    void               DestroyTargetAttachments() noexcept;
+    void               DestroyTargetAttachments(bool PreserveSwapchainForHandoff = false) noexcept;
     [[nodiscard]] VkDescriptorSet EnsureTextureUploaded(ImTextureData* SourceTex, bool FontAtlasTexture);
 
     VulkanInterchange*                                      BoundDevice           = nullptr;
@@ -166,6 +188,9 @@ private:
     uint64_t                                                      TexturePresentSerial = 0ull;
     std::string                                                   LastPresentationDiagnostic {};
     OverlayRasterizationStats                                   Stats                 {};
+    bool                                                        RequestedVSyncFifo    = false;
+    bool                                                        PendingPresentModeRebuild = false;
+    VkPresentModeKHR                                            ActivePresentMode     = VK_PRESENT_MODE_FIFO_KHR;
 };
 
 } // namespace Frontier::GeometricRaster

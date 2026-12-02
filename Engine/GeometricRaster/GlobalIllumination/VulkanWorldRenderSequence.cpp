@@ -8,12 +8,14 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
+#include "Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h"
 #include "Engine/Lifecycle/ThoughtLog.h"
 #include "Engine/GeometricRaster/Atmosphere/CloudNoiseVolume.h"
 #include "Engine/GeometricRaster/Atmosphere/J2000BrightStarRepository.h"
 #include "Engine/GeometricRaster/Atmosphere/LensFlareSequence.h"
 #include "Engine/GeometrySpace/Analysis/CurvatureAnalysis.h"
 #include "Engine/MaterialSpace/Scattering/BlackbodyEmission.h"
+#include "Engine/Constants/EngineConstants.h"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <unordered_map>
 
 namespace Frontier::GeometricRaster
@@ -47,36 +50,31 @@ struct GpuLocalCloudVolumeStd140
 {
     float CenterShape[4]          {};
     float HalfExtentYaw[4]        {};
-    float DensityCovScaleSides[4] {};
-    float WindVelCurl[4]          {};
-    float SoftAnisoPad[4]         {};
+    float DensityCovScaleSides[4]  {};
+    float WindVelCurl[4]           {};
+    float FormErosionAnisoSteps[4] {};
 };
 
 static_assert(sizeof(GpuLocalCloudVolumeStd140) == 80u, "GpuLocalCloudVolumeStd140 must equal 80 bytes.");
 
 struct VolumetricCloudUniformStd140
 {
-    float                         OriginTimeVector[4]      {};
-    float                         SunAxisToggle[4]         {};
-    float                         SolarIrradianceExt[4]    {};
-    float                         SkyColorWind[4]          {};
-    float                         DeckGeometry[4]          {};
-    float                         DeckOptics[4]            {};
-    float                         WindVectorOcclude[4]     {};
-    float                         LocalCenterExt[4]        {};
-    float                         LocalExtentFraction[4]   {};
-    float                         LocalDensityPhase[4]     {};
-    float                         FormationOptics[4]       {};
-    float                         CloudShadowOptics[4]     {};
-    float                         CloudPassControl[4]      {};
-    float                         WindForceMeta[4]         {};
-    float                         CloudToaSolarIrrad[4]    {};
-    float                         CloudSkyAmbient[4]       {};
-    float                         CloudAtmoStrengths[4]    {};
-    float                         CloudAirScalesCyclone[4] {};
-    GpuLocalCloudVolumeStd140     LocalClouds[8]           {};
+    float                         OriginTimeVector[4]       {};
+    float                         SunAxisToggle[4]          {};
+    float                         SolarIrradianceExt[4]     {};
+    float                         DeckGeometry[4]           {};
+    float                         FormationOptics[4]        {};
+    float                         WindVectorOcclude[4]      {};
+    float                         CloudPassControl[4]       {};
+    float                         WindForceMeta[4]          {};
+    float                         CloudAtmoStrengths[4]     {};
+    float                         CloudAirScalesCyclone[4]  {};
+    float                         CloudPhaseAbsorbPowder[4] {};
+    float                         CloudAlbedoErosion[4]     {};
+    float                         CloudSkyAmbient[4]        {};
+    GpuLocalCloudVolumeStd140     LocalClouds[8]            {};
 };
-static_assert(sizeof(VolumetricCloudUniformStd140) == 928u, "VolumetricCloudUniformStd140 must equal 928 bytes.");
+static_assert(sizeof(VolumetricCloudUniformStd140) == 848u, "VolumetricCloudUniformStd140 must equal 848 bytes.");
 
 struct GpuLocalFogVolumeStd140
 {
@@ -85,9 +83,10 @@ struct GpuLocalFogVolumeStd140
     float DensityCovScaleSides[4] {};
     float WindVelCurl[4]          {};
     float TintAniso[4]            {};
+    float AbsorbShadowFalloffSteps[4]     {};
 };
 
-static_assert(sizeof(GpuLocalFogVolumeStd140) == 80u, "GpuLocalFogVolumeStd140 must equal 80 bytes.");
+static_assert(sizeof(GpuLocalFogVolumeStd140) == 96u, "GpuLocalFogVolumeStd140 must equal 96 bytes.");
 
 struct VolumetricFogUniformStd140
 {
@@ -99,10 +98,11 @@ struct VolumetricFogUniformStd140
     float                         GodRayParams0[4] {};
     float                         GodRayParams1[4] {};
     float                         GodRayTint[4]    {};
+    float                         AerialTintPad[4] {};
     GpuLocalFogVolumeStd140       LocalFogs[8]     {};
 };
 
-static_assert(sizeof(VolumetricFogUniformStd140) == 768u, "VolumetricFogUniformStd140 must equal 768 bytes.");
+static_assert(sizeof(VolumetricFogUniformStd140) == 912u, "VolumetricFogUniformStd140 must equal 912 bytes.");
 
 struct GpuMoonDescriptorStd140
 {
@@ -168,6 +168,16 @@ struct GpuRawStarSpecStd140
 
 static_assert(sizeof(GpuRawStarSpecStd140) == 32u, "GpuRawStarSpecStd140 must equal 32 bytes.");
 
+struct GpuCockpitDisplaySurfaceStd140
+{
+    float    OriginGain[4]   {}; // xyz = World bottom-left corner, w = LuminanceGain
+    float    RightWidth[4]   {}; // xyz = Unit U-axis, w = WidthMeters
+    float    UpHeight[4]     {}; // xyz = Unit V-axis, w = HeightMeters
+    uint32_t AtlasMeta[4]    {}; // x = WidthPx, y = HeightPx, z = TexelOffset, w = Flags (bit0=Enabled, bit1=AdditiveOptical)
+};
+
+static_assert(sizeof(GpuCockpitDisplaySurfaceStd140) == 64u, "GpuCockpitDisplaySurfaceStd140 must equal 64 bytes.");
+
 struct WorldViewportUniformBlockStd140
 {
     float                        CameraOriginTanX[4]        {};
@@ -193,23 +203,207 @@ struct WorldViewportUniformBlockStd140
     VolumetricFogUniformStd140   FogParams                        {};
     CelestialFieldUniformStd140  CelestialParams                  {};
     LensFlareUniformStd140       LensFlareParams                  {};
-    float                        GlobalDistanceFineCenterSpan[4]     {};
-    float                        GlobalDistanceCoarseCenterSpan[4]   {};
-    uint32_t                     GlobalDistanceBakeControl[4]        {};
-    int32_t                      GlobalDistanceFineToroidalCell[4]   {};
-    int32_t                      GlobalDistanceCoarseToroidalCell[4] {};
-    uint32_t                     GlobalDistanceSlabBounds[4]         {};
-    uint32_t                     SelectionOutlineSpan[4]             {}; // x=FirstClusterOrd, y=ClusterCount, z/w=Reserved
-    float                        SelectionOutlineColorWidth[4]       {}; // xyz=LinearOutlineRGB, w=WidthPx
-    float                        PostProcessParams[4]                {}; // x=ExposureGain, y=Saturation, z=Contrast, w=Vignette
-    float                        MotionBlurParams0[4]                {}; // x=Enabled(0/1), y=ShutterScale*Intensity, z=SampleCount, w=MaxBlurRadiusPx
-    float                        MotionBlurParams1[4]                {}; // x=VelocityOverrideU, y=VelocityOverrideV, z=Style, w=DirAngleOrSpin
-    float                        PrevCameraOriginTanX[4]             {}; // xyz=PrevOrigin, w=PrevTanHalfFovX
-    float                        PrevCameraForwardValid[4]           {}; // xyz=PrevForward, w=PrevValid
-    float                        PrevCameraRightTanY[4]              {}; // xyz=PrevRight, w=PrevTanHalfFovY
-    float                        PrevCameraUpPad[4]                  {}; // xyz=PrevUp, w=Reserved
+    uint32_t                     GiControlParams[4]               {}; // x=Reserved, y=ShadowCascadeIdx, z=SurfelGiTier, w=HiZGtao(bit0=en, 8..15=strength)
+    float                        SurfelGiParams[4]                {}; // x=SurfelGiIntensity, y=SurfelMaxTraceDistanceM, z=HiZGtaoSearchRadiusM, w=bit_cast<float>(Slices|(Steps<<8))
+    uint32_t                     SelectionOutlineSpan[4]          {}; // x=FirstClusterOrd, y=ClusterCount, z=EmissiveShadowRayBudget, w=Reserved
+    float                        SelectionOutlineColorWidth[4]    {}; // xyz=LinearOutlineRGB, w=WidthPx
+    float                        PostProcessParams[4]             {}; // x=ExposureGain, y=Saturation, z=Contrast, w=Vignette
+    float                        MotionBlurParams0[4]             {}; // x=Enabled(0/1), y=ShutterScale*Intensity, z=SampleCount, w=MaxBlurRadiusPx
+    float                        MotionBlurParams1[4]             {}; // x=VelocityOverrideU, y=VelocityOverrideV, z=Style, w=DirAngleOrSpin
+    float                        PrevCameraOriginTanX[4]          {}; // xyz=PrevOrigin, w=PrevTanHalfFovX
+    float                        PrevCameraForwardValid[4]        {}; // xyz=PrevForward, w=PrevValid
+    float                        PrevCameraRightTanY[4]           {}; // xyz=PrevRight, w=PrevTanHalfFovY
+    float                        PrevCameraUpPad[4]               {}; // xyz=PrevUp, w=TemporalHistoryValid
+    GpuCockpitDisplaySurfaceStd140 CockpitDisplays[4]             {}; // [0]=HMI, [1]=Cluster, [2]=WindshieldHUD, [3]=OnScreenHUD
+    uint32_t                     GiPortalCounts[4]                {}; // x=EmissiveClusters, y=Reserved, z=Surfels, w=Portals|(ClipRanges<<8)
+    uint32_t                     SurfelStepControl[4]             {}; // x=SurfelPhase, y=EmissiveTris, z=Flags, w=CwbvhTlasNodeCount
 };
-static_assert(sizeof(WorldViewportUniformBlockStd140) == 3152u, "WorldViewportUniformBlockStd140 must equal 3152 bytes.");
+static_assert(sizeof(WorldViewportUniformBlockStd140) == 3440u, "WorldViewportUniformBlockStd140 must equal 3440 bytes.");
+
+struct GpuClusterTriAttrib32
+{
+    uint32_t PackedNormal0   = 0u;
+    uint32_t PackedNormal1   = 0u;
+    uint32_t PackedNormal2   = 0u;
+    uint32_t PackedMetaMat   = 0u; // bits 0..15 = MaterialSlot (0 = inherit instance), bits 16..23 = SeamEdgeMask
+    uint32_t PackedUv0       = 0u;
+    uint32_t PackedUv1       = 0u;
+    uint32_t PackedUv2       = 0u;
+    uint32_t SourceFaceIndex = 0u;
+};
+static_assert(sizeof(GpuClusterTriAttrib32) == 32u, "GpuClusterTriAttrib32 must equal 32 bytes.");
+
+struct GpuClusterHeader128
+{
+    float    SphereCenterRadius[4]  {}; // xyz = local sphere center, w = radius
+    float    BoundsMinTriStart[4]   {}; // xyz = local AABB min, w = bit_cast<float>(GlobalTriStart)
+    float    BoundsMaxMeta[4]       {}; // xyz = local AABB max, w = bit_cast<float>(TriCount | (Lod<<16) | (DomMat<<24))
+    float    NormalConeSinCutoff[4] {}; // xyz = cone axis, w = sin(cutoff)
+    float    SelfLodSphere[4]       {}; // xyz = self LOD sphere center, w = radius
+    float    CoarserLodSphere[4]    {}; // xyz = coarser LOD sphere center, w = radius
+    float    ErrorsAndGroups[4]     {}; // x = SelfErr, y = CoarserErr, z = bit_cast<float>(ProdGroup), w = bit_cast<float>(EnclGroup)
+    uint32_t PoolOffsets[4]         {}; // x = MeshVertexBase, y = MaxHierLvl, z = ClusterOrdInAsset, w = ClusterMatCoarsestAllowed
+};
+static_assert(sizeof(GpuClusterHeader128) == 128u, "GpuClusterHeader128 must equal 128 bytes.");
+
+struct GpuClusterInstance128
+{
+    float    LocalToWorldRow0[4]   {};
+    float    LocalToWorldRow1[4]   {};
+    float    LocalToWorldRow2[4]   {};
+    float    NormalToWorldRow0[4]  {}; // xyz = row 0, w = MaxAxisScale
+    float    NormalToWorldRow1[4]  {}; // xyz = row 1, w = MinAxisScale
+    float    NormalToWorldRow2[4]  {}; // xyz = row 2, w = bit_cast<float>(DefaultMaterialSlot)
+    uint32_t ClusterSpanMeta[4]    {}; // x = AssetClusterBase, y = AssetClusterCount, z = GlobalClusterPrefixStart, w = Flags
+    float    PrevTranslationPad[4] {}; // xyz = PrevTranslation, w = bit_cast<float>(InstanceOrdinal)
+};
+static_assert(sizeof(GpuClusterInstance128) == 128u, "GpuClusterInstance128 must equal 128 bytes.");
+
+struct GpuClusterCullUniforms256
+{
+    float    CamOriginTanX[4]        {};
+    float    CamRightTanY[4]         {};
+    float    CamUpNearZ[4]           {};
+    float    CamForwardFarZ[4]       {};
+    float    PrevCamOriginTanX[4]    {};
+    float    PrevCamRightTanY[4]     {};
+    float    PrevCamUpNearZ[4]       {};
+    float    PrevCamForwardFarZ[4]   {};
+    float    LodAndViewportParams[4] {};
+    uint32_t CountsAndFlags[4]       {};
+    uint32_t ControlMask[4]          {};
+    uint32_t ReservedPad[4]          {};
+};
+static_assert(sizeof(GpuClusterCullUniforms256) == 192u, "GpuClusterCullUniforms256 must equal 192 bytes.");
+
+struct GpuHiZBuildUniforms16
+{
+    uint32_t SrcDstDims[4] {};
+};
+static_assert(sizeof(GpuHiZBuildUniforms16) == 16u, "GpuHiZBuildUniforms16 must equal 16 bytes.");
+
+struct GpuDrawIndirectCmd16
+{
+    uint32_t VertexCount   = 0u;
+    uint32_t InstanceCount = 0u;
+    uint32_t FirstVertex   = 0u;
+    uint32_t FirstInstance = 0u;
+};
+static_assert(sizeof(GpuDrawIndirectCmd16) == 16u, "GpuDrawIndirectCmd16 must equal 16 bytes.");
+
+[[nodiscard]] inline uint16_t PackIeeeFloat16(float Val) noexcept
+{
+    uint32_t Bits = 0u;
+    std::memcpy(&Bits, &Val, sizeof(Bits));
+    const uint32_t Sign = (Bits >> 16u) & 0x8000u;
+    const int32_t  Exp  = static_cast<int32_t>((Bits >> 23u) & 0xFFu) - 127;
+    const uint32_t Mant = Bits & 0x007FFFFFu;
+    if (Exp > 15)
+    {
+        return static_cast<uint16_t>(Sign | 0x7BFFu); // clamp finite max half
+    }
+    if (Exp < -14)
+    {
+        if (Exp < -24)
+        {
+            return static_cast<uint16_t>(Sign);
+        }
+        const uint32_t SubMant = (Mant | 0x00800000u) >> static_cast<uint32_t>(-14 - Exp + 13);
+        return static_cast<uint16_t>(Sign | SubMant);
+    }
+    const uint32_t HalfExp  = static_cast<uint32_t>(Exp + 15) << 10u;
+    const uint32_t HalfMant = (Mant + 0x00001000u) >> 13u;
+    return static_cast<uint16_t>(Sign | (HalfExp + HalfMant));
+}
+
+[[nodiscard]] inline uint32_t PackClusterUvHalf2(float U, float V) noexcept
+{
+    const float SafeU = std::isfinite(U) ? std::clamp(U, -65000.0f, 65000.0f) : 0.0f;
+    const float SafeV = std::isfinite(V) ? std::clamp(V, -65000.0f, 65000.0f) : 0.0f;
+    return static_cast<uint32_t>(PackIeeeFloat16(SafeU)) |
+           (static_cast<uint32_t>(PackIeeeFloat16(SafeV)) << 16u);
+}
+
+[[nodiscard]] inline float BitCastU32ToF32(uint32_t Bits) noexcept
+{
+    float Out = 0.0f;
+    std::memcpy(&Out, &Bits, sizeof(Out));
+    return Out;
+}
+
+[[nodiscard]] std::array<VkDescriptorType, 53u> MakeWorldComputeSlotTypes() noexcept
+{
+    std::array<VkDescriptorType, 53u> SlotTypes {};
+    SlotTypes.fill(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    SlotTypes[0]  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    SlotTypes[27] = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;          // PrimaryVisImg2D
+    SlotTypes[36] = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; // PrimaryVisDepthTex2D (Reversed-Z D32 for Hi-Z GTAO & SSR)
+    return SlotTypes;
+}
+
+struct GpuEmissiveTriangle80
+{
+    float VertexAPad[4]     {}; // xyz = V0, w = float(ClusterOrdinal)
+    float VertexBPad[4]     {}; // xyz = V1, w = AreaM2
+    float VertexCPad[4]     {}; // xyz = V2, w = Reserved
+    float UnitNormalPad[4]  {}; // xyz = Outward Unit Normal, w = Reserved
+    float LinearRadiance[4] {}; // xyz = Linear Radiance RGB, w = LumWeight
+};
+static_assert(sizeof(GpuEmissiveTriangle80) == 80u, "GpuEmissiveTriangle80 must equal 80 bytes.");
+
+struct GpuEmissiveCluster64
+{
+    float    CenterRadius[4]     {}; // xyz = Flux-weighted Center, w = BoundRadiusMeters
+    float    MeanNormalSphere[4] {}; // xyz = Mean Normal, w = AnalyticalSphereRadius (>0 => spherical luminaire)
+    float    MeanRadianceArea[4] {}; // xyz = Mean Linear Radiance, w = TotalAreaM2
+    uint32_t TriRangeMask[4]    {}; // x = FirstTri, y = TriCount, z = Flags (bit0=Spherical), w = ClusterInstanceIdx
+};
+static_assert(sizeof(GpuEmissiveCluster64) == 64u, "GpuEmissiveCluster64 must equal 64 bytes.");
+
+struct GpuSurfel96
+{
+    float PositionRadius[4]   {}; // xyz = World Pos, w = DiskRadiusMeters
+    float NormalArea[4]       {}; // xyz = Unit Normal, w = DiskAreaM2
+    float DiffuseAlbedoPad[4] {}; // xyz = Matte Albedo, w = Metalness
+    float DirectExitance[4]   {}; // xyz = Pass 0 Direct Exitance (Albedo * DirectIrr / Pi), w = Valid
+    float BounceExitance[4]   {}; // xyz = Pass 1 Total Exitance (Direct + Bounce), w = InstanceOrdinal
+    float EmissiveSelfPad[4]  {}; // xyz = Self Emissive Radiance, w = Flags
+};
+static_assert(sizeof(GpuSurfel96) == 96u, "GpuSurfel96 must equal 96 bytes.");
+
+struct GpuPortalPair544
+{
+    float EntryCenterHalfW[4]    {};
+    float EntryRightHalfH[4]     {};
+    float EntryUpRimThick[4]     {};
+    float EntryNormalRegion[4]   {};
+    float EntryRimColorShape[4]  {};
+
+    float ExitCenterPolySides[4] {};
+    float ExitRightVertCount[4]  {};
+    float ExitUpMask[4]         {};
+    float ExitNormalRegion[4]    {};
+    float ExitRimColorPad[4]     {};
+
+    float EntrySkyUpper[4]      {};
+    float EntrySkyLower[4]     {};
+    float EntrySunDirPad[4]      {};
+    float EntrySunRadPad[4]      {};
+    float ExitSkyUpper[4]       {};
+    float ExitSkyLower[4]      {};
+    float ExitSunDirPad[4]       {};
+    float ExitSunRadPad[4]       {};
+
+    float CustomPolyVerts[16][4] {};
+};
+static_assert(sizeof(GpuPortalPair544) == 544u, "GpuPortalPair544 must equal 544 bytes.");
+
+struct GpuClipPlaneRange32
+{
+    uint32_t ClusterRangePad[4] {}; // x = FirstGlobalCluster, y = LastGlobalClusterExcl, z = Enabled, w = Reserved
+    float    ClipPlaneWorld[4]  {}; // xyz = Unit Normal, w = Offset D (keep dot(P, N) + D >= 0)
+};
+static_assert(sizeof(GpuClipPlaneRange32) == 32u, "GpuClipPlaneRange32 must equal 32 bytes.");
 
 struct GpuShadedTriangle96
 {
@@ -243,21 +437,6 @@ struct GpuPhotometricLamp64
 };
 
 static_assert(sizeof(GpuPhotometricLamp64) == 64u, "GpuPhotometricLamp64 must equal 64 bytes.");
-
-struct GpuDynamicLocalSdfInstance144
-{
-    float    WorldToLocalRow0[4]     {}; // xyz = R^T row 0 / scale.x, w = -dot(row0, T)
-    float    WorldToLocalRow1[4]     {}; // xyz = R^T row 1 / scale.y, w = -dot(row1, T)
-    float    WorldToLocalRow2[4]     {}; // xyz = R^T row 2 / scale.z, w = -dot(row2, T)
-    float    LocalToWorldNormRow0[4] {}; // xyz = R row 0,             w = UniformWorldScale
-    float    LocalToWorldNormRow1[4] {}; // xyz = R row 1,             w = VoxelSpacing.z
-    float    LocalToWorldNormRow2[4] {}; // xyz = R row 2,             w = Reserved
-    float    LocalMinPad[4]          {}; // xyz = LocalMin,            w = VoxelSpacing.x
-    float    LocalMaxPad[4]          {}; // xyz = LocalMax / HalfExt,  w = VoxelSpacing.y
-    uint32_t ResolutionOffset[4]     {}; // x = ResX|(ResY<<16), y = ResZ|(ShapeCode<<16), z = VoxelFloatOffset, w = MaterialSlot|(Active<<16)
-};
-
-static_assert(sizeof(GpuDynamicLocalSdfInstance144) == 144u, "GpuDynamicLocalSdfInstance144 must equal 144 bytes.");
 
 struct QuantizedPositionKey
 {
@@ -321,41 +500,22 @@ struct QuantizedCornerTriangleEntry
 }
 
 //------------------------------------------------------------------------------------------------------------------------
-//                                        UDF CLIPMAP & BILATERAL DENOISE CONSTANTS
+//                                           BILATERAL DENOISE CONSTANTS
 //------------------------------------------------------------------------------------------------------------------------
 
 constexpr float    FallbackLocalHalfExtentMeters = 0.40f;                  // [m]     - Default half-extent when pyramid empty
 constexpr float    MinimumValidScaleFloor        = 1.0e-4f;                // [-]     - Minimum positive world scale threshold
-constexpr float    DatumChangeToleranceMeters    = 1.0e-4f;                // [m]     - Minimum ground datum shift triggering sync
-constexpr float    AutoPyramidMinSpanMeters      = 0.08f;                  // [m]     - Minimum axis span for on-demand UDF bake
-constexpr float    AutoPyramidTargetCells        = 40.0f;                  // [count] - Target longest-axis cell count per pyramid
-constexpr float    AutoPyramidMinPitchMeters     = 0.035f;                 // [m]     - Finest voxel pitch for on-demand pyramid UDF
-constexpr uint32_t AutoPyramidAlignmentQuantum   = 4u;                     // [count] - Brick alignment multiple for pyramid UDF
-constexpr uint32_t AutoPyramidMinAxisCells       = 12u;                    // [count] - Minimum axis cells for on-demand pyramid UDF
-constexpr uint32_t AutoPyramidMaxAxisCells       = 44u;                    // [count] - Maximum axis cells for on-demand pyramid UDF
-constexpr float    AutoPyramidMarginFraction     = 0.08f;                  // [-]     - Exterior AABB padding fraction of max span
-constexpr float    AutoPyramidMinMarginMeters    = 0.06f;                  // [m]     - Minimum exterior AABB padding around pyramid
-constexpr float    AutoPyramidMaxMarginMeters    = 0.28f;                  // [m]     - Maximum exterior AABB padding around pyramid
-constexpr float    MinimumGroundDeckSpanMeters   = 16.0f;                  // [m]     - Minimum XY span classifying analytic ground slab
-constexpr float    MaximumGroundDeckHeightMeters = 1.30f;                  // [m]     - Maximum Z thickness classifying ground slab
-constexpr float    MaximumGroundDeckTiltDegrees  = 0.5f;                   // [deg]   - Maximum yaw tolerance for horizontal ground slab
-constexpr uint32_t PackedResolutionMask16        = 0xFFFFu;                // [mask]  - 16-bit mask packing XYZ grid resolutions
-constexpr uint32_t PackedUpperWordShift16        = 16u;                    // [idx]   - Upper 16-bit shift inside 32-bit word
-constexpr uint32_t PackedUpperWordShift32        = 32u;                    // [idx]   - Upper 32-bit shift inside 64-bit signature
 constexpr uint32_t DebugChannelShadedLit         = 0u;                     // [id]    - Full shaded radiometric viewport output
 constexpr uint32_t DebugChannelSunShadow         = 8u;                     // [id]    - Direct solar shadow diagnostic view
-constexpr uint32_t DebugChannelFilteredAo        = 9u;                     // [id]    - Bilaterally denoised UDF ambient occlusion
+constexpr uint32_t DebugChannelFilteredAo        = 9u;                     // [id]    - Bilaterally denoised ambient occlusion
 constexpr uint32_t DebugChannelSpecular          = 11u;                    // [id]    - Specular indirect lighting diagnostic view
-constexpr uint32_t DebugChannelDistanceHeat      = 12u;                    // [id]    - UDF distance heatmap diagnostic view
-constexpr uint32_t DebugChannelRawUdfAo          = 15u;                    // [id]    - Unfiltered 12-ray UDF ambient occlusion
-constexpr uint32_t DebugChannelCascadeTint       = 16u;                    // [id]    - UDF cascade residency diagnostic view
 constexpr uint32_t EnableFinalToneStackBit       = 1u << 0u;               // [mask]  - Final step tone-stack & display output bit
-constexpr uint32_t EnableSpatialAoDenoiseBit     = 1u << 1u;               // [mask]  - Joint-bilateral UDF AO spatial filter bit
+constexpr uint32_t EnableSpatialAoDenoiseBit     = 1u << 1u;               // [mask]  - Joint-bilateral AO spatial filter bit
 constexpr uint32_t EnableSpatialSunDenoiseBit    = 1u << 2u;               // [mask]  - Joint-bilateral solar shadow filter bit
-constexpr uint32_t PenumbraMultiStepThreshold    = 4u;                     // [id]    - Penumbra preset ordinal enabling 3-step sun blur
-constexpr uint32_t BilateralDenoiseStepCount     = 3u;                     // [count] - À-trous bilateral spatial filter step count
+constexpr uint32_t EnableTemporalSvgfBit         = 1u << 4u;               // [mask]  - SVGF Step 0 temporal reprojection + moment accumulation bit
+constexpr uint32_t BilateralDenoiseStepCount     = 5u;                     // [count] - 5-step SVGF (Step 0 temporal+upsample, Steps 1..4 À-Trous 1/2/4/8)
 constexpr std::array<uint32_t, BilateralDenoiseStepCount> BilateralDenoiseStrides {{
-    1u, 2u, 4u
+    1u, 1u, 2u, 4u, 8u
 }};
 
 [[nodiscard]] bool ComputePyramidLocalBounds(
@@ -389,6 +549,8 @@ constexpr std::array<uint32_t, BilateralDenoiseStepCount> BilateralDenoiseStride
 //                                                      LIFECYCLE
 //------------------------------------------------------------------------------------------------------------------------
 
+VulkanWorldRenderSequence::VulkanWorldRenderSequence() = default;
+
 VulkanWorldRenderSequence::~VulkanWorldRenderSequence()
 {
     TeardownSequence();
@@ -396,7 +558,8 @@ VulkanWorldRenderSequence::~VulkanWorldRenderSequence()
 
 bool VulkanWorldRenderSequence::InitializeSequence(
     VulkanInterchange&           TargetDevice,
-    const std::filesystem::path& CompiledShaderDirectory)
+    const std::filesystem::path& CompiledShaderDirectory,
+    std::function<void()>        EventPumpCallback)
 {
     TeardownSequence();
     if (!TargetDevice.Ready())
@@ -404,198 +567,64 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         return false;
     }
 
+    ActiveEventPump = std::move(EventPumpCallback);
+    auto PumpEvents = [&]()
+    {
+        if (ActiveEventPump)
+        {
+            ActiveEventPump();
+        }
+    };
+
     BoundDevice = &TargetDevice;
+    constexpr uint64_t SixGibibytes = 6ull * 1024ull * 1024ull * 1024ull;
+    LowVramBudgetAdapter =
+        !TargetDevice.QueryHardwareAccelerated() ||
+        (TargetDevice.QueryDeviceLocalVramBytes() < SixGibibytes);
     CachedCompiledShaderDir = CompiledShaderDirectory;
     if (!DispatchEncoder.InitializeEncoder(BoundDevice, 128u))
     {
         BoundDevice = nullptr;
         return false;
     }
-
-    constexpr std::array<VkDescriptorType, 39u> SlotTypes {{
-        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, // 0:  WorldUniforms
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 1:  SceneBvhEntries
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 2:  SceneTriangles
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 3:  MaterialEntries
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 4:  OutDisplayRgba8
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 5:  SolarShadowDepthBuffer
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 6:  AccumulationHdrBuffer
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 7:  AtmosphericSkyViewLut
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 8:  LunarSurfaceAtlasTexels
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 9:  BakedLensFlareAtlasTexels
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 10: GBufPosMask
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 11: GBufNormAo
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 12: GBufDirectBase
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 13: GBufSunContrib
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 14: GBufAlbedo
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 15: PingShadowAo
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 16: PongShadowAo
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 17: CloudRadiometricBuffer
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 18: ProjectedCatalogStars
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 19: StellarTileBins
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 20: PlanetaryCloudNoise
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 21: RawCatalogStars
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 22: PhotometricProfileTables
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 23: PhotometricLampEntries
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 24: GlobalDistanceFieldBuffer
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 25: GlobalRadiosityFieldBuffer
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 26: PingIndirectIrradiance
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 27: PongIndirectIrradiance
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 28: GlobalSurfaceShellBuffer
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 29: LocalAssetSdfVoxelBuffer
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 30: DynamicLocalSdfInstanceBuffer
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 31: ActiveClusterBitmask
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, // 32: GdfFineTex3D
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, // 33: GdfCoarseTex3D
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, // 34: RadiosityMip0Tex3D
-        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, // 35: RadiosityCoarseTex3D
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          // 36: GdfBakeTargetImg3D
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          // 37: RadiosityBakeDstImg3D
-        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          // 38: PrimaryVisImg2D
-    }};
+    PumpEvents();
 
     const std::filesystem::path ShaderBinaryPath = CompiledShaderDirectory / "WorldViewportRadiometricCompute.comp.spv";
-    RadiometricProgramHandle = DispatchEncoder.RegisterProgram(
-        ShaderBinaryPath,
-        SlotTypes,
-        "ComputeEntry");
-    if (RadiometricProgramHandle == UINT32_MAX)
+    const std::filesystem::path DenoiseShaderPath = CompiledShaderDirectory / "WorldViewportDenoiseCompute.comp.spv";
+    if (!std::filesystem::exists(ShaderBinaryPath) || !std::filesystem::exists(DenoiseShaderPath))
     {
         const std::string PathText = ShaderBinaryPath.generic_string();
         std::fprintf(
             stderr,
-            "[FrontierWorld] WARNING: Failed to load GPU compute shader %s — falling back to CPU renderer.\n",
+            "[FrontierWorld] WARNING: Missing GPU compute shader %s — falling back to CPU renderer.\n",
             PathText.c_str());
         TeardownSequence();
         return false;
     }
 
-    const std::filesystem::path CloudShaderPath = CompiledShaderDirectory / "WorldViewportCloudCompute.comp.spv";
-    CloudLayerProgramHandle = DispatchEncoder.RegisterProgram(
-        CloudShaderPath,
-        SlotTypes,
-        "CloudComputeEntry");
-    if (CloudLayerProgramHandle == UINT32_MAX)
-    {
-        const std::string PathText = CloudShaderPath.generic_string();
-        std::fprintf(
-            stderr,
-            "[FrontierWorld] WARNING: Failed to load GPU cloud shader %s — falling back to CPU renderer.\n",
-            PathText.c_str());
-        TeardownSequence();
-        return false;
-    }
-
-    const std::filesystem::path HalfResShaderPath = CompiledShaderDirectory / "WorldViewportHalfResIndirectCompute.comp.spv";
-    HalfResIndirectProgramHandle = DispatchEncoder.RegisterProgram(
-        HalfResShaderPath,
-        SlotTypes,
-        "HalfResIndirectEntry");
-
-    const std::filesystem::path DenoiseShaderPath = CompiledShaderDirectory / "WorldViewportDenoiseCompute.comp.spv";
-    DenoiseProgramHandle = DispatchEncoder.RegisterProgram(
-        DenoiseShaderPath,
-        SlotTypes,
-        "DenoiseCompositeEntry");
-    if (DenoiseProgramHandle == UINT32_MAX)
-    {
-        const std::string PathText = DenoiseShaderPath.generic_string();
-        std::fprintf(
-            stderr,
-            "[FrontierWorld] WARNING: Failed to load GPU denoise shader %s — falling back to CPU renderer.\n",
-            PathText.c_str());
-        TeardownSequence();
-        return false;
-    }
-
-    const std::filesystem::path MotionBlurShaderPath = CompiledShaderDirectory / "WorldViewportMotionBlurCompute.comp.spv";
-    MotionBlurProgramHandle = DispatchEncoder.RegisterProgram(
-        MotionBlurShaderPath,
-        SlotTypes,
-        "MotionBlurPostEntry");
-
-    constexpr std::array<VkDescriptorType, 2u> SkySlotTypes {{
-        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-    }};
-    TransmittanceLutProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "TransmittanceLutCompute.comp.spv",
-        SkySlotTypes,
-        "TransmittanceLutComputeEntry");
-    MultiScatterLutProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "MultiScatterLutCompute.comp.spv",
-        SkySlotTypes,
-        "MultiScatterLutComputeEntry");
-    SkyViewLutProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "SkyViewTransmittanceCompute.comp.spv",
-        SkySlotTypes,
-        "ComputeEntry");
-
-    constexpr std::array<VkDescriptorType, 4u> StellarCullSlotTypes {{
-        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-    }};
-    StellarClearProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "StellarTileClearCompute.comp.spv",
-        StellarCullSlotTypes,
-        "ClearStellarTilesEntry");
-    StellarCullProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "StellarTileCullCompute.comp.spv",
-        StellarCullSlotTypes,
-        "ProjectCullStellarTilesEntry");
-
-    ShadowCascadeProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "WorldViewportShadowCascadeCompute.comp.spv",
-        SlotTypes,
-        "ShadowCascadeComputeEntry");
-    GlobalDistanceBakeProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "WorldViewportGlobalDistanceBake.comp.spv",
-        SlotTypes,
-        "GlobalDistanceBakeEntry");
-    GlobalRadiosityProgramHandle = DispatchEncoder.RegisterProgram(
-        CompiledShaderDirectory / "WorldViewportGlobalRadiosityBake.comp.spv",
-        SlotTypes,
-        "GlobalRadiosityBakeEntry");
+    // Defer ALL heavy viewport compute shaders (Radiometric 400KB, HalfResIndirect 102KB, Denoise 83KB,
+    // ShadowCascade, HighEnd, PathTracer, Clouds, SkyLUTs, InstanceTransform) to lazy first-use compilation
+    // backed by the single device-wide persistent VkPipelineCache so default 3D Surfel GI startup is instant.
+    RadiometricProgramHandle          = UINT32_MAX;
+    HalfResIndirectProgramHandle      = UINT32_MAX;
+    DenoiseProgramHandle              = UINT32_MAX;
+    CloudLayerProgramHandle           = UINT32_MAX;
+    BackgroundSkyProgramHandle        = UINT32_MAX;
+    VolumetricMediaProgramHandle      = UINT32_MAX;
+    MotionBlurProgramHandle           = UINT32_MAX;
+    TransmittanceLutProgramHandle     = UINT32_MAX;
+    MultiScatterLutProgramHandle      = UINT32_MAX;
+    SkyViewLutProgramHandle           = UINT32_MAX;
+    StellarClearProgramHandle         = UINT32_MAX;
+    StellarCullProgramHandle          = UINT32_MAX;
     HighEndBvhProgramHandle           = UINT32_MAX;
+    HighEndFastCwbvhProgramHandle     = UINT32_MAX;
+    HalfResHighEndGiProgramHandle     = UINT32_MAX;
     ViewportPathTraceProgramHandle    = UINT32_MAX;
+    ShadowCascadeProgramHandle        = UINT32_MAX;
     InstanceTransformBvhProgramHandle = UINT32_MAX;
     InstanceTransformTriProgramHandle = UINT32_MAX;
-    {
-        constexpr std::array<VkDescriptorType, 5u> TransformSlotTypes {{
-            VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, // 0: InstanceTransform
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 1: LocalBvhEntries
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 2: WorldBvhEntries
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 3: LocalTriangles
-            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 4: WorldTriangles
-        }};
-        const auto XformBvhPath = CompiledShaderDirectory / "WorldInstanceTransformBvh.comp.spv";
-        const auto XformTriPath = CompiledShaderDirectory / "WorldInstanceTransformTri.comp.spv";
-        if (std::filesystem::exists(XformBvhPath) && std::filesystem::exists(XformTriPath))
-        {
-            InstanceTransformBvhProgramHandle = DispatchEncoder.RegisterProgram(
-                XformBvhPath,
-                TransformSlotTypes,
-                "TransformBvhNodesEntry");
-            InstanceTransformTriProgramHandle = DispatchEncoder.RegisterProgram(
-                XformTriPath,
-                TransformSlotTypes,
-                "TransformTrianglesEntry");
-        }
-    }
-    if (TargetDevice.QueryHardwareAccelerated())
-    {
-        HighEndBvhProgramHandle = DispatchEncoder.RegisterProgram(
-            CompiledShaderDirectory / "WorldViewportHighEndCompute.comp.spv",
-            SlotTypes,
-            "HighEndBvhComputeEntry");
-        ViewportPathTraceProgramHandle = DispatchEncoder.RegisterProgram(
-            CompiledShaderDirectory / "WorldViewportPathTraceCompute.comp.spv",
-            SlotTypes,
-            "ViewportPathTraceEntry");
-        DispatchEncoder.PersistProgramCache();
-    }
+    PumpEvents();
 
     if (TargetDevice.QueryTimestampValidBits() > 0u)
     {
@@ -616,18 +645,15 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         }
     }
 
-    EnsureBufferCapacity(UniformBuffer, 8192ull * 12ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    EnsureBufferCapacity(UniformBuffer, 8192ull * 16ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     EnsureBufferCapacity(PrecomputeUniformBuffer, 8192ull * 24ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     EnsureBufferCapacity(InstanceTransformUniformBuffer, 256ull * 64ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     EnsureBufferCapacity(TopNodeStagingBuffer, 64ull * sizeof(SpatialAcceleration::WideTreeEntry), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     for (AsyncLiveFrameSlot& Slot : LiveFrameSlots)
     {
-        EnsureBufferCapacity(Slot.UniformBuffer, 8192ull * 12ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        EnsureBufferCapacity(Slot.UniformBuffer, 8192ull * 16ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     }
-    EnsureDeviceBufferCapacity(GlobalDistanceFieldBuffer, 2ull * 262144ull * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GlobalRadiosityFieldBuffer, 299520ull * sizeof(uint32_t) * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GlobalSurfaceShellBuffer, 262144ull * sizeof(uint32_t) * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    if (!EnsureVolume3DResources())
+    if (!EnsureSamplerResources())
     {
         TeardownSequence();
         return false;
@@ -727,48 +753,314 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         UploadToDeviceBuffer(PhotometricProfileTableBuffer, &ZeroFloat, sizeof(ZeroFloat), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         const GpuPhotometricLamp64 ZeroLamp {};
         UploadToDeviceBuffer(PhotometricLampEntryBuffer, &ZeroLamp, sizeof(ZeroLamp), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        UploadToDeviceBuffer(LocalAssetSdfVoxelBuffer, &ZeroFloat, sizeof(ZeroFloat), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        const GpuDynamicLocalSdfInstance144 ZeroInst {};
-        UploadToDeviceBuffer(DynamicLocalSdfInstanceBuffer, &ZeroInst, sizeof(ZeroInst), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const uint32_t ZeroAtlasTexel = 0u;
+        UploadHostVisibleBuffer(CockpitDisplayAtlasBuffer, &ZeroAtlasTexel, sizeof(ZeroAtlasTexel), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        CachedCockpitDisplayAtlasGen = 0ull;
+        const GpuEmissiveTriangle80 ZeroEmTri {};
+        UploadHostVisibleBuffer(EmissiveTriangleBuffer, &ZeroEmTri, sizeof(ZeroEmTri), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuEmissiveCluster64 ZeroEmCluster {};
+        UploadHostVisibleBuffer(EmissiveClusterBuffer, &ZeroEmCluster, sizeof(ZeroEmCluster), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuSurfel96 ZeroSurfel {};
+        UploadHostVisibleBuffer(SurfelRadiosityBuffer, &ZeroSurfel, sizeof(ZeroSurfel), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuPortalPair544 ZeroPortal {};
+        UploadHostVisibleBuffer(PortalPairBuffer, &ZeroPortal, sizeof(ZeroPortal), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuClipPlaneRange32 ZeroClip {};
+        UploadHostVisibleBuffer(ClipInstanceRangeBuffer, &ZeroClip, sizeof(ZeroClip), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        {
+            const std::array<float, 4u> ZeroFloat4 { 0.0f, 0.0f, 0.0f, 0.0f };
+            UploadToDeviceBuffer(CwbvhNodeBuffer, &ZeroFloat4, sizeof(ZeroFloat4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(CwbvhTriBuffer, &ZeroFloat4, sizeof(ZeroFloat4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const SpatialAcceleration::GpuCwbvhTriShading64 ZeroShade {};
+            UploadToDeviceBuffer(CwbvhTriShadingBuffer, &ZeroShade, sizeof(ZeroShade), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const SpatialAcceleration::GpuCwbvhTlasNode32 ZeroTlasNode {};
+            UploadToDeviceBuffer(CwbvhTlasNodeBuffer, &ZeroTlasNode, sizeof(ZeroTlasNode), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const SpatialAcceleration::GpuCwbvhTlasInstance128 ZeroTlasInst {};
+            UploadToDeviceBuffer(CwbvhTlasInstanceBuffer, &ZeroTlasInst, sizeof(ZeroTlasInst), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const uint32_t ZeroPrimIdx = 0u;
+            UploadToDeviceBuffer(CwbvhTlasPrimIndexBuffer, &ZeroPrimIdx, sizeof(ZeroPrimIdx), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            // Seed 1-element dummy instanced cluster buffers so compute bindings 43..48 are always valid
+            UploadToDeviceBuffer(ClusterVertexPoolBuffer, &ZeroFloat4, sizeof(ZeroFloat4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const std::array<uint32_t, 3u> ZeroTriIdx { 0u, 0u, 0u };
+            UploadToDeviceBuffer(ClusterIndexPoolBuffer, ZeroTriIdx.data(), sizeof(ZeroTriIdx), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const GpuClusterTriAttrib32 ZeroTriAttr {};
+            UploadToDeviceBuffer(ClusterTriAttribPoolBuffer, &ZeroTriAttr, sizeof(ZeroTriAttr), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const GpuClusterHeader128 ZeroClHeader {};
+            UploadToDeviceBuffer(ClusterHeaderPoolBuffer, &ZeroClHeader, sizeof(ZeroClHeader), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const GpuClusterInstance128 ZeroClInst {};
+            UploadToDeviceBuffer(ClusterInstanceTableBuffer, &ZeroClInst, sizeof(ZeroClInst), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const std::array<uint32_t, 2u> ZeroPrefix { 0u, 0u };
+            UploadToDeviceBuffer(InstanceClusterPrefixBuffer, ZeroPrefix.data(), sizeof(ZeroPrefix), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const std::array<uint32_t, 4u> ZeroDrawRec { 0u, 0u, 0u, 0u };
+            UploadToDeviceBuffer(VisibleClusterDrawBuffer, ZeroDrawRec.data(), sizeof(ZeroDrawRec), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(Phase2CandidateBuffer, ZeroDrawRec.data(), sizeof(ZeroDrawRec), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            const GpuDrawIndirectCmd16 ZeroIndCmd {};
+            UploadToDeviceBuffer(Phase1IndirectCmdBuffer, &ZeroIndCmd, sizeof(ZeroIndCmd), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            UploadToDeviceBuffer(Phase2IndirectCmdBuffer, &ZeroIndCmd, sizeof(ZeroIndCmd), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            const std::array<uint32_t, 8u> ZeroCounters {};
+            UploadHostVisibleBuffer(
+                IndirectCountersBuffer,
+                ZeroCounters.data(),
+                sizeof(ZeroCounters),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            const std::array<uint32_t, 4u> ZeroDisp { 0u, 1u, 1u, 0u };
+            UploadToDeviceBuffer(
+                Phase2DispatchIndirectBuffer,
+                ZeroDisp.data(),
+                sizeof(ZeroDisp),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
+            EnsureBufferCapacity(ClusterCullUniformBuffer, 256ull * kLiveFrameSlots, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            EnsureBufferCapacity(HiZBuildUniformBuffer, 256ull * 16ull * kLiveFrameSlots, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            InstancedClusterMaxDraws    = 1u;
+            CachedClusterPoolAssetSig   = 0ull;
+            CachedClusterInstanceSig    = 0ull;
+            ClusterVisStats             = {};
+            PrevHiZValid                = false;
+            UploadedCwbvhNodeCount       = 0u;
+            UploadedCwbvhTriCount        = 0u;
+            UploadedCwbvhTlasNodeCount   = 0u;
+            UploadedCwbvhInstanceCount   = 0u;
+            UploadedCwbvhUniqueBlasCount = 0u;
+            CachedCwbvhBlasTableSig      = 0ull;
+            CachedCwbvhTlasTransformSig  = 0ull;
+        }
+        UploadedEmissiveTriCount      = 0u;
+        UploadedEmissiveClusterCount  = 0u;
+        UploadedSurfelCount           = 0u;
+        UploadedPortalPairCount       = 0u;
+        UploadedClipRangeCount        = 0u;
+        CachedSurfelGeometrySignature = 0ull;
+        CachedDynamicMoveSignature    = 0ull;
+        CachedPhotometricSignature    = 0ull;
+        CachedEmissiveBufferSignature = 0ull;
+        CachedPortalBufferSignature   = 0ull;
+        CachedClipBufferSignature     = 0ull;
+        CachedSurfelLightSignature    = 0ull;
+        LastEmissiveInputSignature    = 0ull;
+        const SpatialAcceleration::WideTreeEntry ZeroBvhEntry {};
+        UploadToDeviceBuffer(BvhEntryBuffer, &ZeroBvhEntry, sizeof(ZeroBvhEntry), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuShadedTriangle96 ZeroShadedTri {};
+        UploadToDeviceBuffer(ShadedTriangleBuffer, &ZeroShadedTri, sizeof(ZeroShadedTri), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const GpuWorldMaterial80 ZeroMaterial {};
+        UploadHostVisibleBuffer(MaterialEntryBuffer, &ZeroMaterial, sizeof(ZeroMaterial), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        const std::array<float, 4u> ZeroSolarDepth { 60.0f, 60.0f, 60.0f, 60.0f };
+        UploadToDeviceBuffer(SolarShadowDepthBuffer, ZeroSolarDepth.data(), sizeof(ZeroSolarDepth), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         MaskSliceOffsetBytes = 256ull;
         EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         if (ActiveClusterMaskBuffer.HostAddress != nullptr)
         {
             std::memset(ActiveClusterMaskBuffer.HostAddress, 0xFF, static_cast<std::size_t>(MaskSliceOffsetBytes * 2ull));
         }
+        UploadedBvhCount              = 0u;
+        UploadedTriangleCount         = 0u;
+        UploadedMaterialCount         = 0u;
         UploadedPhotometricProfiles   = 0u;
         UploadedPhotometricLamps      = 0u;
-        UploadedLocalSdfInstanceCount = 0u;
-        CachedLocalSdfAssetSignature  = 0ull;
-        CachedLocalSdfOffsets.clear();
     }
     (void)InitializePrimaryVisRasterPipeline();
+    (void)EnsurePrimaryVisTargets(1u, 1u);
+    PumpEvents();
+    (void)InitializeInstancedClusterPipelines();
+    PumpEvents();
     if (UniformBuffer.BufferHandle != VK_NULL_HANDLE)
     {
+        SequenceInitialized = true;
         std::fprintf(
             stdout,
-            "[FrontierWorld] VulkanWorldRenderSequence active on %.*s (Hardware GPU: %s, GPU ShadowCascade: %s, HW VisBuffer: %s, HalfRes AO/GI: %s)\n",
+            "[FrontierWorld] VulkanWorldRenderSequence active on %.*s (Hardware GPU: %s, Lazy Compute Shaders: YES, HW VisBuffer: %s, InstancedClusterVis: %s)\n",
             static_cast<int>(TargetDevice.QueryAdapterName().size()),
             TargetDevice.QueryAdapterName().data(),
             TargetDevice.QueryHardwareAccelerated() ? "YES" : "NO (Software ICD)",
-            ShadowCascadeProgramHandle != UINT32_MAX ? "YES" : "NO",
             PrimaryVisPipeline != VK_NULL_HANDLE ? "YES" : "NO",
-            HalfResIndirectProgramHandle != UINT32_MAX ? "YES" : "NO");
+            InstancedClusterVisReady
+                ? (TargetDevice.QueryDrawIndirectCountSupported() ? "YES (vkCmdDrawIndirectCount)" : "YES (vkCmdDrawIndirect)")
+                : "NO");
         std::fflush(stdout);
+
+        SurfelGiPass = std::make_unique<SurfelGiRenderPass>();
+        if (!SurfelGiPass->Initialize(BoundDevice, CompiledShaderDirectory, ActiveEventPump))
+        {
+            std::fprintf(stderr, "[VulkanWorldRenderSequence] WARNING: SurfelGiRenderPass failed to initialize (falling back to legacy SurfelGI path)\n");
+            SurfelGiPass.reset();
+        }
+        DispatchEncoder.PersistProgramCache();
+        LaunchBackgroundIsaPrewarm();
         return true;
     }
     return false;
 }
 
+void VulkanWorldRenderSequence::LaunchBackgroundIsaPrewarm()
+{
+    HarvestBackgroundIsaPrewarm(true);
+    if (BoundDevice == nullptr || !BoundDevice->Ready() || !BoundDevice->QueryHardwareAccelerated())
+    {
+        return;
+    }
+
+    std::vector<uint8_t> SeedBlob = BoundDevice->ExportSharedIsaRepositoryBytes();
+    const VkDevice       Dev      = BoundDevice->AccessDevice();
+    const std::filesystem::path ShaderDir = CachedCompiledShaderDir;
+
+    BackgroundIsaCancelRequested.store(false, std::memory_order_relaxed);
+    BackgroundIsaReady.store(false, std::memory_order_relaxed);
+    BackgroundIsaRepository = VK_NULL_HANDLE;
+
+    BackgroundIsaPrewarmThread = std::thread(
+        [this, Dev, ShaderDir, Seed = std::move(SeedBlob)]()
+        {
+            VkPipelineCacheCreateInfo RepoSpec {};
+            RepoSpec.sType           = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+            RepoSpec.initialDataSize = Seed.size();
+            RepoSpec.pInitialData    = Seed.empty() ? nullptr : Seed.data();
+
+            VkPipelineCache LocalRepo = VK_NULL_HANDLE;
+            if (vkCreatePipelineCache(Dev, &RepoSpec, nullptr, &LocalRepo) != VK_SUCCESS || LocalRepo == VK_NULL_HANDLE)
+            {
+                BackgroundIsaReady.store(true, std::memory_order_release);
+                return;
+            }
+
+            const auto SlotTypes = MakeWorldComputeSlotTypes();
+            std::array<VkDescriptorSetLayoutBinding, 53u> LayoutEntries {};
+            for (uint32_t B = 0u; B < 53u; ++B)
+            {
+                LayoutEntries[B].binding         = B;
+                LayoutEntries[B].descriptorType  = SlotTypes[B];
+                LayoutEntries[B].descriptorCount = 1u;
+                LayoutEntries[B].stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT;
+            }
+            VkDescriptorSetLayoutCreateInfo SetSpec {};
+            SetSpec.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+            SetSpec.bindingCount = static_cast<uint32_t>(LayoutEntries.size());
+            SetSpec.pBindings    = LayoutEntries.data();
+
+            VkDescriptorSetLayout SetLayout = VK_NULL_HANDLE;
+            if (vkCreateDescriptorSetLayout(Dev, &SetSpec, nullptr, &SetLayout) != VK_SUCCESS)
+            {
+                vkDestroyPipelineCache(Dev, LocalRepo, nullptr);
+                BackgroundIsaReady.store(true, std::memory_order_release);
+                return;
+            }
+
+            VkPipelineLayoutCreateInfo PipeLayoutSpec {};
+            PipeLayoutSpec.sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+            PipeLayoutSpec.setLayoutCount = 1u;
+            PipeLayoutSpec.pSetLayouts    = &SetLayout;
+
+            VkPipelineLayout PipeLayout = VK_NULL_HANDLE;
+            if (vkCreatePipelineLayout(Dev, &PipeLayoutSpec, nullptr, &PipeLayout) != VK_SUCCESS)
+            {
+                vkDestroyDescriptorSetLayout(Dev, SetLayout, nullptr);
+                vkDestroyPipelineCache(Dev, LocalRepo, nullptr);
+                BackgroundIsaReady.store(true, std::memory_order_release);
+                return;
+            }
+
+            struct DeferredComputeTarget
+            {
+                const char* SpirvFilename;
+                const char* EntryName;
+            };
+            constexpr std::array<DeferredComputeTarget, 9u> Targets {{
+                { "WorldViewportDenoiseCompute.comp.spv",          "DenoiseCompositeEntry"         },
+                { "WorldViewportHalfResHighEndGiCompute.comp.spv", "HalfResHighEndGiEntry"         },
+                { "WorldViewportHighEndFastCompute.comp.spv",      "HighEndFastCwbvhEntry"         },
+                { "WorldViewportHighEndCompute.comp.spv",          "HighEndBvhComputeEntry"        },
+                { "WorldViewportPathTraceCompute.comp.spv",        "ViewportPathTraceEntry"        },
+                { "WorldViewportHalfResIndirectCompute.comp.spv",  "HalfResIndirectEntry"          },
+                { "WorldViewportRadiometricCompute.comp.spv",      "ComputeEntry"                  },
+                { "WorldViewportBackgroundSkyCompute.comp.spv",    "BackgroundSkyCompositeEntry"   },
+                { "WorldViewportVolumetricMediaCompute.comp.spv",  "VolumetricMediaCompositeEntry" },
+            }};
+
+            for (const DeferredComputeTarget& Target : Targets)
+            {
+                if (BackgroundIsaCancelRequested.load(std::memory_order_relaxed) || BoundDevice->QueryDeviceLost())
+                {
+                    break;
+                }
+                const std::filesystem::path SpvPath = ShaderDir / Target.SpirvFilename;
+                if (!std::filesystem::exists(SpvPath))
+                {
+                    continue;
+                }
+                VkShaderModule ShaderMod = BoundDevice->LoadShaderBinary(SpvPath);
+                if (ShaderMod == VK_NULL_HANDLE)
+                {
+                    continue;
+                }
+                VkComputePipelineCreateInfo ComputeSpec {};
+                ComputeSpec.sType              = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+                ComputeSpec.stage.sType        = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+                ComputeSpec.stage.stage        = VK_SHADER_STAGE_COMPUTE_BIT;
+                ComputeSpec.stage.module       = ShaderMod;
+                ComputeSpec.stage.pName        = Target.EntryName;
+                ComputeSpec.layout             = PipeLayout;
+
+                VkPipeline WarmProgram = VK_NULL_HANDLE;
+                if (vkCreateComputePipelines(Dev, LocalRepo, 1u, &ComputeSpec, nullptr, &WarmProgram) == VK_SUCCESS &&
+                    WarmProgram != VK_NULL_HANDLE)
+                {
+                    vkDestroyPipeline(Dev, WarmProgram, nullptr);
+                }
+                vkDestroyShaderModule(Dev, ShaderMod, nullptr);
+            }
+
+            vkDestroyPipelineLayout(Dev, PipeLayout, nullptr);
+            vkDestroyDescriptorSetLayout(Dev, SetLayout, nullptr);
+            BackgroundIsaRepository = LocalRepo;
+            BackgroundIsaReady.store(true, std::memory_order_release);
+        });
+}
+
+void VulkanWorldRenderSequence::HarvestBackgroundIsaPrewarm(bool BlockUntilFinished) noexcept
+{
+    if (!BackgroundIsaPrewarmThread.joinable())
+    {
+        if (BackgroundIsaRepository != VK_NULL_HANDLE && BoundDevice != nullptr && BoundDevice->Ready())
+        {
+            BoundDevice->MergeExternalIsaRepository(BackgroundIsaRepository);
+            vkDestroyPipelineCache(BoundDevice->AccessDevice(), BackgroundIsaRepository, nullptr);
+            BackgroundIsaRepository = VK_NULL_HANDLE;
+        }
+        return;
+    }
+    if (!BlockUntilFinished && !BackgroundIsaReady.load(std::memory_order_acquire))
+    {
+        return;
+    }
+    if (BlockUntilFinished)
+    {
+        BackgroundIsaCancelRequested.store(true, std::memory_order_relaxed);
+    }
+    BackgroundIsaPrewarmThread.join();
+    if (BackgroundIsaRepository != VK_NULL_HANDLE)
+    {
+        if (BoundDevice != nullptr && BoundDevice->Ready())
+        {
+            BoundDevice->MergeExternalIsaRepository(BackgroundIsaRepository);
+            vkDestroyPipelineCache(BoundDevice->AccessDevice(), BackgroundIsaRepository, nullptr);
+        }
+        BackgroundIsaRepository = VK_NULL_HANDLE;
+    }
+}
+
 void VulkanWorldRenderSequence::TeardownSequence() noexcept
 {
+    HarvestBackgroundIsaPrewarm(true);
+    if (SurfelGiPass)
+    {
+        SurfelGiPass->Teardown();
+        SurfelGiPass.reset();
+    }
     if (BoundDevice != nullptr && BoundDevice->Ready())
     {
         FlushAllAsyncDispatches();
         vkDeviceWaitIdle(BoundDevice->AccessDevice());
         ReapRetiredDisplayImages(true);
+        ReapRetiredPrimaryVisTargets(true);
         ReleasePrimaryVisResources();
-        ReleaseVolume3DResources();
+        ReleaseSamplerResources();
         if (TimestampQueryPool != VK_NULL_HANDLE)
         {
             vkDestroyQueryPool(BoundDevice->AccessDevice(), TimestampQueryPool, nullptr);
@@ -805,9 +1097,17 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         BoundDevice->ReleaseBuffer(AtmosphericSkyViewLutBuffer);
         BoundDevice->ReleaseBuffer(LunarSurfaceAtlasBuffer);
         BoundDevice->ReleaseBuffer(BakedLensFlareAtlasBuffer);
+        BoundDevice->ReleaseBuffer(CockpitDisplayAtlasBuffer);
+        BoundDevice->ReleaseBuffer(EmissiveTriangleBuffer);
+        BoundDevice->ReleaseBuffer(EmissiveClusterBuffer);
+        BoundDevice->ReleaseBuffer(SurfelRadiosityBuffer);
+        BoundDevice->ReleaseBuffer(PortalPairBuffer);
+        BoundDevice->ReleaseBuffer(ClipInstanceRangeBuffer);
+        CachedCockpitDisplayAtlasGen = 0ull;
         BoundDevice->ReleaseBuffer(GBufPosMaskBuffer);
         BoundDevice->ReleaseBuffer(GBufNormAoBuffer);
         BoundDevice->ReleaseBuffer(GBufDirectBaseBuffer);
+        BoundDevice->ReleaseBuffer(PickReadbackBuffer);
         BoundDevice->ReleaseBuffer(GBufSunContribBuffer);
         BoundDevice->ReleaseBuffer(GBufAlbedoBuffer);
         BoundDevice->ReleaseBuffer(PingShadowAoBuffer);
@@ -819,28 +1119,60 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         BoundDevice->ReleaseBuffer(StellarTileBinsBuffer);
         BoundDevice->ReleaseBuffer(PhotometricProfileTableBuffer);
         BoundDevice->ReleaseBuffer(PhotometricLampEntryBuffer);
-        BoundDevice->ReleaseBuffer(GlobalDistanceFieldBuffer);
-        BoundDevice->ReleaseBuffer(GlobalRadiosityFieldBuffer);
         BoundDevice->ReleaseBuffer(PingIndirectIrradianceBuffer);
         BoundDevice->ReleaseBuffer(PongIndirectIrradianceBuffer);
-        BoundDevice->ReleaseBuffer(GlobalSurfaceShellBuffer);
-        BoundDevice->ReleaseBuffer(LocalAssetSdfVoxelBuffer);
-        BoundDevice->ReleaseBuffer(DynamicLocalSdfInstanceBuffer);
+        BoundDevice->ReleaseBuffer(PingDirectDiffuseBuffer);
+        BoundDevice->ReleaseBuffer(PongDirectDiffuseBuffer);
         BoundDevice->ReleaseBuffer(ActiveClusterMaskBuffer);
+        BoundDevice->ReleaseBuffer(CwbvhNodeBuffer);
+        BoundDevice->ReleaseBuffer(CwbvhTriBuffer);
+        BoundDevice->ReleaseBuffer(CwbvhTriShadingBuffer);
+        BoundDevice->ReleaseBuffer(CwbvhTlasNodeBuffer);
+        BoundDevice->ReleaseBuffer(CwbvhTlasInstanceBuffer);
+        BoundDevice->ReleaseBuffer(CwbvhTlasPrimIndexBuffer);
+        for (DeviceBufferResource& Stage : CwbvhTlasStagingRing)
+        {
+            BoundDevice->ReleaseBuffer(Stage);
+        }
+        PendingTlasGpuCopy = false;
+        BoundDevice->ReleaseBuffer(TemporalIndirectBufferA);
+        BoundDevice->ReleaseBuffer(TemporalIndirectBufferB);
+        BoundDevice->ReleaseBuffer(TemporalMomentsBufferA);
+        BoundDevice->ReleaseBuffer(TemporalMomentsBufferB);
+        ReleaseInstancedClusterResources();
         BoundDevice->ReleaseImage2D(DisplayOutputImage2D);
     }
+    CwbvhBlasCache.clear();
+    ActiveCwbvhBlasTable.clear();
+    ActiveCwbvhNodeBases.clear();
+    ActiveCwbvhTriBasesFloat4.clear();
+    ActiveCwbvhShadingBases.clear();
+    UploadedCwbvhNodeCount       = 0u;
+    UploadedCwbvhTriCount        = 0u;
+    UploadedCwbvhTlasNodeCount   = 0u;
+    UploadedCwbvhInstanceCount   = 0u;
+    UploadedCwbvhUniqueBlasCount = 0u;
+    CachedCwbvhBlasTableSig      = 0ull;
+    CachedCwbvhTlasTransformSig  = 0ull;
     RetiredDisplayImages.clear();
     AssetClusterTreeCache.clear();
-    PreparedPyramidVolumes.clear();
     ResidentClusterInstances.clear();
+    LastRenderedPickWidthPx     = 0u;
+    LastRenderedPickHeightPx    = 0u;
+    LastRenderedUsedSurfelGi    = false;
+    HasValidRadiometricPickGBuf = false;
     TopBranchGateRules.clear();
     FinestClusterMaskWords.clear();
     ViewportClusterMaskWords.clear();
     DispatchEncoder.TeardownEncoder();
+    SequenceInitialized               = false;
     RadiometricProgramHandle          = UINT32_MAX;
     CloudLayerProgramHandle           = UINT32_MAX;
     HalfResIndirectProgramHandle      = UINT32_MAX;
+    HalfResHighEndGiProgramHandle     = UINT32_MAX;
     DenoiseProgramHandle              = UINT32_MAX;
+    BackgroundSkyProgramHandle        = UINT32_MAX;
+    VolumetricMediaProgramHandle      = UINT32_MAX;
     MotionBlurProgramHandle           = UINT32_MAX;
     TransmittanceLutProgramHandle     = UINT32_MAX;
     MultiScatterLutProgramHandle      = UINT32_MAX;
@@ -848,9 +1180,8 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     StellarClearProgramHandle         = UINT32_MAX;
     StellarCullProgramHandle          = UINT32_MAX;
     ShadowCascadeProgramHandle        = UINT32_MAX;
-    GlobalDistanceBakeProgramHandle   = UINT32_MAX;
-    GlobalRadiosityProgramHandle      = UINT32_MAX;
     HighEndBvhProgramHandle           = UINT32_MAX;
+    HighEndFastCwbvhProgramHandle     = UINT32_MAX;
     ViewportPathTraceProgramHandle    = UINT32_MAX;
     InstanceTransformBvhProgramHandle = UINT32_MAX;
     InstanceTransformTriProgramHandle = UINT32_MAX;
@@ -864,24 +1195,19 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     UploadedCatalogStarCount        = 0u;
     UploadedPhotometricProfiles     = 0u;
     UploadedPhotometricLamps        = 0u;
-    UploadedLocalSdfInstanceCount   = 0u;
-    CachedLocalSdfAssetSignature    = 0ull;
-    CachedDynamicSdfSignature       = 0ull;
+    ActiveEventPump                 = nullptr;
     ActiveClipFocusWorld            = { 0.0f, 0.0f, 0.0f };
     LastFineShadowFocusWorld        = { 0.0f, 0.0f, 0.0f };
     LastCoarseShadowFocusWorld      = { 0.0f, 0.0f, 0.0f };
-    LastFineGdfFocusWorld           = { 0.0f, 0.0f, 0.0f };
-    LastCoarseGdfFocusWorld         = { 0.0f, 0.0f, 0.0f };
     ActiveClipFocusInitialized      = false;
     CascadeFocusInitialized         = false;
-    FineToroidalValid               = false;
-    CoarseToroidalValid             = false;
-    PendingFineGeometryReset        = true;
-    PendingCoarseGeometryReset      = true;
-    DistanceFieldStats              = {};
-    ActiveAnalyticGroundPlaneZ       = UnsetAnalyticGroundPlaneZ;
-    ActiveAnalyticGroundMaterialSlot = 0u;
-    CachedLocalSdfOffsets.clear();
+    CachedSurfelGeometrySignature   = 0ull;
+    CachedDynamicMoveSignature      = 0ull;
+    CachedPhotometricSignature      = 0ull;
+    CachedEmissiveBufferSignature   = 0ull;
+    CachedPortalBufferSignature     = 0ull;
+    CachedClipBufferSignature       = 0ull;
+    CachedSurfelLightSignature      = 0ull;
     MaskSliceOffsetBytes            = 256ull;
     CachedNaniteCutSignature        = 0u;
     CachedResidentTransformSig      = 0u;
@@ -891,11 +1217,15 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
     FrameSequenceIndex              = 0u;
     BoundDevice                     = nullptr;
     SceneUploadedOnce               = false;
-    GlobalDistanceFieldReady        = false;
     SkyViewLutValid                 = false;
     LastSkyViewUniformSnapshot.fill(0u);
-    LastRadiosityLightingSignature  = 0ull;
+    LastEmissiveInputSignature      = 0ull;
     HasPrevMotionBlurCameraBasis    = false;
+    TemporalHistoryFlip             = false;
+    TemporalHistoryValid            = false;
+    TemporalHistoryWidthPx          = 0u;
+    TemporalHistoryHeightPx         = 0u;
+    TemporalHistoryEngineIndex      = UINT32_MAX;
     UploadedBvhCount                = 0u;
     UploadedTriangleCount           = 0u;
     UploadedClusterSlotCount        = 0u;
@@ -904,15 +1234,76 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
 
 bool VulkanWorldRenderSequence::QueryReady() const noexcept
 {
-    return BoundDevice != nullptr && BoundDevice->Ready() &&
-           RadiometricProgramHandle != UINT32_MAX &&
-           CloudLayerProgramHandle != UINT32_MAX &&
-           DenoiseProgramHandle != UINT32_MAX;
+    return BoundDevice != nullptr && BoundDevice->Ready() && SequenceInitialized;
+}
+
+bool VulkanWorldRenderSequence::EnsureShadowCascadeProgram()
+{
+    if (ShadowCascadeProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (!QueryReady())
+    {
+        return false;
+    }
+    HarvestBackgroundIsaPrewarm(true);
+    const auto SlotTypes = MakeWorldComputeSlotTypes();
+    ShadowCascadeProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldViewportShadowCascadeCompute.comp.spv",
+        SlotTypes,
+        "ShadowCascadeComputeEntry");
+    if (ActiveEventPump) ActiveEventPump();
+    return ShadowCascadeProgramHandle != UINT32_MAX;
+}
+
+bool VulkanWorldRenderSequence::EnsureInstanceTransformPrograms()
+{
+    if (InstanceTransformBvhProgramHandle != UINT32_MAX && InstanceTransformTriProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (!QueryReady())
+    {
+        return false;
+    }
+    constexpr std::array<VkDescriptorType, 5u> TransformSlotTypes {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, // 0: InstanceTransform
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 1: LocalBvhEntries
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 2: WorldBvhEntries
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 3: LocalTriangles
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // 4: WorldTriangles
+    }};
+    const auto XformBvhPath = CachedCompiledShaderDir / "WorldInstanceTransformBvh.comp.spv";
+    const auto XformTriPath = CachedCompiledShaderDir / "WorldInstanceTransformTri.comp.spv";
+    if (!std::filesystem::exists(XformBvhPath) || !std::filesystem::exists(XformTriPath))
+    {
+        return false;
+    }
+    InstanceTransformBvhProgramHandle = DispatchEncoder.RegisterProgram(XformBvhPath, TransformSlotTypes, "TransformBvhNodesEntry");
+    if (ActiveEventPump) ActiveEventPump();
+    InstanceTransformTriProgramHandle = DispatchEncoder.RegisterProgram(XformTriPath, TransformSlotTypes, "TransformTrianglesEntry");
+    if (ActiveEventPump) ActiveEventPump();
+    if (InstanceTransformBvhProgramHandle != UINT32_MAX && InstanceTransformTriProgramHandle != UINT32_MAX)
+    {
+        DispatchEncoder.PersistProgramCache();
+        return true;
+    }
+    return false;
 }
 
 bool VulkanWorldRenderSequence::QueryHardwareGpuActive() const noexcept
 {
     return BoundDevice != nullptr && BoundDevice->QueryHardwareAccelerated();
+}
+
+bool VulkanWorldRenderSequence::QueryNeedsTemporalSettleFrame() const noexcept
+{
+    if (LastRenderedUsedSurfelGi && SurfelGiPass != nullptr && SurfelGiPass->Ready())
+    {
+        return SurfelGiPass->QueryHasPendingSettleFrames();
+    }
+    return HighEndSvgfSettleFramesRemaining > 0u;
 }
 
 std::string_view VulkanWorldRenderSequence::QueryAdapterTitle() const noexcept
@@ -1025,12 +1416,13 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
     if (Slot.HasGpuTimestamps && Slot.TimestampQueryPool != VK_NULL_HANDLE)
     {
         uint64_t Stamps[10u]{};
+        const uint32_t QueryCount = Slot.UsedSurfelGi ? 9u : 10u;
         if (vkGetQueryPoolResults(
                 BoundDevice->AccessDevice(),
                 Slot.TimestampQueryPool,
                 0u,
-                10u,
-                sizeof(Stamps),
+                QueryCount,
+                sizeof(uint64_t) * QueryCount,
                 Stamps,
                 sizeof(uint64_t),
                 VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
@@ -1044,20 +1436,45 @@ void VulkanWorldRenderSequence::RetireLiveFrameSlot(uint32_t SlotIndex, bool Blo
                 const uint64_t DB = Stamps[B] & Mask;
                 return (DB >= DA) ? static_cast<float>(static_cast<double>(DB - DA) * PeriodMs) : 0.0f;
             };
-            LastViewportTiming.GpuSkyLutMs        = DeltaMs(0u, 1u);
-            LastViewportTiming.GpuCloudsMs        = DeltaMs(2u, 3u);
-            LastViewportTiming.GpuPrimaryTraceMs  = DeltaMs(4u, 5u);
-            LastViewportTiming.GpuDenoiseMs       = DeltaMs(6u, 7u);
-            LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(8u, 9u);
-            LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 9u);
-            LastViewportTiming.GpuTimestampsValid = true;
+            if (Slot.UsedSurfelGi && SurfelGiPass)
+            {
+                uint64_t MaskedStamps[9u]{};
+                for (uint32_t K = 0u; K < 9u; ++K)
+                {
+                    MaskedStamps[K] = Stamps[K] & Mask;
+                }
+                SurfelGiPass->PopulateTimingFromTimestamps(
+                    MaskedStamps, 8u, BoundDevice->QueryTimestampPeriodNs(), LastViewportTiming);
+                LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(7u, 8u);
+                LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 8u);
+                LastViewportTiming.GpuTimestampsValid = true;
+            }
+            else
+            {
+                LastViewportTiming.GpuSkyLutMs        = DeltaMs(0u, 1u);
+                LastViewportTiming.GpuCloudsMs        = DeltaMs(2u, 3u);
+                LastViewportTiming.GpuPrimaryTraceMs  = DeltaMs(4u, 5u);
+                LastViewportTiming.GpuDenoiseMs       = DeltaMs(6u, 7u);
+                LastViewportTiming.GpuReadbackCopyMs  = DeltaMs(8u, 9u);
+                LastViewportTiming.GpuTotalPassMs     = DeltaMs(0u, 9u);
+                LastViewportTiming.GpuTimestampsValid = true;
+            }
         }
     }
 
+    for (VkCommandBuffer ExtraCmd : Slot.ExtraChunkCmds)
+    {
+        if (ExtraCmd != VK_NULL_HANDLE)
+        {
+            BoundDevice->FreeCommandBuffer(ExtraCmd);
+        }
+    }
+    Slot.ExtraChunkCmds.clear();
     BoundDevice->FreeCommandBuffer(Slot.CommandBuffer);
     Slot.CommandBuffer    = VK_NULL_HANDLE;
     Slot.TimelineSignal   = 0ull;
     Slot.HasGpuTimestamps = false;
+    Slot.UsedSurfelGi     = false;
 }
 
 void VulkanWorldRenderSequence::RetirePendingPrecompute(bool BlockIfBusy) noexcept
@@ -1108,9 +1525,66 @@ void VulkanWorldRenderSequence::FlushAllAsyncDispatches() noexcept
     RetirePendingTransform(true);
 }
 
+void VulkanWorldRenderSequence::ReleaseScreenIntermediateBuffers() noexcept
+{
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return;
+    }
+    BoundDevice->ReleaseBuffer(OutputPixelBuffer);
+    BoundDevice->ReleaseBuffer(AccumulationHdrBuffer);
+    BoundDevice->ReleaseBuffer(GBufPosMaskBuffer);
+    BoundDevice->ReleaseBuffer(GBufNormAoBuffer);
+    BoundDevice->ReleaseBuffer(GBufDirectBaseBuffer);
+    BoundDevice->ReleaseBuffer(GBufSunContribBuffer);
+    BoundDevice->ReleaseBuffer(GBufAlbedoBuffer);
+    BoundDevice->ReleaseBuffer(PingShadowAoBuffer);
+    BoundDevice->ReleaseBuffer(PongShadowAoBuffer);
+    BoundDevice->ReleaseBuffer(PingIndirectIrradianceBuffer);
+    BoundDevice->ReleaseBuffer(PongIndirectIrradianceBuffer);
+    BoundDevice->ReleaseBuffer(PingDirectDiffuseBuffer);
+    BoundDevice->ReleaseBuffer(PongDirectDiffuseBuffer);
+    BoundDevice->ReleaseBuffer(TemporalIndirectBufferA);
+    BoundDevice->ReleaseBuffer(TemporalIndirectBufferB);
+    BoundDevice->ReleaseBuffer(TemporalMomentsBufferA);
+    BoundDevice->ReleaseBuffer(TemporalMomentsBufferB);
+    BoundDevice->ReleaseBuffer(CloudRadiometricBuffer);
+    TemporalHistoryValid    = false;
+    HasValidRadiometricPickGBuf = false;
+}
+
 void VulkanWorldRenderSequence::ReapRetiredDisplayImages(bool ForceDrainAll) noexcept
 {
-    if (BoundDevice == nullptr || !BoundDevice->Ready() || RetiredDisplayImages.empty())
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return;
+    }
+    if (!RetiredStagingBuffers.empty())
+    {
+        std::size_t WriteBufIdx = 0u;
+        for (std::size_t ReadBufIdx = 0u; ReadBufIdx < RetiredStagingBuffers.size(); ++ReadBufIdx)
+        {
+            RetiredStagingBufferEntry& Entry = RetiredStagingBuffers[ReadBufIdx];
+            const bool TimelineDone =
+                ForceDrainAll ||
+                (Entry.TimelineSignal == 0ull) ||
+                BoundDevice->QueryTimelineReached(Entry.TimelineSignal);
+            if (TimelineDone)
+            {
+                BoundDevice->ReleaseBuffer(Entry.Buffer);
+            }
+            else
+            {
+                if (WriteBufIdx != ReadBufIdx)
+                {
+                    RetiredStagingBuffers[WriteBufIdx] = Entry;
+                }
+                ++WriteBufIdx;
+            }
+        }
+        RetiredStagingBuffers.resize(WriteBufIdx);
+    }
+    if (RetiredDisplayImages.empty())
     {
         return;
     }
@@ -1138,43 +1612,133 @@ void VulkanWorldRenderSequence::ReapRetiredDisplayImages(bool ForceDrainAll) noe
     RetiredDisplayImages.resize(WriteIdx);
 }
 
-void VulkanWorldRenderSequence::ReleaseVolume3DResources() noexcept
+void VulkanWorldRenderSequence::ReapRetiredPrimaryVisTargets(bool ForceDrainAll) noexcept
+{
+    if (BoundDevice == nullptr || !BoundDevice->Ready() || RetiredPrimaryVisList.empty())
+    {
+        return;
+    }
+    VkDevice Dev = BoundDevice->AccessDevice();
+    std::size_t WriteIdx = 0u;
+    for (std::size_t ReadIdx = 0u; ReadIdx < RetiredPrimaryVisList.size(); ++ReadIdx)
+    {
+        RetiredPrimaryVisTargets& Entry = RetiredPrimaryVisList[ReadIdx];
+        const bool TimelineDone =
+            (Entry.TimelineSignal == 0ull) ||
+            BoundDevice->QueryTimelineReached(Entry.TimelineSignal);
+        const bool GracePassed = (FrameSequenceIndex >= Entry.RetireAfterFrame);
+        if (ForceDrainAll || (TimelineDone && GracePassed))
+        {
+            if (Entry.Framebuffer != VK_NULL_HANDLE)
+            {
+                vkDestroyFramebuffer(Dev, Entry.Framebuffer, nullptr);
+            }
+            for (VkImageView View : Entry.HiZMipViews)
+            {
+                if (View != VK_NULL_HANDLE)
+                {
+                    vkDestroyImageView(Dev, View, nullptr);
+                }
+            }
+            BoundDevice->ReleaseImage2D(Entry.HiZImage);
+            BoundDevice->ReleaseImage2D(Entry.VisImage);
+            BoundDevice->ReleaseImage2D(Entry.DepthImage);
+            BoundDevice->ReleasePooledMemoryPool(Entry.MemoryPool);
+        }
+        else
+        {
+            if (WriteIdx != ReadIdx)
+            {
+                RetiredPrimaryVisList[WriteIdx] = std::move(Entry);
+            }
+            ++WriteIdx;
+        }
+    }
+    RetiredPrimaryVisList.resize(WriteIdx);
+}
+
+void VulkanWorldRenderSequence::RecordPrimaryVisLayoutInitIfNeeded(VkCommandBuffer Cmd) noexcept
+{
+    if (Cmd == VK_NULL_HANDLE || (!PrimaryVisNeedsLayoutInit && !HiZNeedsLayoutInit))
+    {
+        return;
+    }
+    std::array<VkImageMemoryBarrier, 3u> Barriers {};
+    uint32_t BarrierCount = 0u;
+    if (PrimaryVisNeedsLayoutInit)
+    {
+        if (PrimaryVisImage2D.ImageHandle != VK_NULL_HANDLE)
+        {
+            VkImageMemoryBarrier& B = Barriers[BarrierCount++];
+            B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            B.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+            B.newLayout           = VK_IMAGE_LAYOUT_GENERAL;
+            B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.image               = PrimaryVisImage2D.ImageHandle;
+            B.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+            B.srcAccessMask       = 0u;
+            B.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        }
+        if (PrimaryVisDepthImage2D.ImageHandle != VK_NULL_HANDLE)
+        {
+            VkImageMemoryBarrier& B = Barriers[BarrierCount++];
+            B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            B.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+            B.newLayout           = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.image               = PrimaryVisDepthImage2D.ImageHandle;
+            B.subresourceRange    = { VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 1u, 0u, 1u };
+            B.srcAccessMask       = 0u;
+            B.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        }
+        PrimaryVisNeedsLayoutInit = false;
+    }
+    if (HiZNeedsLayoutInit)
+    {
+        if (HiZPyramidImage2D.ImageHandle != VK_NULL_HANDLE && HiZPyramidMipCount > 0u)
+        {
+            VkImageMemoryBarrier& B = Barriers[BarrierCount++];
+            B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            B.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+            B.newLayout           = VK_IMAGE_LAYOUT_GENERAL;
+            B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            B.image               = HiZPyramidImage2D.ImageHandle;
+            B.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, HiZPyramidMipCount, 0u, 1u };
+            B.srcAccessMask       = 0u;
+            B.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        }
+        HiZNeedsLayoutInit = false;
+    }
+    if (BarrierCount > 0u)
+    {
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+            0u, 0u, nullptr, 0u, nullptr, BarrierCount, Barriers.data());
+    }
+}
+
+void VulkanWorldRenderSequence::ReleaseSamplerResources() noexcept
 {
     if (BoundDevice != nullptr && BoundDevice->Ready())
     {
         VkDevice DeviceHandle = BoundDevice->AccessDevice();
-        for (VkImageView& MipView : RadiosityCoarseMipViews)
+        if (NearestClampSampler2D != VK_NULL_HANDLE)
         {
-            if (MipView != VK_NULL_HANDLE)
-            {
-                vkDestroyImageView(DeviceHandle, MipView, nullptr);
-                MipView = VK_NULL_HANDLE;
-            }
+            vkDestroySampler(DeviceHandle, NearestClampSampler2D, nullptr);
+            NearestClampSampler2D = VK_NULL_HANDLE;
         }
-        if (LinearRepeatSampler3D != VK_NULL_HANDLE)
-        {
-            vkDestroySampler(DeviceHandle, LinearRepeatSampler3D, nullptr);
-            LinearRepeatSampler3D = VK_NULL_HANDLE;
-        }
-        if (LinearClampSampler3D != VK_NULL_HANDLE)
-        {
-            vkDestroySampler(DeviceHandle, LinearClampSampler3D, nullptr);
-            LinearClampSampler3D = VK_NULL_HANDLE;
-        }
-        BoundDevice->ReleaseImage2D(GdfFineImage3D);
-        BoundDevice->ReleaseImage2D(GdfCoarseImage3D);
-        BoundDevice->ReleaseImage2D(RadiosityMip0Image3D);
-        BoundDevice->ReleaseImage2D(RadiosityMip0ScratchImage3D);
-        BoundDevice->ReleaseImage2D(RadiosityCoarseImage3D);
-        BoundDevice->ReleaseImage2D(DummyFloat1x1x1Image3D);
-        BoundDevice->ReleaseImage2D(DummyRgba1x1x1Image3D);
     }
-    Volume3DResourcesInitialized = false;
 }
 
-bool VulkanWorldRenderSequence::EnsureVolume3DResources()
+bool VulkanWorldRenderSequence::EnsureSamplerResources()
 {
-    if (Volume3DResourcesInitialized)
+    if (NearestClampSampler2D != VK_NULL_HANDLE)
     {
         return true;
     }
@@ -1183,132 +1747,21 @@ bool VulkanWorldRenderSequence::EnsureVolume3DResources()
         return false;
     }
 
-    const VkImageUsageFlags VolUsage =
-        VK_IMAGE_USAGE_SAMPLED_BIT |
-        VK_IMAGE_USAGE_STORAGE_BIT |
-        VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-        VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-
-    GdfFineImage3D = BoundDevice->AllocateImage3D(64u, 64u, 64u, VK_FORMAT_R16_SFLOAT, VolUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
-    GdfCoarseImage3D = BoundDevice->AllocateImage3D(64u, 64u, 64u, VK_FORMAT_R16_SFLOAT, VolUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
-    RadiosityMip0Image3D = BoundDevice->AllocateImage3D(64u, 64u, 64u, VK_FORMAT_R16G16B16A16_SFLOAT, VolUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
-    RadiosityMip0ScratchImage3D = BoundDevice->AllocateImage3D(64u, 64u, 64u, VK_FORMAT_R16G16B16A16_SFLOAT, VolUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
-    RadiosityCoarseImage3D = BoundDevice->AllocateImage3D(32u, 32u, 32u, VK_FORMAT_R16G16B16A16_SFLOAT, VolUsage, VK_IMAGE_ASPECT_COLOR_BIT, 3u);
-    DummyFloat1x1x1Image3D = BoundDevice->AllocateImage3D(1u, 1u, 1u, VK_FORMAT_R16_SFLOAT, VolUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
-    DummyRgba1x1x1Image3D = BoundDevice->AllocateImage3D(1u, 1u, 1u, VK_FORMAT_R16G16B16A16_SFLOAT, VolUsage, VK_IMAGE_ASPECT_COLOR_BIT, 1u);
-
-    if (GdfFineImage3D.ViewHandle == VK_NULL_HANDLE ||
-        GdfCoarseImage3D.ViewHandle == VK_NULL_HANDLE ||
-        RadiosityMip0Image3D.ViewHandle == VK_NULL_HANDLE ||
-        RadiosityMip0ScratchImage3D.ViewHandle == VK_NULL_HANDLE ||
-        RadiosityCoarseImage3D.ViewHandle == VK_NULL_HANDLE ||
-        DummyFloat1x1x1Image3D.ViewHandle == VK_NULL_HANDLE ||
-        DummyRgba1x1x1Image3D.ViewHandle == VK_NULL_HANDLE)
-    {
-        ReleaseVolume3DResources();
-        return false;
-    }
-
-    for (uint32_t Mip = 0u; Mip < 3u; ++Mip)
-    {
-        RadiosityCoarseMipViews[Mip] = BoundDevice->CreateImageView3DMip(
-            RadiosityCoarseImage3D.ImageHandle,
-            VK_FORMAT_R16G16B16A16_SFLOAT,
-            Mip,
-            1u);
-        if (RadiosityCoarseMipViews[Mip] == VK_NULL_HANDLE)
-        {
-            ReleaseVolume3DResources();
-            return false;
-        }
-    }
-
-    VkDevice DeviceHandle = BoundDevice->AccessDevice();
     VkSamplerCreateInfo SampSpec {};
     SampSpec.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    SampSpec.magFilter    = VK_FILTER_LINEAR;
-    SampSpec.minFilter    = VK_FILTER_LINEAR;
-    SampSpec.mipmapMode   = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    SampSpec.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    SampSpec.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    SampSpec.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    SampSpec.minLod       = 0.0f;
-    SampSpec.maxLod       = 0.0f;
-    if (vkCreateSampler(DeviceHandle, &SampSpec, nullptr, &LinearRepeatSampler3D) != VK_SUCCESS)
-    {
-        ReleaseVolume3DResources();
-        return false;
-    }
-
+    SampSpec.magFilter    = VK_FILTER_NEAREST;
+    SampSpec.minFilter    = VK_FILTER_NEAREST;
+    SampSpec.mipmapMode   = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     SampSpec.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     SampSpec.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     SampSpec.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    SampSpec.maxLod       = 3.0f;
-    if (vkCreateSampler(DeviceHandle, &SampSpec, nullptr, &LinearClampSampler3D) != VK_SUCCESS)
+    SampSpec.minLod       = 0.0f;
+    SampSpec.maxLod       = 0.0f;
+    if (vkCreateSampler(BoundDevice->AccessDevice(), &SampSpec, nullptr, &NearestClampSampler2D) != VK_SUCCESS)
     {
-        ReleaseVolume3DResources();
+        ReleaseSamplerResources();
         return false;
     }
-
-    // One-time initial layout transition + clear to safe defaults
-    VkCommandBuffer InitCmd = BoundDevice->BeginSingleTimeCommands();
-    if (InitCmd == VK_NULL_HANDLE)
-    {
-        ReleaseVolume3DResources();
-        return false;
-    }
-
-    auto TransitionInit = [&](VkImage Img, uint32_t Mips, VkImageLayout OldL, VkImageLayout NewL,
-                              VkPipelineStageFlags SrcStage, VkPipelineStageFlags DstStage,
-                              VkAccessFlags SrcAccess, VkAccessFlags DstAccess)
-    {
-        VkImageMemoryBarrier B {};
-        B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        B.oldLayout           = OldL;
-        B.newLayout           = NewL;
-        B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        B.image               = Img;
-        B.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, Mips, 0u, 1u };
-        B.srcAccessMask       = SrcAccess;
-        B.dstAccessMask       = DstAccess;
-        vkCmdPipelineBarrier(InitCmd, SrcStage, DstStage, 0u, 0u, nullptr, 0u, nullptr, 1u, &B);
-    };
-
-    const VkImageSubresourceRange Range1 { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
-    const VkImageSubresourceRange Range3 { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 3u, 0u, 1u };
-    const VkClearColorValue ClearGdf   {{ 10000.0f, 10000.0f, 10000.0f, 10000.0f }};
-    const VkClearColorValue ClearZero  {{ 0.0f, 0.0f, 0.0f, 0.0f }};
-
-    TransitionInit(GdfFineImage3D.ImageHandle,              1u, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, VK_ACCESS_TRANSFER_WRITE_BIT);
-    TransitionInit(GdfCoarseImage3D.ImageHandle,            1u, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, VK_ACCESS_TRANSFER_WRITE_BIT);
-    TransitionInit(RadiosityMip0Image3D.ImageHandle,        1u, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, VK_ACCESS_TRANSFER_WRITE_BIT);
-    TransitionInit(RadiosityMip0ScratchImage3D.ImageHandle, 1u, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, VK_ACCESS_TRANSFER_WRITE_BIT);
-    TransitionInit(RadiosityCoarseImage3D.ImageHandle,      3u, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, VK_ACCESS_TRANSFER_WRITE_BIT);
-    TransitionInit(DummyFloat1x1x1Image3D.ImageHandle,      1u, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, VK_ACCESS_TRANSFER_WRITE_BIT);
-    TransitionInit(DummyRgba1x1x1Image3D.ImageHandle,       1u, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, VK_ACCESS_TRANSFER_WRITE_BIT);
-
-    vkCmdClearColorImage(InitCmd, GdfFineImage3D.ImageHandle,              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearGdf,  1u, &Range1);
-    vkCmdClearColorImage(InitCmd, GdfCoarseImage3D.ImageHandle,            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearGdf,  1u, &Range1);
-    vkCmdClearColorImage(InitCmd, RadiosityMip0Image3D.ImageHandle,        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearZero, 1u, &Range1);
-    vkCmdClearColorImage(InitCmd, RadiosityMip0ScratchImage3D.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearZero, 1u, &Range1);
-    vkCmdClearColorImage(InitCmd, RadiosityCoarseImage3D.ImageHandle,      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearZero, 1u, &Range3);
-    vkCmdClearColorImage(InitCmd, DummyFloat1x1x1Image3D.ImageHandle,      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearGdf,  1u, &Range1);
-    vkCmdClearColorImage(InitCmd, DummyRgba1x1x1Image3D.ImageHandle,       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearZero, 1u, &Range1);
-
-    TransitionInit(GdfFineImage3D.ImageHandle,              1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-    TransitionInit(GdfCoarseImage3D.ImageHandle,            1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-    TransitionInit(RadiosityMip0Image3D.ImageHandle,        1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-    TransitionInit(RadiosityMip0ScratchImage3D.ImageHandle, 1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-    TransitionInit(RadiosityCoarseImage3D.ImageHandle,      3u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-    TransitionInit(DummyFloat1x1x1Image3D.ImageHandle,      1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-    TransitionInit(DummyRgba1x1x1Image3D.ImageHandle,       1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-
-    const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(InitCmd);
-    (void)BoundDevice->AwaitTimelineTick(SyncPoint, 60000000000ull);
-    BoundDevice->FreeCommandBuffer(InitCmd);
-
-    Volume3DResourcesInitialized = true;
     return true;
 }
 
@@ -1343,10 +1796,12 @@ void VulkanWorldRenderSequence::EnsureDisplayOutputImage(uint32_t WidthPx, uint3
         VK_FORMAT_R8G8B8A8_UNORM,
         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
         VK_IMAGE_ASPECT_COLOR_BIT);
+    ++DisplayOutputGeneration;
 }
 
 void VulkanWorldRenderSequence::ReleasePrimaryVisFramebuffer() noexcept
 {
+    ReleaseHiZPyramidResources();
     if (BoundDevice == nullptr || !BoundDevice->Ready())
     {
         return;
@@ -1359,6 +1814,8 @@ void VulkanWorldRenderSequence::ReleasePrimaryVisFramebuffer() noexcept
     }
     BoundDevice->ReleaseImage2D(PrimaryVisImage2D);
     BoundDevice->ReleaseImage2D(PrimaryVisDepthImage2D);
+    BoundDevice->ReleasePooledMemoryPool(PrimaryVisMemoryPool);
+    PrimaryVisNeedsLayoutInit = false;
 }
 
 void VulkanWorldRenderSequence::ReleasePrimaryVisResources() noexcept
@@ -1378,6 +1835,11 @@ void VulkanWorldRenderSequence::ReleasePrimaryVisResources() noexcept
     {
         vkDestroyPipelineLayout(Dev, PrimaryVisPipelineLayout, nullptr);
         PrimaryVisPipelineLayout = VK_NULL_HANDLE;
+    }
+    if (PrimaryVisPhase2RenderPass != VK_NULL_HANDLE)
+    {
+        vkDestroyRenderPass(Dev, PrimaryVisPhase2RenderPass, nullptr);
+        PrimaryVisPhase2RenderPass = VK_NULL_HANDLE;
     }
     if (PrimaryVisRenderPass != VK_NULL_HANDLE)
     {
@@ -1401,10 +1863,15 @@ bool VulkanWorldRenderSequence::EnsurePrimaryVisTargets(uint32_t WidthPx, uint32
 {
     const uint32_t SafeW = std::max(1u, WidthPx);
     const uint32_t SafeH = std::max(1u, HeightPx);
+    ReapRetiredPrimaryVisTargets(false);
     if (PrimaryVisImage2D.ImageHandle != VK_NULL_HANDLE &&
         PrimaryVisImage2D.WidthPx == SafeW &&
         PrimaryVisImage2D.HeightPx == SafeH &&
-        PrimaryVisFramebuffer != VK_NULL_HANDLE)
+        PrimaryVisFramebuffer != VK_NULL_HANDLE &&
+        HiZPyramidImage2D.ImageHandle != VK_NULL_HANDLE &&
+        HiZPyramidImage2D.WidthPx == SafeW &&
+        HiZPyramidImage2D.HeightPx == SafeH &&
+        HiZPyramidMipCount > 0u)
     {
         return true;
     }
@@ -1412,29 +1879,99 @@ bool VulkanWorldRenderSequence::EnsurePrimaryVisTargets(uint32_t WidthPx, uint32
     {
         return false;
     }
-    if (PrimaryVisImage2D.ImageHandle != VK_NULL_HANDLE)
+
+    // Timeline-deferred retirement of previous PrimaryVis + Hi-Z targets (zero FlushAllAsyncDispatches on resize!)
+    if (PrimaryVisImage2D.ImageHandle != VK_NULL_HANDLE ||
+        PrimaryVisDepthImage2D.ImageHandle != VK_NULL_HANDLE ||
+        HiZPyramidImage2D.ImageHandle != VK_NULL_HANDLE ||
+        PrimaryVisFramebuffer != VK_NULL_HANDLE ||
+        !PrimaryVisMemoryPool.MemoryBlocks.empty())
     {
-        FlushAllAsyncDispatches();
-        ReleasePrimaryVisFramebuffer();
+        RetiredPrimaryVisTargets Retired {};
+        Retired.Framebuffer      = PrimaryVisFramebuffer;
+        Retired.VisImage         = PrimaryVisImage2D;
+        Retired.DepthImage       = PrimaryVisDepthImage2D;
+        Retired.HiZImage         = HiZPyramidImage2D;
+        Retired.HiZMipViews      = std::move(HiZPyramidMipViews);
+        Retired.MemoryPool       = std::move(PrimaryVisMemoryPool);
+        Retired.TimelineSignal   = QueryLatestSubmittedTimelineSignal();
+        Retired.RetireAfterFrame = FrameSequenceIndex + 3u;
+        RetiredPrimaryVisList.push_back(std::move(Retired));
+
+        PrimaryVisFramebuffer  = VK_NULL_HANDLE;
+        PrimaryVisImage2D      = {};
+        PrimaryVisDepthImage2D = {};
+        HiZPyramidImage2D      = {};
+        HiZPyramidMipViews.clear();
+        HiZPyramidMipCount     = 0u;
+        PrevHiZValid           = false;
+        PrimaryVisMemoryPool   = {};
     }
 
-    PrimaryVisImage2D = BoundDevice->AllocateImage2D(
-        SafeW,
-        SafeH,
-        VK_FORMAT_R32_UINT,
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-        VK_IMAGE_ASPECT_COLOR_BIT);
-    PrimaryVisDepthImage2D = BoundDevice->AllocateImage2D(
-        SafeW,
-        SafeH,
-        VK_FORMAT_D32_SFLOAT,
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
-        VK_IMAGE_ASPECT_DEPTH_BIT);
-    if (PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE || PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE)
+    uint32_t Mips = 1u;
+    uint32_t Dim  = std::max(SafeW, SafeH);
+    while (Dim > 1u && Mips < 15u)
+    {
+        Dim >>= 1u;
+        ++Mips;
+    }
+
+    // Pool PrimaryVis + Depth + Hi-Z pyramid into a single DEVICE_LOCAL slab (cuts 3 WDDM vkAllocateMemory calls -> 1!)
+    const std::array<PooledImage2DRequest, 3u> VisReqs {{
+        {
+            &PrimaryVisImage2D,
+            SafeW,
+            SafeH,
+            VK_FORMAT_R32_UINT,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            1u,
+        },
+        {
+            &PrimaryVisDepthImage2D,
+            SafeW,
+            SafeH,
+            VK_FORMAT_D32_SFLOAT,
+            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_IMAGE_ASPECT_DEPTH_BIT,
+            1u,
+        },
+        {
+            &HiZPyramidImage2D,
+            SafeW,
+            SafeH,
+            VK_FORMAT_R32_SFLOAT,
+            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT,
+            Mips,
+        },
+    }};
+    if (!BoundDevice->AllocateImage2DGroupPooled(VisReqs, PrimaryVisMemoryPool) ||
+        PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE ||
+        PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE ||
+        HiZPyramidImage2D.ViewHandle == VK_NULL_HANDLE)
     {
         ReleasePrimaryVisFramebuffer();
         return false;
     }
+
+    HiZPyramidMipViews.resize(Mips, VK_NULL_HANDLE);
+    for (uint32_t M = 0u; M < Mips; ++M)
+    {
+        HiZPyramidMipViews[M] = BoundDevice->CreateImageView2DMip(
+            HiZPyramidImage2D.ImageHandle,
+            VK_FORMAT_R32_SFLOAT,
+            M,
+            1u,
+            VK_IMAGE_ASPECT_COLOR_BIT);
+        if (HiZPyramidMipViews[M] == VK_NULL_HANDLE)
+        {
+            ReleasePrimaryVisFramebuffer();
+            return false;
+        }
+    }
+    HiZPyramidMipCount = Mips;
+    PrevHiZValid       = false;
 
     const std::array<VkImageView, 2u> Attachments {{
         PrimaryVisImage2D.ViewHandle,
@@ -1454,36 +1991,9 @@ bool VulkanWorldRenderSequence::EnsurePrimaryVisTargets(uint32_t WidthPx, uint32
         return false;
     }
 
-    // Transition freshly allocated PrimaryVisImage2D into VK_IMAGE_LAYOUT_GENERAL so descriptor slot 38 is valid immediately
-    VkCommandBuffer InitCmd = BoundDevice->BeginSingleTimeCommands();
-    if (InitCmd != VK_NULL_HANDLE)
-    {
-        VkImageMemoryBarrier Barrier {};
-        Barrier.sType                           = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        Barrier.oldLayout                       = VK_IMAGE_LAYOUT_UNDEFINED;
-        Barrier.newLayout                       = VK_IMAGE_LAYOUT_GENERAL;
-        Barrier.srcQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        Barrier.dstQueueFamilyIndex             = VK_QUEUE_FAMILY_IGNORED;
-        Barrier.image                           = PrimaryVisImage2D.ImageHandle;
-        Barrier.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-        Barrier.subresourceRange.baseMipLevel   = 0u;
-        Barrier.subresourceRange.levelCount     = 1u;
-        Barrier.subresourceRange.baseArrayLayer = 0u;
-        Barrier.subresourceRange.layerCount     = 1u;
-        Barrier.srcAccessMask                   = 0u;
-        Barrier.dstAccessMask                   = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(
-            InitCmd,
-            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0u, 0u, nullptr, 0u, nullptr, 1u, &Barrier);
-        const uint64_t InitSig = BoundDevice->DispatchCommandBufferAsync(InitCmd);
-        if (InitSig != 0ull)
-        {
-            (void)BoundDevice->AwaitTimelineTick(InitSig);
-        }
-        BoundDevice->FreeCommandBuffer(InitCmd);
-    }
+    // Inline layout transition recorded at the start of the active frame's Cmd (zero extra submit / zero AwaitTimelineTick!)
+    PrimaryVisNeedsLayoutInit = true;
+    HiZNeedsLayoutInit        = true;
     return true;
 }
 
@@ -1521,11 +2031,11 @@ bool VulkanWorldRenderSequence::InitializePrimaryVisRasterPipeline()
     DepthAtt.format         = VK_FORMAT_D32_SFLOAT;
     DepthAtt.samples        = VK_SAMPLE_COUNT_1_BIT;
     DepthAtt.loadOp         = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    DepthAtt.storeOp        = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    DepthAtt.storeOp        = VK_ATTACHMENT_STORE_OP_STORE;
     DepthAtt.stencilLoadOp  = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     DepthAtt.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     DepthAtt.initialLayout  = VK_IMAGE_LAYOUT_UNDEFINED;
-    DepthAtt.finalLayout    = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    DepthAtt.finalLayout    = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
     VkAttachmentReference ColorRef { 0u, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
     VkAttachmentReference DepthRef { 1u, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
@@ -1546,9 +2056,9 @@ bool VulkanWorldRenderSequence::InitializePrimaryVisRasterPipeline()
 
     Deps[1].srcSubpass    = 0u;
     Deps[1].dstSubpass    = VK_SUBPASS_EXTERNAL;
-    Deps[1].srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    Deps[1].srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
     Deps[1].dstStageMask  = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    Deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    Deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     Deps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
 
     const std::array<VkAttachmentDescription, 2u> Atts {{ ColorAtt, DepthAtt }};
@@ -1567,6 +2077,30 @@ bool VulkanWorldRenderSequence::InitializePrimaryVisRasterPipeline()
         vkDestroyShaderModule(Dev, FragMod, nullptr);
         return false;
     }
+
+    // Compatible Phase-2 RenderPass (LOAD_OP_LOAD) for two-phase GPU Hi-Z disocclusion rasterization
+    VkAttachmentDescription ColorAtt2 = ColorAtt;
+    ColorAtt2.loadOp        = VK_ATTACHMENT_LOAD_OP_LOAD;
+    ColorAtt2.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ColorAtt2.finalLayout   = VK_IMAGE_LAYOUT_GENERAL;
+
+    VkAttachmentDescription DepthAtt2 = DepthAtt;
+    DepthAtt2.loadOp        = VK_ATTACHMENT_LOAD_OP_LOAD;
+    DepthAtt2.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    DepthAtt2.finalLayout   = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+
+    std::array<VkSubpassDependency, 2u> Deps2 = Deps;
+    Deps2[0].srcStageMask  = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    Deps2[0].dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+    Deps2[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    Deps2[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+    const std::array<VkAttachmentDescription, 2u> Atts2 {{ ColorAtt2, DepthAtt2 }};
+    VkRenderPassCreateInfo RpInfo2 = RpInfo;
+    RpInfo2.pAttachments           = Atts2.data();
+    RpInfo2.pDependencies          = Deps2.data();
+    (void)vkCreateRenderPass(Dev, &RpInfo2, nullptr, &PrimaryVisPhase2RenderPass);
 
     // 2. Descriptor set layout & per-slot ring descriptor sets (bindings 0: SceneTriangles, 1: ActiveClusterBitmask)
     std::array<VkDescriptorSetLayoutBinding, 2u> Bindings {};
@@ -1709,7 +2243,7 @@ bool VulkanWorldRenderSequence::InitializePrimaryVisRasterPipeline()
     PipeInfo.renderPass          = PrimaryVisRenderPass;
     PipeInfo.subpass             = 0u;
 
-    const VkResult PipeRes = vkCreateGraphicsPipelines(Dev, VK_NULL_HANDLE, 1u, &PipeInfo, nullptr, &PrimaryVisPipeline);
+    const VkResult PipeRes = vkCreateGraphicsPipelines(Dev, BoundDevice->AccessSharedPipelineCache(), 1u, &PipeInfo, nullptr, &PrimaryVisPipeline);
     vkDestroyShaderModule(Dev, VertMod, nullptr);
     vkDestroyShaderModule(Dev, FragMod, nullptr);
     if (PipeRes != VK_SUCCESS)
@@ -1821,6 +2355,1245 @@ void VulkanWorldRenderSequence::RecordPrimaryVisRasterPass(
     vkCmdEndRenderPass(Cmd);
 }
 
+//------------------------------------------------------------------------------------------------------------------------
+//                      PHASE 7A: INSTANCED COMPACT CLUSTER POOLS + HI-Z + TWO-PHASE GPU INDIRECT CULL
+//------------------------------------------------------------------------------------------------------------------------
+
+void VulkanWorldRenderSequence::ReleaseHiZPyramidResources() noexcept
+{
+    if (BoundDevice != nullptr && BoundDevice->Ready())
+    {
+        VkDevice Dev = BoundDevice->AccessDevice();
+        for (VkImageView View : HiZPyramidMipViews)
+        {
+            if (View != VK_NULL_HANDLE)
+            {
+                vkDestroyImageView(Dev, View, nullptr);
+            }
+        }
+        BoundDevice->ReleaseImage2D(HiZPyramidImage2D);
+    }
+    HiZPyramidMipViews.clear();
+    HiZPyramidMipCount = 0u;
+    PrevHiZValid       = false;
+}
+
+bool VulkanWorldRenderSequence::EnsureHiZPyramidTargets(uint32_t WidthPx, uint32_t HeightPx)
+{
+    const uint32_t SafeW = std::max(1u, WidthPx);
+    const uint32_t SafeH = std::max(1u, HeightPx);
+    if (HiZPyramidImage2D.ImageHandle != VK_NULL_HANDLE &&
+        HiZPyramidImage2D.WidthPx == SafeW &&
+        HiZPyramidImage2D.HeightPx == SafeH &&
+        HiZPyramidMipCount > 0u)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    ReleaseHiZPyramidResources();
+
+    uint32_t Mips = 1u;
+    uint32_t Dim  = std::max(SafeW, SafeH);
+    while (Dim > 1u && Mips < 15u)
+    {
+        Dim >>= 1u;
+        ++Mips;
+    }
+
+    HiZPyramidImage2D = BoundDevice->AllocateImage2D(
+        SafeW,
+        SafeH,
+        VK_FORMAT_R32_SFLOAT,
+        VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        VK_IMAGE_ASPECT_COLOR_BIT,
+        Mips);
+    if (HiZPyramidImage2D.ImageHandle == VK_NULL_HANDLE || HiZPyramidImage2D.ViewHandle == VK_NULL_HANDLE)
+    {
+        ReleaseHiZPyramidResources();
+        return false;
+    }
+
+    HiZPyramidMipViews.resize(Mips, VK_NULL_HANDLE);
+    for (uint32_t M = 0u; M < Mips; ++M)
+    {
+        HiZPyramidMipViews[M] = BoundDevice->CreateImageView2DMip(
+            HiZPyramidImage2D.ImageHandle,
+            VK_FORMAT_R32_SFLOAT,
+            M,
+            1u,
+            VK_IMAGE_ASPECT_COLOR_BIT);
+        if (HiZPyramidMipViews[M] == VK_NULL_HANDLE)
+        {
+            ReleaseHiZPyramidResources();
+            return false;
+        }
+    }
+    HiZPyramidMipCount = Mips;
+    PrevHiZValid       = false;
+    HiZNeedsLayoutInit = true;
+    return true;
+}
+
+void VulkanWorldRenderSequence::ReleaseInstancedClusterResources() noexcept
+{
+    ReleaseHiZPyramidResources();
+    if (BoundDevice != nullptr && BoundDevice->Ready())
+    {
+        VkDevice Dev = BoundDevice->AccessDevice();
+        if (ClusterVisPipeline != VK_NULL_HANDLE)
+        {
+            vkDestroyPipeline(Dev, ClusterVisPipeline, nullptr);
+            ClusterVisPipeline = VK_NULL_HANDLE;
+        }
+        if (ClusterVisPipelineLayout != VK_NULL_HANDLE)
+        {
+            vkDestroyPipelineLayout(Dev, ClusterVisPipelineLayout, nullptr);
+            ClusterVisPipelineLayout = VK_NULL_HANDLE;
+        }
+        if (ClusterVisDescPool != VK_NULL_HANDLE)
+        {
+            vkDestroyDescriptorPool(Dev, ClusterVisDescPool, nullptr);
+            ClusterVisDescPool = VK_NULL_HANDLE;
+        }
+        ClusterVisDescSets.fill(VK_NULL_HANDLE);
+        if (ClusterVisDescLayout != VK_NULL_HANDLE)
+        {
+            vkDestroyDescriptorSetLayout(Dev, ClusterVisDescLayout, nullptr);
+            ClusterVisDescLayout = VK_NULL_HANDLE;
+        }
+        BoundDevice->ReleaseBuffer(ClusterVertexPoolBuffer);
+        BoundDevice->ReleaseBuffer(ClusterIndexPoolBuffer);
+        BoundDevice->ReleaseBuffer(ClusterTriAttribPoolBuffer);
+        BoundDevice->ReleaseBuffer(ClusterHeaderPoolBuffer);
+        BoundDevice->ReleaseBuffer(ClusterInstanceTableBuffer);
+        BoundDevice->ReleaseBuffer(InstanceClusterPrefixBuffer);
+        for (auto& Stage : ClusterInstStagingRing)
+        {
+            BoundDevice->ReleaseBuffer(Stage);
+        }
+        PendingClusterInstanceBytes.clear();
+        PendingClusterPrefixSums.clear();
+        PendingClusterInstGpuCopy = false;
+        BoundDevice->ReleaseBuffer(ClusterCullUniformBuffer);
+        BoundDevice->ReleaseBuffer(HiZBuildUniformBuffer);
+        BoundDevice->ReleaseBuffer(Phase1IndirectCmdBuffer);
+        BoundDevice->ReleaseBuffer(Phase2IndirectCmdBuffer);
+        BoundDevice->ReleaseBuffer(VisibleClusterDrawBuffer);
+        BoundDevice->ReleaseBuffer(Phase2CandidateBuffer);
+        BoundDevice->ReleaseBuffer(IndirectCountersBuffer);
+        BoundDevice->ReleaseBuffer(Phase2DispatchIndirectBuffer);
+    }
+    HiZCopyMip0ProgramHandle         = UINT32_MAX;
+    HiZDownsampleProgramHandle       = UINT32_MAX;
+    ClusterCullPhase1ProgramHandle   = UINT32_MAX;
+    ClusterCullFinalizeProgramHandle = UINT32_MAX;
+    ClusterCullPhase2ProgramHandle   = UINT32_MAX;
+    InstancedClusterVisReady         = false;
+    InstancedClusterMaxDraws         = 0u;
+    CachedClusterPoolAssetSig        = 0ull;
+    CachedClusterInstanceSig         = 0ull;
+    ClusterVisStats                  = {};
+}
+
+bool VulkanWorldRenderSequence::InitializeInstancedClusterPipelines()
+{
+    InstancedClusterVisReady = false;
+    if (BoundDevice == nullptr || !BoundDevice->Ready() ||
+        PrimaryVisRenderPass == VK_NULL_HANDLE || PrimaryVisPhase2RenderPass == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+    if (!BoundDevice->QueryMultiDrawIndirectSupported())
+    {
+        return false;
+    }
+
+    // 1. Register Hi-Z pyramid compute programs
+    const std::array<VkDescriptorType, 3u> HiZSlots {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+    }};
+    HiZCopyMip0ProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "HiZCopyMip0Compute.comp.spv",
+        HiZSlots,
+        "HiZCopyMip0Entry");
+    HiZDownsampleProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "HiZDownsampleCompute.comp.spv",
+        HiZSlots,
+        "HiZDownsampleEntry");
+
+    // 2. Register Two-Phase GPU Cluster Cull compute programs
+    const std::array<VkDescriptorType, 11u> CullSlots {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         // 0: CullUni
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 1: ClusterHeaders
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 2: InstanceTable
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 3: InstanceClusterPrefix
+        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, // 4: HiZPyramidTex
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 5: Phase1IndirectCmds
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 6: Phase2IndirectCmds
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 7: VisibleDrawTable
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 8: Phase2CandidateTable
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 9: IndirectCounters
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         // 10: Phase2DispatchIndirect
+    }};
+    ClusterCullPhase1ProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldClusterCullPhase1.comp.spv",
+        CullSlots,
+        "ClusterCullPhase1Entry");
+    ClusterCullFinalizeProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldClusterCullFinalize.comp.spv",
+        CullSlots,
+        "FinalizePhase2DispatchEntry");
+    ClusterCullPhase2ProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldClusterCullPhase2.comp.spv",
+        CullSlots,
+        "ClusterCullPhase2Entry");
+
+    if (HiZCopyMip0ProgramHandle == UINT32_MAX ||
+        HiZDownsampleProgramHandle == UINT32_MAX ||
+        ClusterCullPhase1ProgramHandle == UINT32_MAX ||
+        ClusterCullFinalizeProgramHandle == UINT32_MAX ||
+        ClusterCullPhase2ProgramHandle == UINT32_MAX)
+    {
+        return false;
+    }
+
+    // 3. Build Indexed-Indirect Instanced Cluster VisBuffer Graphics Pipeline
+    VkDevice Dev = BoundDevice->AccessDevice();
+    VkShaderModule VertMod = BoundDevice->LoadShaderBinary(CachedCompiledShaderDir / "WorldClusterVisRaster.vert.spv");
+    VkShaderModule FragMod = BoundDevice->LoadShaderBinary(CachedCompiledShaderDir / "WorldClusterVisRaster.frag.spv");
+    if (VertMod == VK_NULL_HANDLE || FragMod == VK_NULL_HANDLE)
+    {
+        if (VertMod != VK_NULL_HANDLE) vkDestroyShaderModule(Dev, VertMod, nullptr);
+        if (FragMod != VK_NULL_HANDLE) vkDestroyShaderModule(Dev, FragMod, nullptr);
+        return false;
+    }
+
+    std::array<VkDescriptorSetLayoutBinding, 5u> Bindings {};
+    for (uint32_t B = 0u; B < 5u; ++B)
+    {
+        Bindings[B].binding         = B;
+        Bindings[B].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        Bindings[B].descriptorCount = 1u;
+        Bindings[B].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT;
+    }
+    VkDescriptorSetLayoutCreateInfo DslInfo {};
+    DslInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    DslInfo.bindingCount = static_cast<uint32_t>(Bindings.size());
+    DslInfo.pBindings    = Bindings.data();
+    if (vkCreateDescriptorSetLayout(Dev, &DslInfo, nullptr, &ClusterVisDescLayout) != VK_SUCCESS)
+    {
+        vkDestroyShaderModule(Dev, VertMod, nullptr);
+        vkDestroyShaderModule(Dev, FragMod, nullptr);
+        return false;
+    }
+
+    VkDescriptorPoolSize PoolSize { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kLiveFrameSlots * 5u };
+    VkDescriptorPoolCreateInfo PoolInfo {};
+    PoolInfo.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    PoolInfo.maxSets       = kLiveFrameSlots;
+    PoolInfo.poolSizeCount = 1u;
+    PoolInfo.pPoolSizes    = &PoolSize;
+    if (vkCreateDescriptorPool(Dev, &PoolInfo, nullptr, &ClusterVisDescPool) != VK_SUCCESS)
+    {
+        vkDestroyShaderModule(Dev, VertMod, nullptr);
+        vkDestroyShaderModule(Dev, FragMod, nullptr);
+        return false;
+    }
+
+    std::array<VkDescriptorSetLayout, kLiveFrameSlots> SetLayouts {};
+    SetLayouts.fill(ClusterVisDescLayout);
+    VkDescriptorSetAllocateInfo AllocInfo {};
+    AllocInfo.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    AllocInfo.descriptorPool     = ClusterVisDescPool;
+    AllocInfo.descriptorSetCount = kLiveFrameSlots;
+    AllocInfo.pSetLayouts        = SetLayouts.data();
+    if (vkAllocateDescriptorSets(Dev, &AllocInfo, ClusterVisDescSets.data()) != VK_SUCCESS)
+    {
+        vkDestroyShaderModule(Dev, VertMod, nullptr);
+        vkDestroyShaderModule(Dev, FragMod, nullptr);
+        return false;
+    }
+
+    VkPushConstantRange PushRange {};
+    PushRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    PushRange.offset     = 0u;
+    PushRange.size       = 64u;
+
+    VkPipelineLayoutCreateInfo PlInfo {};
+    PlInfo.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    PlInfo.setLayoutCount         = 1u;
+    PlInfo.pSetLayouts            = &ClusterVisDescLayout;
+    PlInfo.pushConstantRangeCount = 1u;
+    PlInfo.pPushConstantRanges    = &PushRange;
+    if (vkCreatePipelineLayout(Dev, &PlInfo, nullptr, &ClusterVisPipelineLayout) != VK_SUCCESS)
+    {
+        vkDestroyShaderModule(Dev, VertMod, nullptr);
+        vkDestroyShaderModule(Dev, FragMod, nullptr);
+        return false;
+    }
+
+    std::array<VkPipelineShaderStageCreateInfo, 2u> Stages {};
+    Stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    Stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
+    Stages[0].module = VertMod;
+    Stages[0].pName  = "ClusterVisVertexEntry";
+    Stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    Stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
+    Stages[1].module = FragMod;
+    Stages[1].pName  = "ClusterVisFragmentEntry";
+
+    VkPipelineVertexInputStateCreateInfo ViState {};
+    ViState.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+
+    VkPipelineInputAssemblyStateCreateInfo IaState {};
+    IaState.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    IaState.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+    VkPipelineViewportStateCreateInfo VpState {};
+    VpState.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    VpState.viewportCount = 1u;
+    VpState.scissorCount  = 1u;
+
+    const std::array<VkDynamicState, 2u> DynStates {{ VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR }};
+    VkPipelineDynamicStateCreateInfo DynState {};
+    DynState.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    DynState.dynamicStateCount = static_cast<uint32_t>(DynStates.size());
+    DynState.pDynamicStates    = DynStates.data();
+
+    VkPipelineRasterizationStateCreateInfo RastState {};
+    RastState.sType       = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    RastState.polygonMode = VK_POLYGON_MODE_FILL;
+    RastState.cullMode    = VK_CULL_MODE_NONE;
+    RastState.frontFace   = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    RastState.lineWidth   = 1.0f;
+
+    VkPipelineMultisampleStateCreateInfo MsState {};
+    MsState.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    MsState.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+    VkPipelineDepthStencilStateCreateInfo DsState {};
+    DsState.sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    DsState.depthTestEnable  = VK_TRUE;
+    DsState.depthWriteEnable = VK_TRUE;
+    DsState.depthCompareOp   = VK_COMPARE_OP_GREATER; // Reversed-Z
+
+    VkPipelineColorBlendAttachmentState BlendAtt {};
+    BlendAtt.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    VkPipelineColorBlendStateCreateInfo BlendState {};
+    BlendState.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    BlendState.attachmentCount = 1u;
+    BlendState.pAttachments    = &BlendAtt;
+
+    VkGraphicsPipelineCreateInfo PipeInfo {};
+    PipeInfo.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    PipeInfo.stageCount          = static_cast<uint32_t>(Stages.size());
+    PipeInfo.pStages             = Stages.data();
+    PipeInfo.pVertexInputState   = &ViState;
+    PipeInfo.pInputAssemblyState = &IaState;
+    PipeInfo.pViewportState      = &VpState;
+    PipeInfo.pRasterizationState = &RastState;
+    PipeInfo.pMultisampleState   = &MsState;
+    PipeInfo.pDepthStencilState  = &DsState;
+    PipeInfo.pColorBlendState    = &BlendState;
+    PipeInfo.pDynamicState       = &DynState;
+    PipeInfo.layout              = ClusterVisPipelineLayout;
+    PipeInfo.renderPass          = PrimaryVisRenderPass; // Compatible with PrimaryVisPhase2RenderPass
+    PipeInfo.subpass             = 0u;
+
+    const VkResult PipeRes = vkCreateGraphicsPipelines(Dev, BoundDevice->AccessSharedPipelineCache(), 1u, &PipeInfo, nullptr, &ClusterVisPipeline);
+    vkDestroyShaderModule(Dev, VertMod, nullptr);
+    vkDestroyShaderModule(Dev, FragMod, nullptr);
+    if (PipeRes != VK_SUCCESS)
+    {
+        return false;
+    }
+
+    (void)EnsureHiZPyramidTargets(std::max(1u, PrimaryVisImage2D.WidthPx), std::max(1u, PrimaryVisImage2D.HeightPx));
+    InstancedClusterVisReady = true;
+    return true;
+}
+
+void VulkanWorldRenderSequence::SynchronizeInstancedClusterPools(const WorldSceneSpecification& Scene, bool DeferUpload)
+{
+    if (!InstancedClusterVisReady || BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return;
+    }
+
+    auto MixU64 = [](uint64_t& H, uint64_t V) noexcept
+    {
+        H ^= V + 0x9E3779B97F4A7C15ull + (H << 6u) + (H >> 2u);
+    };
+    auto MixF32 = [&](uint64_t& H, float V) noexcept
+    {
+        uint32_t B = 0u;
+        std::memcpy(&B, &V, sizeof(B));
+        MixU64(H, B);
+    };
+
+    // 1. Collect deduplicated unique ClusterPyramid assets in deterministic scene order
+    struct UniqueAssetPoolSpan
+    {
+        const SpatialAcceleration::ClusterPyramid* Asset             = nullptr;
+        uint32_t                                   VertexBase        = 0u;
+        uint32_t                                   TriangleBase      = 0u;
+        uint32_t                                   ClusterBase       = 0u;
+        uint32_t                                   ClusterCount      = 0u;
+        uint32_t                                   Level0TriCount    = 0u;
+    };
+    std::unordered_map<const SpatialAcceleration::ClusterPyramid*, uint32_t> AssetToIndex {};
+    std::vector<UniqueAssetPoolSpan> UniqueAssets {};
+    UniqueAssets.reserve(Scene.ClusterInstances.size());
+
+    uint64_t AssetTableSig = Frontier::Constants::Fnv1a64OffsetBasis;
+    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+    {
+        if (Inst.PyramidAsset == nullptr ||
+            Inst.PyramidAsset->Positions.empty() ||
+            Inst.PyramidAsset->Triangles.empty() ||
+            Inst.PyramidAsset->Clusters.empty())
+        {
+            continue;
+        }
+        auto [It, Inserted] = AssetToIndex.emplace(Inst.PyramidAsset, static_cast<uint32_t>(UniqueAssets.size()));
+        if (Inserted)
+        {
+            const auto& P = *Inst.PyramidAsset;
+            UniqueAssetPoolSpan Span {};
+            Span.Asset        = Inst.PyramidAsset;
+            Span.ClusterCount = static_cast<uint32_t>(P.Clusters.size());
+            for (const auto& Cl : P.Clusters)
+            {
+                if (Cl.HierarchyLevel == 0u)
+                {
+                    Span.Level0TriCount += static_cast<uint32_t>(Cl.TriangleCount);
+                }
+            }
+            UniqueAssets.push_back(Span);
+
+            MixU64(AssetTableSig, reinterpret_cast<uintptr_t>(Inst.PyramidAsset));
+            MixU64(AssetTableSig, static_cast<uint64_t>(P.Positions.size()));
+            MixU64(AssetTableSig, static_cast<uint64_t>(P.Triangles.size()));
+            MixU64(AssetTableSig, static_cast<uint64_t>(P.Clusters.size()));
+            MixU64(AssetTableSig, static_cast<uint64_t>(P.HierarchyDepth));
+            MixU64(AssetTableSig, static_cast<uint64_t>(P.CoarsestAllowedLevel));
+        }
+    }
+
+    if (UniqueAssets.empty())
+    {
+        ClusterVisStats = {};
+        CachedClusterPoolAssetSig = 0ull;
+        CachedClusterInstanceSig  = 0ull;
+        PrevHiZValid              = false;
+        return;
+    }
+
+    // Compute exact deterministic spans even when skipping static buffer re-upload
+    uint32_t RunningVerts    = 0u;
+    uint32_t RunningTris     = 0u;
+    uint32_t RunningClusters = 0u;
+    for (UniqueAssetPoolSpan& Span : UniqueAssets)
+    {
+        Span.VertexBase   = RunningVerts;
+        Span.TriangleBase = RunningTris;
+        Span.ClusterBase  = RunningClusters;
+        RunningVerts     += static_cast<uint32_t>(Span.Asset->Positions.size());
+        RunningTris      += static_cast<uint32_t>(Span.Asset->Triangles.size());
+        RunningClusters  += static_cast<uint32_t>(Span.Asset->Clusters.size());
+    }
+
+    // 2. Upload deduplicated static pools ONLY when unique asset table changes
+    if (AssetTableSig != CachedClusterPoolAssetSig)
+    {
+        std::vector<std::array<float, 4u>>  VertexPool;
+        std::vector<uint32_t>               IndexPool;
+        std::vector<GpuClusterTriAttrib32>  TriAttribPool;
+        std::vector<GpuClusterHeader128>    HeaderPool;
+
+        VertexPool.reserve(RunningVerts);
+        IndexPool.reserve(static_cast<std::size_t>(RunningTris) * 3u);
+        TriAttribPool.reserve(RunningTris);
+        HeaderPool.reserve(RunningClusters);
+
+        for (const UniqueAssetPoolSpan& Span : UniqueAssets)
+        {
+            const auto& P = *Span.Asset;
+            for (const Mathematics::Axis3D& Pos : P.Positions)
+            {
+                VertexPool.push_back({ Pos.X, Pos.Y, Pos.Z, 1.0f });
+            }
+
+            // Compute UV/material seam flags per asset once (matching AssembleResidentClusterSceneBvh)
+            struct AssetEdgeInfo { uint32_t Count = 0u; uint16_t Mat = 0u; float Ua = 0.0f; float Va = 0.0f; float Ub = 0.0f; float Vb = 0.0f; bool Seam = false; };
+            std::unordered_map<uint64_t, AssetEdgeInfo> EdgeMap;
+            EdgeMap.reserve(P.Triangles.size() * 2u);
+            auto EdgeKey = [](uint32_t A, uint32_t B) noexcept -> uint64_t
+            {
+                return (A < B) ? ((static_cast<uint64_t>(A) << 32u) | B) : ((static_cast<uint64_t>(B) << 32u) | A);
+            };
+            for (const auto& Tri : P.Triangles)
+            {
+                const uint32_t VIdx[3] = { Tri.VertexIndex0, Tri.VertexIndex1, Tri.VertexIndex2 };
+                const Mathematics::UVAxes UVs[3] = { Tri.CornerUV0, Tri.CornerUV1, Tri.CornerUV2 };
+                for (uint32_t E = 0u; E < 3u; ++E)
+                {
+                    const uint32_t A = VIdx[E];
+                    const uint32_t B = VIdx[(E + 1u) % 3u];
+                    const bool     Swap = (A > B);
+                    const auto     UvLo = Swap ? UVs[(E + 1u) % 3u] : UVs[E];
+                    const auto     UvHi = Swap ? UVs[E] : UVs[(E + 1u) % 3u];
+                    auto& Rec = EdgeMap[EdgeKey(A, B)];
+                    if (Rec.Count == 0u)
+                    {
+                        Rec.Mat = Tri.MaterialOrdinal;
+                        Rec.Ua  = UvLo.U; Rec.Va = UvLo.V;
+                        Rec.Ub  = UvHi.U; Rec.Vb = UvHi.V;
+                    }
+                    else
+                    {
+                        const float JumpLo = std::fabs(Rec.Ua - UvLo.U) + std::fabs(Rec.Va - UvLo.V);
+                        const float JumpHi = std::fabs(Rec.Ub - UvHi.U) + std::fabs(Rec.Vb - UvHi.V);
+                        if (Rec.Mat != Tri.MaterialOrdinal || std::max(JumpLo, JumpHi) > 2.0e-3f)
+                        {
+                            Rec.Seam = true;
+                        }
+                    }
+                    ++Rec.Count;
+                }
+            }
+
+            const uint32_t PosCount = static_cast<uint32_t>(P.Positions.size());
+            for (const auto& Tri : P.Triangles)
+            {
+                const uint32_t V0 = std::min(Tri.VertexIndex0, PosCount - 1u);
+                const uint32_t V1 = std::min(Tri.VertexIndex1, PosCount - 1u);
+                const uint32_t V2 = std::min(Tri.VertexIndex2, PosCount - 1u);
+                IndexPool.push_back(V0);
+                IndexPool.push_back(V1);
+                IndexPool.push_back(V2);
+
+                uint32_t SeamMask = 0u;
+                const uint32_t VIdx[3] = { V0, V1, V2 };
+                for (uint32_t E = 0u; E < 3u; ++E)
+                {
+                    auto ItE = EdgeMap.find(EdgeKey(VIdx[E], VIdx[(E + 1u) % 3u]));
+                    if (ItE == EdgeMap.end() || ItE->second.Count != 2u || ItE->second.Seam)
+                    {
+                        SeamMask |= (1u << E);
+                    }
+                }
+
+                GpuClusterTriAttrib32 Attr {};
+                Attr.PackedNormal0   = Tri.PackedNormal0;
+                Attr.PackedNormal1   = Tri.PackedNormal1;
+                Attr.PackedNormal2   = Tri.PackedNormal2;
+                Attr.PackedMetaMat   = (static_cast<uint32_t>(Tri.MaterialOrdinal) & 0xFFFFu) | ((SeamMask & 0x7u) << 16u);
+                Attr.PackedUv0       = PackClusterUvHalf2(Tri.CornerUV0.U, Tri.CornerUV0.V);
+                Attr.PackedUv1       = PackClusterUvHalf2(Tri.CornerUV1.U, Tri.CornerUV1.V);
+                Attr.PackedUv2       = PackClusterUvHalf2(Tri.CornerUV2.U, Tri.CornerUV2.V);
+                Attr.SourceFaceIndex = Tri.SourceFaceIndex;
+                TriAttribPool.push_back(Attr);
+            }
+
+            const uint32_t DepthCap = (P.HierarchyDepth > 0u) ? (P.HierarchyDepth - 1u) : 0u;
+            const uint32_t AssetCap = std::min(P.CoarsestAllowedLevel, DepthCap);
+
+            for (uint32_t ClIdx = 0u; ClIdx < static_cast<uint32_t>(P.Clusters.size()); ++ClIdx)
+            {
+                const auto& Cl = P.Clusters[ClIdx];
+                const uint32_t MatCap = std::min(
+                    AssetCap,
+                    static_cast<uint32_t>(P.MaterialCoarsestAllowedLevels[Cl.DominantMaterialOrdinal]));
+
+                const uint32_t GlobalTriStart = Span.TriangleBase + Cl.TriangleStartOffset;
+                const uint32_t MetaWord =
+                    (static_cast<uint32_t>(Cl.TriangleCount) & 0xFFFFu) |
+                    ((static_cast<uint32_t>(Cl.HierarchyLevel) & 0xFFu) << 16u) |
+                    ((static_cast<uint32_t>(Cl.DominantMaterialOrdinal) & 0xFFu) << 24u);
+
+                const Mathematics::Axis3D SelfCenter = (Cl.SelfLodSphereRadiusMeters > 0.0f) ? Cl.SelfLodSphereCenter : Cl.SphereCenter;
+                const float               SelfRadius = (Cl.SelfLodSphereRadiusMeters > 0.0f) ? Cl.SelfLodSphereRadiusMeters : Cl.SphereRadiusMeters;
+                const Mathematics::Axis3D CoarserCenter = (Cl.CoarserGroupSphereRadiusMeters > 0.0f) ? Cl.CoarserGroupSphereCenter : Cl.SphereCenter;
+                const float               CoarserRadius = (Cl.CoarserGroupSphereRadiusMeters > 0.0f) ? Cl.CoarserGroupSphereRadiusMeters : Cl.SphereRadiusMeters;
+
+                GpuClusterHeader128 Hdr {};
+                Hdr.SphereCenterRadius[0]  = Cl.SphereCenter.X;
+                Hdr.SphereCenterRadius[1]  = Cl.SphereCenter.Y;
+                Hdr.SphereCenterRadius[2]  = Cl.SphereCenter.Z;
+                Hdr.SphereCenterRadius[3]  = Cl.SphereRadiusMeters;
+                Hdr.BoundsMinTriStart[0]   = Cl.BoundsMinimum.X;
+                Hdr.BoundsMinTriStart[1]   = Cl.BoundsMinimum.Y;
+                Hdr.BoundsMinTriStart[2]   = Cl.BoundsMinimum.Z;
+                Hdr.BoundsMinTriStart[3]   = BitCastU32ToF32(GlobalTriStart);
+                Hdr.BoundsMaxMeta[0]       = Cl.BoundsMaximum.X;
+                Hdr.BoundsMaxMeta[1]       = Cl.BoundsMaximum.Y;
+                Hdr.BoundsMaxMeta[2]       = Cl.BoundsMaximum.Z;
+                Hdr.BoundsMaxMeta[3]       = BitCastU32ToF32(MetaWord);
+                Hdr.NormalConeSinCutoff[0] = Cl.NormalConeDirection.X;
+                Hdr.NormalConeSinCutoff[1] = Cl.NormalConeDirection.Y;
+                Hdr.NormalConeSinCutoff[2] = Cl.NormalConeDirection.Z;
+                Hdr.NormalConeSinCutoff[3] = Cl.NormalConeSinCutoff;
+                Hdr.SelfLodSphere[0]       = SelfCenter.X;
+                Hdr.SelfLodSphere[1]       = SelfCenter.Y;
+                Hdr.SelfLodSphere[2]       = SelfCenter.Z;
+                Hdr.SelfLodSphere[3]       = SelfRadius;
+                Hdr.CoarserLodSphere[0]    = CoarserCenter.X;
+                Hdr.CoarserLodSphere[1]    = CoarserCenter.Y;
+                Hdr.CoarserLodSphere[2]    = CoarserCenter.Z;
+                Hdr.CoarserLodSphere[3]    = CoarserRadius;
+                Hdr.ErrorsAndGroups[0]     = Cl.FinerSelfErrorMeters;
+                Hdr.ErrorsAndGroups[1]     = Cl.CoarserThresholdErrorMeters;
+                Hdr.ErrorsAndGroups[2]     = BitCastU32ToF32(Cl.ProducingGroupOrdinal);
+                Hdr.ErrorsAndGroups[3]     = BitCastU32ToF32(Cl.EnclosingGroupOrdinal);
+                Hdr.PoolOffsets[0]         = Span.VertexBase;
+                Hdr.PoolOffsets[1]         = DepthCap;
+                Hdr.PoolOffsets[2]         = ClIdx;
+                Hdr.PoolOffsets[3]         = MatCap;
+                HeaderPool.push_back(Hdr);
+            }
+        }
+
+        UploadToDeviceBuffer(
+            ClusterVertexPoolBuffer,
+            VertexPool.data(),
+            VertexPool.size() * sizeof(VertexPool[0]),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        UploadToDeviceBuffer(
+            ClusterIndexPoolBuffer,
+            IndexPool.data(),
+            IndexPool.size() * sizeof(uint32_t),
+            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        UploadToDeviceBuffer(
+            ClusterTriAttribPoolBuffer,
+            TriAttribPool.data(),
+            TriAttribPool.size() * sizeof(GpuClusterTriAttrib32),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        UploadToDeviceBuffer(
+            ClusterHeaderPoolBuffer,
+            HeaderPool.data(),
+            HeaderPool.size() * sizeof(GpuClusterHeader128),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+
+        CachedClusterPoolAssetSig = AssetTableSig;
+        CachedClusterInstanceSig  = 0ull; // Force instance table refresh
+        PrevHiZValid              = false;
+    }
+
+    // 3. Build & upload lightweight 128 B per-instance table + O(log N) prefix sum
+    if (CachedClusterInstanceSig != 0ull &&
+        ClusterInstanceTableBuffer.BufferHandle != VK_NULL_HANDLE &&
+        InstanceClusterPrefixBuffer.BufferHandle != VK_NULL_HANDLE)
+    {
+        uint64_t FastInstSig = Frontier::Constants::Fnv1a64OffsetBasis;
+        for (uint32_t InstOrd = 0u; InstOrd < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstOrd)
+        {
+            const RigidClusterInstance& Inst = Scene.ClusterInstances[InstOrd];
+            auto ItA = AssetToIndex.find(Inst.PyramidAsset);
+            if (ItA == AssetToIndex.end())
+            {
+                continue;
+            }
+            const float ScaleX = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.X));
+            const float ScaleY = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Y));
+            const float ScaleZ = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Z));
+            const uint32_t PackedMask =
+                (Inst.VisibilityEnabled ? 1u : 0u) |
+                (Inst.CastShadows ? 2u : 0u) |
+                (Inst.TransparentGlass ? 4u : 0u) |
+                (0xFFu << 8u);
+            MixU64(FastInstSig, ItA->second);
+            MixF32(FastInstSig, Inst.WorldTranslation.X);
+            MixF32(FastInstSig, Inst.WorldTranslation.Y);
+            MixF32(FastInstSig, Inst.WorldTranslation.Z);
+            MixF32(FastInstSig, Inst.RotationXDegrees);
+            MixF32(FastInstSig, Inst.RotationYDegrees);
+            MixF32(FastInstSig, Inst.RotationZDegrees);
+            MixF32(FastInstSig, ScaleX);
+            MixF32(FastInstSig, ScaleY);
+            MixF32(FastInstSig, ScaleZ);
+            MixU64(FastInstSig, PackedMask);
+            MixU64(FastInstSig, Inst.MaterialSlot);
+        }
+        if (FastInstSig == CachedClusterInstanceSig)
+        {
+            InstancedClusterVisReady = true;
+            return;
+        }
+    }
+
+    std::vector<GpuClusterInstance128> GpuInstances;
+    std::vector<uint32_t>              PrefixSums;
+    GpuInstances.reserve(Scene.ClusterInstances.size());
+    PrefixSums.reserve(Scene.ClusterInstances.size() + 1u);
+
+    uint64_t InstSig                = Frontier::Constants::Fnv1a64OffsetBasis;
+    uint32_t RunningWorkItems       = 0u;
+    uint32_t RunningGlobalClustOrd  = 0u;
+    uint64_t TotalInstLevel0Tris    = 0ull;
+
+    for (uint32_t InstOrd = 0u; InstOrd < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstOrd)
+    {
+        const RigidClusterInstance& Inst = Scene.ClusterInstances[InstOrd];
+        auto ItA = AssetToIndex.find(Inst.PyramidAsset);
+        if (ItA == AssetToIndex.end())
+        {
+            continue;
+        }
+        const UniqueAssetPoolSpan& AssetSpan = UniqueAssets[ItA->second];
+        const float ScaleX = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.X));
+        const float ScaleY = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Y));
+        const float ScaleZ = std::max(1.0e-4f, Inst.UniformScale * std::max(1.0e-4f, Inst.NonUniformScale.Z));
+        const float MaxS     = std::max({ ScaleX, ScaleY, ScaleZ });
+        const float MinS     = std::min({ ScaleX, ScaleY, ScaleZ });
+        constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+        const float RollRad  = Inst.RotationXDegrees * kDegToRad;
+        const float PitchRad = Inst.RotationYDegrees * kDegToRad;
+        const float YawRad   = Inst.RotationZDegrees * kDegToRad;
+        const float Cx = std::cos(RollRad),  SxR = std::sin(RollRad);
+        const float Cy = std::cos(PitchRad), SyR = std::sin(PitchRad);
+        const float Cz = std::cos(YawRad),   SzR = std::sin(YawRad);
+
+        const float R00 = Cz * Cy;
+        const float R01 = Cz * SyR * SxR - SzR * Cx;
+        const float R02 = Cz * SyR * Cx  + SzR * SxR;
+        const float R10 = SzR * Cy;
+        const float R11 = SzR * SyR * SxR + Cz * Cx;
+        const float R12 = SzR * SyR * Cx  - Cz * SxR;
+        const float R20 = -SyR;
+        const float R21 = Cy * SxR;
+        const float R22 = Cy * Cx;
+
+        const uint32_t Flags =
+            (Inst.VisibilityEnabled ? 1u : 0u) |
+            (Inst.CastShadows ? 2u : 0u) |
+            (Inst.TransparentGlass ? 4u : 0u) |
+            (0xFFu << 8u);
+
+        GpuClusterInstance128 Dst {};
+        Dst.LocalToWorldRow0[0]   = R00 * ScaleX;
+        Dst.LocalToWorldRow0[1]   = R01 * ScaleY;
+        Dst.LocalToWorldRow0[2]   = R02 * ScaleZ;
+        Dst.LocalToWorldRow0[3]   = Inst.WorldTranslation.X;
+        Dst.LocalToWorldRow1[0]   = R10 * ScaleX;
+        Dst.LocalToWorldRow1[1]   = R11 * ScaleY;
+        Dst.LocalToWorldRow1[2]   = R12 * ScaleZ;
+        Dst.LocalToWorldRow1[3]   = Inst.WorldTranslation.Y;
+        Dst.LocalToWorldRow2[0]   = R20 * ScaleX;
+        Dst.LocalToWorldRow2[1]   = R21 * ScaleY;
+        Dst.LocalToWorldRow2[2]   = R22 * ScaleZ;
+        Dst.LocalToWorldRow2[3]   = Inst.WorldTranslation.Z;
+
+        Dst.NormalToWorldRow0[0]  = R00 / ScaleX;
+        Dst.NormalToWorldRow0[1]  = R01 / ScaleY;
+        Dst.NormalToWorldRow0[2]  = R02 / ScaleZ;
+        Dst.NormalToWorldRow0[3]  = MaxS;
+        Dst.NormalToWorldRow1[0]  = R10 / ScaleX;
+        Dst.NormalToWorldRow1[1]  = R11 / ScaleY;
+        Dst.NormalToWorldRow1[2]  = R12 / ScaleZ;
+        Dst.NormalToWorldRow1[3]  = MinS;
+        Dst.NormalToWorldRow2[0]  = R20 / ScaleX;
+        Dst.NormalToWorldRow2[1]  = R21 / ScaleY;
+        Dst.NormalToWorldRow2[2]  = R22 / ScaleZ;
+        Dst.NormalToWorldRow2[3]  = BitCastU32ToF32(static_cast<uint32_t>(Inst.MaterialSlot));
+
+        Dst.ClusterSpanMeta[0]    = AssetSpan.ClusterBase;
+        Dst.ClusterSpanMeta[1]    = AssetSpan.ClusterCount;
+        Dst.ClusterSpanMeta[2]    = RunningGlobalClustOrd;
+        Dst.ClusterSpanMeta[3]    = Flags;
+        Dst.PrevTranslationPad[0] = Inst.WorldTranslation.X;
+        Dst.PrevTranslationPad[1] = Inst.WorldTranslation.Y;
+        Dst.PrevTranslationPad[2] = Inst.WorldTranslation.Z;
+        Dst.PrevTranslationPad[3] = BitCastU32ToF32(InstOrd);
+
+        PrefixSums.push_back(RunningWorkItems);
+        GpuInstances.push_back(Dst);
+
+        RunningWorkItems      += AssetSpan.ClusterCount;
+        RunningGlobalClustOrd += AssetSpan.ClusterCount;
+        if (Inst.VisibilityEnabled)
+        {
+            TotalInstLevel0Tris += AssetSpan.Level0TriCount;
+        }
+
+        MixU64(InstSig, ItA->second);
+        MixF32(InstSig, Inst.WorldTranslation.X);
+        MixF32(InstSig, Inst.WorldTranslation.Y);
+        MixF32(InstSig, Inst.WorldTranslation.Z);
+        MixF32(InstSig, Inst.RotationXDegrees);
+        MixF32(InstSig, Inst.RotationYDegrees);
+        MixF32(InstSig, Inst.RotationZDegrees);
+        MixF32(InstSig, ScaleX);
+        MixF32(InstSig, ScaleY);
+        MixF32(InstSig, ScaleZ);
+        MixU64(InstSig, Flags);
+        MixU64(InstSig, Inst.MaterialSlot);
+    }
+    PrefixSums.push_back(RunningWorkItems);
+
+    if (InstSig != CachedClusterInstanceSig && !GpuInstances.empty())
+    {
+        const bool CountChanged = (ClusterVisStats.InstanceCount != static_cast<uint32_t>(GpuInstances.size()));
+        if (DeferUpload)
+        {
+            const std::size_t InstBytes = GpuInstances.size() * sizeof(GpuClusterInstance128);
+            PendingClusterInstanceBytes.resize(InstBytes);
+            std::memcpy(PendingClusterInstanceBytes.data(), GpuInstances.data(), InstBytes);
+            PendingClusterPrefixSums  = std::move(PrefixSums);
+            PendingClusterInstGpuCopy = true;
+        }
+        else
+        {
+            UploadToDeviceBuffer(
+                ClusterInstanceTableBuffer,
+                GpuInstances.data(),
+                GpuInstances.size() * sizeof(GpuClusterInstance128),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(
+                InstanceClusterPrefixBuffer,
+                PrefixSums.data(),
+                PrefixSums.size() * sizeof(uint32_t),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            PendingClusterInstGpuCopy = false;
+        }
+
+        const uint32_t RequiredMaxDraws = std::clamp(RunningWorkItems, 256u, 262144u);
+        if (RequiredMaxDraws > InstancedClusterMaxDraws)
+        {
+            EnsureDeviceBufferCapacity(
+                Phase1IndirectCmdBuffer,
+                static_cast<uint64_t>(RequiredMaxDraws) * sizeof(GpuDrawIndirectCmd16),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            EnsureDeviceBufferCapacity(
+                Phase2IndirectCmdBuffer,
+                static_cast<uint64_t>(RequiredMaxDraws) * sizeof(GpuDrawIndirectCmd16),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+            EnsureDeviceBufferCapacity(
+                VisibleClusterDrawBuffer,
+                static_cast<uint64_t>(RequiredMaxDraws) * sizeof(uint32_t) * 4ull,
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            EnsureDeviceBufferCapacity(
+                Phase2CandidateBuffer,
+                static_cast<uint64_t>(RequiredMaxDraws) * sizeof(uint32_t) * 4ull,
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            InstancedClusterMaxDraws = RequiredMaxDraws;
+        }
+        CachedClusterInstanceSig = InstSig;
+        if (CountChanged)
+        {
+            PrevHiZValid = false;
+        }
+    }
+
+    ClusterVisStats.UniqueAssetCount              = static_cast<uint32_t>(UniqueAssets.size());
+    ClusterVisStats.InstanceCount                 = static_cast<uint32_t>(GpuInstances.size());
+    ClusterVisStats.UniqueVertexCount             = RunningVerts;
+    ClusterVisStats.UniqueTriangleCount           = RunningTris;
+    ClusterVisStats.UniqueClusterCount            = RunningClusters;
+    ClusterVisStats.TotalCandidateWorkItems       = RunningWorkItems;
+    ClusterVisStats.TotalInstancedLevel0Triangles = TotalInstLevel0Tris;
+    ClusterVisStats.StaticPoolVramBytes =
+        static_cast<uint64_t>(RunningVerts) * 16ull +
+        static_cast<uint64_t>(RunningTris) * 12ull +
+        static_cast<uint64_t>(RunningTris) * sizeof(GpuClusterTriAttrib32) +
+        static_cast<uint64_t>(RunningClusters) * sizeof(GpuClusterHeader128) +
+        static_cast<uint64_t>(GpuInstances.size()) * sizeof(GpuClusterInstance128) +
+        static_cast<uint64_t>(PrefixSums.size()) * sizeof(uint32_t);
+}
+
+void VulkanWorldRenderSequence::RecordHiZPyramidBuild(
+    VkCommandBuffer Cmd,
+    uint32_t        SlotIdx,
+    uint32_t        WidthPx,
+    uint32_t        HeightPx)
+{
+    if (HiZCopyMip0ProgramHandle == UINT32_MAX ||
+        HiZDownsampleProgramHandle == UINT32_MAX ||
+        HiZPyramidMipCount == 0u ||
+        HiZBuildUniformBuffer.HostAddress == nullptr)
+    {
+        return;
+    }
+
+    const uint64_t SlotBaseOff = static_cast<uint64_t>(SlotIdx % kLiveFrameSlots) * 16ull * 256ull;
+    auto* UniBase = static_cast<uint8_t*>(HiZBuildUniformBuffer.HostAddress) + SlotBaseOff;
+
+    // Mip 0: copy PrimaryVisDepthImage2D (D32_SFLOAT) -> HiZPyramidMipViews[0] (R32_SFLOAT)
+    {
+        GpuHiZBuildUniforms16 U0 {};
+        U0.SrcDstDims[0] = WidthPx;
+        U0.SrcDstDims[1] = HeightPx;
+        U0.SrcDstDims[2] = WidthPx;
+        U0.SrcDstDims[3] = HeightPx;
+        std::memcpy(UniBase, &U0, sizeof(U0));
+
+        const std::array<ComputeSlotDescriptor, 3u> Mip0Slots {{
+            { 0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         HiZBuildUniformBuffer.BufferHandle, sizeof(GpuHiZBuildUniforms16), SlotBaseOff },
+            { 1u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisDepthImage2D.ViewHandle, NearestClampSampler2D, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL },
+            { 2u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, HiZPyramidMipViews[0],             VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
+        }};
+        (void)DispatchEncoder.EncodeComputeDispatch(
+            Cmd,
+            HiZCopyMip0ProgramHandle,
+            Mip0Slots,
+            (WidthPx + 7u) / 8u,
+            (HeightPx + 7u) / 8u,
+            1u);
+    }
+
+    // Mip 1..N-1: conservative MIN reduction (Reversed-Z farthest occluder depth)
+    uint32_t SrcW = WidthPx;
+    uint32_t SrcH = HeightPx;
+    for (uint32_t Mip = 1u; Mip < HiZPyramidMipCount && Mip < 16u; ++Mip)
+    {
+        VkMemoryBarrier MipBar {};
+        MipBar.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        MipBar.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        MipBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &MipBar, 0u, nullptr, 0u, nullptr);
+
+        const uint32_t DstW = std::max(1u, SrcW >> 1u);
+        const uint32_t DstH = std::max(1u, SrcH >> 1u);
+        const uint64_t LocalOff = static_cast<uint64_t>(Mip) * 256ull;
+
+        GpuHiZBuildUniforms16 UM {};
+        UM.SrcDstDims[0] = SrcW;
+        UM.SrcDstDims[1] = SrcH;
+        UM.SrcDstDims[2] = DstW;
+        UM.SrcDstDims[3] = DstH;
+        std::memcpy(UniBase + LocalOff, &UM, sizeof(UM));
+
+        const std::array<ComputeSlotDescriptor, 3u> MipSlots {{
+            { 0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         HiZBuildUniformBuffer.BufferHandle, sizeof(GpuHiZBuildUniforms16), SlotBaseOff + LocalOff },
+            { 1u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, HiZPyramidMipViews[Mip - 1u], NearestClampSampler2D, VK_IMAGE_LAYOUT_GENERAL },
+            { 2u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, HiZPyramidMipViews[Mip],      VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
+        }};
+        (void)DispatchEncoder.EncodeComputeDispatch(
+            Cmd,
+            HiZDownsampleProgramHandle,
+            MipSlots,
+            (DstW + 7u) / 8u,
+            (DstH + 7u) / 8u,
+            1u);
+
+        SrcW = DstW;
+        SrcH = DstH;
+    }
+
+    VkMemoryBarrier FinalBar {};
+    FinalBar.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    FinalBar.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    FinalBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        0u, 1u, &FinalBar, 0u, nullptr, 0u, nullptr);
+}
+
+void VulkanWorldRenderSequence::RecordInstancedClusterVisTwoPhasePass(
+    VkCommandBuffer Cmd,
+    uint32_t        SlotIdx,
+    uint32_t        WidthPx,
+    uint32_t        HeightPx,
+    const float     CamOriginTanX[4],
+    const float     CamRightTanY[4],
+    const float     CamUpNearZ[4],
+    const float     CamForwardFarZ[4],
+    int32_t         ForcedLodLevel,
+    float           MaxLodErrorPx)
+{
+    if (!InstancedClusterVisReady ||
+        ClusterVisPipeline == VK_NULL_HANDLE ||
+        PrimaryVisFramebuffer == VK_NULL_HANDLE ||
+        ClusterVisStats.TotalCandidateWorkItems == 0u ||
+        ClusterCullUniformBuffer.HostAddress == nullptr)
+    {
+        return;
+    }
+
+    const uint32_t RingIdx    = SlotIdx % kLiveFrameSlots;
+    const uint64_t CullUniOff = static_cast<uint64_t>(RingIdx) * 256ull;
+    const bool     UsePrevHiZ = InstancedClusterHiZEnabled && PrevHiZValid && (HiZPyramidMipCount > 0u);
+
+    GpuClusterCullUniforms256 CullUni {};
+    std::memcpy(CullUni.CamOriginTanX,  CamOriginTanX,  sizeof(float) * 4u);
+    std::memcpy(CullUni.CamRightTanY,   CamRightTanY,   sizeof(float) * 4u);
+    std::memcpy(CullUni.CamUpNearZ,     CamUpNearZ,     sizeof(float) * 4u);
+    std::memcpy(CullUni.CamForwardFarZ, CamForwardFarZ, sizeof(float) * 4u);
+    if (UsePrevHiZ)
+    {
+        std::memcpy(CullUni.PrevCamOriginTanX,  PrevHiZCamOriginTanX,  sizeof(float) * 4u);
+        std::memcpy(CullUni.PrevCamRightTanY,   PrevHiZCamRightTanY,   sizeof(float) * 4u);
+        std::memcpy(CullUni.PrevCamUpNearZ,     PrevHiZCamUpNearZ,     sizeof(float) * 4u);
+        std::memcpy(CullUni.PrevCamForwardFarZ, PrevHiZCamForwardFarZ, sizeof(float) * 4u);
+    }
+    else
+    {
+        std::memcpy(CullUni.PrevCamOriginTanX,  CamOriginTanX,  sizeof(float) * 4u);
+        std::memcpy(CullUni.PrevCamRightTanY,   CamRightTanY,   sizeof(float) * 4u);
+        std::memcpy(CullUni.PrevCamUpNearZ,     CamUpNearZ,     sizeof(float) * 4u);
+        std::memcpy(CullUni.PrevCamForwardFarZ, CamForwardFarZ, sizeof(float) * 4u);
+    }
+
+    const float TanHalfY        = std::max(1.0e-4f, CamRightTanY[3]);
+    const float PixelsPerRadian = static_cast<float>(HeightPx) / (2.0f * TanHalfY);
+    CullUni.LodAndViewportParams[0] = PixelsPerRadian;
+    CullUni.LodAndViewportParams[1] = MaxLodErrorPx;
+    CullUni.LodAndViewportParams[2] = static_cast<float>(WidthPx);
+    CullUni.LodAndViewportParams[3] = static_cast<float>(HeightPx);
+    CullUni.CountsAndFlags[0]       = ClusterVisStats.InstanceCount;
+    CullUni.CountsAndFlags[1]       = ClusterVisStats.TotalCandidateWorkItems;
+    CullUni.CountsAndFlags[2]       = InstancedClusterMaxDraws;
+    CullUni.CountsAndFlags[3]       = HiZPyramidMipCount;
+    CullUni.ControlMask[0]          = UsePrevHiZ ? 1u : 0u;
+    CullUni.ControlMask[1]          = InstancedClusterBackfaceCullEnabled ? 1u : 0u;
+    CullUni.ControlMask[2]          = (ForcedLodLevel >= 0) ? static_cast<uint32_t>(ForcedLodLevel) : 0xFFFFFFFFu;
+    CullUni.ControlMask[3]          = (InstancedClusterHiZEnabled && HiZPyramidMipCount > 0u) ? 1u : 0u;
+    std::memcpy(static_cast<uint8_t*>(ClusterCullUniformBuffer.HostAddress) + CullUniOff, &CullUni, sizeof(CullUni));
+
+    // Update vertex-stage graphics descriptor set for this ring slot (bindings 0..4)
+    VkDescriptorSet VisDescSet = ClusterVisDescSets[RingIdx];
+    VkDescriptorBufferInfo VPoolInfo { ClusterVertexPoolBuffer.BufferHandle,    0ull, VK_WHOLE_SIZE };
+    VkDescriptorBufferInfo IPoolInfo { ClusterIndexPoolBuffer.BufferHandle,     0ull, VK_WHOLE_SIZE };
+    VkDescriptorBufferInfo HPoolInfo { ClusterHeaderPoolBuffer.BufferHandle,    0ull, VK_WHOLE_SIZE };
+    VkDescriptorBufferInfo InstInfo  { ClusterInstanceTableBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE };
+    VkDescriptorBufferInfo DrawInfo  { VisibleClusterDrawBuffer.BufferHandle,   0ull, VK_WHOLE_SIZE };
+    std::array<VkWriteDescriptorSet, 5u> VisWrites {};
+    VisWrites[0].sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    VisWrites[0].dstSet          = VisDescSet;
+    VisWrites[0].dstBinding      = 0u;
+    VisWrites[0].descriptorCount = 1u;
+    VisWrites[0].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    VisWrites[0].pBufferInfo     = &VPoolInfo;
+    VisWrites[1]                 = VisWrites[0];
+    VisWrites[1].dstBinding      = 1u;
+    VisWrites[1].pBufferInfo     = &IPoolInfo;
+    VisWrites[2]                 = VisWrites[0];
+    VisWrites[2].dstBinding      = 2u;
+    VisWrites[2].pBufferInfo     = &HPoolInfo;
+    VisWrites[3]                 = VisWrites[0];
+    VisWrites[3].dstBinding      = 3u;
+    VisWrites[3].pBufferInfo     = &InstInfo;
+    VisWrites[4]                 = VisWrites[0];
+    VisWrites[4].dstBinding      = 4u;
+    VisWrites[4].pBufferInfo     = &DrawInfo;
+    vkUpdateDescriptorSets(BoundDevice->AccessDevice(), static_cast<uint32_t>(VisWrites.size()), VisWrites.data(), 0u, nullptr);
+
+    const std::array<ComputeSlotDescriptor, 11u> CullSlots {{
+        {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,         ClusterCullUniformBuffer.BufferHandle,     sizeof(GpuClusterCullUniforms256), CullUniOff },
+        {  1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         ClusterHeaderPoolBuffer.BufferHandle,      VK_WHOLE_SIZE },
+        {  2u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         ClusterInstanceTableBuffer.BufferHandle,   VK_WHOLE_SIZE },
+        {  3u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         InstanceClusterPrefixBuffer.BufferHandle,  VK_WHOLE_SIZE },
+        {  4u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, HiZPyramidImage2D.ViewHandle, NearestClampSampler2D, VK_IMAGE_LAYOUT_GENERAL },
+        {  5u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         Phase1IndirectCmdBuffer.BufferHandle,      VK_WHOLE_SIZE },
+        {  6u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         Phase2IndirectCmdBuffer.BufferHandle,      VK_WHOLE_SIZE },
+        {  7u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         VisibleClusterDrawBuffer.BufferHandle,     VK_WHOLE_SIZE },
+        {  8u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         Phase2CandidateBuffer.BufferHandle,        VK_WHOLE_SIZE },
+        {  9u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         IndirectCountersBuffer.BufferHandle,       VK_WHOLE_SIZE },
+        { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,         Phase2DispatchIndirectBuffer.BufferHandle, VK_WHOLE_SIZE },
+    }};
+
+    // 1. Zero all 8 atomic counters on GPU (and indirect command slots when falling back from drawIndirectCount to multiDrawIndirect)
+    vkCmdFillBuffer(Cmd, IndirectCountersBuffer.BufferHandle, 0ull, 32ull, 0u);
+    if (!BoundDevice->QueryDrawIndirectCountSupported())
+    {
+        const uint64_t IndirectFillBytes = static_cast<uint64_t>(InstancedClusterMaxDraws) * sizeof(GpuDrawIndirectCmd16);
+        vkCmdFillBuffer(Cmd, Phase1IndirectCmdBuffer.BufferHandle, 0ull, IndirectFillBytes, 0u);
+        if (UsePrevHiZ)
+        {
+            vkCmdFillBuffer(Cmd, Phase2IndirectCmdBuffer.BufferHandle, 0ull, IndirectFillBytes, 0u);
+        }
+    }
+    {
+        VkMemoryBarrier FillToComp {};
+        FillToComp.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        FillToComp.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        FillToComp.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &FillToComp, 0u, nullptr, 0u, nullptr);
+    }
+
+    // 2. Phase 1 GPU Cull (LOD + Frustum + Backface + Prev-Frame Hi-Z)
+    (void)DispatchEncoder.EncodeComputeDispatch(
+        Cmd,
+        ClusterCullPhase1ProgramHandle,
+        CullSlots,
+        (ClusterVisStats.TotalCandidateWorkItems + 63u) / 64u,
+        1u,
+        1u);
+    {
+        VkMemoryBarrier CompBar {};
+        CompBar.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        CompBar.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        CompBar.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &CompBar, 0u, nullptr, 0u, nullptr);
+    }
+
+    // 3. Finalize Phase 1 draw clamp & Phase 2 vkCmdDispatchIndirect args
+    (void)DispatchEncoder.EncodeComputeDispatch(Cmd, ClusterCullFinalizeProgramHandle, CullSlots, 1u, 1u, 1u);
+    {
+        VkMemoryBarrier CullToDraw {};
+        CullToDraw.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        CullToDraw.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        CullToDraw.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &CullToDraw, 0u, nullptr, 0u, nullptr);
+    }
+
+    struct ClusterVisPush64
+    {
+        float CamOriginTanX[4];
+        float CamRightTanY[4];
+        float CamUpNearZ[4];
+        float CamForwardFarZ[4];
+    } Push {};
+    std::memcpy(Push.CamOriginTanX,  CamOriginTanX,  sizeof(float) * 4u);
+    std::memcpy(Push.CamRightTanY,   CamRightTanY,   sizeof(float) * 4u);
+    std::memcpy(Push.CamUpNearZ,     CamUpNearZ,     sizeof(float) * 4u);
+    std::memcpy(Push.CamForwardFarZ, CamForwardFarZ, sizeof(float) * 4u);
+
+    VkViewport Vp {};
+    Vp.x        = 0.0f;
+    Vp.y        = 0.0f;
+    Vp.width    = static_cast<float>(WidthPx);
+    Vp.height   = static_cast<float>(HeightPx);
+    Vp.minDepth = 0.0f;
+    Vp.maxDepth = 1.0f;
+    VkRect2D Scissor { { 0, 0 }, { WidthPx, HeightPx } };
+
+    // 4. Phase 1 Hardware VisBuffer Rasterization (LOAD_OP_CLEAR + vkCmdDrawIndexedIndirectCount)
+    {
+        std::array<VkClearValue, 2u> Clears {};
+        Clears[0].color.uint32[0] = 0u;
+        Clears[1].depthStencil    = { 0.0f, 0u }; // Reversed-Z far = 0.0
+
+        VkRenderPassBeginInfo RpBegin {};
+        RpBegin.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        RpBegin.renderPass        = PrimaryVisRenderPass;
+        RpBegin.framebuffer       = PrimaryVisFramebuffer;
+        RpBegin.renderArea.extent = { WidthPx, HeightPx };
+        RpBegin.clearValueCount   = static_cast<uint32_t>(Clears.size());
+        RpBegin.pClearValues      = Clears.data();
+
+        vkCmdBeginRenderPass(Cmd, &RpBegin, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ClusterVisPipeline);
+        vkCmdSetViewport(Cmd, 0u, 1u, &Vp);
+        vkCmdSetScissor(Cmd, 0u, 1u, &Scissor);
+        vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ClusterVisPipelineLayout, 0u, 1u, &VisDescSet, 0u, nullptr);
+        vkCmdPushConstants(Cmd, ClusterVisPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0u, sizeof(Push), &Push);
+        BoundDevice->CmdDrawIndirectCount(
+            Cmd,
+            Phase1IndirectCmdBuffer.BufferHandle,
+            0ull,
+            IndirectCountersBuffer.BufferHandle,
+            0ull,
+            InstancedClusterMaxDraws,
+            sizeof(GpuDrawIndirectCmd16));
+        vkCmdEndRenderPass(Cmd);
+    }
+
+    // 5. Phase 2 Disocclusion Rescue (only when Phase 1 used Prev-Frame Hi-Z)
+    if (UsePrevHiZ)
+    {
+        // Build mid-frame Current-Frame Hi-Z directly from Phase 1 Reversed-Z depth
+        RecordHiZPyramidBuild(Cmd, SlotIdx, WidthPx, HeightPx);
+
+        // Re-test Phase-2 candidate clusters via vkCmdDispatchIndirect against fresh Current-Frame Hi-Z
+        (void)DispatchEncoder.EncodeComputeDispatchIndirect(
+            Cmd,
+            ClusterCullPhase2ProgramHandle,
+            CullSlots,
+            Phase2DispatchIndirectBuffer.BufferHandle,
+            0ull);
+
+        VkMemoryBarrier Phase2ToDraw {};
+        Phase2ToDraw.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        Phase2ToDraw.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        Phase2ToDraw.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &Phase2ToDraw, 0u, nullptr, 0u, nullptr);
+
+        // Phase 2 Hardware VisBuffer Rasterization (LOAD_OP_LOAD + vkCmdDrawIndirectCount / vkCmdDrawIndirect)
+        VkRenderPassBeginInfo RpBegin2 {};
+        RpBegin2.sType             = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        RpBegin2.renderPass        = PrimaryVisPhase2RenderPass;
+        RpBegin2.framebuffer       = PrimaryVisFramebuffer;
+        RpBegin2.renderArea.extent = { WidthPx, HeightPx };
+
+        vkCmdBeginRenderPass(Cmd, &RpBegin2, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ClusterVisPipeline);
+        vkCmdSetViewport(Cmd, 0u, 1u, &Vp);
+        vkCmdSetScissor(Cmd, 0u, 1u, &Scissor);
+        vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, ClusterVisPipelineLayout, 0u, 1u, &VisDescSet, 0u, nullptr);
+        vkCmdPushConstants(Cmd, ClusterVisPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0u, sizeof(Push), &Push);
+        BoundDevice->CmdDrawIndirectCount(
+            Cmd,
+            Phase2IndirectCmdBuffer.BufferHandle,
+            0ull,
+            IndirectCountersBuffer.BufferHandle,
+            4ull, // Counters[1] = Phase2DrawCount
+            InstancedClusterMaxDraws,
+            sizeof(GpuDrawIndirectCmd16));
+        vkCmdEndRenderPass(Cmd);
+    }
+
+    // 6. Refresh End-of-Vis Reversed-Z Hi-Z Pyramid for Next Frame's Phase 1 Occlusion Test
+    if (InstancedClusterHiZEnabled && HiZPyramidMipCount > 0u)
+    {
+        RecordHiZPyramidBuild(Cmd, SlotIdx, WidthPx, HeightPx);
+        std::memcpy(PrevHiZCamOriginTanX,  CamOriginTanX,  sizeof(float) * 4u);
+        std::memcpy(PrevHiZCamRightTanY,   CamRightTanY,   sizeof(float) * 4u);
+        std::memcpy(PrevHiZCamUpNearZ,     CamUpNearZ,     sizeof(float) * 4u);
+        std::memcpy(PrevHiZCamForwardFarZ, CamForwardFarZ, sizeof(float) * 4u);
+        PrevHiZValid = true;
+    }
+    else
+    {
+        PrevHiZValid = false;
+    }
+}
+
+void VulkanWorldRenderSequence::RefreshClusterVisCountersFromHost() noexcept
+{
+    if (IndirectCountersBuffer.HostAddress == nullptr)
+    {
+        return;
+    }
+    uint32_t Counters[8] {};
+    std::memcpy(Counters, IndirectCountersBuffer.HostAddress, sizeof(Counters));
+    ClusterVisStats.LastPhase1DrawCount   = Counters[0];
+    ClusterVisStats.LastPhase2DrawCount   = Counters[1];
+    ClusterVisStats.LastTotalVisibleDraws = Counters[0] + Counters[1];
+    ClusterVisStats.LastPhase2Candidates  = Counters[3];
+    ClusterVisStats.LastCulledLod         = Counters[4];
+    ClusterVisStats.LastCulledFrustum     = Counters[5];
+    ClusterVisStats.LastCulledBackface    = Counters[6];
+    ClusterVisStats.LastCulledHiZ         = Counters[7];
+}
+
 bool VulkanWorldRenderSequence::UploadToDeviceBuffer(
     DeviceBufferResource& TargetBuffer,
     const void*           SourceData,
@@ -1880,6 +3653,202 @@ bool VulkanWorldRenderSequence::UploadToDeviceBuffer(
     const bool Ok = BoundDevice->AwaitTimelineTick(SyncPoint);
     BoundDevice->FreeCommandBuffer(Cmd);
     return Ok;
+}
+
+bool VulkanWorldRenderSequence::UploadHostVisibleBuffer(
+    DeviceBufferResource& TargetBuffer,
+    const void*           SourceBytes,
+    uint64_t              ByteCount,
+    VkBufferUsageFlags    UsageMask)
+{
+    if (BoundDevice == nullptr || !BoundDevice->Ready() || SourceBytes == nullptr)
+    {
+        return false;
+    }
+    const uint64_t SafeBytes = std::max<uint64_t>(4ull, ByteCount);
+    EnsureBufferCapacity(TargetBuffer, SafeBytes, UsageMask);
+    if (TargetBuffer.BufferHandle == VK_NULL_HANDLE || TargetBuffer.HostAddress == nullptr)
+    {
+        return false;
+    }
+    std::memcpy(TargetBuffer.HostAddress, SourceBytes, static_cast<std::size_t>(ByteCount));
+    return true;
+}
+
+bool VulkanWorldRenderSequence::EnsureCloudLayerProgram()
+{
+    if (CloudLayerProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    HarvestBackgroundIsaPrewarm(true);
+    const auto SlotTypes = MakeWorldComputeSlotTypes();
+    CloudLayerProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldViewportCloudCompute.comp.spv",
+        SlotTypes,
+        "CloudComputeEntry");
+    return CloudLayerProgramHandle != UINT32_MAX;
+}
+
+bool VulkanWorldRenderSequence::EnsureMotionBlurProgram()
+{
+    if (MotionBlurProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    HarvestBackgroundIsaPrewarm(true);
+    const auto SlotTypes = MakeWorldComputeSlotTypes();
+    MotionBlurProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldViewportMotionBlurCompute.comp.spv",
+        SlotTypes,
+        "MotionBlurPostEntry");
+    return MotionBlurProgramHandle != UINT32_MAX;
+}
+
+bool VulkanWorldRenderSequence::EnsureSkyLutPrograms()
+{
+    if (TransmittanceLutProgramHandle != UINT32_MAX &&
+        MultiScatterLutProgramHandle != UINT32_MAX &&
+        SkyViewLutProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    constexpr std::array<VkDescriptorType, 2u> SkySlotTypes {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+    }};
+    if (TransmittanceLutProgramHandle == UINT32_MAX)
+    {
+        TransmittanceLutProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "TransmittanceLutCompute.comp.spv",
+            SkySlotTypes,
+            "TransmittanceLutComputeEntry");
+    }
+    if (MultiScatterLutProgramHandle == UINT32_MAX)
+    {
+        MultiScatterLutProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "MultiScatterLutCompute.comp.spv",
+            SkySlotTypes,
+            "MultiScatterLutComputeEntry");
+    }
+    if (SkyViewLutProgramHandle == UINT32_MAX)
+    {
+        SkyViewLutProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "SkyViewTransmittanceCompute.comp.spv",
+            SkySlotTypes,
+            "ComputeEntry");
+    }
+    const bool ReadyAll =
+        TransmittanceLutProgramHandle != UINT32_MAX &&
+        MultiScatterLutProgramHandle != UINT32_MAX &&
+        SkyViewLutProgramHandle != UINT32_MAX;
+    if (ReadyAll)
+    {
+        DispatchEncoder.PersistProgramCache();
+    }
+    return ReadyAll;
+}
+
+bool VulkanWorldRenderSequence::EnsureStellarPrograms()
+{
+    if (StellarClearProgramHandle != UINT32_MAX && StellarCullProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    constexpr std::array<VkDescriptorType, 4u> StellarCullSlotTypes {{
+        VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+    }};
+    if (StellarClearProgramHandle == UINT32_MAX)
+    {
+        StellarClearProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "StellarTileClearCompute.comp.spv",
+            StellarCullSlotTypes,
+            "ClearStellarTilesEntry");
+    }
+    if (StellarCullProgramHandle == UINT32_MAX)
+    {
+        StellarCullProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "StellarTileCullCompute.comp.spv",
+            StellarCullSlotTypes,
+            "ProjectCullStellarTilesEntry");
+    }
+    const bool ReadyAll =
+        StellarClearProgramHandle != UINT32_MAX &&
+        StellarCullProgramHandle != UINT32_MAX;
+    return ReadyAll;
+}
+
+bool VulkanWorldRenderSequence::EnsureBackgroundSkyProgram()
+{
+    if (BackgroundSkyProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    HarvestBackgroundIsaPrewarm(true);
+    const auto SlotTypes = MakeWorldComputeSlotTypes();
+    if (ActiveEventPump)
+    {
+        ActiveEventPump();
+    }
+    BackgroundSkyProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldViewportBackgroundSkyCompute.comp.spv",
+        SlotTypes,
+        "BackgroundSkyCompositeEntry");
+    if (ActiveEventPump)
+    {
+        ActiveEventPump();
+    }
+    return BackgroundSkyProgramHandle != UINT32_MAX;
+}
+
+bool VulkanWorldRenderSequence::EnsureVolumetricMediaProgram()
+{
+    if (VolumetricMediaProgramHandle != UINT32_MAX)
+    {
+        return true;
+    }
+    if (BoundDevice == nullptr || !BoundDevice->Ready())
+    {
+        return false;
+    }
+    HarvestBackgroundIsaPrewarm(true);
+    const auto SlotTypes = MakeWorldComputeSlotTypes();
+    if (ActiveEventPump)
+    {
+        ActiveEventPump();
+    }
+    VolumetricMediaProgramHandle = DispatchEncoder.RegisterProgram(
+        CachedCompiledShaderDir / "WorldViewportVolumetricMediaCompute.comp.spv",
+        SlotTypes,
+        "VolumetricMediaCompositeEntry");
+    if (ActiveEventPump)
+    {
+        ActiveEventPump();
+    }
+    return VolumetricMediaProgramHandle != UINT32_MAX;
 }
 
 bool VulkanWorldRenderSequence::UploadDualDeviceBuffers(
@@ -2441,107 +4410,6 @@ VulkanWorldRenderSequence::AcquireAssetClusterHierarchy(
     return AssetClusterTreeCache.back();
 }
 
-const DistanceFieldSpace::LocalSignedDistanceVolume*
-VulkanWorldRenderSequence::AcquirePyramidDistanceVolume(
-    const SpatialAcceleration::ClusterPyramid* PyramidAsset)
-{
-    if (PyramidAsset == nullptr || PyramidAsset->Triangles.empty() || PyramidAsset->Positions.empty())
-    {
-        return nullptr;
-    }
-
-    for (const PreparedPyramidDistanceVolume& ExistingEntry : PreparedPyramidVolumes)
-    {
-        if (ExistingEntry.PyramidAsset == PyramidAsset &&
-            ExistingEntry.SourceTriangleCount == PyramidAsset->Triangles.size())
-        {
-            return !ExistingEntry.Volume.DistanceSamples.empty()
-                ? &ExistingEntry.Volume
-                : nullptr;
-        }
-    }
-
-    std::vector<SpatialAcceleration::RayTrianglePrimitive> LocalPrimitives;
-    LocalPrimitives.reserve(PyramidAsset->Triangles.size());
-    for (const auto& SourceTriangle : PyramidAsset->Triangles)
-    {
-        if (SourceTriangle.VertexIndex0 >= PyramidAsset->Positions.size() ||
-            SourceTriangle.VertexIndex1 >= PyramidAsset->Positions.size() ||
-            SourceTriangle.VertexIndex2 >= PyramidAsset->Positions.size())
-        {
-            continue;
-        }
-        const Mathematics::Axis3D Corner0 = PyramidAsset->Positions[SourceTriangle.VertexIndex0];
-        const Mathematics::Axis3D Corner1 = PyramidAsset->Positions[SourceTriangle.VertexIndex1];
-        const Mathematics::Axis3D Corner2 = PyramidAsset->Positions[SourceTriangle.VertexIndex2];
-        SpatialAcceleration::RayTrianglePrimitive Primitive {};
-        Primitive.Corner0          = Corner0;
-        Primitive.Edge01           = Corner1 - Corner0;
-        Primitive.Edge02           = Corner2 - Corner0;
-        Primitive.SourceFaceIndex  = static_cast<uint32_t>(LocalPrimitives.size());
-        Primitive.PrimitiveOrdinal = static_cast<uint32_t>(LocalPrimitives.size());
-        Primitive.MaterialOrdinal  = SourceTriangle.MaterialOrdinal;
-        Primitive.OpaqueMask       = 1u;
-        LocalPrimitives.push_back(Primitive);
-    }
-
-    // 💡 std::deque owns LocalSignedDistanceVolume by value while keeping addresses stable across subsequent insertions
-    PreparedPyramidDistanceVolume PreparedEntry {};
-    PreparedEntry.PyramidAsset        = PyramidAsset;
-    PreparedEntry.SourceTriangleCount = PyramidAsset->Triangles.size();
-
-    if (!LocalPrimitives.empty())
-    {
-        Mathematics::Axis3D BoundsMinimum {};
-        Mathematics::Axis3D BoundsMaximum {};
-        (void)ComputePyramidLocalBounds(PyramidAsset, BoundsMinimum, BoundsMaximum);
-        const float SpanX             = std::max(AutoPyramidMinSpanMeters, BoundsMaximum.X - BoundsMinimum.X);
-        const float SpanY             = std::max(AutoPyramidMinSpanMeters, BoundsMaximum.Y - BoundsMinimum.Y);
-        const float SpanZ             = std::max(AutoPyramidMinSpanMeters, BoundsMaximum.Z - BoundsMinimum.Z);
-        const float MaximumSpanMeters = std::max({ SpanX, SpanY, SpanZ });
-        const float VoxelPitchMeters  = std::max(
-            AutoPyramidMinPitchMeters,
-            MaximumSpanMeters / AutoPyramidTargetCells);
-
-        const auto ResolveAxisResolution = [VoxelPitchMeters](float SpanMeters) noexcept -> uint32_t
-        {
-            const uint32_t UnalignedCells = static_cast<uint32_t>(std::lround(SpanMeters / VoxelPitchMeters));
-            const uint32_t AlignedCells   =
-                ((UnalignedCells + (AutoPyramidAlignmentQuantum - 1u)) / AutoPyramidAlignmentQuantum) *
-                AutoPyramidAlignmentQuantum;
-            return std::clamp(AlignedCells, AutoPyramidMinAxisCells, AutoPyramidMaxAxisCells);
-        };
-
-        const float MarginMeters = std::clamp(
-            MaximumSpanMeters * AutoPyramidMarginFraction,
-            AutoPyramidMinMarginMeters,
-            AutoPyramidMaxMarginMeters);
-        (void)PreparedEntry.Volume.BakeFromTrianglesAspect(
-            LocalPrimitives,
-            ResolveAxisResolution(SpanX),
-            ResolveAxisResolution(SpanY),
-            ResolveAxisResolution(SpanZ),
-            MarginMeters);
-    }
-
-    for (PreparedPyramidDistanceVolume& ExistingEntry : PreparedPyramidVolumes)
-    {
-        if (ExistingEntry.PyramidAsset == PyramidAsset)
-        {
-            ExistingEntry = std::move(PreparedEntry);
-            return !ExistingEntry.Volume.DistanceSamples.empty()
-                ? &ExistingEntry.Volume
-                : nullptr;
-        }
-    }
-
-    PreparedPyramidVolumes.push_back(std::move(PreparedEntry));
-    const PreparedPyramidDistanceVolume& StoredEntry = PreparedPyramidVolumes.back();
-    return !StoredEntry.Volume.DistanceSamples.empty()
-        ? &StoredEntry.Volume
-        : nullptr;
-}
-
 void VulkanWorldRenderSequence::PropagateTopBranchGateBits(
     std::vector<uint32_t>& InOutMaskWords) const noexcept
 {
@@ -2577,10 +4445,10 @@ void VulkanWorldRenderSequence::PropagateTopBranchGateBits(
 uint64_t VulkanWorldRenderSequence::ComputeResidentClusterTransformSignature(
     const WorldSceneSpecification& Scene) const noexcept
 {
-    uint64_t Sig = 14695981039346656037ull;
+    uint64_t Sig = Frontier::Constants::Fnv1a64OffsetBasis;
     auto Mix = [&Sig](uint64_t Value) noexcept
     {
-        Sig = (Sig ^ Value) * 1099511628211ull;
+        Sig = (Sig ^ Value) * Frontier::Constants::Fnv1a64Prime;
     };
     Mix(static_cast<uint64_t>(Scene.ClusterInstances.size()));
     for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
@@ -2599,6 +4467,8 @@ uint64_t VulkanWorldRenderSequence::ComputeResidentClusterTransformSignature(
         Mix(reinterpret_cast<uintptr_t>(Inst.PyramidAsset));
         Mix(Inst.PyramidAsset != nullptr ? static_cast<uint64_t>(Inst.PyramidAsset->Clusters.size()) : 0ull);
         Mix(static_cast<uint64_t>(Inst.MaterialSlot));
+        Mix(Inst.VisibilityEnabled ? 1u : 0u);
+        Mix(Inst.CastShadows ? 1u : 0u);
         Mix(static_cast<uint64_t>(std::lround(Inst.RotationZDegrees * 100.0f)));
         Mix(static_cast<uint64_t>(std::lround(ScaleX * 1000.0f)));
         Mix(static_cast<uint64_t>(std::lround(ScaleY * 1000.0f)));
@@ -2613,11 +4483,11 @@ uint64_t VulkanWorldRenderSequence::ComputeResidentClusterTransformSignature(
 uint64_t VulkanWorldRenderSequence::ComputeResidentClusterTopologySignature(
     const WorldSceneSpecification& Scene) const noexcept
 {
-    uint64_t Sig = 14695981039346656037ull;
+    uint64_t Sig = Frontier::Constants::Fnv1a64OffsetBasis;
     auto Mix = [&](uint64_t V) noexcept
     {
         Sig ^= V;
-        Sig *= 1099511628211ull;
+        Sig *= Frontier::Constants::Fnv1a64Prime;
     };
     Mix(static_cast<uint64_t>(Scene.ClusterInstances.size()));
     for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
@@ -2669,13 +4539,12 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
         ResidentClusterBvhActive &&
         (TopologySig == CachedResidentTopologySig) &&
         (ReservedTopNodeCount > 0u) &&
-        (InstanceTransformBvhProgramHandle != UINT32_MAX) &&
-        (InstanceTransformTriProgramHandle != UINT32_MAX) &&
         (ResidentLocalBvhBuffer.BufferHandle != VK_NULL_HANDLE) &&
         (ResidentLocalTriBuffer.BufferHandle != VK_NULL_HANDLE) &&
         (BvhEntryBuffer.BufferHandle != VK_NULL_HANDLE) &&
         (ShadedTriangleBuffer.BufferHandle != VK_NULL_HANDLE) &&
-        (ActiveOpaqueInstanceCount == static_cast<uint32_t>(ResidentClusterInstances.size()));
+        (ActiveOpaqueInstanceCount == static_cast<uint32_t>(ResidentClusterInstances.size())) &&
+        EnsureInstanceTransformPrograms();
 
     // Pre-warm per-asset local cluster sub-BVH4 cache (built once per asset across the entire session).
     for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
@@ -2852,18 +4721,21 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
         const float CosZ   = HasYaw ? std::cos(YawRad) : 1.0f;
         const float SinZ   = HasYaw ? std::sin(YawRad) : 0.0f;
 
-        for (uint32_t LocalClusterIdx = 0u; LocalClusterIdx < Span.ClusterCount; ++LocalClusterIdx)
+        if (Inst.VisibilityEnabled)
         {
-            if (Inst.PyramidAsset->Clusters[LocalClusterIdx].HierarchyLevel == 0u)
+            for (uint32_t LocalClusterIdx = 0u; LocalClusterIdx < Span.ClusterCount; ++LocalClusterIdx)
             {
-                const uint32_t GlobalOrd = Span.FirstGlobalClusterOrdinal + LocalClusterIdx;
-                FinestClusterMaskWords[GlobalOrd >> 5u] |= (1u << (GlobalOrd & 31u));
+                if (Inst.PyramidAsset->Clusters[LocalClusterIdx].HierarchyLevel == 0u)
+                {
+                    const uint32_t GlobalOrd = Span.FirstGlobalClusterOrdinal + LocalClusterIdx;
+                    FinestClusterMaskWords[GlobalOrd >> 5u] |= (1u << (GlobalOrd & 31u));
+                }
             }
-        }
-        if (Span.LevelGateOrdinals[0u] != UINT32_MAX)
-        {
-            const uint32_t Gate0 = Span.LevelGateOrdinals[0u];
-            FinestClusterMaskWords[Gate0 >> 5u] |= (1u << (Gate0 & 31u));
+            if (Span.LevelGateOrdinals[0u] != UINT32_MAX)
+            {
+                const uint32_t Gate0 = Span.LevelGateOrdinals[0u];
+                FinestClusterMaskWords[Gate0 >> 5u] |= (1u << (Gate0 & 31u));
+            }
         }
 
         for (uint32_t Level = 0u; Level < static_cast<uint32_t>(Hierarchy.LevelSubtrees.size()) && Level < 8u; ++Level)
@@ -3384,7 +5256,8 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
                 (std::fabs(Inst.WorldTranslation.X - PrevSpan.CachedTranslation.X) > 1.0e-5f) ||
                 (std::fabs(Inst.WorldTranslation.Y - PrevSpan.CachedTranslation.Y) > 1.0e-5f) ||
                 (std::fabs(Inst.WorldTranslation.Z - PrevSpan.CachedTranslation.Z) > 1.0e-5f) ||
-                (static_cast<uint32_t>(Inst.MaterialSlot) != PrevSpan.CachedMaterialSlot);
+                (static_cast<uint32_t>(Inst.MaterialSlot) != PrevSpan.CachedMaterialSlot) ||
+                (Inst.CastShadows != PrevSpan.CachedCastShadows);
 
             Span.CachedScaleX       = ScaleX;
             Span.CachedScaleY       = ScaleY;
@@ -3392,6 +5265,7 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
             Span.CachedYawDeg       = Inst.RotationZDegrees;
             Span.CachedTranslation  = Inst.WorldTranslation;
             Span.CachedMaterialSlot = static_cast<uint32_t>(Inst.MaterialSlot);
+            Span.CachedCastShadows  = Inst.CastShadows;
             if (Dirty)
             {
                 DirtySpanIndices.push_back(SpanIdx);
@@ -3434,7 +5308,10 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
                     const bool  HasYaw    = std::fabs(YawRad) > 1.0e-5f;
                     const float CosZ      = HasYaw ? std::cos(YawRad) : 1.0f;
                     const float SinZ      = HasYaw ? std::sin(YawRad) : 0.0f;
-                    const uint32_t Flags  = (HasYaw ? 1u : 0u) | (NonUni ? 2u : 0u);
+                    const uint32_t Flags  =
+                        (HasYaw ? 1u : 0u) |
+                        (NonUni ? 2u : 0u) |
+                        (!Span.CachedCastShadows ? 4u : 0u);
 
                     GpuInstanceTransformUniformStd140 BaseUni {};
                     BaseUni.TranslationMaxScale[0] = Span.CachedTranslation.X;
@@ -3506,7 +5383,7 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
                 vkCmdPipelineBarrier(
                     Cmd,
                     VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
                     0u,
                     1u,
                     &DoneBarrier,
@@ -3579,6 +5456,7 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
         Span.CachedYawDeg       = Inst.RotationZDegrees;
         Span.CachedTranslation  = Inst.WorldTranslation;
         Span.CachedMaterialSlot = static_cast<uint32_t>(Inst.MaterialSlot);
+        Span.CachedCastShadows  = Inst.CastShadows;
 
         auto RotZ = [CosZ, SinZ](Mathematics::Axis3D V) noexcept -> Mathematics::Axis3D
         {
@@ -3720,7 +5598,9 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
                 DstTri.Normal2Slot[0] = WN2.X;
                 DstTri.Normal2Slot[1] = WN2.Y;
                 DstTri.Normal2Slot[2] = WN2.Z;
-                DstTri.Normal2Slot[3] = static_cast<float>(FinalMat);
+                DstTri.Normal2Slot[3] = Inst.CastShadows
+                    ? static_cast<float>(FinalMat)
+                    : -(static_cast<float>(FinalMat) + 1.0f);
                 AllShadedTris[CurTriBase + TriIdx] = DstTri;
             }
 
@@ -3785,310 +5665,6 @@ bool VulkanWorldRenderSequence::AssembleResidentClusterSceneBvh(
 //                                               SCENE BUFFER UPLOAD
 //------------------------------------------------------------------------------------------------------------------------
 
-bool VulkanWorldRenderSequence::SynchronizeLocalSdfResources(const WorldSceneSpecification& Scene)
-{
-    if (!QueryReady())
-    {
-        return false;
-    }
-
-    bool ResourcesChanged = false;
-
-    // 1. Collect unique baked LocalSignedDistanceVolume assets across active opaque instances (uploaded once per asset set)
-    std::vector<const DistanceFieldSpace::LocalSignedDistanceVolume*> UniqueVolumes;
-    UniqueVolumes.reserve(Scene.ClusterInstances.size());
-    uint64_t AssetSig = 14695981039346656037ull;
-    const auto MixAssetSig = [&AssetSig](uint64_t Val) noexcept
-    {
-        AssetSig = (AssetSig ^ Val) * 1099511628211ull;
-    };
-
-    auto ResolveInstanceVolume = [&](const RigidClusterInstance& Instance) -> const DistanceFieldSpace::LocalSignedDistanceVolume*
-    {
-        if (Instance.TransparentGlass ||
-            Instance.UniformScale <= MinimumValidScaleFloor ||
-            Instance.AnalyticalShapeCode == DistanceShapeExcluded)
-        {
-            return nullptr;
-        }
-        if (Instance.LocalSdfVolume != nullptr && !Instance.LocalSdfVolume->DistanceSamples.empty())
-        {
-            return Instance.LocalSdfVolume;
-        }
-        if (Instance.AnalyticalShapeCode == DistanceShapeBakedVolume &&
-            Instance.PyramidAsset != nullptr &&
-            !Instance.PyramidAsset->Triangles.empty() &&
-            !Instance.PyramidAsset->Positions.empty())
-        {
-            const float UniformScale = std::max(MinimumValidScaleFloor, Instance.UniformScale);
-            const float ScaleX       = (Instance.NonUniformScale.X > MinimumValidScaleFloor) ? Instance.NonUniformScale.X : UniformScale;
-            const float ScaleY       = (Instance.NonUniformScale.Y > MinimumValidScaleFloor) ? Instance.NonUniformScale.Y : UniformScale;
-            const float ScaleZ       = (Instance.NonUniformScale.Z > MinimumValidScaleFloor) ? Instance.NonUniformScale.Z : UniformScale;
-            Mathematics::Axis3D BoundsMinimum {};
-            Mathematics::Axis3D BoundsMaximum {};
-            (void)ComputePyramidLocalBounds(Instance.PyramidAsset, BoundsMinimum, BoundsMaximum);
-            const bool WideGroundDeck =
-                (std::fabs(Instance.RotationZDegrees) < MaximumGroundDeckTiltDegrees) &&
-                ((BoundsMaximum.X - BoundsMinimum.X) * ScaleX >= MinimumGroundDeckSpanMeters) &&
-                ((BoundsMaximum.Y - BoundsMinimum.Y) * ScaleY >= MinimumGroundDeckSpanMeters) &&
-                ((BoundsMaximum.Z - BoundsMinimum.Z) * ScaleZ <= MaximumGroundDeckHeightMeters);
-            if (!WideGroundDeck)
-            {
-                return AcquirePyramidDistanceVolume(Instance.PyramidAsset);
-            }
-        }
-        return nullptr;
-    };
-
-    for (const RigidClusterInstance& Instance : Scene.ClusterInstances)
-    {
-        const auto* ResolvedVolume = ResolveInstanceVolume(Instance);
-        if (ResolvedVolume == nullptr || ResolvedVolume->DistanceSamples.empty())
-        {
-            continue;
-        }
-        bool VolumeAlreadyQueued = false;
-        for (const auto* ExistingVolume : UniqueVolumes)
-        {
-            if (ExistingVolume == ResolvedVolume)
-            {
-                VolumeAlreadyQueued = true;
-                break;
-            }
-        }
-        if (!VolumeAlreadyQueued)
-        {
-            UniqueVolumes.push_back(ResolvedVolume);
-            MixAssetSig(reinterpret_cast<uintptr_t>(ResolvedVolume));
-            MixAssetSig(static_cast<uint64_t>(ResolvedVolume->DistanceSamples.size()));
-            MixAssetSig((static_cast<uint64_t>(ResolvedVolume->ResolutionX) << PackedUpperWordShift32) |
-                        (static_cast<uint64_t>(ResolvedVolume->ResolutionY) << PackedUpperWordShift16) |
-                         static_cast<uint64_t>(ResolvedVolume->ResolutionZ));
-        }
-    }
-
-    if (AssetSig != CachedLocalSdfAssetSignature || LocalAssetSdfVoxelBuffer.BufferHandle == VK_NULL_HANDLE)
-    {
-        CachedLocalSdfOffsets.clear();
-        std::vector<float> PackedVoxels;
-        std::size_t TotalFloats = 0u;
-        for (const auto* Vol : UniqueVolumes)
-        {
-            TotalFloats += Vol->DistanceSamples.size();
-        }
-        PackedVoxels.reserve(std::max<std::size_t>(1u, TotalFloats));
-        for (const auto* Vol : UniqueVolumes)
-        {
-            const uint32_t StartOffset = static_cast<uint32_t>(PackedVoxels.size());
-            CachedLocalSdfOffsets.emplace_back(Vol, StartOffset);
-            PackedVoxels.insert(PackedVoxels.end(), Vol->DistanceSamples.begin(), Vol->DistanceSamples.end());
-        }
-        if (PackedVoxels.empty())
-        {
-            PackedVoxels.push_back(10.0f);
-        }
-        UploadToDeviceBuffer(
-            LocalAssetSdfVoxelBuffer,
-            PackedVoxels.data(),
-            static_cast<uint64_t>(PackedVoxels.size()) * sizeof(float),
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        CachedLocalSdfAssetSignature = AssetSig;
-        DistanceFieldStats.LocalAssetVoxelUploadCount += 1u;
-        ResourcesChanged = true;
-    }
-
-    // ② Upload compact per-instance dynamic rigid/scale transform array (< 0.02 ms even during gizmo drag)
-    std::vector<GpuDynamicLocalSdfInstance144> GpuInstances;
-    GpuInstances.reserve(std::max<std::size_t>(1u, Scene.ClusterInstances.size()));
-    float    NextAnalyticGroundZ            = UnsetAnalyticGroundPlaneZ;
-    uint32_t NextAnalyticGroundMaterialSlot = 0u;
-
-    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
-    {
-        if (Inst.TransparentGlass ||
-            Inst.UniformScale <= MinimumValidScaleFloor ||
-            Inst.AnalyticalShapeCode == DistanceShapeExcluded)
-        {
-            continue;
-        }
-        const auto*    ResolvedVolume = ResolveInstanceVolume(Inst);
-        const bool     VolumePresent  = (ResolvedVolume != nullptr && !ResolvedVolume->DistanceSamples.empty());
-        const uint32_t ShapeCode      = VolumePresent
-            ? DistanceShapeBakedVolume
-            : ((Inst.AnalyticalShapeCode > DistanceShapeBakedVolume) ? Inst.AnalyticalShapeCode : DistanceShapeBox);
-
-        uint32_t VoxelOffset = 0u;
-        if (VolumePresent)
-        {
-            for (const auto& OffsetPair : CachedLocalSdfOffsets)
-            {
-                if (OffsetPair.first == ResolvedVolume)
-                {
-                    VoxelOffset = OffsetPair.second;
-                    break;
-                }
-            }
-        }
-
-        const float ScaleU        = std::max(MinimumValidScaleFloor, Inst.UniformScale);
-        const float ScaleX        = (Inst.NonUniformScale.X > MinimumValidScaleFloor) ? Inst.NonUniformScale.X : ScaleU;
-        const float ScaleY        = (Inst.NonUniformScale.Y > MinimumValidScaleFloor) ? Inst.NonUniformScale.Y : ScaleU;
-        const float ScaleZ        = (Inst.NonUniformScale.Z > MinimumValidScaleFloor) ? Inst.NonUniformScale.Z : ScaleU;
-        const float MinWorldScale = std::min({ ScaleX, ScaleY, ScaleZ });
-        const float InvScaleX     = 1.0f / ScaleX;
-        const float InvScaleY     = 1.0f / ScaleY;
-        const float InvScaleZ     = 1.0f / ScaleZ;
-        const float YawRad        = Inst.RotationZDegrees * Constants::DegToRadFloat;
-        const float CosZ          = std::cos(YawRad);
-        const float SinZ          = std::sin(YawRad);
-        const Mathematics::Axis3D T = Inst.WorldTranslation;
-
-        // World = T + Rz * diag(ScaleX, ScaleY, ScaleZ) * Local
-        // => Local = diag(1/ScaleX, 1/ScaleY, 1/ScaleZ) * Rz^T * (World - T)
-        GpuDynamicLocalSdfInstance144 Dst {};
-        Dst.WorldToLocalRow0[0] =  CosZ * InvScaleX;
-        Dst.WorldToLocalRow0[1] =  SinZ * InvScaleX;
-        Dst.WorldToLocalRow0[2] =  0.0f;
-        Dst.WorldToLocalRow0[3] = -(Dst.WorldToLocalRow0[0] * T.X + Dst.WorldToLocalRow0[1] * T.Y);
-
-        Dst.WorldToLocalRow1[0] = -SinZ * InvScaleY;
-        Dst.WorldToLocalRow1[1] =  CosZ * InvScaleY;
-        Dst.WorldToLocalRow1[2] =  0.0f;
-        Dst.WorldToLocalRow1[3] = -(Dst.WorldToLocalRow1[0] * T.X + Dst.WorldToLocalRow1[1] * T.Y);
-
-        Dst.WorldToLocalRow2[0] =  0.0f;
-        Dst.WorldToLocalRow2[1] =  0.0f;
-        Dst.WorldToLocalRow2[2] =  InvScaleZ;
-        Dst.WorldToLocalRow2[3] = -T.Z * InvScaleZ;
-
-        Dst.LocalToWorldNormRow0[0] =  CosZ * InvScaleX;
-        Dst.LocalToWorldNormRow0[1] = -SinZ * InvScaleY;
-        Dst.LocalToWorldNormRow0[2] =  0.0f;
-        Dst.LocalToWorldNormRow0[3] =  MinWorldScale;
-
-        Dst.LocalToWorldNormRow1[0] =  SinZ * InvScaleX;
-        Dst.LocalToWorldNormRow1[1] =  CosZ * InvScaleY;
-        Dst.LocalToWorldNormRow1[2] =  0.0f;
-        Dst.LocalToWorldNormRow1[3] =  VolumePresent ? ResolvedVolume->VoxelSpacing.Z : 0.0f;
-
-        Dst.LocalToWorldNormRow2[0] =  0.0f;
-        Dst.LocalToWorldNormRow2[1] =  0.0f;
-        Dst.LocalToWorldNormRow2[2] =  InvScaleZ;
-        Dst.LocalToWorldNormRow2[3] =  0.0f;
-
-        bool AnalyticGroundSlab = false;
-        if (VolumePresent)
-        {
-            const auto& Volume = *ResolvedVolume;
-            Dst.LocalMinPad[0]      = Volume.LocalMin.X;
-            Dst.LocalMinPad[1]      = Volume.LocalMin.Y;
-            Dst.LocalMinPad[2]      = Volume.LocalMin.Z;
-            Dst.LocalMinPad[3]      = Volume.VoxelSpacing.X;
-            Dst.LocalMaxPad[0]      = Volume.LocalMax.X;
-            Dst.LocalMaxPad[1]      = Volume.LocalMax.Y;
-            Dst.LocalMaxPad[2]      = Volume.LocalMax.Z;
-            Dst.LocalMaxPad[3]      = Volume.VoxelSpacing.Y;
-            Dst.ResolutionOffset[0] =
-                (Volume.ResolutionX & PackedResolutionMask16) |
-                ((Volume.ResolutionY & PackedResolutionMask16) << PackedUpperWordShift16);
-            Dst.ResolutionOffset[1] = (Volume.ResolutionZ & PackedResolutionMask16);
-        }
-        else
-        {
-            Mathematics::Axis3D BoxMin {};
-            Mathematics::Axis3D BoxMax {};
-            if (Inst.AnalyticalShapeCode > DistanceShapeBakedVolume &&
-                Inst.LocalHalfExtents.X > MinimumValidScaleFloor &&
-                Inst.LocalHalfExtents.Y > MinimumValidScaleFloor &&
-                Inst.LocalHalfExtents.Z > MinimumValidScaleFloor)
-            {
-                BoxMin = { -Inst.LocalHalfExtents.X, -Inst.LocalHalfExtents.Y, -Inst.LocalHalfExtents.Z };
-                BoxMax = Inst.LocalHalfExtents;
-            }
-            else if (!ComputePyramidLocalBounds(Inst.PyramidAsset, BoxMin, BoxMax))
-            {
-                BoxMin = { -FallbackLocalHalfExtentMeters, -FallbackLocalHalfExtentMeters, -FallbackLocalHalfExtentMeters };
-                BoxMax = {  FallbackLocalHalfExtentMeters,  FallbackLocalHalfExtentMeters,  FallbackLocalHalfExtentMeters };
-            }
-            Dst.LocalMinPad[0]      = BoxMin.X;
-            Dst.LocalMinPad[1]      = BoxMin.Y;
-            Dst.LocalMinPad[2]      = BoxMin.Z;
-            Dst.LocalMinPad[3]      = 0.0f;
-            Dst.LocalMaxPad[0]      = BoxMax.X;
-            Dst.LocalMaxPad[1]      = BoxMax.Y;
-            Dst.LocalMaxPad[2]      = BoxMax.Z;
-            Dst.LocalMaxPad[3]      = 0.0f;
-            Dst.ResolutionOffset[0] = 0u;
-            Dst.ResolutionOffset[1] = (ShapeCode & PackedResolutionMask16) << PackedUpperWordShift16;
-
-            // 💡 Separate horizontal ground slabs from non-ground clipmap voxels so open floors have zero self-darkening
-            AnalyticGroundSlab =
-                (ShapeCode == DistanceShapeBox) &&
-                (std::fabs(Inst.RotationZDegrees) < MaximumGroundDeckTiltDegrees) &&
-                ((BoxMax.X - BoxMin.X) * ScaleX >= MinimumGroundDeckSpanMeters) &&
-                ((BoxMax.Y - BoxMin.Y) * ScaleY >= MinimumGroundDeckSpanMeters) &&
-                ((BoxMax.Z - BoxMin.Z) * ScaleZ <= MaximumGroundDeckHeightMeters);
-            if (AnalyticGroundSlab)
-            {
-                const float SlabTopZ = T.Z + BoxMax.Z * ScaleZ;
-                if (NextAnalyticGroundZ < ValidAnalyticGroundFloorZ || SlabTopZ > NextAnalyticGroundZ)
-                {
-                    NextAnalyticGroundZ            = SlabTopZ;
-                    NextAnalyticGroundMaterialSlot = static_cast<uint32_t>(Inst.MaterialSlot);
-                }
-            }
-        }
-        Dst.ResolutionOffset[2] = VoxelOffset;
-        Dst.ResolutionOffset[3] =
-            (static_cast<uint32_t>(Inst.MaterialSlot) & InstanceMaterialSlotMask) |
-            (1u << InstanceActiveBitShift) |
-            (AnalyticGroundSlab ? (1u << InstanceGroundSlabBitShift) : 0u);
-        GpuInstances.push_back(Dst);
-    }
-
-    if (std::fabs(NextAnalyticGroundZ - ActiveAnalyticGroundPlaneZ) > DatumChangeToleranceMeters ||
-        NextAnalyticGroundMaterialSlot != ActiveAnalyticGroundMaterialSlot)
-    {
-        ActiveAnalyticGroundPlaneZ       = NextAnalyticGroundZ;
-        ActiveAnalyticGroundMaterialSlot = NextAnalyticGroundMaterialSlot;
-        ResourcesChanged                 = true;
-    }
-
-    uint64_t DynSig = 14695981039346656037ull;
-    {
-        const auto* RawBytes = reinterpret_cast<const uint8_t*>(GpuInstances.data());
-        const std::size_t TotalBytes = GpuInstances.size() * sizeof(GpuDynamicLocalSdfInstance144);
-        for (std::size_t ByteIdx = 0u; ByteIdx < TotalBytes; ++ByteIdx)
-        {
-            DynSig ^= static_cast<uint64_t>(RawBytes[ByteIdx]);
-            DynSig *= 1099511628211ull;
-        }
-    }
-
-    UploadedLocalSdfInstanceCount = static_cast<uint32_t>(GpuInstances.size());
-    if (DynSig != CachedDynamicSdfSignature || DynamicLocalSdfInstanceBuffer.BufferHandle == VK_NULL_HANDLE)
-    {
-        if (GpuInstances.empty())
-        {
-            GpuInstances.emplace_back();
-        }
-        UploadToDeviceBuffer(
-            DynamicLocalSdfInstanceBuffer,
-            GpuInstances.data(),
-            static_cast<uint64_t>(GpuInstances.size()) * sizeof(GpuDynamicLocalSdfInstance144),
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-        CachedDynamicSdfSignature = DynSig;
-        DistanceFieldStats.DynamicInstanceUploadCount += 1u;
-        ResourcesChanged = true;
-    }
-    if (ResourcesChanged)
-    {
-        PendingFineGeometryReset   = true;
-        PendingCoarseGeometryReset = true;
-    }
-    return ResourcesChanged;
-}
-
 Mathematics::Axis3D VulkanWorldRenderSequence::ResolveDynamicClipFocusWorld(
     const PerspectiveCameraBasis*  OptionalCamera,
     const WorldSceneSpecification& Scene) const noexcept
@@ -4103,7 +5679,7 @@ Mathematics::Axis3D VulkanWorldRenderSequence::ResolveDynamicClipFocusWorld(
     float               ForegroundWeight = 0.0f;
     for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
     {
-        if (Inst.TransparentGlass || Inst.UniformScale <= 1.0e-4f)
+        if (!Inst.VisibilityEnabled || Inst.TransparentGlass || !Inst.CastShadows || Inst.UniformScale <= 1.0e-4f)
         {
             continue;
         }
@@ -4112,8 +5688,40 @@ Mathematics::Axis3D VulkanWorldRenderSequence::ResolveDynamicClipFocusWorld(
         {
             continue; // Exclude 24 m ground slab from pinning the fine clipmap center to world origin
         }
-        const float Weight = (Inst.LocalSdfVolume != nullptr) ? 4.0f : 1.0f;
-        ForegroundSum      = ForegroundSum + Inst.WorldTranslation * Weight;
+        Mathematics::Axis3D InstCenter = Inst.WorldTranslation;
+        if (Inst.PyramidAsset != nullptr)
+        {
+            Mathematics::Axis3D LocalMin {}, LocalMax {};
+            if (ComputePyramidLocalBounds(Inst.PyramidAsset, LocalMin, LocalMax))
+            {
+                const float ScaleU = std::max(MinimumValidScaleFloor, Inst.UniformScale);
+                const float ScaleX = (Inst.NonUniformScale.X > MinimumValidScaleFloor) ? Inst.NonUniformScale.X : ScaleU;
+                const float ScaleY = (Inst.NonUniformScale.Y > MinimumValidScaleFloor) ? Inst.NonUniformScale.Y : ScaleU;
+                const float ScaleZ = (Inst.NonUniformScale.Z > MinimumValidScaleFloor) ? Inst.NonUniformScale.Z : ScaleU;
+                const Mathematics::Axis3D LocalMid = (LocalMin + LocalMax) * 0.5f;
+                InstCenter = {
+                    Inst.WorldTranslation.X + LocalMid.X * ScaleX,
+                    Inst.WorldTranslation.Y + LocalMid.Y * ScaleY,
+                    Inst.WorldTranslation.Z + LocalMid.Z * ScaleZ
+                };
+            }
+        }
+        float Weight = 1.0f;
+        if (OptionalCamera != nullptr)
+        {
+            const Mathematics::Axis3D ToTargetInst = InstCenter - OptionalCamera->TargetPoint;
+            const float DistToTarget = std::sqrt(std::max(0.0f, Mathematics::EvaluateDot(ToTargetInst, ToTargetInst)));
+            if (DistToTarget > 80.0f)
+            {
+                continue; // Exclude distant disconnected portal regions (e.g. World B at Y = -680 m)
+            }
+            Weight *= 1.0f / (1.0f + 0.18f * DistToTarget * DistToTarget);
+        }
+        else if (Mathematics::EvaluateLength(InstCenter) > 80.0f)
+        {
+            continue; // Keep initial clipmap focus anchored to primary World A region
+        }
+        ForegroundSum      = ForegroundSum + InstCenter * Weight;
         ForegroundWeight  += Weight;
     }
     if (ForegroundWeight > 0.0f)
@@ -4139,16 +5747,17 @@ Mathematics::Axis3D VulkanWorldRenderSequence::ResolveDynamicClipFocusWorld(
         : Mathematics::Axis3D{ 0.0f, 1.0f, 0.0f };
 
     // Project the camera view ray onto the active scene/foreground datum plane instead of clamping
-    // a fixed look-ahead distance in mid-air: dollying forward/back keeps the fine clipmap locked
-    // on the viewed surface, and pitching upward never launches the fine cascade into empty sky.
+    // a fixed look-ahead distance in mid-air, while bounding shallow grazing rays near TargetDist
+    // so low-elevation studio cameras never launch the fine cascade meters past the framed subject.
     const float MaxFocusDist = std::clamp(SceneMaxSpan * 0.85f, 14.0f, 40.0f);
+    const float GrazingCap   = (TargetDist > 1.0e-3f) ? std::clamp(TargetDist * 1.15f, 3.0f, MaxFocusDist) : MaxFocusDist;
     Mathematics::Axis3D CameraFocus = OptionalCamera->TargetPoint;
     if (ViewDir.Z < -0.05f && OptionalCamera->CameraOrigin.Z > AnchorPlaneZ + 0.05f)
     {
         const float PlaneHitDist = std::clamp(
             (AnchorPlaneZ - OptionalCamera->CameraOrigin.Z) / ViewDir.Z,
             1.5f,
-            MaxFocusDist);
+            GrazingCap);
         CameraFocus = OptionalCamera->CameraOrigin + ViewDir * PlaneHitDist;
     }
     else if (ForegroundWeight > 0.0f)
@@ -4205,37 +5814,30 @@ Mathematics::Axis3D VulkanWorldRenderSequence::ResolveDynamicClipFocusWorld(
 
 bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     const WorldSceneSpecification& Scene,
-    bool                           RebuildGeometryFields,
     uint32_t                       UpdateMask)
 {
     if (!QueryReady() ||
-        ShadowCascadeProgramHandle == UINT32_MAX ||
         PrecomputeUniformBuffer.HostAddress == nullptr)
     {
         return false;
     }
-
-    if (RebuildGeometryFields && !Scene.ClusterInstances.empty())
+    if (!EnsureShadowCascadeProgram())
     {
-        (void)SynchronizeLocalSdfResources(Scene);
+        return false;
     }
 
     uint32_t EffectiveMask = UpdateMask;
-    if (!CascadeFocusInitialized || !GlobalDistanceFieldReady)
+    if (!CascadeFocusInitialized)
     {
         EffectiveMask = kPrecomputeFullMask;
     }
-    if (!RebuildGeometryFields && GlobalDistanceFieldReady)
-    {
-        EffectiveMask &= ~(kPrecomputeFineGdf | kPrecomputeCoarseGdf);
-    }
-    if (EffectiveMask == 0u)
+    if ((EffectiveMask & (kPrecomputeFineShadow | kPrecomputeCoarseShadow)) == 0u)
     {
         return true;
     }
-    if ((EffectiveMask & kPrecomputeRadiosity) != 0u)
+    if (PendingTransformCmd != VK_NULL_HANDLE)
     {
-        PendingRadiosityRefresh = false;
+        RetirePendingTransform(true);
     }
 
     const bool AtmoActive = Scene.Atmosphere.Medium.AtmosphereEnabled || Scene.Atmosphere.Medium.OrbitalViewEnabled;
@@ -4248,15 +5850,9 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     const Mathematics::Axis3D BoundsSpan  = Scene.SceneTree.RootBoundsMax - Scene.SceneTree.RootBoundsMin;
     const Mathematics::Axis3D SceneCenter = (Scene.SceneTree.RootBoundsMin + Scene.SceneTree.RootBoundsMax) * 0.5f;
     const float MaxHalfExtent = 0.5f * std::max({ std::abs(BoundsSpan.X), std::abs(BoundsSpan.Y), std::abs(BoundsSpan.Z), 5.6f });
-    const float FineGdfHalf   = std::round(std::clamp(MaxHalfExtent * 1.18f, 3.25f, 4.25f) * 8.0f) * 0.125f;
-    const float CoarseGdfHalf = std::round(std::clamp(MaxHalfExtent * 1.15f, FineGdfHalf * 2.5f, 24.0f) * 8.0f) * 0.125f;
-    const float FineVoxelM    = (2.0f * FineGdfHalf) / 64.0f;
-    const float CoarseVoxelM  = (2.0f * CoarseGdfHalf) / 64.0f;
 
     const Mathematics::Axis3D SceneObjectAnchor = ResolveDynamicClipFocusWorld(nullptr, Scene);
-    const Mathematics::Axis3D FocusCenter = ActiveClipFocusInitialized
-        ? ActiveClipFocusWorld
-        : SceneObjectAnchor;
+    const Mathematics::Axis3D FocusCenter = ActiveClipFocusInitialized ? ActiveClipFocusWorld : SceneObjectAnchor;
     constexpr float FineSunCascadeHalfSpanMeters = 6.00f;
     const float FocusFromObjectAnchor = std::max({
         std::abs(FocusCenter.X - SceneObjectAnchor.X),
@@ -4265,13 +5861,10 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     });
     const Mathematics::Axis3D FineShadowAnchor =
         (FocusFromObjectAnchor <= FineSunCascadeHalfSpanMeters * 0.55f) ? SceneObjectAnchor : FocusCenter;
-    const Mathematics::Axis3D CoarseGdfAnchor = (MaxHalfExtent <= CoarseGdfHalf) ? SceneCenter : FocusCenter;
     if (!CascadeFocusInitialized)
     {
         LastFineShadowFocusWorld   = FineShadowAnchor;
         LastCoarseShadowFocusWorld = SceneCenter;
-        LastFineGdfFocusWorld      = FocusCenter;
-        LastCoarseGdfFocusWorld    = CoarseGdfAnchor;
         CascadeFocusInitialized    = true;
     }
     else
@@ -4284,195 +5877,9 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
         {
             LastCoarseShadowFocusWorld = SceneCenter;
         }
-        if ((EffectiveMask & kPrecomputeFineGdf) != 0u)
-        {
-            LastFineGdfFocusWorld = FocusCenter;
-        }
-        if ((EffectiveMask & kPrecomputeCoarseGdf) != 0u)
-        {
-            LastCoarseGdfFocusWorld = CoarseGdfAnchor;
-        }
     }
 
-    struct ToroidalSlabBox
-    {
-        uint32_t MinCoord[3] { 0u, 0u, 0u };
-        uint32_t MaxCoord[3] { 64u, 64u, 64u };
-    };
-
-    auto SnapMinCellStep4 = [](
-        float   FocusMeters,
-        float   VoxelMeters,
-        int32_t PrevMinCell,
-        bool    ForceSnap) noexcept -> int32_t
-    {
-        const float PrevCenterMeters = (static_cast<float>(PrevMinCell) + 32.0f) * VoxelMeters;
-        if (!ForceSnap && std::abs(FocusMeters - PrevCenterMeters) < VoxelMeters * 4.35f)
-        {
-            return PrevMinCell;
-        }
-        const float   StepMeters = VoxelMeters * 4.0f;
-        const int32_t CenterCell = static_cast<int32_t>(std::lround(FocusMeters / StepMeters)) * 4;
-        return CenterCell - 32;
-    };
-
-    auto ConstructToroidalDirtySlabs = [](
-        const int32_t                  PrevMin[3],
-        const int32_t                  NextMin[3],
-        bool                           ForceFullBox,
-        std::array<ToroidalSlabBox, 3>& OutSlabs,
-        uint32_t&                      OutVoxelCount) noexcept -> uint32_t
-    {
-        if (ForceFullBox)
-        {
-            OutSlabs[0]   = ToroidalSlabBox{ { 0u, 0u, 0u }, { 64u, 64u, 64u } };
-            OutVoxelCount = 262144u;
-            return 1u;
-        }
-
-        const int32_t Delta[3] {
-            NextMin[0] - PrevMin[0],
-            NextMin[1] - PrevMin[1],
-            NextMin[2] - PrevMin[2],
-        };
-        if (std::abs(Delta[0]) >= 64 || std::abs(Delta[1]) >= 64 || std::abs(Delta[2]) >= 64)
-        {
-            OutSlabs[0]   = ToroidalSlabBox{ { 0u, 0u, 0u }, { 64u, 64u, 64u } };
-            OutVoxelCount = 262144u;
-            return 1u;
-        }
-
-        uint32_t KeepMin[3]  { 0u, 0u, 0u };
-        uint32_t KeepMax[3]  { 64u, 64u, 64u };
-        uint32_t DirtyMin[3] { 0u, 0u, 0u };
-        uint32_t DirtyMax[3] { 0u, 0u, 0u };
-        for (int Axis = 0; Axis < 3; ++Axis)
-        {
-            if (Delta[Axis] > 0)
-            {
-                const uint32_t Shift = static_cast<uint32_t>(Delta[Axis]);
-                KeepMin[Axis]  = 0u;
-                KeepMax[Axis]  = 64u - Shift;
-                DirtyMin[Axis] = 64u - Shift;
-                DirtyMax[Axis] = 64u;
-            }
-            else if (Delta[Axis] < 0)
-            {
-                const uint32_t Shift = static_cast<uint32_t>(-Delta[Axis]);
-                KeepMin[Axis]  = Shift;
-                KeepMax[Axis]  = 64u;
-                DirtyMin[Axis] = 0u;
-                DirtyMax[Axis] = Shift;
-            }
-        }
-
-        uint32_t SlabCount = 0u;
-        OutVoxelCount      = 0u;
-        auto AppendSlab = [&](uint32_t X0, uint32_t X1, uint32_t Y0, uint32_t Y1, uint32_t Z0, uint32_t Z1)
-        {
-            if (X1 > X0 && Y1 > Y0 && Z1 > Z0)
-            {
-                OutSlabs[SlabCount++] = ToroidalSlabBox{ { X0, Y0, Z0 }, { X1, Y1, Z1 } };
-                OutVoxelCount += (X1 - X0) * (Y1 - Y0) * (Z1 - Z0);
-            }
-        };
-
-        if (Delta[0] != 0)
-        {
-            AppendSlab(DirtyMin[0], DirtyMax[0], 0u, 64u, 0u, 64u);
-        }
-        if (Delta[1] != 0)
-        {
-            AppendSlab(KeepMin[0], KeepMax[0], DirtyMin[1], DirtyMax[1], 0u, 64u);
-        }
-        if (Delta[2] != 0)
-        {
-            AppendSlab(KeepMin[0], KeepMax[0], KeepMin[1], KeepMax[1], DirtyMin[2], DirtyMax[2]);
-        }
-        return SlabCount;
-    };
-
-    const bool DoFineGdfUpdate   = ((EffectiveMask & kPrecomputeFineGdf) != 0u) && (GlobalDistanceBakeProgramHandle != UINT32_MAX);
-    const bool DoCoarseGdfUpdate = ((EffectiveMask & kPrecomputeCoarseGdf) != 0u) && (GlobalDistanceBakeProgramHandle != UINT32_MAX);
-    const bool FullFineReset =
-        PendingFineGeometryReset ||
-        !FineToroidalValid ||
-        !GlobalDistanceFieldReady ||
-        (std::abs(FineGdfHalf - CachedFineGdfCenterSpan[3]) > 1.0e-4f);
-    const bool FullCoarseReset =
-        PendingCoarseGeometryReset ||
-        !CoarseToroidalValid ||
-        !GlobalDistanceFieldReady ||
-        (std::abs(CoarseGdfHalf - CachedCoarseGdfCenterSpan[3]) > 1.0e-4f);
-
-    std::array<ToroidalSlabBox, 3u> FineSlabs {};
-    std::array<ToroidalSlabBox, 3u> CoarseSlabs {};
-    uint32_t FineSlabCount    = 0u;
-    uint32_t CoarseSlabCount  = 0u;
-    uint32_t FineVoxWritten   = 0u;
-    uint32_t CoarseVoxWritten = 0u;
-
-    if (DoFineGdfUpdate)
-    {
-        const int32_t NextFineMin[3] {
-            SnapMinCellStep4(LastFineGdfFocusWorld.X, FineVoxelM, CachedFineToroidalMinCell[0], FullFineReset),
-            SnapMinCellStep4(LastFineGdfFocusWorld.Y, FineVoxelM, CachedFineToroidalMinCell[1], FullFineReset),
-            SnapMinCellStep4(LastFineGdfFocusWorld.Z, FineVoxelM, CachedFineToroidalMinCell[2], FullFineReset),
-        };
-        FineSlabCount = ConstructToroidalDirtySlabs(
-            CachedFineToroidalMinCell,
-            NextFineMin,
-            FullFineReset,
-            FineSlabs,
-            FineVoxWritten);
-        CachedFineToroidalMinCell[0] = NextFineMin[0];
-        CachedFineToroidalMinCell[1] = NextFineMin[1];
-        CachedFineToroidalMinCell[2] = NextFineMin[2];
-        CachedFineToroidalMinCell[3] = 0;
-        FineToroidalValid            = true;
-        PendingFineGeometryReset     = false;
-    }
-
-    if (DoCoarseGdfUpdate)
-    {
-        const int32_t NextCoarseMin[3] {
-            SnapMinCellStep4(LastCoarseGdfFocusWorld.X, CoarseVoxelM, CachedCoarseToroidalMinCell[0], FullCoarseReset),
-            SnapMinCellStep4(LastCoarseGdfFocusWorld.Y, CoarseVoxelM, CachedCoarseToroidalMinCell[1], FullCoarseReset),
-            SnapMinCellStep4(LastCoarseGdfFocusWorld.Z, CoarseVoxelM, CachedCoarseToroidalMinCell[2], FullCoarseReset),
-        };
-        CoarseSlabCount = ConstructToroidalDirtySlabs(
-            CachedCoarseToroidalMinCell,
-            NextCoarseMin,
-            FullCoarseReset,
-            CoarseSlabs,
-            CoarseVoxWritten);
-        CachedCoarseToroidalMinCell[0] = NextCoarseMin[0];
-        CachedCoarseToroidalMinCell[1] = NextCoarseMin[1];
-        CachedCoarseToroidalMinCell[2] = NextCoarseMin[2];
-        CachedCoarseToroidalMinCell[3] = 0;
-        CoarseToroidalValid            = true;
-        PendingCoarseGeometryReset     = false;
-    }
-
-    CachedFineGdfCenterSpan[0]   = (static_cast<float>(CachedFineToroidalMinCell[0]) + 32.0f) * FineVoxelM;
-    CachedFineGdfCenterSpan[1]   = (static_cast<float>(CachedFineToroidalMinCell[1]) + 32.0f) * FineVoxelM;
-    CachedFineGdfCenterSpan[2]   = (static_cast<float>(CachedFineToroidalMinCell[2]) + 32.0f) * FineVoxelM;
-    CachedFineGdfCenterSpan[3]   = FineGdfHalf;
-    CachedCoarseGdfCenterSpan[0] = (static_cast<float>(CachedCoarseToroidalMinCell[0]) + 32.0f) * CoarseVoxelM;
-    CachedCoarseGdfCenterSpan[1] = (static_cast<float>(CachedCoarseToroidalMinCell[1]) + 32.0f) * CoarseVoxelM;
-    CachedCoarseGdfCenterSpan[2] = (static_cast<float>(CachedCoarseToroidalMinCell[2]) + 32.0f) * CoarseVoxelM;
-    CachedCoarseGdfCenterSpan[3] = CoarseGdfHalf;
-
-    DistanceFieldStats.FineCascadeCenterWorld[0]   = CachedFineGdfCenterSpan[0];
-    DistanceFieldStats.FineCascadeCenterWorld[1]   = CachedFineGdfCenterSpan[1];
-    DistanceFieldStats.FineCascadeCenterWorld[2]   = CachedFineGdfCenterSpan[2];
-    DistanceFieldStats.FineCascadeHalfSpanMeters   = FineGdfHalf;
-    DistanceFieldStats.CoarseCascadeCenterWorld[0] = CachedCoarseGdfCenterSpan[0];
-    DistanceFieldStats.CoarseCascadeCenterWorld[1] = CachedCoarseGdfCenterSpan[1];
-    DistanceFieldStats.CoarseCascadeCenterWorld[2] = CachedCoarseGdfCenterSpan[2];
-    DistanceFieldStats.CoarseCascadeHalfSpanMeters = CoarseGdfHalf;
-
-    const Mathematics::Axis3D LightFwd    = SunDir * -1.0f;
+    const Mathematics::Axis3D LightFwd = SunDir * -1.0f;
     Mathematics::Axis3D RightAxis {};
     Mathematics::Axis3D UpAxis    {};
     GeometrySpace::ConstructDuffOrthonormalBasis(LightFwd, RightAxis, UpAxis);
@@ -4506,22 +5913,30 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
         static_cast<uint64_t>(CachedSunCascade.ResolutionTexels) * static_cast<uint64_t>(CachedSunCascade.ResolutionTexels);
     const uint64_t ShadowDepthBytes = ShadowDepthTexels * sizeof(float);
     EnsureDeviceBufferCapacity(SolarShadowDepthBuffer, ShadowDepthBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GlobalDistanceFieldBuffer, 2ull * 262144ull * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GlobalRadiosityFieldBuffer, 299520ull * sizeof(uint32_t) * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GlobalSurfaceShellBuffer, 262144ull * sizeof(uint32_t) * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 
     EnsureDeviceBufferCapacity(OutputPixelBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(AccumulationHdrBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GBufPosMaskBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GBufNormAoBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GBufDirectBaseBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(GBufPosMaskBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    EnsureDeviceBufferCapacity(GBufNormAoBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    EnsureDeviceBufferCapacity(GBufDirectBaseBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     EnsureDeviceBufferCapacity(GBufSunContribBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(GBufAlbedoBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(PingShadowAoBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(PongShadowAoBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(PingIndirectIrradianceBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(PongIndirectIrradianceBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(PingDirectDiffuseBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(PongDirectDiffuseBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalIndirectBufferA, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalIndirectBufferB, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalMomentsBufferA, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalMomentsBufferB, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(CloudRadiometricBuffer, 64ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+
+    if (!EnsureSamplerResources() || !EnsurePrimaryVisTargets(std::max(16u, PrimaryVisImage2D.WidthPx), std::max(16u, PrimaryVisImage2D.HeightPx)))
+    {
+        return false;
+    }
 
     Mathematics::LinearRGB EffectiveSunIrrad = Scene.Sun.SolarIrradiance;
     if (AtmoActive)
@@ -4553,99 +5968,39 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
     Uniforms.SkyRadianceBvhCount[1]     = Scene.SkyRadiance.G;
     Uniforms.SkyRadianceBvhCount[2]     = Scene.SkyRadiance.B;
     Uniforms.SkyRadianceBvhCount[3]     = static_cast<float>(UploadedBvhCount);
-
-    const uint32_t LightCount = static_cast<uint32_t>(std::min<std::size_t>(4u, Scene.AreaLights.size()));
-    for (uint32_t Idx = 0u; Idx < LightCount; ++Idx)
-    {
-        const auto& Src = Scene.AreaLights[Idx];
-        auto&       Dst = Uniforms.AreaLights[Idx];
-        Dst.CenterHalfWidth[0] = Src.CenterWorld.X;
-        Dst.CenterHalfWidth[1] = Src.CenterWorld.Y;
-        Dst.CenterHalfWidth[2] = Src.CenterWorld.Z;
-        Dst.CenterHalfWidth[3] = Src.HalfWidthMeters;
-        Dst.RightHalfHeight[0] = Src.RightTangent.X;
-        Dst.RightHalfHeight[1] = Src.RightTangent.Y;
-        Dst.RightHalfHeight[2] = Src.RightTangent.Z;
-        Dst.RightHalfHeight[3] = Src.HalfHeightMeters;
-        Dst.UpTwoSided[0]      = Src.UpBitangent.X;
-        Dst.UpTwoSided[1]      = Src.UpBitangent.Y;
-        Dst.UpTwoSided[2]      = Src.UpBitangent.Z;
-        Dst.UpTwoSided[3]      = Src.TwoSidedEmission ? 1.0f : 0.0f;
-        Dst.RadiancePacked[0]  = Src.EmittedRadiance.R;
-        Dst.RadiancePacked[1]  = Src.EmittedRadiance.G;
-        Dst.RadiancePacked[2]  = Src.EmittedRadiance.B;
-    }
-
-    Uniforms.LightGlassMaterialDebug[0] = LightCount;
     Uniforms.LightGlassMaterialDebug[2] = UploadedMaterialCount;
-    Uniforms.DenoiseStepParams[2]       =
-        ((UploadedPhotometricProfiles & 0xFFFFu) << 16u) |
-        (UploadedPhotometricLamps & 0xFFFFu);
-
-    Uniforms.FineCascadeParams[0]     = static_cast<float>(CachedFineSunCascade.ResolutionTexels);
-    Uniforms.FineCascadeParams[1]     = CachedFineSunCascade.DepthExtentMeters;
-    Uniforms.FineCascadeParams[2]     = static_cast<float>(CoarseShadowOffsetTexels);
-    Uniforms.FineCascadeCenterSpan[0] = CachedFineSunCascade.CenterWorld.X;
-    Uniforms.FineCascadeCenterSpan[1] = CachedFineSunCascade.CenterWorld.Y;
-    Uniforms.FineCascadeCenterSpan[2] = CachedFineSunCascade.CenterWorld.Z;
-    Uniforms.FineCascadeCenterSpan[3] = CachedFineSunCascade.HalfSpanMeters;
-
-    Uniforms.AtmosphereMaskPad[0] = AtmoActive ? 1u : 0u;
-    Uniforms.AtmosphereMaskPad[1] = AtmosphericSkySequence::SkyViewWidthPx;
-    Uniforms.AtmosphereMaskPad[2] = AtmosphericSkySequence::SkyViewHeightPx;
-    Uniforms.CelestialParams.SolarOpticsParams[2] = Scene.Atmosphere.Medium.ObserverAltitudeMeters;
-    Uniforms.CelestialParams.SolarOpticsParams[3] = Scene.Atmosphere.Medium.PlanetRadiusMeters;
-
-    Uniforms.SunCascadeCenterSpan[0] = CachedSunCascade.CenterWorld.X;
-    Uniforms.SunCascadeCenterSpan[1] = CachedSunCascade.CenterWorld.Y;
-    Uniforms.SunCascadeCenterSpan[2] = CachedSunCascade.CenterWorld.Z;
-    Uniforms.SunCascadeCenterSpan[3] = CachedSunCascade.HalfSpanMeters;
-    Uniforms.SunCascadeRightRes[0]   = CachedSunCascade.LightRightAxis.X;
-    Uniforms.SunCascadeRightRes[1]   = CachedSunCascade.LightRightAxis.Y;
-    Uniforms.SunCascadeRightRes[2]   = CachedSunCascade.LightRightAxis.Z;
-    Uniforms.SunCascadeRightRes[3]   = static_cast<float>(CachedSunCascade.ResolutionTexels);
-    Uniforms.SunCascadeUpDepth[0]    = CachedSunCascade.LightUpAxis.X;
-    Uniforms.SunCascadeUpDepth[1]    = CachedSunCascade.LightUpAxis.Y;
-    Uniforms.SunCascadeUpDepth[2]    = CachedSunCascade.LightUpAxis.Z;
-    Uniforms.SunCascadeUpDepth[3]    = CachedSunCascade.DepthExtentMeters;
-    Uniforms.SunCascadeForwardPad[0] = CachedSunCascade.LightForwardAxis.X;
-    Uniforms.SunCascadeForwardPad[1] = CachedSunCascade.LightForwardAxis.Y;
-    Uniforms.SunCascadeForwardPad[2] = CachedSunCascade.LightForwardAxis.Z;
-
-    std::memcpy(&CachedFineToroidalMinCell[3], &ActiveAnalyticGroundPlaneZ, sizeof(float));
-    std::memcpy(&CachedCoarseToroidalMinCell[3], &ActiveAnalyticGroundMaterialSlot, sizeof(uint32_t));
-    std::memcpy(Uniforms.GlobalDistanceFineCenterSpan, CachedFineGdfCenterSpan, sizeof(CachedFineGdfCenterSpan));
-    std::memcpy(Uniforms.GlobalDistanceCoarseCenterSpan, CachedCoarseGdfCenterSpan, sizeof(CachedCoarseGdfCenterSpan));
-    std::memcpy(Uniforms.GlobalDistanceFineToroidalCell, CachedFineToroidalMinCell, sizeof(CachedFineToroidalMinCell));
-    std::memcpy(Uniforms.GlobalDistanceCoarseToroidalCell, CachedCoarseToroidalMinCell, sizeof(CachedCoarseToroidalMinCell));
-    Uniforms.GlobalDistanceBakeControl[2] = 1u;
-    Uniforms.GlobalDistanceBakeControl[3] = (UploadedLocalSdfInstanceCount & 0xFFFFu) << 16u;
-
-    if (!EnsureVolume3DResources())
-    {
-        return false;
-    }
+    Uniforms.FineCascadeParams[0]       = static_cast<float>(CachedFineSunCascade.ResolutionTexels);
+    Uniforms.FineCascadeParams[1]       = CachedFineSunCascade.DepthExtentMeters;
+    Uniforms.FineCascadeParams[2]       = static_cast<float>(CoarseShadowOffsetTexels);
+    Uniforms.FineCascadeCenterSpan[0]   = CachedFineSunCascade.CenterWorld.X;
+    Uniforms.FineCascadeCenterSpan[1]   = CachedFineSunCascade.CenterWorld.Y;
+    Uniforms.FineCascadeCenterSpan[2]   = CachedFineSunCascade.CenterWorld.Z;
+    Uniforms.FineCascadeCenterSpan[3]   = CachedFineSunCascade.HalfSpanMeters;
+    Uniforms.SunCascadeCenterSpan[0]    = CachedSunCascade.CenterWorld.X;
+    Uniforms.SunCascadeCenterSpan[1]    = CachedSunCascade.CenterWorld.Y;
+    Uniforms.SunCascadeCenterSpan[2]    = CachedSunCascade.CenterWorld.Z;
+    Uniforms.SunCascadeCenterSpan[3]    = CachedSunCascade.HalfSpanMeters;
+    Uniforms.SunCascadeRightRes[0]      = CachedSunCascade.LightRightAxis.X;
+    Uniforms.SunCascadeRightRes[1]      = CachedSunCascade.LightRightAxis.Y;
+    Uniforms.SunCascadeRightRes[2]      = CachedSunCascade.LightRightAxis.Z;
+    Uniforms.SunCascadeRightRes[3]      = static_cast<float>(CachedSunCascade.ResolutionTexels);
+    Uniforms.SunCascadeUpDepth[0]       = CachedSunCascade.LightUpAxis.X;
+    Uniforms.SunCascadeUpDepth[1]       = CachedSunCascade.LightUpAxis.Y;
+    Uniforms.SunCascadeUpDepth[2]       = CachedSunCascade.LightUpAxis.Z;
+    Uniforms.SunCascadeUpDepth[3]       = CachedSunCascade.DepthExtentMeters;
+    Uniforms.SunCascadeForwardPad[0]    = CachedSunCascade.LightForwardAxis.X;
+    Uniforms.SunCascadeForwardPad[1]    = CachedSunCascade.LightForwardAxis.Y;
+    Uniforms.SunCascadeForwardPad[2]    = CachedSunCascade.LightForwardAxis.Z;
+    Uniforms.SurfelStepControl[3]       = UploadedCwbvhTlasNodeCount;
 
     RetirePendingPrecompute(true);
 
     constexpr uint64_t UniformStrideBytes = 8192ull;
-    EnsureBufferCapacity(PrecomputeUniformBuffer, UniformStrideBytes * 24ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    EnsureBufferCapacity(PrecomputeUniformBuffer, UniformStrideBytes * 4ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     uint8_t* UniformHostBytes = reinterpret_cast<uint8_t*>(PrecomputeUniformBuffer.HostAddress);
-    std::memcpy(UniformHostBytes, &Uniforms, sizeof(Uniforms));
-
     EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    auto ConstructPrecomputeSlots = [&](
-        uint64_t      UniOffs,
-        VkImageView   GdfFineReadView,
-        VkImageLayout GdfFineReadLayout,
-        VkImageView   GdfCoarseReadView,
-        VkImageLayout GdfCoarseReadLayout,
-        VkImageView   RadMip0ReadView,
-        VkImageLayout RadMip0ReadLayout,
-        VkImageView   RadCoarseReadView,
-        VkImageLayout RadCoarseReadLayout,
-        VkImageView   GdfWriteView,
-        VkImageView   RadWriteView) -> std::array<ComputeSlotDescriptor, 39u>
+
+    auto ConstructPrecomputeSlots = [&](uint64_t UniOffs) -> std::array<ComputeSlotDescriptor, 53u>
     {
         return {{
             {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PrecomputeUniformBuffer.BufferHandle,         sizeof(WorldViewportUniformBlockStd140), UniOffs },
@@ -4672,21 +6027,35 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
             { 21u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RawCatalogStarBuffer.BufferHandle,            VK_WHOLE_SIZE },
             { 22u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PhotometricProfileTableBuffer.BufferHandle,   VK_WHOLE_SIZE },
             { 23u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PhotometricLampEntryBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 24u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GlobalDistanceFieldBuffer.BufferHandle,       VK_WHOLE_SIZE },
-            { 25u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GlobalRadiosityFieldBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 26u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PingIndirectIrradianceBuffer.BufferHandle,    VK_WHOLE_SIZE },
-            { 27u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PongIndirectIrradianceBuffer.BufferHandle,    VK_WHOLE_SIZE },
-            { 28u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GlobalSurfaceShellBuffer.BufferHandle,        VK_WHOLE_SIZE },
-            { 29u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LocalAssetSdfVoxelBuffer.BufferHandle,        VK_WHOLE_SIZE },
-            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, DynamicLocalSdfInstanceBuffer.BufferHandle,   VK_WHOLE_SIZE },
-            { 31u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveClusterMaskBuffer.BufferHandle,         MaskSliceOffsetBytes, 0ull },
-            { 32u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, GdfFineReadView,   LinearRepeatSampler3D, GdfFineReadLayout },
-            { 33u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, GdfCoarseReadView, LinearRepeatSampler3D, GdfCoarseReadLayout },
-            { 34u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, RadMip0ReadView,   LinearRepeatSampler3D, RadMip0ReadLayout },
-            { 35u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, RadCoarseReadView, LinearClampSampler3D,  RadCoarseReadLayout },
-            { 36u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, GdfWriteView,      VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
-            { 37u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, RadWriteView,      VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
-            { 38u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisImage2D.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 24u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PingIndirectIrradianceBuffer.BufferHandle,    VK_WHOLE_SIZE },
+            { 25u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PongIndirectIrradianceBuffer.BufferHandle,    VK_WHOLE_SIZE },
+            { 26u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveClusterMaskBuffer.BufferHandle,         MaskSliceOffsetBytes, 0ull },
+            { 27u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisImage2D.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 28u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CockpitDisplayAtlasBuffer.BufferHandle,       VK_WHOLE_SIZE },
+            { 29u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveTriangleBuffer.BufferHandle,          VK_WHOLE_SIZE },
+            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveClusterBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 31u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelRadiosityBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 32u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PortalPairBuffer.BufferHandle,                VK_WHOLE_SIZE },
+            { 33u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClipInstanceRangeBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 34u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PingDirectDiffuseBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 35u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PongDirectDiffuseBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 36u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisDepthImage2D.ViewHandle, NearestClampSampler2D, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL },
+            { 37u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhNodeBuffer.BufferHandle,                 VK_WHOLE_SIZE },
+            { 38u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTriBuffer.BufferHandle,                  VK_WHOLE_SIZE },
+            { 39u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTriShadingBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 40u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasNodeBuffer.BufferHandle,             VK_WHOLE_SIZE },
+            { 41u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasInstanceBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 42u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasPrimIndexBuffer.BufferHandle,        VK_WHOLE_SIZE },
+            { 43u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterVertexPoolBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 44u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterIndexPoolBuffer.BufferHandle,          VK_WHOLE_SIZE },
+            { 45u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterTriAttribPoolBuffer.BufferHandle,      VK_WHOLE_SIZE },
+            { 46u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterHeaderPoolBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 47u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterInstanceTableBuffer.BufferHandle,      VK_WHOLE_SIZE },
+            { 48u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VisibleClusterDrawBuffer.BufferHandle,        VK_WHOLE_SIZE },
+            { 49u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalIndirectBufferA.BufferHandle,         VK_WHOLE_SIZE },
+            { 50u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalIndirectBufferB.BufferHandle,         VK_WHOLE_SIZE },
+            { 51u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalMomentsBufferA.BufferHandle,          VK_WHOLE_SIZE },
+            { 52u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, TemporalMomentsBufferB.BufferHandle,          VK_WHOLE_SIZE },
         }};
     };
 
@@ -4698,442 +6067,38 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
         return false;
     }
 
-    auto TransitionVol3D = [&](
-        VkImage              Img,
-        uint32_t             BaseMip,
-        uint32_t             LevelCount,
-        VkImageLayout        OldLayout,
-        VkImageLayout        NewLayout,
-        VkPipelineStageFlags SrcStage,
-        VkPipelineStageFlags DstStage,
-        VkAccessFlags        SrcAccess,
-        VkAccessFlags        DstAccess)
-    {
-        VkImageMemoryBarrier B {};
-        B.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        B.oldLayout           = OldLayout;
-        B.newLayout           = NewLayout;
-        B.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        B.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        B.image               = Img;
-        B.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, BaseMip, LevelCount, 0u, 1u };
-        B.srcAccessMask       = SrcAccess;
-        B.dstAccessMask       = DstAccess;
-        vkCmdPipelineBarrier(Cmd, SrcStage, DstStage, 0u, 0u, nullptr, 0u, nullptr, 1u, &B);
-    };
-
-    auto InsertPrecomputeBarrier = [&]()
-    {
-        VkMemoryBarrier Barrier {};
-        Barrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        Barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-        Barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(
-            Cmd,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0u,
-            1u,
-            &Barrier,
-            0u,
-            nullptr,
-            0u,
-            nullptr);
-    };
+    RecordPendingCwbvhTlasUpload(Cmd, 0u);
 
     if (AtmoActive)
     {
         DispatchGpuSkyViewLut(Cmd, Scene);
     }
 
-    if (UploadedBvhCount == 0u)
+    const bool HasActiveSolarIrradiance =
+        (EffectiveSunIrrad.R + EffectiveSunIrrad.G + EffectiveSunIrrad.B) > 1.0e-5f;
+    const bool DoFineShadow   = HasActiveSolarIrradiance && ((EffectiveMask & kPrecomputeFineShadow) != 0u);
+    const bool DoCoarseShadow = HasActiveSolarIrradiance && ((EffectiveMask & kPrecomputeCoarseShadow) != 0u);
+
+    if ((UploadedBvhCount == 0u && UploadedCwbvhTlasNodeCount == 0u) || !HasActiveSolarIrradiance)
     {
         vkCmdFillBuffer(Cmd, SolarShadowDepthBuffer.BufferHandle, 0ull, ShadowDepthBytes, 0x49742400u); // 1.0e6f
-        vkCmdFillBuffer(Cmd, GlobalRadiosityFieldBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0u);
-        vkCmdFillBuffer(Cmd, GlobalSurfaceShellBuffer.BufferHandle, 0ull, VK_WHOLE_SIZE, 0u);
-        const VkImageSubresourceRange Range1 { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
-        const VkImageSubresourceRange Range3 { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 3u, 0u, 1u };
-        const VkClearColorValue ClearGdf  {{ 10000.0f, 10000.0f, 10000.0f, 10000.0f }};
-        const VkClearColorValue ClearZero {{ 0.0f, 0.0f, 0.0f, 0.0f }};
-        TransitionVol3D(GdfFineImage3D.ImageHandle,         0u, 1u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        TransitionVol3D(GdfCoarseImage3D.ImageHandle,       0u, 1u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        TransitionVol3D(RadiosityMip0Image3D.ImageHandle,   0u, 1u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        TransitionVol3D(RadiosityCoarseImage3D.ImageHandle, 0u, 3u, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-        vkCmdClearColorImage(Cmd, GdfFineImage3D.ImageHandle,         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearGdf,  1u, &Range1);
-        vkCmdClearColorImage(Cmd, GdfCoarseImage3D.ImageHandle,       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearGdf,  1u, &Range1);
-        vkCmdClearColorImage(Cmd, RadiosityMip0Image3D.ImageHandle,   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearZero, 1u, &Range1);
-        vkCmdClearColorImage(Cmd, RadiosityCoarseImage3D.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &ClearZero, 1u, &Range3);
-        TransitionVol3D(GdfFineImage3D.ImageHandle,         0u, 1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-        TransitionVol3D(GdfCoarseImage3D.ImageHandle,       0u, 1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-        TransitionVol3D(RadiosityMip0Image3D.ImageHandle,   0u, 1u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-        TransitionVol3D(RadiosityCoarseImage3D.ImageHandle, 0u, 3u, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-        GlobalDistanceFieldReady = false;
-        FineToroidalValid        = false;
-        CoarseToroidalValid      = false;
     }
-    else
+    else if (DoFineShadow || DoCoarseShadow)
     {
-        uint32_t NextUniSlot = 0u;
+        WorldViewportUniformBlockStd140 ShadowUni = Uniforms;
+        ShadowUni.GiControlParams[1] = (!DoFineShadow && DoCoarseShadow) ? 1u : 0u;
+        std::memcpy(UniformHostBytes, &ShadowUni, sizeof(ShadowUni));
 
-        const bool DoFineShadow   = (EffectiveMask & kPrecomputeFineShadow) != 0u;
-        const bool DoCoarseShadow = (EffectiveMask & kPrecomputeCoarseShadow) != 0u;
-        if (DoFineShadow || DoCoarseShadow)
+        const uint32_t CascadeCount = (DoFineShadow && DoCoarseShadow) ? 2u : 1u;
+        const uint32_t MaxActiveRes = DoFineShadow
+            ? std::max(CachedFineSunCascade.ResolutionTexels, DoCoarseShadow ? CachedSunCascade.ResolutionTexels : 0u)
+            : CachedSunCascade.ResolutionTexels;
+        const uint32_t ShadowGroups = (MaxActiveRes + 7u) / 8u;
+        const auto CascadeSlots = ConstructPrecomputeSlots(0ull);
+        if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ShadowCascadeProgramHandle, CascadeSlots, ShadowGroups, ShadowGroups, CascadeCount))
         {
-            const uint64_t UniOffs = static_cast<uint64_t>(NextUniSlot++) * UniformStrideBytes;
-            WorldViewportUniformBlockStd140 ShadowUni = Uniforms;
-            ShadowUni.GlobalDistanceBakeControl[0] = 0u;
-            ShadowUni.GlobalDistanceBakeControl[1] = (!DoFineShadow && DoCoarseShadow) ? 1u : 0u;
-            ShadowUni.GlobalDistanceBakeControl[2] = 1u;
-            std::memcpy(UniformHostBytes + UniOffs, &ShadowUni, sizeof(ShadowUni));
-
-            const uint32_t CascadeCount = (DoFineShadow && DoCoarseShadow) ? 2u : 1u;
-            const uint32_t MaxActiveRes = DoFineShadow
-                ? std::max(CachedFineSunCascade.ResolutionTexels, DoCoarseShadow ? CachedSunCascade.ResolutionTexels : 0u)
-                : CachedSunCascade.ResolutionTexels;
-            const uint32_t ShadowGroups = (MaxActiveRes + 7u) / 8u;
-            const auto CascadeSlots = ConstructPrecomputeSlots(
-                UniOffs,
-                GdfFineImage3D.ViewHandle,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                GdfCoarseImage3D.ViewHandle,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                RadiosityMip0Image3D.ViewHandle,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                RadiosityCoarseImage3D.ViewHandle, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                DummyFloat1x1x1Image3D.ViewHandle,
-                DummyRgba1x1x1Image3D.ViewHandle);
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ShadowCascadeProgramHandle, CascadeSlots, ShadowGroups, ShadowGroups, CascadeCount))
-            {
-                BoundDevice->FreeCommandBuffer(Cmd);
-                return false;
-            }
-            DistanceFieldStats.SolarShadowBakeCount += 1u;
-        }
-
-        auto PackSlabUniform = [](WorldViewportUniformBlockStd140& TargetUni, const ToroidalSlabBox& Box) noexcept
-        {
-            TargetUni.GlobalDistanceSlabBounds[0] = Box.MinCoord[0] | (Box.MaxCoord[0] << 16u);
-            TargetUni.GlobalDistanceSlabBounds[1] = Box.MinCoord[1] | (Box.MaxCoord[1] << 16u);
-            TargetUni.GlobalDistanceSlabBounds[2] = Box.MinCoord[2] | (Box.MaxCoord[2] << 16u);
-            TargetUni.GlobalDistanceSlabBounds[3] = 1u;
-        };
-
-        if (DoFineGdfUpdate || DoCoarseGdfUpdate)
-        {
-            bool DispatchedAnySlab  = false;
-            bool IncrementalScrolled = false;
-            for (uint32_t CascadeIdx = 0u; CascadeIdx < 2u; ++CascadeIdx)
-            {
-                const bool      ActiveCascade = (CascadeIdx == 0u) ? DoFineGdfUpdate : DoCoarseGdfUpdate;
-                const uint32_t  SlabCnt       = (CascadeIdx == 0u) ? FineSlabCount   : CoarseSlabCount;
-                const auto&     SlabArray     = (CascadeIdx == 0u) ? FineSlabs       : CoarseSlabs;
-                if (!ActiveCascade || SlabCnt == 0u)
-                {
-                    continue;
-                }
-
-                DeviceImageResource& DstGdfImg = (CascadeIdx == 0u) ? GdfFineImage3D : GdfCoarseImage3D;
-                TransitionVol3D(
-                    DstGdfImg.ImageHandle, 0u, 1u,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-
-                for (uint32_t SlabIdx = 0u; SlabIdx < SlabCnt; ++SlabIdx)
-                {
-                    const ToroidalSlabBox& Box = SlabArray[SlabIdx];
-                    const uint32_t ExtX    = Box.MaxCoord[0] - Box.MinCoord[0];
-                    const uint32_t ExtY    = Box.MaxCoord[1] - Box.MinCoord[1];
-                    const uint32_t ExtZ    = Box.MaxCoord[2] - Box.MinCoord[2];
-                    const uint32_t GroupsX = (ExtX + 3u) / 4u;
-                    const uint32_t GroupsY = (ExtY + 3u) / 4u;
-                    const uint32_t GroupsZ = (ExtZ + 3u) / 4u;
-
-                    const uint64_t UniOffs = static_cast<uint64_t>(NextUniSlot++) * UniformStrideBytes;
-                    WorldViewportUniformBlockStd140 GdfUni = Uniforms;
-                    GdfUni.GlobalDistanceBakeControl[0] = 0u;
-                    GdfUni.GlobalDistanceBakeControl[1] = CascadeIdx;
-                    GdfUni.GlobalDistanceBakeControl[2] = 1u;
-                    PackSlabUniform(GdfUni, Box);
-                    std::memcpy(UniformHostBytes + UniOffs, &GdfUni, sizeof(GdfUni));
-
-                    const auto GdfSlots = ConstructPrecomputeSlots(
-                        UniOffs,
-                        (CascadeIdx == 0u) ? DummyFloat1x1x1Image3D.ViewHandle : GdfFineImage3D.ViewHandle,
-                        (CascadeIdx == 0u) ? VK_IMAGE_LAYOUT_GENERAL          : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        (CascadeIdx == 1u) ? DummyFloat1x1x1Image3D.ViewHandle : GdfCoarseImage3D.ViewHandle,
-                        (CascadeIdx == 1u) ? VK_IMAGE_LAYOUT_GENERAL          : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        RadiosityMip0Image3D.ViewHandle,   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        RadiosityCoarseImage3D.ViewHandle, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                        DstGdfImg.ViewHandle,
-                        DummyRgba1x1x1Image3D.ViewHandle);
-                    if (!DispatchEncoder.EncodeComputeDispatch(Cmd, GlobalDistanceBakeProgramHandle, GdfSlots, GroupsX, GroupsY, GroupsZ))
-                    {
-                        BoundDevice->FreeCommandBuffer(Cmd);
-                        return false;
-                    }
-                    DispatchedAnySlab = true;
-                }
-
-                TransitionVol3D(
-                    DstGdfImg.ImageHandle, 0u, 1u,
-                    VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-
-                if (CascadeIdx == 0u)
-                {
-                    DistanceFieldStats.LastFineUpdatedVoxelCount = FineVoxWritten;
-                    if (!FullFineReset && FineVoxWritten < 262144u)
-                    {
-                        IncrementalScrolled = true;
-                    }
-                }
-                else
-                {
-                    DistanceFieldStats.LastCoarseUpdatedVoxelCount = CoarseVoxWritten;
-                    DistanceFieldStats.CoarseCascadeBakeCount     += 1u;
-                    if (!FullCoarseReset && CoarseVoxWritten < 262144u)
-                    {
-                        IncrementalScrolled = true;
-                    }
-                }
-            }
-            if (DispatchedAnySlab)
-            {
-                DistanceFieldStats.CascadeBakeCount += 1u;
-            }
-            if (IncrementalScrolled)
-            {
-                DistanceFieldStats.ToroidalSlabScrollCount += 1u;
-            }
-        }
-        InsertPrecomputeBarrier();
-
-        const bool DoRadiosity = ((EffectiveMask & kPrecomputeRadiosity) != 0u) && (GlobalRadiosityProgramHandle != UINT32_MAX);
-        if (DoRadiosity)
-        {
-            const bool IncrementalRadiositySlabs =
-                DoFineGdfUpdate &&
-                !FullFineReset &&
-                ((EffectiveMask & kPrecomputeRadiosityFull) == 0u);
-            const std::array<ToroidalSlabBox, 3u> FullVolumeSlabs {{
-                ToroidalSlabBox{ { 0u, 0u, 0u }, { 64u, 64u, 64u } },
-                ToroidalSlabBox{},
-                ToroidalSlabBox{},
-            }};
-            const auto&    RadSlabArray = IncrementalRadiositySlabs ? FineSlabs     : FullVolumeSlabs;
-            const uint32_t RadSlabCount = IncrementalRadiositySlabs ? FineSlabCount : 1u;
-
-            if (RadSlabCount > 0u)
-            {
-                const uint32_t PhaseCount = ((EffectiveMask & kPrecomputeSecondBounce) != 0u) ? 8u : 4u;
-                constexpr std::array<uint32_t, 8u> PhaseGroupCounts {{ 16u, 8u, 4u, 2u, 16u, 8u, 4u, 2u }};
-                for (uint32_t Phase = 0u; Phase < PhaseCount; ++Phase)
-                {
-                    if (Phase == 0u)
-                    {
-                        TransitionVol3D(
-                            RadiosityMip0Image3D.ImageHandle, 0u, 1u,
-                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-
-                        for (uint32_t SlabIdx = 0u; SlabIdx < RadSlabCount; ++SlabIdx)
-                        {
-                            const ToroidalSlabBox& Box = RadSlabArray[SlabIdx];
-                            const uint32_t GroupsX = (Box.MaxCoord[0] - Box.MinCoord[0] + 3u) / 4u;
-                            const uint32_t GroupsY = (Box.MaxCoord[1] - Box.MinCoord[1] + 3u) / 4u;
-                            const uint32_t GroupsZ = (Box.MaxCoord[2] - Box.MinCoord[2] + 3u) / 4u;
-
-                            const uint64_t UniOffs = static_cast<uint64_t>(NextUniSlot++) * UniformStrideBytes;
-                            WorldViewportUniformBlockStd140 RadUni = Uniforms;
-                            RadUni.GlobalDistanceBakeControl[0] = Phase;
-                            RadUni.GlobalDistanceBakeControl[1] = 0u;
-                            RadUni.GlobalDistanceBakeControl[2] = 1u;
-                            PackSlabUniform(RadUni, Box);
-                            std::memcpy(UniformHostBytes + UniOffs, &RadUni, sizeof(RadUni));
-
-                            const auto RadSlots = ConstructPrecomputeSlots(
-                                UniOffs,
-                                GdfFineImage3D.ViewHandle,         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                GdfCoarseImage3D.ViewHandle,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                DummyRgba1x1x1Image3D.ViewHandle,  VK_IMAGE_LAYOUT_GENERAL,
-                                RadiosityCoarseImage3D.ViewHandle, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                DummyFloat1x1x1Image3D.ViewHandle,
-                                RadiosityMip0Image3D.ViewHandle);
-                            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, GlobalRadiosityProgramHandle, RadSlots, GroupsX, GroupsY, GroupsZ))
-                            {
-                                BoundDevice->FreeCommandBuffer(Cmd);
-                                return false;
-                            }
-                        }
-
-                        TransitionVol3D(
-                            RadiosityMip0Image3D.ImageHandle, 0u, 1u,
-                            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-                    }
-                    else if (Phase == 4u)
-                    {
-                        if (IncrementalRadiositySlabs)
-                        {
-                            TransitionVol3D(
-                                RadiosityMip0Image3D.ImageHandle, 0u, 1u,
-                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-                            TransitionVol3D(
-                                RadiosityMip0ScratchImage3D.ImageHandle, 0u, 1u,
-                                VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-                            VkImageCopy SeedCopy {};
-                            SeedCopy.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
-                            SeedCopy.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
-                            SeedCopy.extent         = { 64u, 64u, 64u };
-                            vkCmdCopyImage(
-                                Cmd,
-                                RadiosityMip0Image3D.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                RadiosityMip0ScratchImage3D.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                1u, &SeedCopy);
-                            TransitionVol3D(
-                                RadiosityMip0Image3D.ImageHandle, 0u, 1u,
-                                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
-                            TransitionVol3D(
-                                RadiosityMip0ScratchImage3D.ImageHandle, 0u, 1u,
-                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-                        }
-
-                        for (uint32_t SlabIdx = 0u; SlabIdx < RadSlabCount; ++SlabIdx)
-                        {
-                            const ToroidalSlabBox& Box = RadSlabArray[SlabIdx];
-                            const uint32_t GroupsX = (Box.MaxCoord[0] - Box.MinCoord[0] + 3u) / 4u;
-                            const uint32_t GroupsY = (Box.MaxCoord[1] - Box.MinCoord[1] + 3u) / 4u;
-                            const uint32_t GroupsZ = (Box.MaxCoord[2] - Box.MinCoord[2] + 3u) / 4u;
-
-                            const uint64_t UniOffs = static_cast<uint64_t>(NextUniSlot++) * UniformStrideBytes;
-                            WorldViewportUniformBlockStd140 RadUni = Uniforms;
-                            RadUni.GlobalDistanceBakeControl[0] = Phase;
-                            RadUni.GlobalDistanceBakeControl[1] = 0u;
-                            RadUni.GlobalDistanceBakeControl[2] = 1u;
-                            PackSlabUniform(RadUni, Box);
-                            std::memcpy(UniformHostBytes + UniOffs, &RadUni, sizeof(RadUni));
-
-                            const auto RadSlots = ConstructPrecomputeSlots(
-                                UniOffs,
-                                GdfFineImage3D.ViewHandle,              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                GdfCoarseImage3D.ViewHandle,            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                RadiosityMip0Image3D.ViewHandle,        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                RadiosityCoarseImage3D.ViewHandle,      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                DummyFloat1x1x1Image3D.ViewHandle,
-                                RadiosityMip0ScratchImage3D.ViewHandle);
-                            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, GlobalRadiosityProgramHandle, RadSlots, GroupsX, GroupsY, GroupsZ))
-                            {
-                                BoundDevice->FreeCommandBuffer(Cmd);
-                                return false;
-                            }
-                        }
-
-                        // Copy updated 2nd-bounce Mip 0 from Scratch -> Mip 0
-                        TransitionVol3D(
-                            RadiosityMip0ScratchImage3D.ImageHandle, 0u, 1u,
-                            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-                        TransitionVol3D(
-                            RadiosityMip0Image3D.ImageHandle, 0u, 1u,
-                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                            VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-                        VkImageCopy Copy2nd {};
-                        Copy2nd.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
-                        Copy2nd.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
-                        Copy2nd.extent         = { 64u, 64u, 64u };
-                        vkCmdCopyImage(
-                            Cmd,
-                            RadiosityMip0ScratchImage3D.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                            RadiosityMip0Image3D.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                            1u, &Copy2nd);
-                        TransitionVol3D(
-                            RadiosityMip0Image3D.ImageHandle, 0u, 1u,
-                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-                        TransitionVol3D(
-                            RadiosityMip0ScratchImage3D.ImageHandle, 0u, 1u,
-                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-                    }
-                    else
-                    {
-                        // Downsample phases: 1/5 -> Coarse[0], 2/6 -> Coarse[1], 3/7 -> Coarse[2]
-                        const uint32_t DstCoarseMip = (Phase == 1u || Phase == 5u) ? 0u : ((Phase == 2u || Phase == 6u) ? 1u : 2u);
-                        TransitionVol3D(
-                            RadiosityCoarseImage3D.ImageHandle, DstCoarseMip, 1u,
-                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-
-                        const uint64_t UniOffs = static_cast<uint64_t>(NextUniSlot++) * UniformStrideBytes;
-                        WorldViewportUniformBlockStd140 RadUni = Uniforms;
-                        RadUni.GlobalDistanceBakeControl[0] = Phase;
-                        RadUni.GlobalDistanceBakeControl[1] = 0u;
-                        RadUni.GlobalDistanceBakeControl[2] = 1u;
-                        RadUni.GlobalDistanceSlabBounds[3]  = 0u;
-                        std::memcpy(UniformHostBytes + UniOffs, &RadUni, sizeof(RadUni));
-
-                        const VkImageView   SrcCoarseView   = (DstCoarseMip == 0u) ? DummyRgba1x1x1Image3D.ViewHandle : RadiosityCoarseMipViews[DstCoarseMip - 1u];
-                        const VkImageLayout SrcCoarseLayout = (DstCoarseMip == 0u) ? VK_IMAGE_LAYOUT_GENERAL          : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                        const uint32_t Groups = PhaseGroupCounts[Phase];
-                        const auto RadSlots = ConstructPrecomputeSlots(
-                            UniOffs,
-                            GdfFineImage3D.ViewHandle,       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            GdfCoarseImage3D.ViewHandle,     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            RadiosityMip0Image3D.ViewHandle, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            SrcCoarseView,                   SrcCoarseLayout,
-                            DummyFloat1x1x1Image3D.ViewHandle,
-                            RadiosityCoarseMipViews[DstCoarseMip]);
-                        if (!DispatchEncoder.EncodeComputeDispatch(Cmd, GlobalRadiosityProgramHandle, RadSlots, Groups, Groups, Groups))
-                        {
-                            BoundDevice->FreeCommandBuffer(Cmd);
-                            return false;
-                        }
-
-                        TransitionVol3D(
-                            RadiosityCoarseImage3D.ImageHandle, DstCoarseMip, 1u,
-                            VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-                    }
-                    InsertPrecomputeBarrier();
-                }
-            }
-            GlobalDistanceFieldReady = true;
-
-            auto HashMixBytes = [](uint64_t SeedVal, const void* BytesPtr, std::size_t ByteLen) -> uint64_t
-            {
-                const auto* Raw = static_cast<const uint8_t*>(BytesPtr);
-                for (std::size_t I = 0u; I < ByteLen; ++I)
-                {
-                    SeedVal ^= static_cast<uint64_t>(Raw[I]);
-                    SeedVal *= 1099511628211ull;
-                }
-                return SeedVal;
-            };
-            uint64_t LightingSig = 14695981039346656037ull;
-            LightingSig = HashMixBytes(LightingSig, Uniforms.SolarIrradiancePad, sizeof(Uniforms.SolarIrradiancePad));
-            LightingSig = HashMixBytes(LightingSig, Uniforms.SkyRadianceBvhCount, sizeof(float) * 3u);
-            LightingSig = HashMixBytes(LightingSig, Uniforms.AreaLights, sizeof(Uniforms.AreaLights));
-            LightingSig = HashMixBytes(LightingSig, &LightCount, sizeof(LightCount));
-            LastRadiosityLightingSignature = LightingSig;
-        }
-        else if (DoFineGdfUpdate || DoCoarseGdfUpdate)
-        {
-            GlobalDistanceFieldReady = true;
+            BoundDevice->FreeCommandBuffer(Cmd);
+            return false;
         }
     }
 
@@ -5153,7 +6118,6 @@ bool VulkanWorldRenderSequence::DispatchGpuScenePrecompute(
         0u,
         nullptr);
 
-    // Submit asynchronously on the Vulkan timeline (zero CPU AwaitTimelineTick stall!)
     PendingPrecomputeSignal = BoundDevice->DispatchCommandBufferAsync(Cmd);
     PendingPrecomputeCmd    = Cmd;
     return true;
@@ -5176,10 +6140,11 @@ void VulkanWorldRenderSequence::UploadSolarCascadeDepth(const WorldSceneSpecific
     if (!CachedFineSunCascade.ClosestLightDepth.empty() && !CachedSunCascade.ClosestLightDepth.empty())
     {
         CoarseShadowOffsetTexels = static_cast<uint32_t>(CachedFineSunCascade.ClosestLightDepth.size());
-        std::vector<float> Combined(CachedFineSunCascade.ClosestLightDepth.size() + CachedSunCascade.ClosestLightDepth.size());
-        std::memcpy(Combined.data(), CachedFineSunCascade.ClosestLightDepth.data(), CachedFineSunCascade.ClosestLightDepth.size() * sizeof(float));
-        std::memcpy(Combined.data() + CachedFineSunCascade.ClosestLightDepth.size(), CachedSunCascade.ClosestLightDepth.data(), CachedSunCascade.ClosestLightDepth.size() * sizeof(float));
-        UploadToDeviceBuffer(SolarShadowDepthBuffer, Combined.data(), Combined.size() * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        static thread_local std::vector<float> CombinedShadowDepthScratch {};
+        CombinedShadowDepthScratch.resize(CachedFineSunCascade.ClosestLightDepth.size() + CachedSunCascade.ClosestLightDepth.size());
+        std::memcpy(CombinedShadowDepthScratch.data(), CachedFineSunCascade.ClosestLightDepth.data(), CachedFineSunCascade.ClosestLightDepth.size() * sizeof(float));
+        std::memcpy(CombinedShadowDepthScratch.data() + CachedFineSunCascade.ClosestLightDepth.size(), CachedSunCascade.ClosestLightDepth.data(), CachedSunCascade.ClosestLightDepth.size() * sizeof(float));
+        UploadToDeviceBuffer(SolarShadowDepthBuffer, CombinedShadowDepthScratch.data(), CombinedShadowDepthScratch.size() * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     }
     else
     {
@@ -5189,9 +6154,1314 @@ void VulkanWorldRenderSequence::UploadSolarCascadeDepth(const WorldSceneSpecific
     }
 }
 
+void VulkanWorldRenderSequence::SynchronizeStokesSurfelPortalBuffers(
+    const WorldSceneSpecification& Scene,
+    bool                           UpdateSurfelPool)
+{
+    if (!QueryReady())
+    {
+        return;
+    }
+
+    auto TransformPointByInst = [](const RigidClusterInstance& Inst, const Mathematics::Axis3D& LocalP) noexcept -> Mathematics::Axis3D
+    {
+        const float Rad  = Inst.RotationZDegrees * Constants::DegToRadFloat;
+        const float CosZ = std::cos(Rad);
+        const float SinZ = std::sin(Rad);
+        const float SX   = LocalP.X * Inst.UniformScale;
+        const float SY   = LocalP.Y * Inst.UniformScale;
+        const float SZ   = LocalP.Z * Inst.UniformScale;
+        return {
+            Inst.WorldTranslation.X + (SX * CosZ - SY * SinZ),
+            Inst.WorldTranslation.Y + (SX * SinZ + SY * CosZ),
+            Inst.WorldTranslation.Z + SZ
+        };
+    };
+
+    // -------------------------------------------------------------------------
+    // 1. Live World-Space Emissive Triangles & Stokes/Spherical Luminaire Clusters
+    //    Fast O(N_instances + N_lights) input signature skips the entire triangle scan on static/orbit frames!
+    // -------------------------------------------------------------------------
+    auto HashBytes64 = [](const void* Ptr, std::size_t Len, uint64_t Seed = Constants::Fnv1a64OffsetBasis) noexcept -> uint64_t
+    {
+        uint64_t H = Seed;
+        const auto* Bytes = reinterpret_cast<const uint8_t*>(Ptr);
+        for (std::size_t I = 0u; I < Len; ++I)
+        {
+            H ^= static_cast<uint64_t>(Bytes[I]);
+            H *= Constants::Fnv1a64Prime;
+        }
+        return H;
+    };
+
+    uint64_t EmissiveInputSig = Constants::Fnv1a64OffsetBasis;
+    const uint32_t MatSlotCount = Scene.MaterialRegister.QuerySlotCount();
+    EmissiveInputSig = HashBytes64(&CachedMaterialEntriesSignature, sizeof(CachedMaterialEntriesSignature), EmissiveInputSig);
+    EmissiveInputSig = HashBytes64(&MatSlotCount, sizeof(MatSlotCount), EmissiveInputSig);
+    // Mix live emissive material properties directly in case materials mutated without SynchronizeMaterialEntriesIfChanged
+    static thread_local std::vector<Mathematics::LinearRGB> EmissiveMatRadiance {};
+    static thread_local std::vector<float>                  EmissiveMatLum      {};
+    EmissiveMatRadiance.assign(MatSlotCount, Mathematics::LinearRGB {});
+    EmissiveMatLum.assign(MatSlotCount, 0.0f);
+    bool AnyEmissiveMaterial = false;
+    for (uint32_t MIdx = 0u; MIdx < MatSlotCount; ++MIdx)
+    {
+        const auto& Mat = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(MIdx));
+        if (Mat.PorosityLight.DynamicDisplaySlot == 0u)
+        {
+            const auto Em  = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(Mat.PorosityLight);
+            const float Lu = 0.2126f * Em.R + 0.7152f * Em.G + 0.0722f * Em.B;
+            if (Lu > 0.04f)
+            {
+                EmissiveMatRadiance[MIdx] = Em;
+                EmissiveMatLum[MIdx]      = Lu;
+                AnyEmissiveMaterial       = true;
+                EmissiveInputSig = HashBytes64(&MIdx, sizeof(MIdx), EmissiveInputSig);
+                EmissiveInputSig = HashBytes64(&Em, sizeof(Em), EmissiveInputSig);
+            }
+        }
+    }
+    const uint32_t InstCountU32 = static_cast<uint32_t>(Scene.ClusterInstances.size());
+    EmissiveInputSig = HashBytes64(&InstCountU32, sizeof(InstCountU32), EmissiveInputSig);
+    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+    {
+        const uint8_t Flags = static_cast<uint8_t>((Inst.VisibilityEnabled ? 1u : 0u) | (Inst.AnalyticalShapeCode << 1u));
+        const uintptr_t PyrAddr = reinterpret_cast<uintptr_t>(Inst.PyramidAsset);
+        EmissiveInputSig = HashBytes64(&Flags, sizeof(Flags), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.MaterialSlot, sizeof(Inst.MaterialSlot), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&PyrAddr, sizeof(PyrAddr), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.WorldTranslation, sizeof(Inst.WorldTranslation), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.RotationZDegrees, sizeof(Inst.RotationZDegrees), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.UniformScale, sizeof(Inst.UniformScale), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Inst.LocalHalfExtents, sizeof(Inst.LocalHalfExtents), EmissiveInputSig);
+    }
+    for (const auto& Quad : Scene.AreaLights)
+    {
+        EmissiveInputSig = HashBytes64(&Quad.CenterWorld, sizeof(Quad.CenterWorld), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Quad.HalfWidthMeters, sizeof(Quad.HalfWidthMeters), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Quad.HalfHeightMeters, sizeof(Quad.HalfHeightMeters), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Quad.EmittedRadiance, sizeof(Quad.EmittedRadiance), EmissiveInputSig);
+    }
+    for (const auto& Lamp : Scene.PhotometricRadiators)
+    {
+        EmissiveInputSig = HashBytes64(&Lamp.PositionWorld, sizeof(Lamp.PositionWorld), EmissiveInputSig);
+        EmissiveInputSig = HashBytes64(&Lamp.PeakIntensityRgb, sizeof(Lamp.PeakIntensityRgb), EmissiveInputSig);
+    }
+    if (Scene.ClusterInstances.empty())
+    {
+        const std::size_t PrimCount = Scene.SceneTree.Primitives.size();
+        EmissiveInputSig = HashBytes64(&PrimCount, sizeof(PrimCount), EmissiveInputSig);
+    }
+
+    if (EmissiveInputSig != LastEmissiveInputSignature || EmissiveClusterBuffer.BufferHandle == VK_NULL_HANDLE)
+    {
+    static thread_local std::vector<GpuEmissiveTriangle80> EmissiveTris     {};
+    static thread_local std::vector<GpuEmissiveCluster64>  EmissiveClusters {};
+    EmissiveTris.clear();
+    EmissiveClusters.clear();
+    EmissiveTris.reserve(512u);
+    EmissiveClusters.reserve(32u);
+
+    constexpr uint32_t MaxGpuEmissiveTris     = 512u;
+    constexpr uint32_t MaxGpuEmissiveClusters = 32u;
+
+    auto AppendClusterFromTris = [&](
+        uint32_t StartIdx,
+        uint32_t EndIdx,
+        uint32_t InstOrdinal,
+        float    SphereRadiusM)
+    {
+        if (EndIdx <= StartIdx || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
+        {
+            return;
+        }
+        Mathematics::Axis3D FluxCenter { 0.0f, 0.0f, 0.0f };
+        Mathematics::Axis3D MeanNormal { 0.0f, 0.0f, 0.0f };
+        float MeanR = 0.0f, MeanG = 0.0f, MeanB = 0.0f;
+        float TotalWeight = 0.0f;
+        float TotalArea   = 0.0f;
+        for (uint32_t K = StartIdx; K < EndIdx; ++K)
+        {
+            const auto& T = EmissiveTris[K];
+            const Mathematics::Axis3D Centroid {
+                (T.VertexAPad[0] + T.VertexBPad[0] + T.VertexCPad[0]) * (1.0f / 3.0f),
+                (T.VertexAPad[1] + T.VertexBPad[1] + T.VertexCPad[1]) * (1.0f / 3.0f),
+                (T.VertexAPad[2] + T.VertexBPad[2] + T.VertexCPad[2]) * (1.0f / 3.0f)
+            };
+            const float Area = std::max(1.0e-5f, T.VertexBPad[3]);
+            const float W    = Area * std::max(0.01f, T.LinearRadiance[3]);
+            FluxCenter  = FluxCenter + Centroid * W;
+            MeanNormal  = MeanNormal + Mathematics::Axis3D{ T.UnitNormalPad[0], T.UnitNormalPad[1], T.UnitNormalPad[2] } * Area;
+            MeanR      += T.LinearRadiance[0] * Area;
+            MeanG      += T.LinearRadiance[1] * Area;
+            MeanB      += T.LinearRadiance[2] * Area;
+            TotalWeight += W;
+            TotalArea   += Area;
+        }
+        if (TotalWeight <= 1.0e-6f || TotalArea <= 1.0e-6f)
+        {
+            EmissiveTris.resize(StartIdx);
+            return;
+        }
+        FluxCenter = FluxCenter * (1.0f / TotalWeight);
+        // Avoid double-lighting physical softbox silk meshes lying right on an explicit Scene.AreaLights plane,
+        // without swallowing vehicle headlights/taillights or desk screens meters below the ceiling!
+        if (SphereRadiusM <= 0.0f)
+        {
+            for (const auto& Quad : Scene.AreaLights)
+            {
+                const Mathematics::Axis3D QuadNormal = Mathematics::NormalizeAxis(
+                    Mathematics::EvaluateCross(Quad.RightTangent, Quad.UpBitangent),
+                    { 0.0f, 0.0f, -1.0f });
+                const Mathematics::Axis3D Delta = FluxCenter - Quad.CenterWorld;
+                const float PlaneDist = std::fabs(Mathematics::EvaluateDot(Delta, QuadNormal));
+                const float ProjU     = std::fabs(Mathematics::EvaluateDot(Delta, Quad.RightTangent));
+                const float ProjV     = std::fabs(Mathematics::EvaluateDot(Delta, Quad.UpBitangent));
+                if (PlaneDist <= 0.45f &&
+                    ProjU <= std::max(0.55f, Quad.HalfWidthMeters * 1.12f) &&
+                    ProjV <= std::max(0.55f, Quad.HalfHeightMeters * 1.12f))
+                {
+                    EmissiveTris.resize(StartIdx);
+                    return;
+                }
+            }
+            for (const auto& Lamp : Scene.PhotometricRadiators)
+            {
+                if (Mathematics::EvaluateLength(FluxCenter - Lamp.PositionWorld) <= 0.55f)
+                {
+                    EmissiveTris.resize(StartIdx);
+                    return;
+                }
+            }
+        }
+        const Mathematics::Axis3D UnitMeanN = Mathematics::NormalizeAxis(MeanNormal, { 0.0f, 0.0f, 1.0f });
+        float MaxRad = SphereRadiusM;
+        for (uint32_t K = StartIdx; K < EndIdx; ++K)
+        {
+            const auto& T = EmissiveTris[K];
+            const Mathematics::Axis3D C0{ T.VertexAPad[0], T.VertexAPad[1], T.VertexAPad[2] };
+            const Mathematics::Axis3D C1{ T.VertexBPad[0], T.VertexBPad[1], T.VertexBPad[2] };
+            const Mathematics::Axis3D C2{ T.VertexCPad[0], T.VertexCPad[1], T.VertexCPad[2] };
+            MaxRad = std::max(MaxRad, Mathematics::EvaluateLength(C0 - FluxCenter));
+            MaxRad = std::max(MaxRad, Mathematics::EvaluateLength(C1 - FluxCenter));
+            MaxRad = std::max(MaxRad, Mathematics::EvaluateLength(C2 - FluxCenter));
+        }
+
+        GpuEmissiveCluster64 Cl {};
+        Cl.CenterRadius[0]     = FluxCenter.X;
+        Cl.CenterRadius[1]     = FluxCenter.Y;
+        Cl.CenterRadius[2]     = FluxCenter.Z;
+        Cl.CenterRadius[3]     = std::max(0.05f, MaxRad);
+        Cl.MeanNormalSphere[0] = UnitMeanN.X;
+        Cl.MeanNormalSphere[1] = UnitMeanN.Y;
+        Cl.MeanNormalSphere[2] = UnitMeanN.Z;
+        Cl.MeanNormalSphere[3] = SphereRadiusM;
+        Cl.MeanRadianceArea[0] = MeanR / TotalArea;
+        Cl.MeanRadianceArea[1] = MeanG / TotalArea;
+        Cl.MeanRadianceArea[2] = MeanB / TotalArea;
+        Cl.MeanRadianceArea[3] = TotalArea;
+        Cl.TriRangeMask[0]    = StartIdx;
+        Cl.TriRangeMask[1]    = EndIdx - StartIdx;
+        Cl.TriRangeMask[2]    = (SphereRadiusM > 0.0f) ? 1u : 0u;
+        Cl.TriRangeMask[3]    = InstOrdinal;
+        EmissiveClusters.push_back(Cl);
+    };
+
+    if (AnyEmissiveMaterial && !Scene.ClusterInstances.empty())
+    {
+        for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
+        {
+            const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
+            if (!Inst.VisibilityEnabled || Inst.UniformScale <= 1.0e-4f || Inst.PyramidAsset == nullptr || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
+            {
+                continue;
+            }
+            const auto& Asset = *Inst.PyramidAsset;
+            // Fast analytical spherical luminaire path (e.g. DynamicEmissiveOrb): exact live position & color every frame!
+            if (Inst.AnalyticalShapeCode == 2u)
+            {
+                const uint16_t MatId = Inst.MaterialSlot;
+                if (MatId < MatSlotCount && EmissiveMatLum[MatId] > 0.15f)
+                {
+                    const auto Em = EmissiveMatRadiance[MatId];
+                    {
+                        const float SphereR = std::max(0.05f, Inst.LocalHalfExtents.X * Inst.UniformScale);
+                        GpuEmissiveCluster64 Cl {};
+                        Cl.CenterRadius[0]     = Inst.WorldTranslation.X;
+                        Cl.CenterRadius[1]     = Inst.WorldTranslation.Y;
+                        Cl.CenterRadius[2]     = Inst.WorldTranslation.Z;
+                        Cl.CenterRadius[3]     = SphereR;
+                        Cl.MeanNormalSphere[0] = 0.0f;
+                        Cl.MeanNormalSphere[1] = 0.0f;
+                        Cl.MeanNormalSphere[2] = 1.0f;
+                        Cl.MeanNormalSphere[3] = SphereR;
+                        Cl.MeanRadianceArea[0] = Em.R;
+                        Cl.MeanRadianceArea[1] = Em.G;
+                        Cl.MeanRadianceArea[2] = Em.B;
+                        Cl.MeanRadianceArea[3] = 4.0f * Constants::PiFloat * SphereR * SphereR;
+                        Cl.TriRangeMask[0]    = 0u;
+                        Cl.TriRangeMask[1]    = 0u;
+                        Cl.TriRangeMask[2]    = 1u; // Exact spherical emitter (0 triangles needed)
+                        Cl.TriRangeMask[3]    = InstIdx;
+                        EmissiveClusters.push_back(Cl);
+                        continue;
+                    }
+                }
+            }
+
+            // Collect world-space emissive triangles grouped by material slot (O(1) precomputed emissive lookup!)
+            struct EmissiveMaterialBucket
+            {
+                uint16_t                           MaterialId = 0u;
+                std::vector<GpuEmissiveTriangle80> Triangles  {};
+                Mathematics::Axis3D                BMin       {  1.0e9f,  1.0e9f,  1.0e9f };
+                Mathematics::Axis3D                BMax       { -1.0e9f, -1.0e9f, -1.0e9f };
+            };
+            std::vector<EmissiveMaterialBucket> InstBuckets;
+            for (const auto& Clust : Asset.Clusters)
+            {
+                if (Clust.HierarchyLevel != 0u)
+                {
+                    continue;
+                }
+                for (uint32_t K = 0u; K < Clust.TriangleCount; ++K)
+                {
+                    const uint32_t TriIdx = Clust.TriangleStartOffset + K;
+                    if (TriIdx >= Asset.Triangles.size())
+                    {
+                        break;
+                    }
+                    const auto& Tri = Asset.Triangles[TriIdx];
+                    const uint16_t MatId = (Tri.MaterialOrdinal < MatSlotCount)
+                        ? Tri.MaterialOrdinal
+                        : Inst.MaterialSlot;
+                    if (MatId >= MatSlotCount || EmissiveMatLum[MatId] <= 0.04f)
+                    {
+                        continue;
+                    }
+                    const auto  Em  = EmissiveMatRadiance[MatId];
+                    const float Lum = EmissiveMatLum[MatId];
+                    EmissiveMaterialBucket* Bucket = nullptr;
+                    for (auto& Existing : InstBuckets)
+                    {
+                        if (Existing.MaterialId == MatId)
+                        {
+                            Bucket = &Existing;
+                            break;
+                        }
+                    }
+                    if (Bucket == nullptr)
+                    {
+                        if (InstBuckets.size() >= 6u)
+                        {
+                            continue;
+                        }
+                        InstBuckets.push_back(EmissiveMaterialBucket{ MatId, {}, { 1.0e9f, 1.0e9f, 1.0e9f }, { -1.0e9f, -1.0e9f, -1.0e9f } });
+                        Bucket = &InstBuckets.back();
+                    }
+                    if (Bucket->Triangles.size() >= 32u)
+                    {
+                        continue;
+                    }
+                    const Mathematics::Axis3D V0 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex0]);
+                    const Mathematics::Axis3D V1 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex1]);
+                    const Mathematics::Axis3D V2 = TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex2]);
+                    const Mathematics::Axis3D CrossN = Mathematics::EvaluateCross(V1 - V0, V2 - V0);
+                    const float Area = 0.5f * Mathematics::EvaluateLength(CrossN);
+                    if (Area <= 1.0e-5f)
+                    {
+                        continue;
+                    }
+                    const Mathematics::Axis3D UnitN = Mathematics::NormalizeAxis(CrossN, { 0.0f, 0.0f, 1.0f });
+                    GpuEmissiveTriangle80 OutT {};
+                    OutT.VertexAPad[0]     = V0.X; OutT.VertexAPad[1] = V0.Y; OutT.VertexAPad[2] = V0.Z; OutT.VertexAPad[3] = static_cast<float>(InstIdx);
+                    OutT.VertexBPad[0]     = V1.X; OutT.VertexBPad[1] = V1.Y; OutT.VertexBPad[2] = V1.Z; OutT.VertexBPad[3] = Area;
+                    OutT.VertexCPad[0]     = V2.X; OutT.VertexCPad[1] = V2.Y; OutT.VertexCPad[2] = V2.Z; OutT.VertexCPad[3] = 0.0f;
+                    OutT.UnitNormalPad[0]  = UnitN.X; OutT.UnitNormalPad[1] = UnitN.Y; OutT.UnitNormalPad[2] = UnitN.Z; OutT.UnitNormalPad[3] = 0.0f;
+                    OutT.LinearRadiance[0] = Em.R; OutT.LinearRadiance[1] = Em.G; OutT.LinearRadiance[2] = Em.B; OutT.LinearRadiance[3] = Lum;
+                    Bucket->Triangles.push_back(OutT);
+                    Bucket->BMin.X = std::min({ Bucket->BMin.X, V0.X, V1.X, V2.X }); Bucket->BMax.X = std::max({ Bucket->BMax.X, V0.X, V1.X, V2.X });
+                    Bucket->BMin.Y = std::min({ Bucket->BMin.Y, V0.Y, V1.Y, V2.Y }); Bucket->BMax.Y = std::max({ Bucket->BMax.Y, V0.Y, V1.Y, V2.Y });
+                    Bucket->BMin.Z = std::min({ Bucket->BMin.Z, V0.Z, V1.Z, V2.Z }); Bucket->BMax.Z = std::max({ Bucket->BMax.Z, V0.Z, V1.Z, V2.Z });
+                }
+            }
+            for (const auto& Bucket : InstBuckets)
+            {
+                if (Bucket.Triangles.empty() || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
+                {
+                    break;
+                }
+                // Split spatially separated lamps of the same material (e.g. Left vs Right taillights / headlights)
+                // so a Left + Right lamp pair NEVER merges into a single midpoint buried inside the car trunk/hood!
+                struct SpatialLampSplit
+                {
+                    Mathematics::Axis3D                SumCenter { 0.0f, 0.0f, 0.0f };
+                    float                              SumArea   = 0.0f;
+                    Mathematics::Axis3D                BMin      {  1.0e9f,  1.0e9f,  1.0e9f };
+                    Mathematics::Axis3D                BMax      { -1.0e9f, -1.0e9f, -1.0e9f };
+                    std::vector<GpuEmissiveTriangle80> Tris      {};
+                };
+                constexpr float kSplitDistSq = 0.55f * 0.55f;
+                std::vector<SpatialLampSplit> Splits {};
+                for (const auto& TriEntry : Bucket.Triangles)
+                {
+                    const Mathematics::Axis3D C0{ TriEntry.VertexAPad[0], TriEntry.VertexAPad[1], TriEntry.VertexAPad[2] };
+                    const Mathematics::Axis3D C1{ TriEntry.VertexBPad[0], TriEntry.VertexBPad[1], TriEntry.VertexBPad[2] };
+                    const Mathematics::Axis3D C2{ TriEntry.VertexCPad[0], TriEntry.VertexCPad[1], TriEntry.VertexCPad[2] };
+                    const Mathematics::Axis3D Cent = (C0 + C1 + C2) * (1.0f / 3.0f);
+                    const float Area = std::max(1.0e-5f, TriEntry.VertexBPad[3]);
+                    int32_t BestSplit = -1;
+                    float   BestD2    = kSplitDistSq;
+                    for (size_t Si = 0u; Si < Splits.size(); ++Si)
+                    {
+                        const Mathematics::Axis3D MeanC = Splits[Si].SumCenter * (1.0f / std::max(1.0e-6f, Splits[Si].SumArea));
+                        const float D2 = Mathematics::EvaluateLengthSquared(Cent - MeanC);
+                        if (D2 < BestD2)
+                        {
+                            BestD2    = D2;
+                            BestSplit = static_cast<int32_t>(Si);
+                        }
+                    }
+                    if (BestSplit < 0 && Splits.size() < 4u)
+                    {
+                        BestSplit = static_cast<int32_t>(Splits.size());
+                        Splits.emplace_back();
+                    }
+                    else if (BestSplit < 0)
+                    {
+                        BestSplit = 0;
+                    }
+                    auto& Sp = Splits[static_cast<size_t>(BestSplit)];
+                    Sp.SumCenter = Sp.SumCenter + Cent * Area;
+                    Sp.SumArea  += Area;
+                    Sp.BMin.X = std::min({ Sp.BMin.X, C0.X, C1.X, C2.X }); Sp.BMax.X = std::max({ Sp.BMax.X, C0.X, C1.X, C2.X });
+                    Sp.BMin.Y = std::min({ Sp.BMin.Y, C0.Y, C1.Y, C2.Y }); Sp.BMax.Y = std::max({ Sp.BMax.Y, C0.Y, C1.Y, C2.Y });
+                    Sp.BMin.Z = std::min({ Sp.BMin.Z, C0.Z, C1.Z, C2.Z }); Sp.BMax.Z = std::max({ Sp.BMax.Z, C0.Z, C1.Z, C2.Z });
+                    Sp.Tris.push_back(TriEntry);
+                }
+
+                for (const auto& Sp : Splits)
+                {
+                    if (Sp.Tris.empty() || EmissiveClusters.size() >= MaxGpuEmissiveClusters)
+                    {
+                        break;
+                    }
+                    const uint32_t FirstClusterTri = static_cast<uint32_t>(EmissiveTris.size());
+                    for (const auto& TriEntry : Sp.Tris)
+                    {
+                        if (EmissiveTris.size() >= MaxGpuEmissiveTris)
+                        {
+                            break;
+                        }
+                        EmissiveTris.push_back(TriEntry);
+                    }
+                    const uint32_t AddedCount = static_cast<uint32_t>(EmissiveTris.size()) - FirstClusterTri;
+                    if (AddedCount > 0u)
+                    {
+                        const float ExtX = Sp.BMax.X - Sp.BMin.X;
+                        const float ExtY = Sp.BMax.Y - Sp.BMin.Y;
+                        const float ExtZ = Sp.BMax.Z - Sp.BMin.Z;
+                        const float MaxExt = std::max({ ExtX, ExtY, ExtZ });
+                        const float MinExt = std::min({ ExtX, ExtY, ExtZ });
+                        const float DetectedSphereR = (AddedCount >= 12u && MaxExt < 2.2f && MinExt > MaxExt * 0.72f)
+                            ? (0.5f * (ExtX + ExtY + ExtZ) * (1.0f / 3.0f))
+                            : 0.0f;
+                        AppendClusterFromTris(FirstClusterTri, static_cast<uint32_t>(EmissiveTris.size()), InstIdx, DetectedSphereR);
+                    }
+                }
+            }
+        }
+    }
+    else if (AnyEmissiveMaterial)
+    {
+        uint32_t FirstFallback = 0u;
+        for (const auto& Prim : Scene.SceneTree.Primitives)
+        {
+            if (EmissiveTris.size() >= MaxGpuEmissiveTris)
+            {
+                break;
+            }
+            if (Prim.MaterialOrdinal >= MatSlotCount || EmissiveMatLum[Prim.MaterialOrdinal] <= 0.04f)
+            {
+                continue;
+            }
+            const auto  Em  = EmissiveMatRadiance[Prim.MaterialOrdinal];
+            const float Lum = EmissiveMatLum[Prim.MaterialOrdinal];
+            const Mathematics::Axis3D V0 = Prim.Corner0;
+            const Mathematics::Axis3D V1 = Prim.Corner0 + Prim.Edge01;
+            const Mathematics::Axis3D V2 = Prim.Corner0 + Prim.Edge02;
+            const Mathematics::Axis3D CrossN = Mathematics::EvaluateCross(Prim.Edge01, Prim.Edge02);
+            const float Area = 0.5f * Mathematics::EvaluateLength(CrossN);
+            if (Area <= 1.0e-5f)
+            {
+                continue;
+            }
+            const Mathematics::Axis3D UnitN = Mathematics::NormalizeAxis(CrossN, { 0.0f, 0.0f, 1.0f });
+            GpuEmissiveTriangle80 OutT {};
+            OutT.VertexAPad[0]     = V0.X; OutT.VertexAPad[1] = V0.Y; OutT.VertexAPad[2] = V0.Z; OutT.VertexAPad[3] = 0.0f;
+            OutT.VertexBPad[0]     = V1.X; OutT.VertexBPad[1] = V1.Y; OutT.VertexBPad[2] = V1.Z; OutT.VertexBPad[3] = Area;
+            OutT.VertexCPad[0]     = V2.X; OutT.VertexCPad[1] = V2.Y; OutT.VertexCPad[2] = V2.Z; OutT.VertexCPad[3] = 0.0f;
+            OutT.UnitNormalPad[0]  = UnitN.X; OutT.UnitNormalPad[1] = UnitN.Y; OutT.UnitNormalPad[2] = UnitN.Z; OutT.UnitNormalPad[3] = 0.0f;
+            OutT.LinearRadiance[0] = Em.R; OutT.LinearRadiance[1] = Em.G; OutT.LinearRadiance[2] = Em.B; OutT.LinearRadiance[3] = Lum;
+            EmissiveTris.push_back(OutT);
+        }
+        if (!EmissiveTris.empty())
+        {
+            AppendClusterFromTris(FirstFallback, static_cast<uint32_t>(EmissiveTris.size()), 0u, 0.0f);
+        }
+    }
+
+    UploadedEmissiveTriCount     = static_cast<uint32_t>(EmissiveTris.size());
+    UploadedEmissiveClusterCount = static_cast<uint32_t>(EmissiveClusters.size());
+    if (EmissiveTris.empty())
+    {
+        EmissiveTris.emplace_back();
+    }
+    if (EmissiveClusters.empty())
+    {
+        EmissiveClusters.emplace_back();
+    }
+    uint64_t EmissiveSig = HashBytes64(EmissiveClusters.data(), EmissiveClusters.size() * sizeof(GpuEmissiveCluster64));
+    EmissiveSig = HashBytes64(EmissiveTris.data(), EmissiveTris.size() * sizeof(GpuEmissiveTriangle80), EmissiveSig);
+    EmissiveSig ^= (static_cast<uint64_t>(UploadedEmissiveClusterCount) << 32u) | UploadedEmissiveTriCount;
+    const bool EmissivesChanged = (EmissiveSig != CachedEmissiveBufferSignature) || (EmissiveClusterBuffer.BufferHandle == VK_NULL_HANDLE);
+    if (EmissivesChanged)
+    {
+        UploadHostVisibleBuffer(EmissiveTriangleBuffer, EmissiveTris.data(), EmissiveTris.size() * sizeof(GpuEmissiveTriangle80), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        UploadHostVisibleBuffer(EmissiveClusterBuffer, EmissiveClusters.data(), EmissiveClusters.size() * sizeof(GpuEmissiveCluster64), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        CachedEmissiveBufferSignature = EmissiveSig;
+    }
+    LastEmissiveInputSignature = EmissiveInputSig;
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Multi-World 2D Planar Portals (all 5 shapes + custom 32-vert cutouts)
+    // -------------------------------------------------------------------------
+    static thread_local std::vector<GpuPortalPair544> GpuPortals {};
+    GpuPortals.clear();
+    const uint32_t PortalCount = std::min<uint32_t>(8u, static_cast<uint32_t>(Scene.Portals.size()));
+    GpuPortals.reserve(std::max(1u, PortalCount));
+    for (uint32_t PIdx = 0u; PIdx < PortalCount; ++PIdx)
+    {
+        World::PortalPairSpecification CopyP = Scene.Portals[PIdx];
+        CopyP.NormalizeAxes();
+        GpuPortalPair544 OutP {};
+        OutP.EntryCenterHalfW[0]   = CopyP.Entry.CenterWorld.X;
+        OutP.EntryCenterHalfW[1]   = CopyP.Entry.CenterWorld.Y;
+        OutP.EntryCenterHalfW[2]   = CopyP.Entry.CenterWorld.Z;
+        OutP.EntryCenterHalfW[3]   = CopyP.HalfWidthMeters;
+        OutP.EntryRightHalfH[0]    = CopyP.Entry.RightAxisWorld.X;
+        OutP.EntryRightHalfH[1]    = CopyP.Entry.RightAxisWorld.Y;
+        OutP.EntryRightHalfH[2]    = CopyP.Entry.RightAxisWorld.Z;
+        OutP.EntryRightHalfH[3]    = CopyP.HalfHeightMeters;
+        OutP.EntryUpRimThick[0]    = CopyP.Entry.UpAxisWorld.X;
+        OutP.EntryUpRimThick[1]    = CopyP.Entry.UpAxisWorld.Y;
+        OutP.EntryUpRimThick[2]    = CopyP.Entry.UpAxisWorld.Z;
+        OutP.EntryUpRimThick[3]    = CopyP.RimThicknessMeters;
+        OutP.EntryNormalRegion[0]  = CopyP.Entry.NormalAxisWorld.X;
+        OutP.EntryNormalRegion[1]  = CopyP.Entry.NormalAxisWorld.Y;
+        OutP.EntryNormalRegion[2]  = CopyP.Entry.NormalAxisWorld.Z;
+        OutP.EntryNormalRegion[3]  = static_cast<float>(CopyP.Entry.WorldRegionOrdinal);
+        OutP.EntryRimColorShape[0] = CopyP.RimColorEntryRgb.R;
+        OutP.EntryRimColorShape[1] = CopyP.RimColorEntryRgb.G;
+        OutP.EntryRimColorShape[2] = CopyP.RimColorEntryRgb.B;
+        OutP.EntryRimColorShape[3] = static_cast<float>(static_cast<uint32_t>(CopyP.Shape));
+
+        OutP.ExitCenterPolySides[0] = CopyP.Exit.CenterWorld.X;
+        OutP.ExitCenterPolySides[1] = CopyP.Exit.CenterWorld.Y;
+        OutP.ExitCenterPolySides[2] = CopyP.Exit.CenterWorld.Z;
+        OutP.ExitCenterPolySides[3] = static_cast<float>(CopyP.PolygonSides);
+        OutP.ExitRightVertCount[0]  = CopyP.Exit.RightAxisWorld.X;
+        OutP.ExitRightVertCount[1]  = CopyP.Exit.RightAxisWorld.Y;
+        OutP.ExitRightVertCount[2]  = CopyP.Exit.RightAxisWorld.Z;
+        const uint32_t VCount = std::min<uint32_t>(static_cast<uint32_t>(CopyP.CustomPolygonUv.size()), World::MaximumPortalCutoutVertices);
+        OutP.ExitRightVertCount[3]  = static_cast<float>(VCount);
+        OutP.ExitUpMask[0]         = CopyP.Exit.UpAxisWorld.X;
+        OutP.ExitUpMask[1]         = CopyP.Exit.UpAxisWorld.Y;
+        OutP.ExitUpMask[2]         = CopyP.Exit.UpAxisWorld.Z;
+        const uint32_t PortalMask = (CopyP.Enabled ? 1u : 0u) | (CopyP.Bidirectional ? 2u : 0u);
+        OutP.ExitUpMask[3]         = static_cast<float>(PortalMask);
+        OutP.ExitNormalRegion[0]    = CopyP.Exit.NormalAxisWorld.X;
+        OutP.ExitNormalRegion[1]    = CopyP.Exit.NormalAxisWorld.Y;
+        OutP.ExitNormalRegion[2]    = CopyP.Exit.NormalAxisWorld.Z;
+        OutP.ExitNormalRegion[3]    = static_cast<float>(CopyP.Exit.WorldRegionOrdinal);
+        OutP.ExitRimColorPad[0]     = CopyP.RimColorExitRgb.R;
+        OutP.ExitRimColorPad[1]     = CopyP.RimColorExitRgb.G;
+        OutP.ExitRimColorPad[2]     = CopyP.RimColorExitRgb.B;
+        OutP.ExitRimColorPad[3]     = 0.0f;
+
+        OutP.EntrySkyUpper[0]  = CopyP.Entry.SkyUpperRgb.R;
+        OutP.EntrySkyUpper[1]  = CopyP.Entry.SkyUpperRgb.G;
+        OutP.EntrySkyUpper[2]  = CopyP.Entry.SkyUpperRgb.B;
+        OutP.EntrySkyLower[0] = CopyP.Entry.SkyLowerRgb.R;
+        OutP.EntrySkyLower[1] = CopyP.Entry.SkyLowerRgb.G;
+        OutP.EntrySkyLower[2] = CopyP.Entry.SkyLowerRgb.B;
+        OutP.EntrySunDirPad[0]  = CopyP.Entry.SunDirectionWorld.X;
+        OutP.EntrySunDirPad[1]  = CopyP.Entry.SunDirectionWorld.Y;
+        OutP.EntrySunDirPad[2]  = CopyP.Entry.SunDirectionWorld.Z;
+        OutP.EntrySunRadPad[0]  = CopyP.Entry.SunRadianceRgb.R;
+        OutP.EntrySunRadPad[1]  = CopyP.Entry.SunRadianceRgb.G;
+        OutP.EntrySunRadPad[2]  = CopyP.Entry.SunRadianceRgb.B;
+
+        OutP.ExitSkyUpper[0]   = CopyP.Exit.SkyUpperRgb.R;
+        OutP.ExitSkyUpper[1]   = CopyP.Exit.SkyUpperRgb.G;
+        OutP.ExitSkyUpper[2]   = CopyP.Exit.SkyUpperRgb.B;
+        OutP.ExitSkyLower[0]  = CopyP.Exit.SkyLowerRgb.R;
+        OutP.ExitSkyLower[1]  = CopyP.Exit.SkyLowerRgb.G;
+        OutP.ExitSkyLower[2]  = CopyP.Exit.SkyLowerRgb.B;
+        OutP.ExitSunDirPad[0]   = CopyP.Exit.SunDirectionWorld.X;
+        OutP.ExitSunDirPad[1]   = CopyP.Exit.SunDirectionWorld.Y;
+        OutP.ExitSunDirPad[2]   = CopyP.Exit.SunDirectionWorld.Z;
+        OutP.ExitSunRadPad[0]   = CopyP.Exit.SunRadianceRgb.R;
+        OutP.ExitSunRadPad[1]   = CopyP.Exit.SunRadianceRgb.G;
+        OutP.ExitSunRadPad[2]   = CopyP.Exit.SunRadianceRgb.B;
+
+        for (uint32_t V = 0u; V < VCount; ++V)
+        {
+            const uint32_t PackIdx = V >> 1u;
+            if ((V & 1u) == 0u)
+            {
+                OutP.CustomPolyVerts[PackIdx][0] = CopyP.CustomPolygonUv[V].X;
+                OutP.CustomPolyVerts[PackIdx][1] = CopyP.CustomPolygonUv[V].Y;
+            }
+            else
+            {
+                OutP.CustomPolyVerts[PackIdx][2] = CopyP.CustomPolygonUv[V].X;
+                OutP.CustomPolyVerts[PackIdx][3] = CopyP.CustomPolygonUv[V].Y;
+            }
+        }
+        GpuPortals.push_back(OutP);
+    }
+    UploadedPortalPairCount = PortalCount;
+    if (GpuPortals.empty())
+    {
+        GpuPortals.emplace_back();
+    }
+    const uint64_t PortalSig = HashBytes64(GpuPortals.data(), GpuPortals.size() * sizeof(GpuPortalPair544)) ^
+                               (static_cast<uint64_t>(UploadedPortalPairCount) << 40u);
+    if (PortalSig != CachedPortalBufferSignature || PortalPairBuffer.BufferHandle == VK_NULL_HANDLE)
+    {
+        UploadHostVisibleBuffer(PortalPairBuffer, GpuPortals.data(), GpuPortals.size() * sizeof(GpuPortalPair544), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        CachedPortalBufferSignature = PortalSig;
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Per-Instance Exact Half-Space Clipping Planes (hidden clones are masked in ActiveClusterBitmask)
+    // -------------------------------------------------------------------------
+    static thread_local std::vector<GpuClipPlaneRange32> ClipRanges {};
+    ClipRanges.clear();
+    ClipRanges.reserve(16u);
+    for (const ResidentClusterInstanceSpan& Span : ResidentClusterInstances)
+    {
+        if (ClipRanges.size() >= 64u || Span.InstanceIndex >= Scene.ClusterInstances.size() || Span.ClusterCount == 0u)
+        {
+            continue;
+        }
+        const RigidClusterInstance& Inst = Scene.ClusterInstances[Span.InstanceIndex];
+        if (!Inst.VisibilityEnabled || !Inst.ClipPlaneEnabled)
+        {
+            continue;
+        }
+        GpuClipPlaneRange32 OutClip {};
+        OutClip.ClusterRangePad[0] = Span.FirstGlobalClusterOrdinal;
+        OutClip.ClusterRangePad[1] = Span.FirstGlobalClusterOrdinal + Span.ClusterCount;
+        OutClip.ClusterRangePad[2] = 1u;
+        OutClip.ClipPlaneWorld[0]  = Inst.ClipPlaneWorld[0];
+        OutClip.ClipPlaneWorld[1]  = Inst.ClipPlaneWorld[1];
+        OutClip.ClipPlaneWorld[2]  = Inst.ClipPlaneWorld[2];
+        OutClip.ClipPlaneWorld[3]  = Inst.ClipPlaneWorld[3];
+        ClipRanges.push_back(OutClip);
+    }
+    UploadedClipRangeCount = static_cast<uint32_t>(ClipRanges.size());
+    if (ClipRanges.empty())
+    {
+        ClipRanges.emplace_back();
+    }
+    const uint64_t ClipSig = HashBytes64(ClipRanges.data(), ClipRanges.size() * sizeof(GpuClipPlaneRange32)) ^
+                             (static_cast<uint64_t>(UploadedClipRangeCount) << 40u);
+    if (ClipSig != CachedClipBufferSignature || ClipInstanceRangeBuffer.BufferHandle == VK_NULL_HANDLE)
+    {
+        UploadHostVisibleBuffer(ClipInstanceRangeBuffer, ClipRanges.data(), ClipRanges.size() * sizeof(GpuClipPlaneRange32), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        CachedClipBufferSignature = ClipSig;
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Area-Stratified Multi-Bounce Surfel Radiosity Field (Albedo Color Bleed)
+    //    Rebuilt ONLY when static scene topology changes — never rebuilt per-frame during motion!
+    // -------------------------------------------------------------------------
+    uint64_t SurfelGeoSig = Constants::Fnv1a64OffsetBasis;
+    auto MixU32 = [&](uint32_t V)
+    {
+        SurfelGeoSig ^= static_cast<uint64_t>(V);
+        SurfelGeoSig *= Constants::Fnv1a64Prime;
+    };
+    MixU32(static_cast<uint32_t>(Scene.ClusterInstances.size()));
+    MixU32(static_cast<uint32_t>(Scene.SceneTree.Primitives.size()));
+    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+    {
+        MixU32(reinterpret_cast<uintptr_t>(Inst.PyramidAsset) & 0xFFFFFFFFu);
+        MixU32(Inst.MaterialSlot);
+        MixU32((Inst.VisibilityEnabled && Inst.UniformScale > 1.0e-4f) ? 1u : 0u);
+    }
+    // Check whether dynamic lights, area quads, photometric IES lamps, sky, or sun changed so the
+    // lightweight 128-surfel GPU solve refreshes cleanly on the very same frame
+    uint64_t SurfelLightSig = CachedEmissiveBufferSignature ^ CachedMaterialEntriesSignature ^ CachedPhotometricSignature;
+    auto MixLightF32 = [&](float V)
+    {
+        uint32_t B = 0u;
+        std::memcpy(&B, &V, sizeof(B));
+        SurfelLightSig ^= static_cast<uint64_t>(B);
+        SurfelLightSig *= Constants::Fnv1a64Prime;
+    };
+    MixLightF32(Scene.Sun.DirectionToSun.X);
+    MixLightF32(Scene.Sun.DirectionToSun.Y);
+    MixLightF32(Scene.Sun.DirectionToSun.Z);
+    MixLightF32(Scene.Sun.SolarIrradiance.R);
+    MixLightF32(Scene.Sun.SolarIrradiance.G);
+    MixLightF32(Scene.Sun.SolarIrradiance.B);
+    MixLightF32(Scene.SkyRadiance.R);
+    MixLightF32(Scene.SkyRadiance.G);
+    MixLightF32(Scene.SkyRadiance.B);
+    SurfelLightSig ^= static_cast<uint64_t>(Scene.AreaLights.size()) * 0x9E3779B97F4A7C15ull;
+    for (const auto& Quad : Scene.AreaLights)
+    {
+        MixLightF32(Quad.CenterWorld.X);
+        MixLightF32(Quad.CenterWorld.Y);
+        MixLightF32(Quad.CenterWorld.Z);
+        MixLightF32(Quad.EmittedRadiance.R);
+        MixLightF32(Quad.EmittedRadiance.G);
+        MixLightF32(Quad.EmittedRadiance.B);
+        MixLightF32(Quad.HalfWidthMeters);
+        MixLightF32(Quad.HalfHeightMeters);
+    }
+    SurfelLightSig ^= static_cast<uint64_t>(Scene.PhotometricRadiators.size()) * 0xBF58476D1CE4E5B9ull;
+    for (const auto& Lamp : Scene.PhotometricRadiators)
+    {
+        MixLightF32(Lamp.PositionWorld.X);
+        MixLightF32(Lamp.PositionWorld.Y);
+        MixLightF32(Lamp.PositionWorld.Z);
+        MixLightF32(Lamp.PeakIntensityRgb.R);
+        MixLightF32(Lamp.PeakIntensityRgb.G);
+        MixLightF32(Lamp.PeakIntensityRgb.B);
+    }
+    SurfelLightSig ^= static_cast<uint64_t>(Scene.PointLights.size()) * 0x94D049BB133111EBull;
+    for (const auto& Pt : Scene.PointLights)
+    {
+        MixLightF32(Pt.PositionWorld.X);
+        MixLightF32(Pt.PositionWorld.Y);
+        MixLightF32(Pt.PositionWorld.Z);
+        MixLightF32(Pt.Color.R);
+        MixLightF32(Pt.Color.G);
+        MixLightF32(Pt.Color.B);
+        MixLightF32(Pt.Intensity);
+    }
+    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+    {
+        if (Inst.VisibilityEnabled && Inst.UniformScale > 1.0e-4f && Inst.CastShadows)
+        {
+            MixLightF32(std::round(Inst.WorldTranslation.X * 10.0f));
+            MixLightF32(std::round(Inst.WorldTranslation.Y * 10.0f));
+            MixLightF32(std::round(Inst.WorldTranslation.Z * 10.0f));
+        }
+    }
+    if (SurfelLightSig != CachedSurfelLightSignature)
+    {
+        if (CachedSurfelLightSignature != 0ull)
+        {
+            // Instant 1-frame light-switch clearance for High-End GTX SVGF: never let turned-off lights linger in PrevTempInd!
+            TemporalHistoryValid             = false;
+            HighEndSvgfSettleFramesRemaining = 6u;
+        }
+        CachedSurfelLightSignature = SurfelLightSig;
+    }
+    if (!UpdateSurfelPool || (SurfelGeoSig == CachedSurfelGeometrySignature && UploadedSurfelCount > 0u))
+    {
+        return;
+    }
+    CachedSurfelGeometrySignature = SurfelGeoSig;
+
+    struct SurfelCandidate
+    {
+        Mathematics::Axis3D Pos;
+        Mathematics::Axis3D Normal;
+        float               AreaM2;
+        float               AlbR, AlbG, AlbB;
+        float               Metal;
+        float               EmR, EmG, EmB;
+        float               Weight;
+        uint32_t            InstOrd;
+    };
+    std::vector<SurfelCandidate> Pool;
+    Pool.reserve(2048u);
+
+    auto GatherTriangleForSurfels = [&](
+        const Mathematics::Axis3D& V0,
+        const Mathematics::Axis3D& V1,
+        const Mathematics::Axis3D& V2,
+        uint16_t                   MatId,
+        uint32_t                   InstOrd)
+    {
+        const auto& Mat = Scene.MaterialRegister.InspectAuthoredMaterial(MatId);
+        // Skip transparent thin glass & HUD displays
+        if (Mat.Transmission.TransmissionWeight > 0.45f || Mat.PorosityLight.DynamicDisplaySlot != 0u)
+        {
+            return;
+        }
+        const Mathematics::Axis3D CrossN = Mathematics::EvaluateCross(V1 - V0, V2 - V0);
+        const float Area = 0.5f * Mathematics::EvaluateLength(CrossN);
+        if (Area <= 1.0e-4f)
+        {
+            return;
+        }
+        const Mathematics::Axis3D UnitN = Mathematics::NormalizeAxis(CrossN, { 0.0f, 0.0f, 1.0f });
+        const float Metal = std::clamp(Mat.Specular.Metalness, 0.0f, 1.0f);
+        const float AlbR  = std::clamp(Mat.Diffuse.BaseColor.R * Mat.Diffuse.BaseWeight, 0.0f, 1.0f) * (1.0f - 0.72f * Metal);
+        const float AlbG  = std::clamp(Mat.Diffuse.BaseColor.G * Mat.Diffuse.BaseWeight, 0.0f, 1.0f) * (1.0f - 0.72f * Metal);
+        const float AlbB  = std::clamp(Mat.Diffuse.BaseColor.B * Mat.Diffuse.BaseWeight, 0.0f, 1.0f) * (1.0f - 0.72f * Metal);
+        const auto  Em    = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(Mat.PorosityLight);
+        const float MaxC  = std::max({ AlbR, AlbG, AlbB });
+        const float MinC  = std::min({ AlbR, AlbG, AlbB });
+        const float ChromaBoost = 1.0f + 2.2f * (MaxC - MinC);
+
+        // Subdivide large architectural floor/wall triangles into ~1.4 m surfels so localized color bleed
+        // under vehicles, near colored walls, and under moving emissive orbs has crisp spatial resolution!
+        const uint32_t Subdiv = (Area > 18.0f) ? 4u : ((Area > 4.5f) ? 3u : ((Area > 1.4f) ? 2u : 1u));
+        const float SubArea   = Area / static_cast<float>(Subdiv * Subdiv);
+        for (uint32_t Su = 0u; Su < Subdiv; ++Su)
+        {
+            for (uint32_t Sv = 0u; Sv < (Subdiv - Su); ++Sv)
+            {
+                const float U0 = (static_cast<float>(Su) + 0.3333f) / static_cast<float>(Subdiv);
+                const float V0f = (static_cast<float>(Sv) + 0.3333f) / static_cast<float>(Subdiv);
+                const float W0 = 1.0f - U0 - V0f;
+                const Mathematics::Axis3D P = V0 * W0 + V1 * U0 + V2 * V0f;
+                const float DistOrigin = Mathematics::EvaluateLength(P);
+                const float FocusWeight = 1.0f / (1.0f + 0.0025f * DistOrigin * DistOrigin);
+                Pool.push_back({
+                    P, UnitN, SubArea, AlbR, AlbG, AlbB, Metal, Em.R, Em.G, Em.B,
+                    std::sqrt(std::min(SubArea, 4.0f)) * ChromaBoost * FocusWeight,
+                    InstOrd
+                });
+                if (Su + Sv + 1u < Subdiv)
+                {
+                    const float U1 = (static_cast<float>(Su) + 0.6667f) / static_cast<float>(Subdiv);
+                    const float V1f = (static_cast<float>(Sv) + 0.6667f) / static_cast<float>(Subdiv);
+                    const float W1 = 1.0f - U1 - V1f;
+                    const Mathematics::Axis3D P2 = V0 * W1 + V1 * U1 + V2 * V1f;
+                    const float D2 = Mathematics::EvaluateLength(P2);
+                    const float FW2 = 1.0f / (1.0f + 0.0025f * D2 * D2);
+                    Pool.push_back({
+                        P2, UnitN, SubArea, AlbR, AlbG, AlbB, Metal, Em.R, Em.G, Em.B,
+                        std::sqrt(std::min(SubArea, 4.0f)) * ChromaBoost * FW2,
+                        InstOrd
+                    });
+                }
+            }
+        }
+    };
+
+    if (!Scene.ClusterInstances.empty())
+    {
+        for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
+        {
+            const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
+            if (!Inst.VisibilityEnabled || Inst.UniformScale <= 1.0e-4f || Inst.PyramidAsset == nullptr || Inst.ClipPlaneEnabled ||
+                (Inst.AnalyticalShapeCode == 2u && !Inst.CastShadows))
+            {
+                continue;
+            }
+            const auto& Asset = *Inst.PyramidAsset;
+            uint32_t LeafTriTotal = 0u;
+            for (const auto& C : Asset.Clusters)
+            {
+                if (C.HierarchyLevel == 0u) LeafTriTotal += C.TriangleCount;
+            }
+            const uint32_t Stride = std::max(1u, LeafTriTotal / 180u);
+            uint32_t Seen = 0u;
+            for (const auto& C : Asset.Clusters)
+            {
+                if (C.HierarchyLevel != 0u) continue;
+                for (uint32_t K = 0u; K < C.TriangleCount; ++K)
+                {
+                    if ((Seen++ % Stride) != 0u) continue;
+                    const uint32_t TriIdx = C.TriangleStartOffset + K;
+                    if (TriIdx >= Asset.Triangles.size()) break;
+                    const auto& Tri = Asset.Triangles[TriIdx];
+                    const uint16_t MatId = (Tri.MaterialOrdinal < Scene.MaterialRegister.QuerySlotCount())
+                        ? Tri.MaterialOrdinal
+                        : Inst.MaterialSlot;
+                    GatherTriangleForSurfels(
+                        TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex0]),
+                        TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex1]),
+                        TransformPointByInst(Inst, Asset.Positions[Tri.VertexIndex2]),
+                        MatId,
+                        InstIdx);
+                }
+            }
+        }
+    }
+    else
+    {
+        const uint32_t TotalPrims = static_cast<uint32_t>(Scene.SceneTree.Primitives.size());
+        const uint32_t Stride     = std::max(1u, TotalPrims / 1200u);
+        for (uint32_t I = 0u; I < TotalPrims; I += Stride)
+        {
+            const auto& P = Scene.SceneTree.Primitives[I];
+            GatherTriangleForSurfels(P.Corner0, P.Corner0 + P.Edge01, P.Corner0 + P.Edge02, P.MaterialOrdinal, 0u);
+        }
+    }
+
+    constexpr uint32_t TargetGpuSurfels = 128u;
+    std::vector<GpuSurfel96> Surfels;
+    if (!Pool.empty())
+    {
+        double TotalWeight = 0.0;
+        for (const auto& C : Pool) TotalWeight += static_cast<double>(std::max(1.0e-5f, C.Weight));
+        const uint32_t OutCount = std::min<uint32_t>(TargetGpuSurfels, static_cast<uint32_t>(Pool.size()));
+        Surfels.reserve(OutCount);
+        const double Step = TotalWeight / static_cast<double>(OutCount);
+        double Acc = 0.0;
+        double NextSample = Step * 0.5;
+        for (std::size_t I = 0u; I < Pool.size() && Surfels.size() < OutCount; ++I)
+        {
+            Acc += static_cast<double>(std::max(1.0e-5f, Pool[I].Weight));
+            if (Acc >= NextSample)
+            {
+                const auto& C = Pool[I];
+                const float RepArea = std::clamp(C.AreaM2 * (static_cast<float>(Pool.size()) / static_cast<float>(OutCount)), 0.04f, 6.5f);
+                const float DiskR   = std::clamp(std::sqrt(RepArea / Constants::PiFloat), 0.14f, 1.45f);
+                GpuSurfel96 S {};
+                S.PositionRadius[0]   = C.Pos.X;
+                S.PositionRadius[1]   = C.Pos.Y;
+                S.PositionRadius[2]   = C.Pos.Z;
+                S.PositionRadius[3]   = DiskR;
+                S.NormalArea[0]       = C.Normal.X;
+                S.NormalArea[1]       = C.Normal.Y;
+                S.NormalArea[2]       = C.Normal.Z;
+                S.NormalArea[3]       = RepArea;
+                S.DiffuseAlbedoPad[0] = C.AlbR;
+                S.DiffuseAlbedoPad[1] = C.AlbG;
+                S.DiffuseAlbedoPad[2] = C.AlbB;
+                S.DiffuseAlbedoPad[3] = C.Metal;
+                S.DirectExitance[0]   = C.EmR;
+                S.DirectExitance[1]   = C.EmG;
+                S.DirectExitance[2]   = C.EmB;
+                S.DirectExitance[3]   = 0.0f;
+                S.BounceExitance[0]   = C.EmR;
+                S.BounceExitance[1]   = C.EmG;
+                S.BounceExitance[2]   = C.EmB;
+                S.BounceExitance[3]   = static_cast<float>(C.InstOrd);
+                S.EmissiveSelfPad[0]  = C.EmR;
+                S.EmissiveSelfPad[1]  = C.EmG;
+                S.EmissiveSelfPad[2]  = C.EmB;
+                S.EmissiveSelfPad[3]  = 0.0f;
+                Surfels.push_back(S);
+                NextSample += Step;
+            }
+        }
+    }
+    UploadedSurfelCount = static_cast<uint32_t>(Surfels.size());
+    if (Surfels.empty())
+    {
+        Surfels.emplace_back();
+    }
+    UploadHostVisibleBuffer(SurfelRadiosityBuffer, Surfels.data(), Surfels.size() * sizeof(GpuSurfel96), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+}
+
+bool VulkanWorldRenderSequence::SynchronizeMaterialEntriesIfChanged(const WorldSceneSpecification& Scene)
+{
+    if (!QueryReady())
+    {
+        return false;
+    }
+
+    const uint32_t MatCount = std::max(1u, Scene.MaterialRegister.QuerySlotCount());
+    std::vector<GpuWorldMaterial80> GpuMats(MatCount);
+    uint64_t MatSig = Frontier::Constants::Fnv1a64OffsetBasis;
+    const auto MixWord = [&MatSig](uint32_t Bits) noexcept
+    {
+        MatSig = (MatSig ^ static_cast<uint64_t>(Bits)) * Frontier::Constants::Fnv1a64Prime;
+    };
+    const auto MixFloat = [&MixWord](float V) noexcept
+    {
+        uint32_t Bits = 0u;
+        std::memcpy(&Bits, &V, sizeof(Bits));
+        MixWord(Bits);
+    };
+    MixWord(MatCount);
+
+    for (uint32_t Slot = 0u; Slot < Scene.MaterialRegister.QuerySlotCount(); ++Slot)
+    {
+        const auto& Src = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(Slot));
+        const Mathematics::LinearRGB Emis = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(Src.PorosityLight);
+        GpuWorldMaterial80 Dst {};
+        Dst.DiffuseAlbedoRoughness[0] = Src.Diffuse.BaseColor.R * Src.Diffuse.BaseWeight;
+        Dst.DiffuseAlbedoRoughness[1] = Src.Diffuse.BaseColor.G * Src.Diffuse.BaseWeight;
+        Dst.DiffuseAlbedoRoughness[2] = Src.Diffuse.BaseColor.B * Src.Diffuse.BaseWeight;
+        Dst.DiffuseAlbedoRoughness[3] = Src.Diffuse.DiffuseRoughness;
+        Dst.SpecParams[0]             = Src.Specular.Roughness;
+        Dst.SpecParams[1]             = Src.Specular.Metalness;
+        Dst.SpecParams[2]             = Src.Specular.DielectricIOR;
+        Dst.SpecParams[3]             = Src.Specular.Anisotropy;
+        Dst.EdgeTintCoatWeight[0]     = Src.Specular.EdgeTintF82.R;
+        Dst.EdgeTintCoatWeight[1]     = Src.Specular.EdgeTintF82.G;
+        Dst.EdgeTintCoatWeight[2]     = Src.Specular.EdgeTintF82.B;
+        Dst.EdgeTintCoatWeight[3]     = Src.Clearcoat.CoatWeight;
+        Dst.CoatRoughnessOptics[0]    = Src.Clearcoat.CoatRoughness;
+        Dst.CoatRoughnessOptics[1]    = Src.Transmission.TransmissionWeight;
+        Dst.CoatRoughnessOptics[2]    = Src.Transmission.AbbeDispersionNumber;
+        Dst.CoatRoughnessOptics[3]    = 0.0f;
+        Dst.EmissiveRadiancePad[0]    = Emis.R;
+        Dst.EmissiveRadiancePad[1]    = Emis.G;
+        Dst.EmissiveRadiancePad[2]    = Emis.B;
+        Dst.EmissiveRadiancePad[3]    = static_cast<float>(Src.PorosityLight.DynamicDisplaySlot);
+        GpuMats[Slot]                 = Dst;
+
+        MixFloat(Dst.DiffuseAlbedoRoughness[0]);
+        MixFloat(Dst.DiffuseAlbedoRoughness[1]);
+        MixFloat(Dst.DiffuseAlbedoRoughness[2]);
+        MixFloat(Dst.SpecParams[0]);
+        MixFloat(Dst.SpecParams[1]);
+        MixFloat(Dst.EmissiveRadiancePad[0]);
+        MixFloat(Dst.EmissiveRadiancePad[1]);
+        MixFloat(Dst.EmissiveRadiancePad[2]);
+        MixFloat(Dst.EmissiveRadiancePad[3]);
+    }
+
+    if (MatSig == CachedMaterialEntriesSignature &&
+        MaterialEntryBuffer.BufferHandle != VK_NULL_HANDLE &&
+        UploadedMaterialCount == MatCount)
+    {
+        return false;
+    }
+
+    const uint64_t MatBytes = GpuMats.size() * sizeof(GpuWorldMaterial80);
+    UploadHostVisibleBuffer(MaterialEntryBuffer, GpuMats.data(), MatBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadedMaterialCount          = MatCount;
+    CachedMaterialEntriesSignature = MatSig;
+    return true;
+}
+
+void VulkanWorldRenderSequence::SynchronizeCompressedBvh8Accelerator(
+    const WorldSceneSpecification& Scene,
+    bool                           DeferTlasUpload)
+{
+    using namespace SpatialAcceleration;
+
+    const uint32_t MatCount = std::max(1u, Scene.MaterialRegister.QuerySlotCount());
+    std::vector<uint8_t> MatOpaqueFlags(MatCount, 1u);
+    uint64_t OpaqueSig = Frontier::Constants::Fnv1a64OffsetBasis;
+    for (uint32_t M = 0u; M < Scene.MaterialRegister.QuerySlotCount(); ++M)
+    {
+        const auto& Auth = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(M));
+        const uint8_t IsOp = (Auth.Transmission.TransmissionWeight <= 0.50f) ? 1u : 0u;
+        MatOpaqueFlags[M] = IsOp;
+        OpaqueSig ^= static_cast<uint64_t>(IsOp + (M & 0xFFu));
+        OpaqueSig *= Frontier::Constants::Fnv1a64Prime;
+    }
+
+    auto MixU64 = [](uint64_t& H, uint64_t V) noexcept
+    {
+        H ^= V;
+        H *= Frontier::Constants::Fnv1a64Prime;
+    };
+    auto MixF32 = [&](uint64_t& H, float V) noexcept
+    {
+        uint32_t Bits = 0u;
+        std::memcpy(&Bits, &V, sizeof(uint32_t));
+        MixU64(H, static_cast<uint64_t>(Bits));
+    };
+
+    if (!Scene.ClusterInstances.empty())
+    {
+        // Deduplicate unique ClusterPyramid assets -> strictly 1 tinybvh BVH8_CWBVH BLAS per unique asset!
+        std::unordered_map<const ClusterPyramid*, uint32_t> BlasIdxByAsset;
+        std::vector<const ClusterPyramid*>                  UniqueAssets;
+        UniqueAssets.reserve(Scene.ClusterInstances.size());
+
+        uint64_t BlasTableSig = OpaqueSig;
+        for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+        {
+            if (Inst.PyramidAsset == nullptr || Inst.PyramidAsset->Clusters.empty() || Inst.UniformScale <= 1.0e-4f)
+            {
+                continue;
+            }
+            if (BlasIdxByAsset.find(Inst.PyramidAsset) == BlasIdxByAsset.end())
+            {
+                const uint32_t NewIdx = static_cast<uint32_t>(UniqueAssets.size());
+                BlasIdxByAsset.emplace(Inst.PyramidAsset, NewIdx);
+                UniqueAssets.push_back(Inst.PyramidAsset);
+                MixU64(BlasTableSig, reinterpret_cast<uintptr_t>(Inst.PyramidAsset));
+                MixU64(BlasTableSig, static_cast<uint64_t>(Inst.PyramidAsset->Triangles.size()));
+            }
+        }
+
+        if (UniqueAssets.empty())
+        {
+            UploadedCwbvhTlasNodeCount   = 0u;
+            UploadedCwbvhInstanceCount   = 0u;
+            UploadedCwbvhUniqueBlasCount = 0u;
+            return;
+        }
+
+        // Rebuild / upload resident DEVICE_LOCAL BLAS pool ONLY when unique asset table changes
+        if (BlasTableSig != CachedCwbvhBlasTableSig || ActiveCwbvhBlasTable.size() != UniqueAssets.size())
+        {
+            ActiveCwbvhBlasTable.clear();
+            ActiveCwbvhNodeBases.clear();
+            ActiveCwbvhTriBasesFloat4.clear();
+            ActiveCwbvhShadingBases.clear();
+            ActiveCwbvhBlasTable.reserve(UniqueAssets.size());
+            ActiveCwbvhNodeBases.reserve(UniqueAssets.size());
+            ActiveCwbvhTriBasesFloat4.reserve(UniqueAssets.size());
+            ActiveCwbvhShadingBases.reserve(UniqueAssets.size());
+
+            uint32_t TotalNodesFloat4 = 0u;
+            uint32_t TotalTrisFloat4  = 0u;
+            uint32_t TotalShading     = 0u;
+
+            for (const ClusterPyramid* Asset : UniqueAssets)
+            {
+                auto& EntryPtr = CwbvhBlasCache[Asset];
+                const uint32_t AssetTriCount = static_cast<uint32_t>(Asset->Triangles.size());
+                if (!EntryPtr || EntryPtr->OpaqueSig != OpaqueSig || EntryPtr->TriCount != AssetTriCount || EntryPtr->Blas.NodeCount == 0u)
+                {
+                    auto Fresh = std::make_unique<CachedCwbvhBlasEntry>();
+                    Fresh->OpaqueSig = OpaqueSig;
+                    Fresh->TriCount  = AssetTriCount;
+                    (void)BuildCompressedBvh8BlasFromClusterPyramid(*Asset, Fresh->Blas, true, &MatOpaqueFlags);
+                    EntryPtr = std::move(Fresh);
+                }
+
+                ActiveCwbvhBlasTable.push_back(&EntryPtr->Blas);
+                ActiveCwbvhNodeBases.push_back(TotalNodesFloat4 / 5u);
+                ActiveCwbvhTriBasesFloat4.push_back(TotalTrisFloat4);
+                ActiveCwbvhShadingBases.push_back(TotalShading);
+
+                TotalNodesFloat4 += static_cast<uint32_t>(EntryPtr->Blas.NodesFloat4.size());
+                TotalTrisFloat4  += static_cast<uint32_t>(EntryPtr->Blas.TrisFloat4.size());
+                TotalShading     += static_cast<uint32_t>(EntryPtr->Blas.ShadingAttribs.size());
+            }
+
+            CombinedCwbvhBvhScratch.clear();
+            CombinedCwbvhTrisScratch.clear();
+            CombinedCwbvhShadingScratch.clear();
+            CombinedCwbvhBvhScratch.reserve(std::max(5u, TotalNodesFloat4));
+            CombinedCwbvhTrisScratch.reserve(std::max(3u, TotalTrisFloat4));
+            CombinedCwbvhShadingScratch.reserve(std::max(1u, TotalShading));
+
+            for (const CompressedBvh8Blas* Blas : ActiveCwbvhBlasTable)
+            {
+                CombinedCwbvhBvhScratch.insert(CombinedCwbvhBvhScratch.end(), Blas->NodesFloat4.begin(), Blas->NodesFloat4.end());
+                CombinedCwbvhTrisScratch.insert(CombinedCwbvhTrisScratch.end(), Blas->TrisFloat4.begin(), Blas->TrisFloat4.end());
+                CombinedCwbvhShadingScratch.insert(CombinedCwbvhShadingScratch.end(), Blas->ShadingAttribs.begin(), Blas->ShadingAttribs.end());
+            }
+            if (CombinedCwbvhBvhScratch.empty())     CombinedCwbvhBvhScratch.push_back({ 0.0f, 0.0f, 0.0f, 0.0f });
+            if (CombinedCwbvhTrisScratch.empty())    CombinedCwbvhTrisScratch.push_back({ 0.0f, 0.0f, 0.0f, 0.0f });
+            if (CombinedCwbvhShadingScratch.empty()) CombinedCwbvhShadingScratch.emplace_back();
+
+            UploadToDeviceBuffer(
+                CwbvhNodeBuffer,
+                CombinedCwbvhBvhScratch.data(),
+                CombinedCwbvhBvhScratch.size() * sizeof(std::array<float, 4u>),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(
+                CwbvhTriBuffer,
+                CombinedCwbvhTrisScratch.data(),
+                CombinedCwbvhTrisScratch.size() * sizeof(std::array<float, 4u>),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            UploadToDeviceBuffer(
+                CwbvhTriShadingBuffer,
+                CombinedCwbvhShadingScratch.data(),
+                CombinedCwbvhShadingScratch.size() * sizeof(GpuCwbvhTriShading64),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+
+            UploadedCwbvhNodeCount       = TotalNodesFloat4 / 5u;
+            UploadedCwbvhTriCount        = TotalTrisFloat4 / 3u;
+            UploadedCwbvhUniqueBlasCount = static_cast<uint32_t>(ActiveCwbvhBlasTable.size());
+            CachedCwbvhBlasTableSig      = BlasTableSig;
+            CachedCwbvhTlasTransformSig  = 0ull; // Force TLAS refresh when BLAS table changes
+        }
+
+        // Fast per-frame TLAS update (tiny < 16 KB host-visible upload; zero vertex/BLAS touch on object motion!)
+        uint64_t TransformSig = BlasTableSig;
+        std::vector<CwbvhInstancePlacementInput> Placements;
+        Placements.reserve(Scene.ClusterInstances.size());
+
+        uint32_t RunningClusterBase = 0u;
+        for (uint32_t InstIdx = 0u; InstIdx < static_cast<uint32_t>(Scene.ClusterInstances.size()); ++InstIdx)
+        {
+            const RigidClusterInstance& Inst = Scene.ClusterInstances[InstIdx];
+            const uint32_t InstClusterSpan = (Inst.PyramidAsset != nullptr) ? static_cast<uint32_t>(Inst.PyramidAsset->Clusters.size()) : 0u;
+            auto It = BlasIdxByAsset.find(Inst.PyramidAsset);
+            if (It != BlasIdxByAsset.end() && Inst.VisibilityEnabled && Inst.UniformScale > 1.0e-4f)
+            {
+                CwbvhInstancePlacementInput P {};
+                P.BlasIndex            = It->second;
+                P.WorldTranslation     = Inst.WorldTranslation;
+                P.RotationXDegrees     = Inst.RotationXDegrees;
+                P.RotationYDegrees     = Inst.RotationYDegrees;
+                P.RotationZDegrees     = Inst.RotationZDegrees;
+                P.UniformScale         = Inst.UniformScale;
+                P.NonUniformScale      = Inst.NonUniformScale;
+                P.ClusterBaseOrdinal   = RunningClusterBase;
+                P.OverrideMaterialSlot = Inst.MaterialSlot;
+                // Only force per-instance material override when the asset itself uses a uniform single material
+                // (multi-material vehicles & studio props carry per-triangle MaterialOrdinal in CwbvhTriShading!)
+                const bool SingleMatAsset = (Inst.PyramidAsset->Clusters.size() <= 1u) && (Inst.MaterialSlot != 0u);
+                P.OverrideMaterial     = (Inst.TransparentGlass && Inst.MaterialSlot != 0u)
+                                      || (SingleMatAsset && Inst.AnalyticalShapeCode != DistanceShapeBakedVolume);
+                P.Visible              = true;
+                P.CastShadows          = Inst.CastShadows && !Inst.TransparentGlass;
+                P.ThinGlassShadow      = Inst.CastShadows && Inst.TransparentGlass;
+                P.InstanceOrdinal      = InstIdx;
+                Placements.push_back(P);
+
+                MixU64(TransformSig, P.BlasIndex);
+                MixF32(TransformSig, P.WorldTranslation.X);
+                MixF32(TransformSig, P.WorldTranslation.Y);
+                MixF32(TransformSig, P.WorldTranslation.Z);
+                MixF32(TransformSig, P.RotationXDegrees);
+                MixF32(TransformSig, P.RotationYDegrees);
+                MixF32(TransformSig, P.RotationZDegrees);
+                MixF32(TransformSig, P.UniformScale);
+                MixF32(TransformSig, P.NonUniformScale.X);
+                MixF32(TransformSig, P.NonUniformScale.Y);
+                MixF32(TransformSig, P.NonUniformScale.Z);
+                MixU64(TransformSig, P.CastShadows ? 1u : 0u);
+                MixU64(TransformSig, P.ThinGlassShadow ? 1u : 0u);
+                MixU64(TransformSig, P.OverrideMaterial ? (0x10000u | P.OverrideMaterialSlot) : 0u);
+            }
+            RunningClusterBase += InstClusterSpan;
+        }
+
+        if (TransformSig != CachedCwbvhTlasTransformSig || UploadedCwbvhTlasNodeCount == 0u)
+        {
+            CompressedBvh8TlasBuild Tlas {};
+            BuildCompressedBvh8Tlas(
+                Placements,
+                ActiveCwbvhBlasTable,
+                ActiveCwbvhNodeBases,
+                ActiveCwbvhTriBasesFloat4,
+                ActiveCwbvhShadingBases,
+                Tlas);
+
+            UploadedCwbvhTlasNodeCount = static_cast<uint32_t>(Tlas.TlasNodes.size());
+            UploadedCwbvhInstanceCount = static_cast<uint32_t>(Tlas.TlasInstances.size());
+
+            if (Tlas.TlasNodes.empty())       Tlas.TlasNodes.emplace_back();
+            if (Tlas.TlasInstances.empty())   Tlas.TlasInstances.emplace_back();
+            if (Tlas.TlasPrimIndices.empty()) Tlas.TlasPrimIndices.push_back(0u);
+
+            if (DeferTlasUpload)
+            {
+                // Pre-ensure DEVICE_LOCAL TLAS capacities before command recording; actual data copy runs async inside Cmd!
+                const VkBufferUsageFlags DstUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+                EnsureDeviceBufferCapacity(CwbvhTlasNodeBuffer,      Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32),          DstUsage);
+                EnsureDeviceBufferCapacity(CwbvhTlasInstanceBuffer,  Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128),  DstUsage);
+                EnsureDeviceBufferCapacity(CwbvhTlasPrimIndexBuffer, Tlas.TlasPrimIndices.size() * sizeof(uint32_t),               DstUsage);
+                PendingTlasNodes       = std::move(Tlas.TlasNodes);
+                PendingTlasInstances   = std::move(Tlas.TlasInstances);
+                PendingTlasPrimIndices = std::move(Tlas.TlasPrimIndices);
+                PendingTlasGpuCopy     = true;
+            }
+            else
+            {
+                UploadToDeviceBuffer(
+                    CwbvhTlasNodeBuffer,
+                    Tlas.TlasNodes.data(),
+                    Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                UploadToDeviceBuffer(
+                    CwbvhTlasInstanceBuffer,
+                    Tlas.TlasInstances.data(),
+                    Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                UploadToDeviceBuffer(
+                    CwbvhTlasPrimIndexBuffer,
+                    Tlas.TlasPrimIndices.data(),
+                    Tlas.TlasPrimIndices.size() * sizeof(uint32_t),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+                PendingTlasGpuCopy = false;
+            }
+
+            CachedCwbvhTlasTransformSig = TransformSig;
+        }
+        return;
+    }
+
+    // Fallback for non-instanced raw Scene.SceneTree scenes (e.g. unit-test exhibits):
+    // Build a single tinybvh BVH8_CWBVH + 1-instance identity TLAS directly from SceneTree.Primitives.
+    const auto& SrcPrims = Scene.SceneTree.Primitives;
+    if (SrcPrims.empty())
+    {
+        UploadedCwbvhTlasNodeCount   = 0u;
+        UploadedCwbvhInstanceCount   = 0u;
+        UploadedCwbvhUniqueBlasCount = 0u;
+        return;
+    }
+
+    uint64_t RawSig = OpaqueSig ^ static_cast<uint64_t>(SrcPrims.size());
+    RawSig *= Frontier::Constants::Fnv1a64Prime;
+    const std::size_t Step = std::max<std::size_t>(1u, SrcPrims.size() / 64u);
+    for (std::size_t I = 0u; I < SrcPrims.size(); I += Step)
+    {
+        MixF32(RawSig, SrcPrims[I].Corner0.X);
+        MixF32(RawSig, SrcPrims[I].Corner0.Y);
+        MixF32(RawSig, SrcPrims[I].Corner0.Z);
+        MixU64(RawSig, SrcPrims[I].MaterialOrdinal);
+        MixU64(RawSig, SrcPrims[I].OpaqueMask);
+    }
+    if (RawSig == CachedCwbvhBlasTableSig && UploadedCwbvhTlasNodeCount > 0u)
+    {
+        return;
+    }
+
+    CompressedBvh8Blas RawBlas {};
+    if (!BuildCompressedBvh8BlasFromRawPrimitives(SrcPrims, Scene.SceneTree.PrimitiveNormals, RawBlas, true))
+    {
+        UploadedCwbvhTlasNodeCount = 0u;
+        return;
+    }
+
+    const CompressedBvh8Blas* BlasPtrArr[1]   { &RawBlas };
+    const uint32_t            NodeBaseArr[1]  { 0u };
+    const uint32_t            TriBaseArr[1]   { 0u };
+    const uint32_t            ShadeBaseArr[1] { 0u };
+    CwbvhInstancePlacementInput IdentityPlace {};
+    IdentityPlace.BlasIndex   = 0u;
+    IdentityPlace.Visible     = true;
+    IdentityPlace.CastShadows = true;
+
+    CompressedBvh8TlasBuild Tlas {};
+    BuildCompressedBvh8Tlas(
+        std::span<const CwbvhInstancePlacementInput>(&IdentityPlace, 1u),
+        std::span<const CompressedBvh8Blas*>(BlasPtrArr, 1u),
+        std::span<const uint32_t>(NodeBaseArr, 1u),
+        std::span<const uint32_t>(TriBaseArr, 1u),
+        std::span<const uint32_t>(ShadeBaseArr, 1u),
+        Tlas);
+
+    UploadToDeviceBuffer(CwbvhNodeBuffer, RawBlas.NodesFloat4.data(), RawBlas.NodesFloat4.size() * sizeof(std::array<float, 4u>), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadToDeviceBuffer(CwbvhTriBuffer, RawBlas.TrisFloat4.data(), RawBlas.TrisFloat4.size() * sizeof(std::array<float, 4u>), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadToDeviceBuffer(CwbvhTriShadingBuffer, RawBlas.ShadingAttribs.data(), RawBlas.ShadingAttribs.size() * sizeof(GpuCwbvhTriShading64), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadToDeviceBuffer(CwbvhTlasNodeBuffer, Tlas.TlasNodes.data(), Tlas.TlasNodes.size() * sizeof(GpuCwbvhTlasNode32), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadToDeviceBuffer(CwbvhTlasInstanceBuffer, Tlas.TlasInstances.data(), Tlas.TlasInstances.size() * sizeof(GpuCwbvhTlasInstance128), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    UploadToDeviceBuffer(CwbvhTlasPrimIndexBuffer, Tlas.TlasPrimIndices.data(), Tlas.TlasPrimIndices.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+
+    UploadedCwbvhNodeCount       = RawBlas.NodeCount;
+    UploadedCwbvhTriCount        = static_cast<uint32_t>(RawBlas.TrisFloat4.size() / 3u);
+    UploadedCwbvhTlasNodeCount   = static_cast<uint32_t>(Tlas.TlasNodes.size());
+    UploadedCwbvhInstanceCount   = static_cast<uint32_t>(Tlas.TlasInstances.size());
+    UploadedCwbvhUniqueBlasCount = 1u;
+    CachedCwbvhBlasTableSig      = RawSig;
+    CachedCwbvhTlasTransformSig  = RawSig;
+}
+
 void VulkanWorldRenderSequence::SynchronizeSceneResources(
     const WorldSceneSpecification& Scene,
-    bool                           RebuildShadows)
+    bool                           RebuildShadows,
+    bool                           DeferDynamicForSurfelGi)
 {
     if (!QueryReady())
     {
@@ -5199,8 +7469,75 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
     }
     const auto SyncStart = std::chrono::steady_clock::now();
 
-    // 1 & 2. Assemble Resident Multi-LOD Cluster BVH4 + Shaded Triangles once (or fall back to raw SceneTree)
-    if (!AssembleResidentClusterSceneBvh(Scene, RebuildShadows))
+    bool AnyClipPlaneActive = false;
+    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+    {
+        if (Inst.VisibilityEnabled && Inst.ClipPlaneEnabled)
+        {
+            AnyClipPlaneActive = true;
+            break;
+        }
+    }
+
+    // Fast zero-stall dynamic sync across CWBVH8 + Phase 7A ClusterVis worlds (including multi-world portals when no half-space clip plane is active):
+    // Avoids blocking UploadToDeviceBuffer / AwaitTimelineTick GPU drains (eliminating the 0.5 FPS Level 4 driving stall!)
+    // AND skips unused legacy flat BVH4 + CPU surfel-pool rebuilds on rigid-body motion frames!
+    if (DeferDynamicForSurfelGi && !RebuildShadows &&
+        !Scene.ClusterInstances.empty() && !AnyClipPlaneActive)
+    {
+        const bool DeferUpload = SceneUploadedOnce;
+        (void)SynchronizeMaterialEntriesIfChanged(Scene);
+        SynchronizeCompressedBvh8Accelerator(Scene, DeferUpload);
+        SynchronizeInstancedClusterPools(Scene, DeferUpload);
+        if (!DeferUpload)
+        {
+            if (!Scene.Portals.empty())
+            {
+                SynchronizeStokesSurfelPortalBuffers(Scene, true);
+            }
+        }
+        else if (!LastRenderedUsedSurfelGi || !Scene.Portals.empty())
+        {
+            // Host-visible memcpy of portals when active (Surfel GI never reads Stokes buffers; LegacyFlatSceneNeedsSync refreshes on engine switch)
+            SynchronizeStokesSurfelPortalBuffers(Scene, false);
+        }
+        SceneUploadedOnce        = true;
+        LegacyFlatSceneNeedsSync = true;
+        const auto SyncEnd = std::chrono::steady_clock::now();
+        LastSceneSyncMilliseconds = static_cast<float>(
+            std::chrono::duration<double, std::milli>(SyncEnd - SyncStart).count());
+        return;
+    }
+
+    LegacyFlatSceneNeedsSync = false;
+
+    const bool DeferDynamicUploads = !RebuildShadows && SceneUploadedOnce;
+
+    // 0. Synchronize shared two-level tinybvh BVH8_CWBVH + SBVH + split 48 B / 64 B triangle streams (1 BLAS per unique asset!)
+    SynchronizeCompressedBvh8Accelerator(Scene, DeferDynamicUploads);
+
+    // 0b. Phase 7A: Synchronize deduplicated compact cluster vertex/index/attrib/header pools + 128 B instance table
+    SynchronizeInstancedClusterPools(Scene, DeferDynamicUploads);
+
+    const bool BypassLegacyFlatClusterBvh =
+        InstancedClusterVisReady &&
+        !ForceLegacyFlatVisBuffer &&
+        (ClusterVisStats.TotalInstancedLevel0Triangles > 300000ull);
+
+    // 1 & 2. Assemble Resident Multi-LOD Cluster BVH4 + Shaded Triangles once (or bypass for huge instanced worlds!)
+    if (BypassLegacyFlatClusterBvh)
+    {
+        ResidentClusterBvhActive = false;
+        UploadedBvhCount         = 0u;
+        UploadedTriangleCount    = 0u;
+        MaskSliceOffsetBytes     = 256ull;
+        EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        if (ActiveClusterMaskBuffer.HostAddress != nullptr)
+        {
+            std::memset(ActiveClusterMaskBuffer.HostAddress, 0xFF, static_cast<std::size_t>(MaskSliceOffsetBytes * 2ull));
+        }
+    }
+    else if (!AssembleResidentClusterSceneBvh(Scene, RebuildShadows))
     {
         ResidentClusterBvhActive = false;
         MaskSliceOffsetBytes     = 256ull;
@@ -5254,7 +7591,9 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
                 OutTri.Normal2Slot[0] = Smooth.Normal2.X;
                 OutTri.Normal2Slot[1] = Smooth.Normal2.Y;
                 OutTri.Normal2Slot[2] = Smooth.Normal2.Z;
-                OutTri.Normal2Slot[3] = static_cast<float>(Prim.MaterialOrdinal);
+                OutTri.Normal2Slot[3] = (Prim.OpaqueMask != 0u)
+                    ? static_cast<float>(Prim.MaterialOrdinal)
+                    : -(static_cast<float>(Prim.MaterialOrdinal) + 1.0f);
                 OutTri.Corner0Pad[3]  = PackNaniteTriangleMetaWord(0u, 0u, 0u, static_cast<uint32_t>(Idx / 512u));
                 OutTri.Edge01Pad[3]   = static_cast<float>(Idx / 128u);
                 OutTri.Edge02Pad[3]   = 0.0f;
@@ -5350,7 +7689,9 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
                 OutTri.Normal2Slot[0] = SmoothCorners[2u].X;
                 OutTri.Normal2Slot[1] = SmoothCorners[2u].Y;
                 OutTri.Normal2Slot[2] = SmoothCorners[2u].Z;
-                OutTri.Normal2Slot[3] = static_cast<float>(Prim.MaterialOrdinal);
+                OutTri.Normal2Slot[3] = (Prim.OpaqueMask != 0u)
+                    ? static_cast<float>(Prim.MaterialOrdinal)
+                    : -(static_cast<float>(Prim.MaterialOrdinal) + 1.0f);
                 OutTri.Corner0Pad[3]  = PackNaniteTriangleMetaWord(0u, 0u, 0u, static_cast<uint32_t>(Idx / 512u));
                 OutTri.Edge01Pad[3]   = static_cast<float>(Idx / 128u);
                 OutTri.Edge02Pad[3]   = 0.0f;
@@ -5380,128 +7721,138 @@ void VulkanWorldRenderSequence::SynchronizeSceneResources(
         NaniteLodStats.GeometryRebuildCount += 1u;
     }
 
-    // 3. Upload 80-byte OpenPBR surface material entries
-    const uint32_t MatCount = std::max(1u, Scene.MaterialRegister.QuerySlotCount());
-    std::vector<GpuWorldMaterial80> GpuMats(MatCount);
-    for (uint32_t Slot = 0u; Slot < Scene.MaterialRegister.QuerySlotCount(); ++Slot)
+    // 3. Upload 80-byte OpenPBR surface material entries (force full sync only on full scene rebuild)
+    if (RebuildShadows || !SceneUploadedOnce)
     {
-        const auto& Src = Scene.MaterialRegister.InspectAuthoredMaterial(static_cast<uint16_t>(Slot));
-        const Mathematics::LinearRGB Emis = MaterialSpace::Scattering::EvaluatePlanckianBlackbodyRadiance(Src.PorosityLight);
-        GpuWorldMaterial80 Dst {};
-        Dst.DiffuseAlbedoRoughness[0] = Src.Diffuse.BaseColor.R * Src.Diffuse.BaseWeight;
-        Dst.DiffuseAlbedoRoughness[1] = Src.Diffuse.BaseColor.G * Src.Diffuse.BaseWeight;
-        Dst.DiffuseAlbedoRoughness[2] = Src.Diffuse.BaseColor.B * Src.Diffuse.BaseWeight;
-        Dst.DiffuseAlbedoRoughness[3] = Src.Diffuse.DiffuseRoughness;
-        Dst.SpecParams[0]             = Src.Specular.Roughness;
-        Dst.SpecParams[1]             = Src.Specular.Metalness;
-        Dst.SpecParams[2]             = Src.Specular.DielectricIOR;
-        Dst.SpecParams[3]             = Src.Specular.Anisotropy;
-        Dst.EdgeTintCoatWeight[0]     = Src.Specular.EdgeTintF82.R;
-        Dst.EdgeTintCoatWeight[1]     = Src.Specular.EdgeTintF82.G;
-        Dst.EdgeTintCoatWeight[2]     = Src.Specular.EdgeTintF82.B;
-        Dst.EdgeTintCoatWeight[3]     = Src.Clearcoat.CoatWeight;
-        Dst.CoatRoughnessOptics[0]    = Src.Clearcoat.CoatRoughness;
-        Dst.CoatRoughnessOptics[1]    = Src.Transmission.TransmissionWeight;
-        Dst.CoatRoughnessOptics[2]    = Src.Transmission.AbbeDispersionNumber;
-        Dst.CoatRoughnessOptics[3]    = 0.0f;
-        Dst.EmissiveRadiancePad[0]    = Emis.R;
-        Dst.EmissiveRadiancePad[1]    = Emis.G;
-        Dst.EmissiveRadiancePad[2]    = Emis.B;
-        Dst.EmissiveRadiancePad[3]    = 0.0f;
-        GpuMats[Slot]                 = Dst;
+        CachedMaterialEntriesSignature = 0ull;
     }
-    const uint64_t MatBytes = GpuMats.size() * sizeof(GpuWorldMaterial80);
-    UploadToDeviceBuffer(MaterialEntryBuffer, GpuMats.data(), MatBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    UploadedMaterialCount = MatCount;
+    (void)SynchronizeMaterialEntriesIfChanged(Scene);
 
-    // 3b. Upload Resampled 128x32 LM-63 Photometric Tables & Point Emitters
+    // 3b. Upload Resampled 128x32 LM-63 Photometric Tables & Point Emitters (only when changed!)
     {
-        if (!Scene.PhotometricProfiles.empty())
+        uint64_t PhotoSig = Constants::Fnv1a64OffsetBasis;
+        auto MixPhotoU32 = [&](uint32_t V)
         {
-            std::vector<float> FlatTables;
-            FlatTables.reserve(Scene.PhotometricProfiles.size() * Codecs::PhotometricGridStride);
-            for (const auto& Profile : Scene.PhotometricProfiles)
+            PhotoSig ^= static_cast<uint64_t>(V);
+            PhotoSig *= Constants::Fnv1a64Prime;
+        };
+        auto MixPhotoF32 = [&](float V)
+        {
+            uint32_t B = 0u;
+            std::memcpy(&B, &V, sizeof(B));
+            MixPhotoU32(B);
+        };
+        MixPhotoU32(static_cast<uint32_t>(Scene.PhotometricProfiles.size()));
+        MixPhotoU32(static_cast<uint32_t>(Scene.PhotometricRadiators.size()));
+        for (const auto& Profile : Scene.PhotometricProfiles)
+        {
+            if (!Profile.NormalizedCandela.empty())
             {
-                FlatTables.insert(
-                    FlatTables.end(),
-                    Profile.NormalizedCandela.begin(),
-                    Profile.NormalizedCandela.end());
+                MixPhotoF32(Profile.NormalizedCandela.front());
+                MixPhotoF32(Profile.NormalizedCandela[Profile.NormalizedCandela.size() / 2u]);
+                MixPhotoF32(Profile.NormalizedCandela.back());
             }
-            UploadToDeviceBuffer(
-                PhotometricProfileTableBuffer,
-                FlatTables.data(),
-                static_cast<uint64_t>(FlatTables.size()) * sizeof(float),
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            UploadedPhotometricProfiles = static_cast<uint32_t>(Scene.PhotometricProfiles.size());
         }
-        else
+        for (const auto& Src : Scene.PhotometricRadiators)
         {
-            UploadedPhotometricProfiles = 0u;
+            MixPhotoF32(Src.PositionWorld.X);
+            MixPhotoF32(Src.PositionWorld.Y);
+            MixPhotoF32(Src.PositionWorld.Z);
+            MixPhotoF32(Src.RangeMeters);
+            MixPhotoF32(Src.BeamAxis.X);
+            MixPhotoF32(Src.BeamAxis.Y);
+            MixPhotoF32(Src.BeamAxis.Z);
+            MixPhotoF32(Src.PeakIntensityRgb.R);
+            MixPhotoF32(Src.PeakIntensityRgb.G);
+            MixPhotoF32(Src.PeakIntensityRgb.B);
+            MixPhotoU32(Src.ProfileOrdinal);
         }
 
-        if (!Scene.PhotometricRadiators.empty())
+        if (PhotoSig != CachedPhotometricSignature || RebuildShadows || !SceneUploadedOnce)
         {
-            std::vector<GpuPhotometricLamp64> GpuLamps(Scene.PhotometricRadiators.size());
-            for (std::size_t L = 0u; L < Scene.PhotometricRadiators.size(); ++L)
+            if (!Scene.PhotometricProfiles.empty())
             {
-                const auto& Src = Scene.PhotometricRadiators[L];
-                auto&       Dst = GpuLamps[L];
-                Dst.PositionRange[0]      = Src.PositionWorld.X;
-                Dst.PositionRange[1]      = Src.PositionWorld.Y;
-                Dst.PositionRange[2]      = Src.PositionWorld.Z;
-                Dst.PositionRange[3]      = Src.RangeMeters;
-                Dst.BeamAxisRadius[0]     = Src.BeamAxis.X;
-                Dst.BeamAxisRadius[1]     = Src.BeamAxis.Y;
-                Dst.BeamAxisRadius[2]     = Src.BeamAxis.Z;
-                Dst.BeamAxisRadius[3]     = Src.RadiusMeters;
-                Dst.ZeroAzimuthProfile[0] = Src.ZeroAzimuthAxis.X;
-                Dst.ZeroAzimuthProfile[1] = Src.ZeroAzimuthAxis.Y;
-                Dst.ZeroAzimuthProfile[2] = Src.ZeroAzimuthAxis.Z;
-                Dst.ZeroAzimuthProfile[3] = static_cast<float>(Src.ProfileOrdinal);
-                Dst.PeakIntensityPad[0]   = Src.PeakIntensityRgb.R;
-                Dst.PeakIntensityPad[1]   = Src.PeakIntensityRgb.G;
-                Dst.PeakIntensityPad[2]   = Src.PeakIntensityRgb.B;
-                Dst.PeakIntensityPad[3]   = 0.0f;
+                std::vector<float> FlatTables;
+                FlatTables.reserve(Scene.PhotometricProfiles.size() * Codecs::PhotometricGridStride);
+                for (const auto& Profile : Scene.PhotometricProfiles)
+                {
+                    FlatTables.insert(
+                        FlatTables.end(),
+                        Profile.NormalizedCandela.begin(),
+                        Profile.NormalizedCandela.end());
+                }
+                UploadToDeviceBuffer(
+                    PhotometricProfileTableBuffer,
+                    FlatTables.data(),
+                    static_cast<uint64_t>(FlatTables.size()) * sizeof(float),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                UploadedPhotometricProfiles = static_cast<uint32_t>(Scene.PhotometricProfiles.size());
             }
-            UploadToDeviceBuffer(
-                PhotometricLampEntryBuffer,
-                GpuLamps.data(),
-                static_cast<uint64_t>(GpuLamps.size()) * sizeof(GpuPhotometricLamp64),
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-            UploadedPhotometricLamps = static_cast<uint32_t>(GpuLamps.size());
-        }
-        else
-        {
-            UploadedPhotometricLamps = 0u;
+            else
+            {
+                UploadedPhotometricProfiles = 0u;
+            }
+
+            if (!Scene.PhotometricRadiators.empty())
+            {
+                std::vector<GpuPhotometricLamp64> GpuLamps(Scene.PhotometricRadiators.size());
+                for (std::size_t L = 0u; L < Scene.PhotometricRadiators.size(); ++L)
+                {
+                    const auto& Src = Scene.PhotometricRadiators[L];
+                    auto&       Dst = GpuLamps[L];
+                    Dst.PositionRange[0]      = Src.PositionWorld.X;
+                    Dst.PositionRange[1]      = Src.PositionWorld.Y;
+                    Dst.PositionRange[2]      = Src.PositionWorld.Z;
+                    Dst.PositionRange[3]      = Src.RangeMeters;
+                    Dst.BeamAxisRadius[0]     = Src.BeamAxis.X;
+                    Dst.BeamAxisRadius[1]     = Src.BeamAxis.Y;
+                    Dst.BeamAxisRadius[2]     = Src.BeamAxis.Z;
+                    Dst.BeamAxisRadius[3]     = Src.RadiusMeters;
+                    Dst.ZeroAzimuthProfile[0] = Src.ZeroAzimuthAxis.X;
+                    Dst.ZeroAzimuthProfile[1] = Src.ZeroAzimuthAxis.Y;
+                    Dst.ZeroAzimuthProfile[2] = Src.ZeroAzimuthAxis.Z;
+                    Dst.ZeroAzimuthProfile[3] = static_cast<float>(Src.ProfileOrdinal);
+                    Dst.PeakIntensityPad[0]   = Src.PeakIntensityRgb.R;
+                    Dst.PeakIntensityPad[1]   = Src.PeakIntensityRgb.G;
+                    Dst.PeakIntensityPad[2]   = Src.PeakIntensityRgb.B;
+                    Dst.PeakIntensityPad[3]   = 0.0f;
+                }
+                UploadHostVisibleBuffer(
+                    PhotometricLampEntryBuffer,
+                    GpuLamps.data(),
+                    static_cast<uint64_t>(GpuLamps.size()) * sizeof(GpuPhotometricLamp64),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                UploadedPhotometricLamps = static_cast<uint32_t>(GpuLamps.size());
+            }
+            else
+            {
+                UploadedPhotometricLamps = 0u;
+            }
+            CachedPhotometricSignature = PhotoSig;
         }
     }
 
-    // 3c. Upload Per-Asset Signed Local SDF Voxels (once per asset set) + Dynamic Rigid Instance Buffer
-    (void)SynchronizeLocalSdfResources(Scene);
+    // 3c. Upload Emissive Triangles/Clusters, Surfel Field, Multi-World Portals & Clip Planes
+    // Only rebuild the static CPU surfel pool on full scene/lighting init, never on per-frame rigid-body motion!
+    const bool RebuildSurfelPool = RebuildShadows || !SceneUploadedOnce || (UploadedSurfelCount == 0u);
+    SynchronizeStokesSurfelPortalBuffers(Scene, RebuildSurfelPool);
 
-    // 4. Build Two-Cascade Solar Shadow Depth + Global Distance Field + 2-Bounce Radiosity Volume on GPU
+    // 4. Build Two-Cascade Solar Shadow Depth on GPU when static geometry or lighting changes
     if (RebuildShadows || !SceneUploadedOnce || SolarShadowDepthBuffer.BufferHandle == VK_NULL_HANDLE)
     {
         ActiveClipFocusWorld       = ResolveDynamicClipFocusWorld(nullptr, Scene);
         ActiveClipFocusInitialized = true;
         CascadeFocusInitialized    = false;
-        FineToroidalValid          = false;
-        CoarseToroidalValid        = false;
-        PendingFineGeometryReset   = true;
-        PendingCoarseGeometryReset = true;
         UploadSolarCascadeDepth(Scene);
-    }
-    else if (GlobalDistanceFieldReady)
-    {
-        (void)DispatchGpuScenePrecompute(
-            Scene,
-            false,
-            kPrecomputeFineShadow | kPrecomputeCoarseShadow | kPrecomputeRadiosity | kPrecomputeRadiosityFull | kPrecomputeSecondBounce);
+        CachedNaniteCutSignature   = 0u;
+        ProgressiveSampleCount     = 0u;
     }
 
-    CachedNaniteCutSignature = 0u;
-    SceneUploadedOnce        = true;
-    ProgressiveSampleCount   = 0u;
+    if (RebuildShadows || !SceneUploadedOnce)
+    {
+        TemporalHistoryValid = false;
+    }
+    SceneUploadedOnce = true;
     const auto SyncEnd = std::chrono::steady_clock::now();
     LastSceneSyncMilliseconds = static_cast<float>(std::chrono::duration<double, std::milli>(SyncEnd - SyncStart).count());
 }
@@ -5523,9 +7874,42 @@ void VulkanWorldRenderSequence::RefreshNaniteLodGeometry(
         return;
     }
 
+    // Keep Phase 7A deduplicated cluster instance table live on dynamic transforms (O(N) 128 B/instance!)
+    SynchronizeInstancedClusterPools(Scene);
+    bool AnyClipPlaneActive = false;
+    for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+    {
+        if (Inst.VisibilityEnabled && Inst.ClipPlaneEnabled)
+        {
+            AnyClipPlaneActive = true;
+            break;
+        }
+    }
+    const bool EngineUsesCwbvhOnly =
+        (Config.Engine == WorldRenderEngine::MatCap ||
+         Config.Engine == WorldRenderEngine::SurfelGi ||
+         Config.Engine == WorldRenderEngine::RealTimeGiHighEnd ||
+         (Config.Engine == WorldRenderEngine::OpenPbrDirect &&
+          Config.ShadowAlgorithm == SolarShadowAlgorithm::WideTreeRayQuery)) &&
+        !AnyClipPlaneActive &&
+        !Config.NaniteWireframeOverlay &&
+        (Config.DebugChannel == 0u || Config.DebugChannel >= 30u);
+    if (InstancedClusterVisReady &&
+        !ForceLegacyFlatVisBuffer &&
+        (ClusterVisStats.TotalInstancedLevel0Triangles > 300000ull || EngineUsesCwbvhOnly))
+    {
+        SynchronizeCompressedBvh8Accelerator(Scene);
+        NaniteLodStats.FullTriangleCount   = static_cast<uint32_t>(std::min<uint64_t>(ClusterVisStats.TotalInstancedLevel0Triangles, UINT32_MAX));
+        NaniteLodStats.Enabled             = Config.NaniteLodEnabled;
+        NaniteLodStats.ActiveClusterCount  = ClusterVisStats.LastTotalVisibleDraws;
+        NaniteLodStats.ActiveTriangleCount = ClusterVisStats.LastTotalVisibleDraws * 96u;
+        return;
+    }
+
     const uint64_t TransformSig = ComputeResidentClusterTransformSignature(Scene);
     if (!ResidentClusterBvhActive || TransformSig != CachedResidentTransformSig)
     {
+        SynchronizeCompressedBvh8Accelerator(Scene);
         if (!AssembleResidentClusterSceneBvh(Scene, true))
         {
             NaniteLodStats.FullTriangleCount   = static_cast<uint32_t>(Scene.SceneTree.Primitives.size());
@@ -5585,7 +7969,7 @@ void VulkanWorldRenderSequence::RefreshNaniteLodGeometry(
     uint64_t Signature = 1469598103934665603ull;
     const auto MixSignature = [&Signature](uint64_t Value) noexcept
     {
-        Signature = (Signature ^ Value) * 1099511628211ull;
+        Signature = (Signature ^ Value) * Frontier::Constants::Fnv1a64Prime;
     };
     MixSignature(TransformSig);
     MixSignature(static_cast<uint64_t>(std::lround(PixelError * 100.0f)));
@@ -5597,6 +7981,10 @@ void VulkanWorldRenderSequence::RefreshNaniteLodGeometry(
     {
         const ResidentClusterInstanceSpan& Span = ResidentClusterInstances[SpanOrd];
         const RigidClusterInstance&        Inst = Scene.ClusterInstances[Span.InstanceIndex];
+        if (!Inst.VisibilityEnabled)
+        {
+            continue;
+        }
         const float ScaleU = std::max(1.0e-4f, Inst.UniformScale);
         const float ScaleX = (Inst.NonUniformScale.X > 1.0e-4f) ? Inst.NonUniformScale.X : ScaleU;
         const float ScaleY = (Inst.NonUniformScale.Y > 1.0e-4f) ? Inst.NonUniformScale.Y : ScaleU;
@@ -5726,9 +8114,7 @@ bool VulkanWorldRenderSequence::RenderWorldViewportRgba8(
 
 void VulkanWorldRenderSequence::DispatchGpuSkyViewLut(VkCommandBuffer Cmd, const WorldSceneSpecification& Scene)
 {
-    if (TransmittanceLutProgramHandle == UINT32_MAX ||
-        MultiScatterLutProgramHandle == UINT32_MAX ||
-        SkyViewLutProgramHandle == UINT32_MAX ||
+    if (!EnsureSkyLutPrograms() ||
         SkyViewUniformBuffer.HostAddress == nullptr ||
         AtmosphericSkyViewLutBuffer.BufferHandle == VK_NULL_HANDLE)
     {
@@ -5848,7 +8234,7 @@ void VulkanWorldRenderSequence::DispatchGpuStellarTileCull(
     const uint32_t TileCount = TileCols * TileRows;
     const uint64_t TileBytes = static_cast<uint64_t>(TileCount) * 65ull * sizeof(uint32_t);
 
-    if (StellarClearProgramHandle == UINT32_MAX || StellarCullProgramHandle == UINT32_MAX)
+    if (!EnsureStellarPrograms())
     {
         vkCmdFillBuffer(Cmd, StellarTileBinsBuffer.BufferHandle, 0ull, TileBytes, 0u);
         VkMemoryBarrier FillBarrier {};
@@ -5982,18 +8368,21 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     bool                            CopyToDisplayImage2D,
     std::vector<uint8_t>*           OutDisplayRgba8)
 {
-    if (!QueryReady())
+    if (!QueryReady() || BoundDevice->QueryDeviceLost())
     {
         return false;
     }
 
     const auto StartClock = std::chrono::steady_clock::now();
+    HarvestBackgroundIsaPrewarm(false);
+    const float PreviousGpuPassMilliseconds = LastViewportTiming.GpuTotalPassMs;
     ReapRetiredDisplayImages(false);
+    ReapRetiredPrimaryVisTargets(false);
     RetirePendingPrecompute(false);
     RetirePendingTransform(false);
     LastViewportTiming = {};
 
-    if (!EnsureVolume3DResources())
+    if (!EnsureSamplerResources())
     {
         return false;
     }
@@ -6007,6 +8396,110 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         LastViewportTiming.SceneSyncGpuMs += LastSceneSyncMilliseconds;
         LastSceneSyncMilliseconds = 0.0f;
     }
+
+    // Adaptive 3D Surfel GI + 4-Tier Hybrid Direct + SVGF + Hi-Z GTAO Pipeline (Engine == SurfelGi)
+    const bool SurfelSupportedDebug =
+        (Config.DebugChannel == 0u) ||
+        (Config.DebugChannel >= 1u && Config.DebugChannel <= 11u) ||
+        (Config.DebugChannel >= 28u && Config.DebugChannel <= 37u);
+    if (Config.Engine == WorldRenderEngine::SurfelGi &&
+        SurfelSupportedDebug &&
+        !Config.NaniteWireframeOverlay &&
+        Scene.Portals.empty() &&
+        SurfelGiPass &&
+        SurfelGiPass->Ready())
+    {
+        return ExecuteSurfelGiDispatch(
+            Config, FrameIndex, Camera, Scene,
+            CopyToReadbackStaging, CopyToDisplayImage2D, OutDisplayRgba8);
+    }
+
+    // Safe engine-switch transition from 3D Surfel GI -> High-End / OpenPBR / PathTracer:
+    // Drain any in-flight Surfel GI frames BEFORE resizing shared GPU buffers/images, and materialize
+    // deferred legacy BVH4 / Stokes portal tables if Surfel GI fast-sync skipped them during edits!
+    if (LastRenderedUsedSurfelGi)
+    {
+        FlushAllAsyncDispatches();
+        LastRenderedUsedSurfelGi = false;
+    }
+    if (LegacyFlatSceneNeedsSync)
+    {
+        bool AnyClipPlaneActive = false;
+        for (const RigidClusterInstance& Inst : Scene.ClusterInstances)
+        {
+            if (Inst.VisibilityEnabled && Inst.ClipPlaneEnabled)
+            {
+                AnyClipPlaneActive = true;
+                break;
+            }
+        }
+        const SolarShadowAlgorithm InitialShadowAlgorithm =
+            (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd)
+                ? SolarShadowAlgorithm::WideTreeRayQuery
+                : Config.ShadowAlgorithm;
+        const bool TargetUsesCwbvhFastOnly =
+            (Config.Engine == WorldRenderEngine::MatCap ||
+             Config.Engine == WorldRenderEngine::OpenPbrDirect ||
+             Config.Engine == WorldRenderEngine::SurfelGi ||
+             Config.Engine == WorldRenderEngine::RealTimeGiHighEnd) &&
+            InstancedClusterVisReady &&
+            !ForceLegacyFlatVisBuffer &&
+            (UploadedCwbvhTlasNodeCount > 0u) &&
+            !AnyClipPlaneActive &&
+            !Config.NaniteWireframeOverlay &&
+            (Config.DebugChannel == 0u || Config.DebugChannel >= 30u);
+        if (TargetUsesCwbvhFastOnly)
+        {
+            // Real-time CWBVH8 + Phase 7A ClusterVis engines (MatCap, OpenPBR Direct, Portal Surfel GI, High-End CWBVH8)
+            // never read legacy flat BVH4 when no portal half-space clip plane is active (~0.2 ms vs 178+ ms!).
+            const auto FastSwitchStart = std::chrono::steady_clock::now();
+            (void)SynchronizeMaterialEntriesIfChanged(Scene);
+            const bool NeedSurfelPool =
+                (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd || Config.Engine == WorldRenderEngine::SurfelGi) &&
+                (UploadedSurfelCount == 0u);
+            SynchronizeStokesSurfelPortalBuffers(Scene, NeedSurfelPool);
+            if (!Scene.PhotometricProfiles.empty() && UploadedPhotometricProfiles != static_cast<uint32_t>(Scene.PhotometricProfiles.size()))
+            {
+                std::vector<float> FlatTables;
+                FlatTables.reserve(Scene.PhotometricProfiles.size() * Codecs::PhotometricGridStride);
+                for (const auto& Profile : Scene.PhotometricProfiles)
+                {
+                    FlatTables.insert(
+                        FlatTables.end(),
+                        Profile.NormalizedCandela.begin(),
+                        Profile.NormalizedCandela.end());
+                }
+                UploadToDeviceBuffer(
+                    PhotometricProfileTableBuffer,
+                    FlatTables.data(),
+                    static_cast<uint64_t>(FlatTables.size()) * sizeof(float),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                UploadedPhotometricProfiles = static_cast<uint32_t>(Scene.PhotometricProfiles.size());
+                CachedPhotometricSignature  = 0ull; // Force live lamp sync on this frame
+            }
+            if (Config.Engine == WorldRenderEngine::OpenPbrDirect &&
+                InitialShadowAlgorithm != SolarShadowAlgorithm::WideTreeRayQuery &&
+                (!CascadeFocusInitialized || SolarShadowDepthBuffer.BufferHandle == VK_NULL_HANDLE))
+            {
+                ActiveClipFocusWorld       = ResolveDynamicClipFocusWorld(nullptr, Scene);
+                ActiveClipFocusInitialized = true;
+                CascadeFocusInitialized    = false;
+                UploadSolarCascadeDepth(Scene);
+            }
+            const auto FastSwitchEnd = std::chrono::steady_clock::now();
+            LastViewportTiming.SceneSyncGpuMs += static_cast<float>(
+                std::chrono::duration<double, std::milli>(FastSwitchEnd - FastSwitchStart).count());
+            LegacyFlatSceneNeedsSync = false;
+        }
+        else
+        {
+            SynchronizeSceneResources(Scene, !CascadeFocusInitialized, false);
+            LastViewportTiming.SceneSyncGpuMs += LastSceneSyncMilliseconds;
+            LastSceneSyncMilliseconds = 0.0f;
+        }
+    }
+
+    const float PriorSceneSyncMs = LastViewportTiming.SceneSyncGpuMs;
 
     const auto LodSyncStart = std::chrono::steady_clock::now();
     RefreshNaniteLodGeometry(Config, Camera, Scene, !CopyToReadbackStaging);
@@ -6043,15 +8536,25 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
 
     const uint32_t WidthPx    = std::max(1u, Camera.ViewportWidthPx);
     const uint32_t HeightPx   = std::max(1u, Camera.ViewportHeightPx);
-    const bool     IsHwGpu    = QueryHardwareGpuActive();
-    const float    MaxScale   = IsHwGpu ? 1.0f : 0.50f;
-    const float    CloudScale = std::clamp(Scene.Atmosphere.Clouds.CloudRenderScale, 0.25f, MaxScale);
+    const float    CloudScale = std::clamp(Scene.Atmosphere.Clouds.CloudRenderScale, 0.25f, 1.0f);
     const uint32_t CloudW     = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(WidthPx)  * CloudScale)));
     const uint32_t CloudH     = std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(HeightPx) * CloudScale)));
-    const uint64_t OutBytes   = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
-    const uint64_t AccBytes   = static_cast<uint64_t>(WidthPx) * HeightPx * 16ull;
-    const uint64_t CloudBytes = static_cast<uint64_t>(CloudW) * CloudH * 16ull;
-    EnsureDeviceBufferCapacity(OutputPixelBuffer, OutBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    const uint64_t RawPixels      = static_cast<uint64_t>(WidthPx) * HeightPx;
+    const uint64_t ReservedPixels = LowVramBudgetAdapter
+        ? RawPixels
+        : std::max<uint64_t>(RawPixels, 1344ull * 896ull);
+    const uint64_t OutBytes         = RawPixels * 4ull;
+    const uint64_t OutCapacityBytes = ReservedPixels * 4ull;
+    const uint64_t AccCapacityBytes = ReservedPixels * 16ull;
+    const bool     PathTraceOnly    =
+        (Config.Engine == WorldRenderEngine::PathTracerGameRealtime ||
+         Config.Engine == WorldRenderEngine::PathTracerSceneFinalRender) &&
+        (Config.DebugChannel == 0u);
+    const uint64_t DeferredGbufBytes = PathTraceOnly ? 64ull : AccCapacityBytes;
+    const uint64_t CloudBytes        = Scene.Atmosphere.Clouds.CloudsEnabled
+        ? (static_cast<uint64_t>(CloudW) * CloudH * 16ull)
+        : 64ull;
+    EnsureDeviceBufferCapacity(OutputPixelBuffer, OutCapacityBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     if (CopyToReadbackStaging)
     {
         EnsureReadbackBufferCapacity(OutputReadbackStagingBuffer, OutBytes);
@@ -6060,23 +8563,28 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     {
         EnsureDisplayOutputImage(WidthPx, HeightPx);
     }
-    EnsureDeviceBufferCapacity(AccumulationHdrBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GBufPosMaskBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GBufNormAoBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GBufDirectBaseBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GBufSunContribBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GBufAlbedoBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(PingShadowAoBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(PongShadowAoBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(PingIndirectIrradianceBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(PongIndirectIrradianceBuffer, AccBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GlobalDistanceFieldBuffer, 2ull * 262144ull * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GlobalRadiosityFieldBuffer, 299520ull * sizeof(uint32_t) * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    EnsureDeviceBufferCapacity(GlobalSurfaceShellBuffer, 262144ull * sizeof(uint32_t) * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(AccumulationHdrBuffer, AccCapacityBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(GBufPosMaskBuffer, AccCapacityBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    EnsureDeviceBufferCapacity(GBufNormAoBuffer, AccCapacityBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    EnsureDeviceBufferCapacity(GBufDirectBaseBuffer, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    EnsureDeviceBufferCapacity(GBufSunContribBuffer, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(GBufAlbedoBuffer, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(PingShadowAoBuffer, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(PongShadowAoBuffer, AccCapacityBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(PingIndirectIrradianceBuffer, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(PongIndirectIrradianceBuffer, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(PingDirectDiffuseBuffer, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(PongDirectDiffuseBuffer, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalIndirectBufferA, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalIndirectBufferB, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalMomentsBufferA, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    EnsureDeviceBufferCapacity(TemporalMomentsBufferB, DeferredGbufBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     EnsureDeviceBufferCapacity(CloudRadiometricBuffer, CloudBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     const uint32_t StarTileCols  = (std::max(1u, WidthPx) + 15u) / 16u;
     const uint32_t StarTileRows  = (std::max(1u, HeightPx) + 15u) / 16u;
-    const uint64_t StarTileBytes = static_cast<uint64_t>(StarTileCols) * static_cast<uint64_t>(StarTileRows) * 65ull * sizeof(uint32_t);
+    const uint64_t StarTileBytes = Scene.Atmosphere.Stars.StarfieldEnabled
+        ? (static_cast<uint64_t>(StarTileCols) * static_cast<uint64_t>(StarTileRows) * 65ull * sizeof(uint32_t))
+        : 64ull;
     EnsureDeviceBufferCapacity(StellarTileBinsBuffer, std::max<uint64_t>(64ull, StarTileBytes), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
     if (OutputPixelBuffer.BufferHandle == VK_NULL_HANDLE ||
         (CopyToReadbackStaging && OutputReadbackStagingBuffer.HostAddress == nullptr) ||
@@ -6085,9 +8593,12 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         GBufPosMaskBuffer.BufferHandle == VK_NULL_HANDLE ||
         PongShadowAoBuffer.BufferHandle == VK_NULL_HANDLE ||
         PongIndirectIrradianceBuffer.BufferHandle == VK_NULL_HANDLE ||
-        GlobalDistanceFieldBuffer.BufferHandle == VK_NULL_HANDLE ||
-        GlobalRadiosityFieldBuffer.BufferHandle == VK_NULL_HANDLE ||
-        GlobalSurfaceShellBuffer.BufferHandle == VK_NULL_HANDLE ||
+        PingDirectDiffuseBuffer.BufferHandle == VK_NULL_HANDLE ||
+        PongDirectDiffuseBuffer.BufferHandle == VK_NULL_HANDLE ||
+        TemporalIndirectBufferA.BufferHandle == VK_NULL_HANDLE ||
+        TemporalIndirectBufferB.BufferHandle == VK_NULL_HANDLE ||
+        TemporalMomentsBufferA.BufferHandle == VK_NULL_HANDLE ||
+        TemporalMomentsBufferB.BufferHandle == VK_NULL_HANDLE ||
         CloudRadiometricBuffer.BufferHandle == VK_NULL_HANDLE ||
         StellarTileBinsBuffer.BufferHandle == VK_NULL_HANDLE)
     {
@@ -6137,121 +8648,73 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         ? SolarSolved.WorldDirectionToSun
         : Mathematics::NormalizeAxis(Scene.Sun.DirectionToSun, { 0.42f, -0.55f, 0.72f });
 
-    const bool DynamicInstancesChanged =
-        !Scene.ClusterInstances.empty() && SynchronizeLocalSdfResources(Scene);
-    const Mathematics::Axis3D DesiredClipFocus = ResolveDynamicClipFocusWorld(&Camera, Scene);
+    Mathematics::Axis3D DesiredClipFocus = ResolveDynamicClipFocusWorld(&Camera, Scene);
     const bool SunDirectionShifted = Mathematics::EvaluateDot(SunDir, LastSyncedSunDir) < 0.99995f;
+    (void)SynchronizeMaterialEntriesIfChanged(Scene);
+
+    const SolarShadowAlgorithm EffectiveShadowAlgorithm =
+        (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd)
+            ? SolarShadowAlgorithm::WideTreeRayQuery
+            : Config.ShadowAlgorithm;
+    const bool UsesRasterShadowCascades =
+        (Config.Engine == WorldRenderEngine::OpenPbrDirect) &&
+        (EffectiveShadowAlgorithm != SolarShadowAlgorithm::WideTreeRayQuery);
 
     uint32_t PrecomputeMask = 0u;
-    if (!ActiveClipFocusInitialized || !CascadeFocusInitialized || DynamicInstancesChanged)
+    if (UsesRasterShadowCascades)
     {
-        PrecomputeMask = kPrecomputeFullMask;
-    }
-    else
-    {
-        if (SunDirectionShifted)
+        if (!ActiveClipFocusInitialized || !CascadeFocusInitialized)
         {
-            PrecomputeMask |= (kPrecomputeFineShadow | kPrecomputeCoarseShadow | kPrecomputeRadiosity | kPrecomputeRadiosityFull | kPrecomputeSecondBounce);
+            PrecomputeMask = kPrecomputeFineShadow | kPrecomputeCoarseShadow;
         }
-        const bool UsesGdfDebug =
-            (Config.DebugChannel == DebugChannelFilteredAo) ||
-            (Config.DebugChannel >= DebugChannelDistanceHeat && Config.DebugChannel <= DebugChannelCascadeTint);
-        const bool UsesUnshadedDebug =
-            (Config.DebugChannel != 0u) && !UsesGdfDebug &&
-            !(Config.DebugChannel >= 8u && Config.DebugChannel <= 11u);
-        const bool DistanceRadiosityActive =
-            UsesGdfDebug ||
-            (!UsesUnshadedDebug &&
-             (Config.Engine == WorldRenderEngine::OpenPbrDirect ||
-              Config.Engine == WorldRenderEngine::RealTimeGiGtxLowEnd));
-        if (DistanceRadiosityActive)
+        else
         {
-            const Mathematics::Axis3D BoundsSpan    = Scene.SceneTree.RootBoundsMax - Scene.SceneTree.RootBoundsMin;
-            const float               MaxHalfExtent = 0.5f * std::max({ std::abs(BoundsSpan.X), std::abs(BoundsSpan.Y), std::abs(BoundsSpan.Z), 5.6f });
-            const float               FineGdfHalf   = std::round(std::clamp(MaxHalfExtent * 1.18f, 3.25f, 4.25f) * 8.0f) * 0.125f;
-            const float               CoarseGdfHalf = std::round(std::clamp(MaxHalfExtent * 1.15f, FineGdfHalf * 2.5f, 24.0f) * 8.0f) * 0.125f;
-            const float               FineVoxelM    = (2.0f * FineGdfHalf) / 64.0f;
-            const float               CoarseVoxelM  = (2.0f * CoarseGdfHalf) / 64.0f;
-
-            const bool UsesRadiosityField =
-                (Config.DebugChannel == 14u || Config.DebugChannel == 15u) ||
-                (!UsesUnshadedDebug && Config.Engine == WorldRenderEngine::RealTimeGiGtxLowEnd);
-
-            const float FineAxisDrift = std::max({
-                std::abs(DesiredClipFocus.X - CachedFineGdfCenterSpan[0]),
-                std::abs(DesiredClipFocus.Y - CachedFineGdfCenterSpan[1]),
-                std::abs(DesiredClipFocus.Z - CachedFineGdfCenterSpan[2]),
-            });
-            if (!FineToroidalValid || FineAxisDrift >= FineVoxelM * 4.35f)
+            if (SunDirectionShifted)
             {
-                PrecomputeMask |= kPrecomputeFineGdf;
-                if (UsesRadiosityField)
-                {
-                    PrecomputeMask |= kPrecomputeRadiosity;
-                    if (PendingRadiosityRefresh)
-                    {
-                        PrecomputeMask |= kPrecomputeRadiosityFull;
-                    }
-                    if (CopyToReadbackStaging)
-                    {
-                        PrecomputeMask |= kPrecomputeSecondBounce;
-                    }
-                }
-                else
-                {
-                    PendingRadiosityRefresh = true;
-                }
+                PrecomputeMask |= (kPrecomputeFineShadow | kPrecomputeCoarseShadow);
             }
-            else if (UsesRadiosityField && PendingRadiosityRefresh)
+            if (PendingTlasGpuCopy)
             {
-                PrecomputeMask |= (kPrecomputeRadiosity | kPrecomputeRadiosityFull);
-                if (CopyToReadbackStaging)
-                {
-                    PrecomputeMask |= kPrecomputeSecondBounce;
-                }
+                PrecomputeMask |= kPrecomputeFineShadow;
             }
 
-            const float CoarseAxisDrift = std::max({
-                std::abs(DesiredClipFocus.X - CachedCoarseGdfCenterSpan[0]),
-                std::abs(DesiredClipFocus.Y - CachedCoarseGdfCenterSpan[1]),
-                std::abs(DesiredClipFocus.Z - CachedCoarseGdfCenterSpan[2]),
-            });
-            if (!CoarseToroidalValid ||
-                (MaxHalfExtent > CoarseGdfHalf && CoarseAxisDrift >= CoarseVoxelM * 4.35f))
+            // Scroll the Fine Sun Shadow Cascade ONLY when solar irradiance is active and focus leaves its core.
+            const bool HasActiveSolarIrradiance =
+                AtmoActive ||
+                (Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f;
+            if (HasActiveSolarIrradiance)
             {
-                PrecomputeMask |= kPrecomputeCoarseGdf;
+                constexpr float FineSunHalfMeters = 6.00f;
+                const Mathematics::Axis3D SceneObjectAnchor = ResolveDynamicClipFocusWorld(nullptr, Scene);
+                const float FocusFromObject = std::max({
+                    std::abs(DesiredClipFocus.X - SceneObjectAnchor.X),
+                    std::abs(DesiredClipFocus.Y - SceneObjectAnchor.Y),
+                    std::abs(DesiredClipFocus.Z - SceneObjectAnchor.Z),
+                });
+                const Mathematics::Axis3D DesiredFineShadowAnchor =
+                    (FocusFromObject <= FineSunHalfMeters * 0.55f) ? SceneObjectAnchor : DesiredClipFocus;
+                const float FineShadowDrift = std::max({
+                    std::abs(DesiredFineShadowAnchor.X - LastFineShadowFocusWorld.X),
+                    std::abs(DesiredFineShadowAnchor.Y - LastFineShadowFocusWorld.Y),
+                    std::abs(DesiredFineShadowAnchor.Z - LastFineShadowFocusWorld.Z),
+                });
+                if (FineShadowDrift >= FineSunHalfMeters * 0.55f)
+                {
+                    PrecomputeMask |= kPrecomputeFineShadow;
+                }
             }
-        }
-
-        // Scroll the Fine Sun Shadow Cascade when the camera focus navigates outside its active core,
-        // while keeping it anchored with wide hysteresis near foreground subjects (zero shimmer or redundant bakes).
-        constexpr float FineSunHalfMeters = 6.00f;
-        const Mathematics::Axis3D SceneObjectAnchor = ResolveDynamicClipFocusWorld(nullptr, Scene);
-        const float FocusFromObject = std::max({
-            std::abs(DesiredClipFocus.X - SceneObjectAnchor.X),
-            std::abs(DesiredClipFocus.Y - SceneObjectAnchor.Y),
-            std::abs(DesiredClipFocus.Z - SceneObjectAnchor.Z),
-        });
-        const Mathematics::Axis3D DesiredFineShadowAnchor =
-            (FocusFromObject <= FineSunHalfMeters * 0.55f) ? SceneObjectAnchor : DesiredClipFocus;
-        const float FineShadowDrift = std::max({
-            std::abs(DesiredFineShadowAnchor.X - LastFineShadowFocusWorld.X),
-            std::abs(DesiredFineShadowAnchor.Y - LastFineShadowFocusWorld.Y),
-            std::abs(DesiredFineShadowAnchor.Z - LastFineShadowFocusWorld.Z),
-        });
-        if (FineShadowDrift >= FineSunHalfMeters * 0.55f)
-        {
-            PrecomputeMask |= kPrecomputeFineShadow;
         }
     }
 
-    if (ShadowCascadeProgramHandle != UINT32_MAX && PrecomputeMask != 0u)
+    const bool SunHasEnergy =
+        AtmoActive ||
+        (Scene.Sun.SolarIrradiance.R + Scene.Sun.SolarIrradiance.G + Scene.Sun.SolarIrradiance.B) > 1.0e-5f;
+    if (UsesRasterShadowCascades && SunHasEnergy && PrecomputeMask != 0u && EnsureShadowCascadeProgram())
     {
         ActiveClipFocusWorld       = DesiredClipFocus;
         ActiveClipFocusInitialized = true;
         const auto PreSyncStart = std::chrono::steady_clock::now();
-        const bool RebuildGdf   = ((PrecomputeMask & (kPrecomputeFineGdf | kPrecomputeCoarseGdf)) != 0u);
-        (void)DispatchGpuScenePrecompute(Scene, RebuildGdf, PrecomputeMask);
+        (void)DispatchGpuScenePrecompute(Scene, PrecomputeMask);
         const auto PreSyncEnd = std::chrono::steady_clock::now();
         LastViewportTiming.SceneSyncGpuMs += static_cast<float>(
             std::chrono::duration<double, std::milli>(PreSyncEnd - PreSyncStart).count());
@@ -6337,21 +8800,21 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.LightGlassMaterialDebug[2] = UploadedMaterialCount;
     Uniforms.LightGlassMaterialDebug[3] = Config.DebugChannel;
 
-    const uint32_t EngineOrdinal   = static_cast<uint32_t>(Config.Engine);
-    const uint32_t PenumbraOrdinal = static_cast<uint32_t>(Config.SdfPenumbraMode);
+    const uint32_t EngineOrdinal     = static_cast<uint32_t>(Config.Engine);
+    const uint32_t SurfelTierOrdinal = static_cast<uint32_t>(Config.SurfelGiTier);
     const bool CameraOrModeShifted =
         EngineOrdinal != LastEngineOrdinal ||
-        PenumbraOrdinal != LastPenumbraOrdinal ||
+        SurfelTierOrdinal != LastSurfelTierOrdinal ||
         Mathematics::EvaluateLengthSquared(Camera.CameraOrigin - LastCameraOrigin) > 1.0e-7f ||
         Mathematics::EvaluateLengthSquared(Basis.ForwardAxis - LastCameraForward) > 1.0e-7f;
     if (CameraOrModeShifted || EngineOrdinal < static_cast<uint32_t>(WorldRenderEngine::PathTracerGameRealtime))
     {
         ProgressiveSampleCount = 0u;
     }
-    LastEngineOrdinal   = EngineOrdinal;
-    LastPenumbraOrdinal = PenumbraOrdinal;
-    LastCameraOrigin    = Camera.CameraOrigin;
-    LastCameraForward   = Basis.ForwardAxis;
+    LastEngineOrdinal     = EngineOrdinal;
+    LastSurfelTierOrdinal = SurfelTierOrdinal;
+    LastCameraOrigin      = Camera.CameraOrigin;
+    LastCameraForward     = Basis.ForwardAxis;
 
     // Progressive PT: accumulate PathTraceSamples spp per dispatch (clamped to the convergence
     // target when one is set); the editor keeps dispatching until the target is reached.
@@ -6376,7 +8839,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     }
 
     Uniforms.EngineShadowReflPad[0] = EngineOrdinal;
-    Uniforms.EngineShadowReflPad[1] = static_cast<uint32_t>(Config.ShadowAlgorithm);
+    Uniforms.EngineShadowReflPad[1] = static_cast<uint32_t>(EffectiveShadowAlgorithm);
     Uniforms.EngineShadowReflPad[2] = static_cast<uint32_t>(Config.ReflectionSource);
     Uniforms.EngineShadowReflPad[3] = EffectiveTickOrSample;
 
@@ -6415,7 +8878,6 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.AtmosphereMaskPad[3] =
         (Config.ReflectionsEnabled     ? 0u : 2u) |
         (Config.RaytracingEnabled      ? 0u : 8u) |
-        ((static_cast<uint32_t>(Config.SdfPenumbraMode) & 0x7u) << 16u) |
         ((static_cast<uint32_t>(Config.GiCandidate) & 0x3u) << 20u) |
         (Config.NaniteWireframeOverlay ? (1u << 22u) : 0u);
 
@@ -6436,95 +8898,88 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         }
 
         auto& C = Uniforms.CloudParams;
-        C.OriginTimeVector[0]    = Camera.CameraOrigin.X;
-        C.OriginTimeVector[1]    = Camera.CameraOrigin.Y;
-        C.OriginTimeVector[2]    = Camera.CameraOrigin.Z;
-        C.OriginTimeVector[3]    = Atmo.SimulationSeconds;
-        C.SunAxisToggle[0]       = SunDir.X;
-        C.SunAxisToggle[1]       = SunDir.Y;
-        C.SunAxisToggle[2]       = SunDir.Z;
-        C.SunAxisToggle[3]       = Deck.CloudsEnabled ? 1.0f : 0.0f;
-        C.SolarIrradianceExt[0]  = EffectiveSunIrrad.R;
-        C.SolarIrradianceExt[1]  = EffectiveSunIrrad.G;
-        C.SolarIrradianceExt[2]  = EffectiveSunIrrad.B;
-        C.SolarIrradianceExt[3]  = Atmo.Medium.PlanetRadiusMeters;
-        C.SkyColorWind[0]        = Scene.SkyRadiance.R;
-        C.SkyColorWind[1]        = Scene.SkyRadiance.G;
-        C.SkyColorWind[2]        = Scene.SkyRadiance.B;
-        C.SkyColorWind[3]        = Deck.FollowWindEnabled ? 1.0f : 0.0f;
-        C.DeckGeometry[0]        = std::clamp(Deck.CloudFloorMeters, 100.0f, std::max(200.0f, Deck.DeckCeilingMeters - 100.0f));
-        C.DeckGeometry[1]        = Deck.LayerThicknessMeters;
-        C.DeckGeometry[2]        = Deck.CloudFraction;
-        C.DeckGeometry[3]        = Deck.ExtinctionMultiplier;
-        C.DeckOptics[0]          = Deck.FeatureScaleMultiplier;
-        C.DeckOptics[1]          = Deck.AnvilTopSpread;
-        C.DeckOptics[2]          = Deck.ForwardScatterAnisotropy;
-        C.DeckOptics[3]          = Deck.WindShearPerKilometer;
-        C.WindVectorOcclude[0]   = DeckWind.VelocityMetersPerSec.X;
-        C.WindVectorOcclude[1]   = DeckWind.VelocityMetersPerSec.Y;
-        C.WindVectorOcclude[2]   = Deck.CloudShadow.ShadowEnabled ? 1.0f : 0.0f;
-        C.WindVectorOcclude[3]   = Atmo.LocalCloud.LocalEnabled ? 1.0f : 0.0f;
-        C.LocalCenterExt[0]      = Atmo.LocalCloud.VolumeCenterMeters.X;
-        C.LocalCenterExt[1]      = Atmo.LocalCloud.VolumeCenterMeters.Y;
-        C.LocalCenterExt[2]      = Atmo.LocalCloud.VolumeCenterMeters.Z;
-        C.LocalCenterExt[3]      = Atmo.LocalCloud.FeatureScaleMeters;
-        C.LocalExtentFraction[0] = Atmo.LocalCloud.HalfExtentMeters.X;
-        C.LocalExtentFraction[1] = Atmo.LocalCloud.HalfExtentMeters.Y;
-        C.LocalExtentFraction[2] = Atmo.LocalCloud.HalfExtentMeters.Z;
-        C.LocalExtentFraction[3] = Atmo.LocalCloud.CloudFraction;
-        C.LocalDensityPhase[0]   = Atmo.LocalCloud.ExtinctionMultiplier;
-        C.LocalDensityPhase[1]   = Atmo.LocalCloud.ForwardScatterAnisotropy;
-        C.LocalDensityPhase[2]   = static_cast<float>(WidthPx);
-        C.LocalDensityPhase[3]   = static_cast<float>(HeightPx);
-        C.FormationOptics[0]     = static_cast<float>(static_cast<uint32_t>(Deck.Category));
-        C.FormationOptics[1]     = Deck.WindVeerDegreesPerKm * Constants::DegToRadFloat;
-        C.FormationOptics[2]     = std::max(Deck.WindTurbulence, DeckWind.TurbulenceScalar);
-        C.CloudShadowOptics[0]   = Deck.CloudShadow.ShadowFraction;
-        C.CloudShadowOptics[1]   = Deck.CloudShadow.ShadowDensityMultiplier;
-        C.CloudShadowOptics[2]   = Deck.CloudShadow.ShadowScale;
-        C.CloudShadowOptics[3]   = Deck.CloudShadow.ShadowAnvil;
-        C.CloudPassControl[0]    = (AtmoActive && Deck.CloudsEnabled) ? static_cast<float>(CloudW) : 0.0f;
-        C.CloudPassControl[1]    = (AtmoActive && Deck.CloudsEnabled) ? static_cast<float>(CloudH) : 0.0f;
-        const uint32_t EffSteps  = IsHwGpu
-            ? std::clamp(std::max(Deck.CloudMarchSteps, 64u), 48u, 128u)
-            : std::clamp(Deck.CloudMarchSteps, 24u, 36u);
-        C.CloudPassControl[2]    = static_cast<float>(EffSteps);
+        C.OriginTimeVector[0]       = Camera.CameraOrigin.X;
+        C.OriginTimeVector[1]       = Camera.CameraOrigin.Y;
+        C.OriginTimeVector[2]       = Camera.CameraOrigin.Z;
+        C.OriginTimeVector[3]       = Deck.FollowWindEnabled ? Atmo.SimulationSeconds : 0.0f;
+        C.SunAxisToggle[0]          = SunDir.X;
+        C.SunAxisToggle[1]          = SunDir.Y;
+        C.SunAxisToggle[2]          = SunDir.Z;
+        C.SunAxisToggle[3]          = Deck.CloudsEnabled ? 1.0f : 0.0f;
+        C.SolarIrradianceExt[0]     = EffectiveSunIrrad.R * 0.44f;
+        C.SolarIrradianceExt[1]     = EffectiveSunIrrad.G * 0.44f;
+        C.SolarIrradianceExt[2]     = EffectiveSunIrrad.B * 0.44f;
+        C.SolarIrradianceExt[3]     = std::max(500000.0f, Atmo.Medium.PlanetRadiusMeters);
+        C.DeckGeometry[0]           = std::clamp(Deck.CloudFloorMeters, 50.0f, std::max(200.0f, Deck.DeckCeilingMeters - 50.0f));
+        C.DeckGeometry[1]           = std::max(50.0f, Deck.LayerThicknessMeters);
+        C.DeckGeometry[2]           = std::clamp(Deck.CloudFraction, 0.0f, 1.0f);
+        C.DeckGeometry[3]           = std::max(0.0f, Deck.ExtinctionMultiplier);
+        C.FormationOptics[0]        = static_cast<float>(static_cast<uint32_t>(Deck.Category));
+        C.FormationOptics[1]        = std::max(0.30f, Deck.FeatureScaleMultiplier);
+        C.FormationOptics[2]        = std::clamp(Deck.ForwardScatterAnisotropy, 0.0f, 0.95f);
 
-        const auto BaseCloudWind = Deck.FollowWindEnabled
-            ? AtmosphericWindSolver::ResolveWindSample(
-                  Atmo.Wind, Deck.WindSpeedMetersPerSecond, Deck.WindBearingDegrees,
-                  Deck.WindSource, { 0.0f, 0.0f, Deck.CloudFloorMeters }, Deck.CloudFloorMeters,
-                  Atmo.SimulationSeconds)
-            : ResolvedWindSample {};
-        C.CloudPassControl[3] = Basis.TanHalfFovY;
-        C.WindForceMeta[0]    = 1600.0f;
-        C.WindForceMeta[1]    = BaseCloudWind.VelocityMetersPerSec.X;
-        C.WindForceMeta[2]    = BaseCloudWind.VelocityMetersPerSec.Y;
-        C.WindForceMeta[3]    = Atmo.Medium.ObserverAltitudeMeters;
+        float DeckWindVX = DeckWind.VelocityMetersPerSec.X;
+        float DeckWindVY = DeckWind.VelocityMetersPerSec.Y;
+        if (!Deck.FollowWindEnabled)
+        {
+            const float BearRad = Deck.WindBearingDegrees * Constants::DegToRadFloat;
+            DeckWindVX = std::cos(BearRad) * Deck.WindSpeedMetersPerSecond;
+            DeckWindVY = -std::sin(BearRad) * Deck.WindSpeedMetersPerSecond;
+        }
+        C.WindVectorOcclude[0]      = DeckWindVX;
+        C.WindVectorOcclude[1]      = DeckWindVY;
+        C.WindVectorOcclude[2]      = Deck.CloudShadow.ShadowEnabled ? 1.0f : 0.0f;
+        C.WindVectorOcclude[3]      = std::clamp(Deck.CloudShadow.ShadowDensityMultiplier, 0.0f, 1.0f);
 
-        const float CloudSolarScale = std::max(0.0f, Atmo.Solar.SolarIntensityMultiplier * Atmo.Medium.SkyBrightnessMultiplier * 0.72f);
-        C.CloudToaSolarIrrad[0] = SolarSolved.EffectiveSolarTint.R * CloudSolarScale;
-        C.CloudToaSolarIrrad[1] = SolarSolved.EffectiveSolarTint.G * CloudSolarScale;
-        C.CloudToaSolarIrrad[2] = SolarSolved.EffectiveSolarTint.B * CloudSolarScale;
-        C.CloudToaSolarIrrad[3] = 0.04f;
-        const float AmbGain     = CloudSolarScale / 16.0f;
-        C.CloudSkyAmbient[0]    = 0.37f * AmbGain * Atmo.Medium.SkyTint.R;
-        C.CloudSkyAmbient[1]    = 0.46f * AmbGain * Atmo.Medium.SkyTint.G;
-        C.CloudSkyAmbient[2]    = 0.62f * AmbGain * Atmo.Medium.SkyTint.B;
-        C.CloudSkyAmbient[3]    = IsHwGpu ? 8.0f : 4.0f;
-        C.CloudAtmoStrengths[0] = Atmo.Medium.RayleighStrength;
-        C.CloudAtmoStrengths[1] = Atmo.Medium.MieStrength;
-        C.CloudAtmoStrengths[2] = Atmo.Medium.OzoneStrength;
-        C.CloudAtmoStrengths[3] = Atmo.Medium.AtmosphereThicknessMeters;
-        C.CloudAirScalesCyclone[0] = Atmo.Medium.RayleighScaleHeightMeters;
-        C.CloudAirScalesCyclone[1] = Atmo.Medium.MieScaleHeightMeters;
-        C.CloudAirScalesCyclone[2] = 28.0f;
-        C.CloudAirScalesCyclone[3] = 22000.0f;
+        C.CloudPassControl[0]       = (AtmoActive && Deck.CloudsEnabled) ? static_cast<float>(CloudW) : 0.0f;
+        C.CloudPassControl[1]       = (AtmoActive && Deck.CloudsEnabled) ? static_cast<float>(CloudH) : 0.0f;
+        C.CloudPassControl[2]       = static_cast<float>(std::clamp(Deck.CloudMarchSteps, 16u, 64u));
+        C.CloudPassControl[3]       = static_cast<float>(std::clamp(Deck.LightMarchTaps, 3u, 5u));
+
+        C.WindForceMeta[0]          = Deck.WindShearPerKilometer;
+        C.WindForceMeta[1]          = Deck.WindVeerDegreesPerKm * Constants::DegToRadFloat;
+        C.WindForceMeta[2]          = std::max(Deck.WindTurbulence, DeckWind.TurbulenceScalar);
+        C.WindForceMeta[3]          = std::max(0.0f, Atmo.Medium.ObserverAltitudeMeters);
+
+        C.CloudAtmoStrengths[0]     = Atmo.Medium.RayleighStrength;
+        C.CloudAtmoStrengths[1]     = Atmo.Medium.MieStrength;
+        C.CloudAtmoStrengths[2]     = Atmo.Medium.OzoneStrength;
+        C.CloudAtmoStrengths[3]     = Atmo.Medium.AtmosphereThicknessMeters;
+
+        C.CloudAirScalesCyclone[0]  = Atmo.Medium.RayleighScaleHeightMeters;
+        C.CloudAirScalesCyclone[1]  = Atmo.Medium.MieScaleHeightMeters;
+        C.CloudAirScalesCyclone[2]  = std::clamp(Deck.AnvilTopSpread, 0.0f, 1.0f);
+        C.CloudAirScalesCyclone[3]  = std::max(0.0f, Deck.SkyAmbientGain);
+
+        C.CloudPhaseAbsorbPowder[0] = std::clamp(Deck.BackScatterAnisotropy, 0.0f, 0.90f);
+        C.CloudPhaseAbsorbPowder[1] = std::clamp(Deck.PhaseLobeBlend, 0.0f, 1.0f);
+        C.CloudPhaseAbsorbPowder[2] = std::max(0.0f, Deck.AbsorptionRatio);
+        C.CloudPhaseAbsorbPowder[3] = std::clamp(Deck.PowderStrength, 0.0f, 1.0f);
+
+        C.CloudAlbedoErosion[0]     = std::max(0.0f, Deck.CloudAlbedo.R);
+        C.CloudAlbedoErosion[1]     = std::max(0.0f, Deck.CloudAlbedo.G);
+        C.CloudAlbedoErosion[2]     = std::max(0.0f, Deck.CloudAlbedo.B);
+        C.CloudAlbedoErosion[3]     = std::clamp(Deck.ErosionDetail, 0.0f, 1.0f);
+
+        if (AtmoActive)
+        {
+            const float DayFade = std::clamp(SunDir.Z * 3.5f + 0.15f, 0.02f, 1.0f);
+            C.CloudSkyAmbient[0] = 0.24f * DayFade * Atmo.Medium.SkyTint.R;
+            C.CloudSkyAmbient[1] = 0.36f * DayFade * Atmo.Medium.SkyTint.G;
+            C.CloudSkyAmbient[2] = 0.56f * DayFade * Atmo.Medium.SkyTint.B;
+        }
+        else
+        {
+            C.CloudSkyAmbient[0] = Scene.SkyRadiance.R;
+            C.CloudSkyAmbient[1] = Scene.SkyRadiance.G;
+            C.CloudSkyAmbient[2] = Scene.SkyRadiance.B;
+        }
+        C.CloudSkyAmbient[3] = 0.0f;
 
         uint32_t LocalCloudCount = 0u;
         auto PackLocalCloud = [&](const BoundedCloudVolume& Vol)
         {
-            if (LocalCloudCount >= 8u || !Vol.LocalEnabled || Vol.CloudFraction <= 0.01f || Vol.ExtinctionMultiplier <= 0.01f)
+            if (LocalCloudCount >= 8u || !Vol.LocalEnabled || Vol.CloudFraction <= 0.001f || Vol.ExtinctionMultiplier <= 0.001f)
             {
                 return;
             }
@@ -6535,26 +8990,26 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                       Atmo.SimulationSeconds)
                 : ResolvedWindSample {};
             auto& Dst = C.LocalClouds[LocalCloudCount++];
-            Dst.CenterShape[0]          = Vol.VolumeCenterMeters.X;
-            Dst.CenterShape[1]          = Vol.VolumeCenterMeters.Y;
-            Dst.CenterShape[2]          = Vol.VolumeCenterMeters.Z;
-            Dst.CenterShape[3]          = static_cast<float>(static_cast<uint32_t>(Vol.Shape));
-            Dst.HalfExtentYaw[0]        = Vol.HalfExtentMeters.X;
-            Dst.HalfExtentYaw[1]        = Vol.HalfExtentMeters.Y;
-            Dst.HalfExtentYaw[2]        = Vol.HalfExtentMeters.Z;
-            Dst.HalfExtentYaw[3]        = Vol.YawDegrees * Constants::DegToRadFloat;
-            Dst.DensityCovScaleSides[0] = Vol.ExtinctionMultiplier;
-            Dst.DensityCovScaleSides[1] = Vol.CloudFraction;
-            Dst.DensityCovScaleSides[2] = 1.0f / std::max(2.0f, Vol.FeatureScaleMeters);
-            Dst.DensityCovScaleSides[3] = static_cast<float>(std::clamp(Vol.PrismSides, 3u, 16u));
-            Dst.WindVelCurl[0]          = W.VelocityMetersPerSec.X;
-            Dst.WindVelCurl[1]          = W.VelocityMetersPerSec.Y;
-            Dst.WindVelCurl[2]          = W.VelocityMetersPerSec.Z;
-            Dst.WindVelCurl[3]          = W.CurlScalar;
-            Dst.SoftAnisoPad[0]         = Vol.EdgeSoftness;
-            Dst.SoftAnisoPad[1]         = Vol.ForwardScatterAnisotropy;
-            Dst.SoftAnisoPad[2]         = Vol.FollowWindEnabled ? 1.0f : 0.0f;
-            Dst.SoftAnisoPad[3]         = 0.0f;
+            Dst.CenterShape[0]           = Vol.VolumeCenterMeters.X;
+            Dst.CenterShape[1]           = Vol.VolumeCenterMeters.Y;
+            Dst.CenterShape[2]           = Vol.VolumeCenterMeters.Z;
+            Dst.CenterShape[3]           = static_cast<float>(static_cast<uint32_t>(Vol.Shape));
+            Dst.HalfExtentYaw[0]         = Vol.HalfExtentMeters.X;
+            Dst.HalfExtentYaw[1]         = Vol.HalfExtentMeters.Y;
+            Dst.HalfExtentYaw[2]         = Vol.HalfExtentMeters.Z;
+            Dst.HalfExtentYaw[3]         = Vol.YawDegrees * Constants::DegToRadFloat;
+            Dst.DensityCovScaleSides[0]  = Vol.ExtinctionMultiplier;
+            Dst.DensityCovScaleSides[1]  = Vol.CloudFraction;
+            Dst.DensityCovScaleSides[2]  = std::max(0.5f, Vol.FeatureScaleMeters);
+            Dst.DensityCovScaleSides[3]  = static_cast<float>(std::clamp(Vol.PrismSides, 3u, 16u));
+            Dst.WindVelCurl[0]           = W.VelocityMetersPerSec.X;
+            Dst.WindVelCurl[1]           = W.VelocityMetersPerSec.Y;
+            Dst.WindVelCurl[2]           = W.VelocityMetersPerSec.Z;
+            Dst.WindVelCurl[3]           = std::clamp(Vol.EdgeSoftness, 0.02f, 1.0f);
+            Dst.FormErosionAnisoSteps[0] = static_cast<float>(static_cast<uint32_t>(Vol.Form));
+            Dst.FormErosionAnisoSteps[1] = std::clamp(Vol.ErosionDetail, 0.0f, 1.0f);
+            Dst.FormErosionAnisoSteps[2] = std::clamp(Vol.ForwardScatterAnisotropy, 0.0f, 0.95f);
+            Dst.FormErosionAnisoSteps[3] = static_cast<float>(std::clamp(Vol.MarchSteps, 16u, 48u));
         };
         if (Atmo.LocalCloud.LocalEnabled)
         {
@@ -6595,7 +9050,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         uint32_t LocalFogCount = 0u;
         for (const auto& Vol : Fg.LocalFogs)
         {
-            if (LocalFogCount >= 8u || !Vol.Enabled || Vol.Density <= 1.0e-4f || Vol.Coverage <= 1.0e-4f)
+            if (LocalFogCount >= 8u || !Vol.Enabled || Vol.Density <= 1.0e-4f)
             {
                 continue;
             }
@@ -6615,22 +9070,26 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             Dst.HalfExtentYaw[2]        = Vol.HalfExtentMeters.Z;
             Dst.HalfExtentYaw[3]        = Vol.YawDegrees * Constants::DegToRadFloat;
             Dst.DensityCovScaleSides[0] = Vol.Density;
-            Dst.DensityCovScaleSides[1] = Vol.Coverage;
-            Dst.DensityCovScaleSides[2] = 1.0f / std::max(1.5f, Vol.FeatureScaleMeters);
+            Dst.DensityCovScaleSides[1] = std::clamp(Vol.Coverage, 0.0f, 1.0f);
+            Dst.DensityCovScaleSides[2] = std::max(0.25f, Vol.FeatureScaleMeters);
             Dst.DensityCovScaleSides[3] = static_cast<float>(std::clamp(Vol.PrismSides, 3u, 16u));
             Dst.WindVelCurl[0]          = FW.VelocityMetersPerSec.X;
             Dst.WindVelCurl[1]          = FW.VelocityMetersPerSec.Y;
             Dst.WindVelCurl[2]          = FW.VelocityMetersPerSec.Z;
-            Dst.WindVelCurl[3]          = FW.CurlScalar;
+            Dst.WindVelCurl[3]          = std::clamp(Vol.EdgeSoftness, 0.01f, 1.0f);
             Dst.TintAniso[0]            = Vol.FogTint.R;
             Dst.TintAniso[1]            = Vol.FogTint.G;
             Dst.TintAniso[2]            = Vol.FogTint.B;
-            Dst.TintAniso[3]            = Vol.AnisotropyG;
+            Dst.TintAniso[3]            = std::clamp(Vol.AnisotropyG, -0.95f, 0.95f);
+            Dst.AbsorbShadowFalloffSteps[0]     = std::max(0.0f, Vol.AbsorptionRatio);
+            Dst.AbsorbShadowFalloffSteps[1]     = Vol.SelfShadowEnabled ? 1.0f : 0.0f;
+            Dst.AbsorbShadowFalloffSteps[2]     = Vol.DensityFalloffEnabled ? 1.0f : 0.0f;
+            Dst.AbsorbShadowFalloffSteps[3]     = static_cast<float>(std::clamp(Vol.MarchSteps, 16u, 48u));
         }
         F.FogMeta[0] = static_cast<float>(LocalFogCount);
-        F.FogMeta[1] = Fg.AerialFog.ScaleHeightMeters;
-        F.FogMeta[2] = (LocalFogCount > 0u) ? Fg.LocalFogs[0].EdgeSoftness : 0.35f;
-        F.FogMeta[3] = 0.0f;
+        F.FogMeta[1] = std::max(50.0f, Fg.AerialFog.ScaleHeightMeters);
+        F.FogMeta[2] = std::clamp(Fg.AerialFog.AnisotropyG, 0.0f, 0.95f);
+        F.FogMeta[3] = std::max(0.0f, Fg.AerialFog.SkyLightGain);
 
         F.GodRayParams0[0] = Fg.GodRays.Enabled ? 1.0f : 0.0f;
         F.GodRayParams0[1] = Fg.GodRays.Intensity;
@@ -6644,6 +9103,11 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         F.GodRayTint[1]    = Fg.GodRays.ShaftTint.G;
         F.GodRayTint[2]    = Fg.GodRays.ShaftTint.B;
         F.GodRayTint[3]    = Fg.GodRays.Decay;
+
+        F.AerialTintPad[0] = std::max(0.0f, Fg.AerialFog.AerialTint.R);
+        F.AerialTintPad[1] = std::max(0.0f, Fg.AerialFog.AerialTint.G);
+        F.AerialTintPad[2] = std::max(0.0f, Fg.AerialFog.AerialTint.B);
+        F.AerialTintPad[3] = 0.0f;
 
         auto& Cel = Uniforms.CelestialParams;
         Cel.SunAxisRadius[0]    = SunDir.X;
@@ -6752,72 +9216,135 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
 
     constexpr uint64_t UniformStrideBytes = 8192ull;
 
-    // Refresh the 2-bounce 3D Radiosity Pyramid (~0.2 ms, zero triangle traversal) if dynamic luminaire/solar radiance shifted
-    {
-        auto HashMixBytes = [](uint64_t SeedVal, const void* BytesPtr, std::size_t ByteLen) -> uint64_t
-        {
-            const auto* Raw = static_cast<const uint8_t*>(BytesPtr);
-            for (std::size_t I = 0u; I < ByteLen; ++I)
-            {
-                SeedVal ^= static_cast<uint64_t>(Raw[I]);
-                SeedVal *= 1099511628211ull;
-            }
-            return SeedVal;
-        };
-        uint64_t LightingSig = 14695981039346656037ull;
-        LightingSig = HashMixBytes(LightingSig, Uniforms.SolarIrradiancePad, sizeof(Uniforms.SolarIrradiancePad));
-        LightingSig = HashMixBytes(LightingSig, Uniforms.SkyRadianceBvhCount, sizeof(float) * 3u);
-        LightingSig = HashMixBytes(LightingSig, Uniforms.AreaLights, sizeof(Uniforms.AreaLights));
-        LightingSig = HashMixBytes(LightingSig, &LightCount, sizeof(LightCount));
+    // Keep live emissive triangles/clusters, multi-world portals, clip planes & surfel field synchronized
+    SynchronizeStokesSurfelPortalBuffers(Scene);
 
-        if (Config.Engine != WorldRenderEngine::MatCap &&
-            GlobalDistanceFieldReady &&
-            UploadedBvhCount > 0u &&
-            LastRadiosityLightingSignature != 0ull &&
-            LightingSig != LastRadiosityLightingSignature)
+    // Sync live PhotometricRadiators (IES intensity/visibility/position) cleanly via host-visible buffer if mutated
+    {
+        uint64_t LivePhotoSig = Constants::Fnv1a64OffsetBasis;
+        auto MixU32 = [&](uint32_t V)
         {
-            const auto RadSyncStart = std::chrono::steady_clock::now();
-            (void)DispatchGpuScenePrecompute(Scene, false, kPrecomputeRadiosity | kPrecomputeRadiosityFull | kPrecomputeSecondBounce);
-            const auto RadSyncEnd = std::chrono::steady_clock::now();
-            LastViewportTiming.SceneSyncGpuMs += static_cast<float>(
-                std::chrono::duration<double, std::milli>(RadSyncEnd - RadSyncStart).count());
+            LivePhotoSig ^= static_cast<uint64_t>(V);
+            LivePhotoSig *= Constants::Fnv1a64Prime;
+        };
+        auto MixF32 = [&](float V)
+        {
+            uint32_t B = 0u;
+            std::memcpy(&B, &V, sizeof(B));
+            MixU32(B);
+        };
+        MixU32(static_cast<uint32_t>(Scene.PhotometricProfiles.size()));
+        MixU32(static_cast<uint32_t>(Scene.PhotometricRadiators.size()));
+        for (const auto& Profile : Scene.PhotometricProfiles)
+        {
+            if (!Profile.NormalizedCandela.empty())
+            {
+                MixF32(Profile.NormalizedCandela.front());
+                MixF32(Profile.NormalizedCandela[Profile.NormalizedCandela.size() / 2u]);
+                MixF32(Profile.NormalizedCandela.back());
+            }
         }
-        LastRadiosityLightingSignature = LightingSig;
+        for (const auto& Src : Scene.PhotometricRadiators)
+        {
+            MixF32(Src.PositionWorld.X);
+            MixF32(Src.PositionWorld.Y);
+            MixF32(Src.PositionWorld.Z);
+            MixF32(Src.RangeMeters);
+            MixF32(Src.BeamAxis.X);
+            MixF32(Src.BeamAxis.Y);
+            MixF32(Src.BeamAxis.Z);
+            MixF32(Src.PeakIntensityRgb.R);
+            MixF32(Src.PeakIntensityRgb.G);
+            MixF32(Src.PeakIntensityRgb.B);
+            MixU32(Src.ProfileOrdinal);
+        }
+        if (LivePhotoSig != CachedPhotometricSignature)
+        {
+            if (!Scene.PhotometricRadiators.empty())
+            {
+                std::vector<GpuPhotometricLamp64> GpuLamps(Scene.PhotometricRadiators.size());
+                for (std::size_t L = 0u; L < Scene.PhotometricRadiators.size(); ++L)
+                {
+                    const auto& Src = Scene.PhotometricRadiators[L];
+                    auto&       Dst = GpuLamps[L];
+                    Dst.PositionRange[0]      = Src.PositionWorld.X;
+                    Dst.PositionRange[1]      = Src.PositionWorld.Y;
+                    Dst.PositionRange[2]      = Src.PositionWorld.Z;
+                    Dst.PositionRange[3]      = Src.RangeMeters;
+                    Dst.BeamAxisRadius[0]     = Src.BeamAxis.X;
+                    Dst.BeamAxisRadius[1]     = Src.BeamAxis.Y;
+                    Dst.BeamAxisRadius[2]     = Src.BeamAxis.Z;
+                    Dst.BeamAxisRadius[3]     = Src.RadiusMeters;
+                    Dst.ZeroAzimuthProfile[0] = Src.ZeroAzimuthAxis.X;
+                    Dst.ZeroAzimuthProfile[1] = Src.ZeroAzimuthAxis.Y;
+                    Dst.ZeroAzimuthProfile[2] = Src.ZeroAzimuthAxis.Z;
+                    Dst.ZeroAzimuthProfile[3] = static_cast<float>(Src.ProfileOrdinal);
+                    Dst.PeakIntensityPad[0]   = Src.PeakIntensityRgb.R;
+                    Dst.PeakIntensityPad[1]   = Src.PeakIntensityRgb.G;
+                    Dst.PeakIntensityPad[2]   = Src.PeakIntensityRgb.B;
+                    Dst.PeakIntensityPad[3]   = 0.0f;
+                }
+                UploadHostVisibleBuffer(
+                    PhotometricLampEntryBuffer,
+                    GpuLamps.data(),
+                    static_cast<uint64_t>(GpuLamps.size()) * sizeof(GpuPhotometricLamp64),
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                UploadedPhotometricLamps = static_cast<uint32_t>(GpuLamps.size());
+            }
+            else
+            {
+                UploadedPhotometricLamps = 0u;
+            }
+            CachedPhotometricSignature = LivePhotoSig;
+            Uniforms.DenoiseStepParams[2] =
+                ((UploadedPhotometricProfiles & 0xFFFFu) << 16u) |
+                (UploadedPhotometricLamps & 0xFFFFu);
+        }
     }
 
-    const bool     SyncReadbackMode = CopyToReadbackStaging || (OutDisplayRgba8 != nullptr);
-    const uint32_t SlotIdx          = SyncReadbackMode ? 0u : LiveFrameCursor;
-    if (!SyncReadbackMode)
+    const bool     SyncReadbackMode      = CopyToReadbackStaging || (OutDisplayRgba8 != nullptr);
+    const bool     HighEndSingleInFlight =
+        (Config.Engine == WorldRenderEngine::RealTimeGiHighEnd) &&
+        (LowVramBudgetAdapter || PreviousGpuPassMilliseconds > 28.0f);
+    const uint32_t SlotIdx               = (SyncReadbackMode || HighEndSingleInFlight) ? 0u : LiveFrameCursor;
+    if (!SyncReadbackMode && !HighEndSingleInFlight)
     {
         LiveFrameCursor = (LiveFrameCursor + 1u) % kLiveFrameSlots;
     }
-    RetireLiveFrameSlot(SlotIdx, true);
+    if (HighEndSingleInFlight)
+    {
+        // High-End CWBVH8 GI runs 1 frame in-flight max so two heavy dispatches never stack back-to-back and starve Windows DWM!
+        FlushAllAsyncDispatches();
+    }
+    else
+    {
+        RetireLiveFrameSlot(SlotIdx, true);
+    }
     AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
-    EnsureBufferCapacity(ActiveSlot.UniformBuffer, UniformStrideBytes * 12ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    EnsureBufferCapacity(ActiveSlot.UniformBuffer, UniformStrideBytes * 22ull, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     if (ActiveSlot.UniformBuffer.HostAddress == nullptr)
     {
         return false;
     }
 
-    std::memcpy(&CachedFineToroidalMinCell[3], &ActiveAnalyticGroundPlaneZ, sizeof(float));
-    std::memcpy(&CachedCoarseToroidalMinCell[3], &ActiveAnalyticGroundMaterialSlot, sizeof(uint32_t));
-    std::memcpy(Uniforms.GlobalDistanceFineCenterSpan, CachedFineGdfCenterSpan, sizeof(CachedFineGdfCenterSpan));
-    std::memcpy(Uniforms.GlobalDistanceCoarseCenterSpan, CachedCoarseGdfCenterSpan, sizeof(CachedCoarseGdfCenterSpan));
-    std::memcpy(Uniforms.GlobalDistanceFineToroidalCell, CachedFineToroidalMinCell, sizeof(CachedFineToroidalMinCell));
-    std::memcpy(Uniforms.GlobalDistanceCoarseToroidalCell, CachedCoarseToroidalMinCell, sizeof(CachedCoarseToroidalMinCell));
-    Uniforms.GlobalDistanceSlabBounds[3] = 0u;
-    Uniforms.GlobalDistanceBakeControl[0] = 0u;
-    Uniforms.GlobalDistanceBakeControl[1] = 0u;
-    Uniforms.GlobalDistanceBakeControl[2] = GlobalDistanceFieldReady ? 1u : 0u;
-    // w: bit0 = XeGTAO enabled, bits 8..15 = XeGTAO strength x255/2 (0..2 range), bits 16..31 = LocalSdfInstanceCount
-    Uniforms.GlobalDistanceBakeControl[3] =
-        (Config.XeGtaoEnabled ? 1u : 0u) |
-        (static_cast<uint32_t>(std::clamp(Config.XeGtaoStrength, 0.0f, 2.0f) * 127.5f) << 8u) |
-        ((UploadedLocalSdfInstanceCount & 0xFFFFu) << 16u);
+    Uniforms.GiControlParams[0] = 0u;
+    Uniforms.GiControlParams[1] = 0u;
+    Uniforms.GiControlParams[2] = static_cast<uint32_t>(Config.SurfelGiTier);
+    // w: bit0 = Hi-Z GTAO enabled, bits 8..15 = Hi-Z GTAO strength x255/2 (0..2 range)
+    Uniforms.GiControlParams[3] =
+        (Config.HiZGtaoEnabled ? 1u : 0u) |
+        (static_cast<uint32_t>(std::clamp(Config.HiZGtaoStrength, 0.0f, 2.0f) * 127.5f) << 8u);
+
+    Uniforms.SurfelGiParams[0] = std::clamp(Config.SurfelGiIntensity, 0.0f, 4.0f);
+    Uniforms.SurfelGiParams[1] = std::clamp(Config.SurfelMaxTraceDistanceM, 2.0f, 128.0f);
+    Uniforms.SurfelGiParams[2] = std::clamp(Config.HiZGtaoSearchRadiusM, 0.1f, 8.0f);
+    Uniforms.SurfelGiParams[3] = BitCastU32ToF32(
+        (std::clamp(Config.HiZGtaoSliceCount, 1u, 8u) & 0xFFu) |
+        ((std::clamp(Config.HiZGtaoStepsPerSide, 2u, 16u) & 0xFFu) << 8u));
 
     Uniforms.SelectionOutlineSpan[0]       = 0u;
     Uniforms.SelectionOutlineSpan[1]       = 0u;
-    Uniforms.SelectionOutlineSpan[2]       = 0u;
+    Uniforms.SelectionOutlineSpan[2]       = std::clamp(Config.EmissiveShadowRayBudget, 1u, 8u);
     Uniforms.SelectionOutlineSpan[3]       = 0u;
     Uniforms.SelectionOutlineColorWidth[0] = std::pow(std::clamp(Config.SelectionOutlineColor.X, 0.0f, 1.0f), 2.2f);
     Uniforms.SelectionOutlineColorWidth[1] = std::pow(std::clamp(Config.SelectionOutlineColor.Y, 0.0f, 1.0f), 2.2f);
@@ -6830,13 +9357,13 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.PostProcessParams[2] = std::clamp(Config.PostProcessContrast, 0.25f, 2.5f);
     Uniforms.PostProcessParams[3] = std::clamp(Config.PostProcessVignette, 0.0f, 1.0f);
 
-    // Motion Blur post-pass parameters (0.000 ms overhead when disabled)
-    const bool MotionBlurActive =
+    // Motion Blur post-pass parameters (0.000 ms overhead when disabled; shader compiled lazily on first use)
+    const bool MotionBlurRequested =
         Config.MotionBlurEnabled &&
         Config.DebugChannel == 0u &&
-        MotionBlurProgramHandle != UINT32_MAX &&
         Config.MotionBlurIntensity > 1.0e-4f &&
         Config.MotionBlurShutterAngleDeg > 0.5f;
+    const bool MotionBlurActive = MotionBlurRequested && EnsureMotionBlurProgram();
     const float ShutterNorm = std::clamp(Config.MotionBlurShutterAngleDeg / 360.0f, 0.01f, 1.0f);
     Uniforms.MotionBlurParams0[0] = MotionBlurActive ? 1.0f : 0.0f;
     Uniforms.MotionBlurParams0[1] = ShutterNorm * std::clamp(Config.MotionBlurIntensity, 0.0f, 3.0f);
@@ -6862,6 +9389,51 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     Uniforms.PrevCameraUpPad[1]        = PrevMotionBlurCameraBasis.UpAxis.Y;
     Uniforms.PrevCameraUpPad[2]        = PrevMotionBlurCameraBasis.UpAxis.Z;
     Uniforms.PrevCameraUpPad[3]        = 0.0f;
+
+    // Upload dynamic cockpit display atlas (HMI + Cluster + Windshield HUD + On-Screen HUD) via host-visible memcpy (0 GPU stall!)
+    if (!Scene.CockpitDisplayAtlasRgba8.empty() &&
+        Scene.CockpitDisplayAtlasGeneration != CachedCockpitDisplayAtlasGen)
+    {
+        const uint64_t AtlasBytes = static_cast<uint64_t>(Scene.CockpitDisplayAtlasRgba8.size()) * sizeof(uint32_t);
+        UploadHostVisibleBuffer(
+            CockpitDisplayAtlasBuffer,
+            Scene.CockpitDisplayAtlasRgba8.data(),
+            AtlasBytes,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        CachedCockpitDisplayAtlasGen = Scene.CockpitDisplayAtlasGeneration;
+    }
+    for (uint32_t DispIdx = 0u; DispIdx < 4u; ++DispIdx)
+    {
+        const auto& SrcDisp = Scene.CockpitDisplays[DispIdx];
+        auto&       DstDisp = Uniforms.CockpitDisplays[DispIdx];
+        DstDisp.OriginGain[0] = SrcDisp.OriginWorld.X;
+        DstDisp.OriginGain[1] = SrcDisp.OriginWorld.Y;
+        DstDisp.OriginGain[2] = SrcDisp.OriginWorld.Z;
+        DstDisp.OriginGain[3] = SrcDisp.LuminanceGain;
+        DstDisp.RightWidth[0] = SrcDisp.RightAxisWorld.X;
+        DstDisp.RightWidth[1] = SrcDisp.RightAxisWorld.Y;
+        DstDisp.RightWidth[2] = SrcDisp.RightAxisWorld.Z;
+        DstDisp.RightWidth[3] = std::max(1.0e-3f, SrcDisp.WidthMeters);
+        DstDisp.UpHeight[0]   = SrcDisp.UpAxisWorld.X;
+        DstDisp.UpHeight[1]   = SrcDisp.UpAxisWorld.Y;
+        DstDisp.UpHeight[2]   = SrcDisp.UpAxisWorld.Z;
+        DstDisp.UpHeight[3]   = std::max(1.0e-3f, SrcDisp.HeightMeters);
+        const bool AtlasValid =
+            SrcDisp.Enabled &&
+            SrcDisp.WidthPx > 0u &&
+            SrcDisp.HeightPx > 0u &&
+            (static_cast<uint64_t>(SrcDisp.TexelOffset) +
+             static_cast<uint64_t>(SrcDisp.WidthPx) * static_cast<uint64_t>(SrcDisp.HeightPx)) <=
+                static_cast<uint64_t>(Scene.CockpitDisplayAtlasRgba8.size());
+        DstDisp.AtlasMeta[0] = SrcDisp.WidthPx;
+        DstDisp.AtlasMeta[1] = SrcDisp.HeightPx;
+        DstDisp.AtlasMeta[2] = SrcDisp.TexelOffset;
+        DstDisp.AtlasMeta[3] = (AtlasValid ? 1u : 0u) | (SrcDisp.AdditiveOptical ? 2u : 0u);
+    }
+    Uniforms.SelectionOutlineSpan[3] = (Config.SelectedClusterInstanceIndex != UINT32_MAX &&
+                                        Config.SelectedClusterInstanceIndex < 0x007FFFFEu)
+        ? (Config.SelectedClusterInstanceIndex + 1u)
+        : 0u;
     if (Config.SelectedClusterInstanceIndex != UINT32_MAX)
     {
         for (const ResidentClusterInstanceSpan& Span : ResidentClusterInstances)
@@ -6875,31 +9447,216 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         }
     }
 
+    Uniforms.GiPortalCounts[0]    = UploadedEmissiveClusterCount;
+    Uniforms.GiPortalCounts[1]    = ClusterVisStats.InstanceCount;
+    Uniforms.GiPortalCounts[2]    = UploadedSurfelCount;
+    Uniforms.GiPortalCounts[3]    = (UploadedPortalPairCount & 0xFFu) | ((UploadedClipRangeCount & 0xFFu) << 8u);
+    Uniforms.SurfelStepControl[0] = 0u;
+    Uniforms.SurfelStepControl[1] = UploadedEmissiveTriCount;
+    Uniforms.SurfelStepControl[2] = 1u;
+    Uniforms.SurfelStepControl[3] = UploadedCwbvhTlasNodeCount;
+
     const uint32_t EngIdxPre             = static_cast<uint32_t>(Config.Engine);
     const uint32_t DirectPbrOrdinalPre   = static_cast<uint32_t>(WorldRenderEngine::OpenPbrDirect);
-    const uint32_t LowEndGtxOrdinalPre   = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiGtxLowEnd);
+    const uint32_t SurfelGiOrdinalPre    = static_cast<uint32_t>(WorldRenderEngine::SurfelGi);
+    const uint32_t HighEndBvhOrdinalPre  = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiHighEnd);
     const bool     PathTracePre          = (EngIdxPre == 4u || EngIdxPre == 5u) && (Config.DebugChannel == 0u);
+
+    auto BuildLazyViewportSlots = []() -> std::array<VkDescriptorType, 53u>
+    {
+        return MakeWorldComputeSlotTypes();
+    };
+    // Keep Hardware Primary Vis active across Direct, Surfel GI, AND HighEnd CWBVH8 (0% visual loss; eliminates ~630k software primary rays/frame!).
+    // Fall back to full BVH primary only while a vehicle actively straddles a portal with half-space clip planes.
+    const bool     ActiveClipPlanes       = (UploadedClipRangeCount > 0u);
+    const bool     UseInstancedClusterVis =
+        InstancedClusterVisReady &&
+        !ForceLegacyFlatVisBuffer &&
+        (ClusterVisStats.TotalCandidateWorkItems > 0u) &&
+        (ClusterVisPipeline != VK_NULL_HANDLE);
     const bool     UseHardwarePrimaryVis =
         !PathTracePre &&
-        (EngIdxPre != 3u) &&
-        (PrimaryVisPipeline != VK_NULL_HANDLE) &&
-        (UploadedTriangleCount > 0u) &&
+        !ActiveClipPlanes &&
+        (UseInstancedClusterVis
+            ? true
+            : (PrimaryVisPipeline != VK_NULL_HANDLE && UploadedTriangleCount > 0u)) &&
         EnsurePrimaryVisTargets(WidthPx, HeightPx);
+    if (PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE || PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE)
+    {
+        if (!EnsurePrimaryVisTargets(1u, 1u) ||
+            PrimaryVisImage2D.ViewHandle == VK_NULL_HANDLE ||
+            PrimaryVisDepthImage2D.ViewHandle == VK_NULL_HANDLE)
+        {
+            return false;
+        }
+    }
+    ClusterVisStats.Active = UseHardwarePrimaryVis && UseInstancedClusterVis;
+
+    const bool CwbvhFastEligible =
+        (UploadedCwbvhTlasNodeCount > 0u) && !ActiveClipPlanes;
+    const bool UseHighEndFastCwbvh =
+        (EngIdxPre == HighEndBvhOrdinalPre) &&
+        CwbvhFastEligible &&
+        UseHardwarePrimaryVis &&
+        UseInstancedClusterVis &&
+        (UploadedPortalPairCount == 0u) &&
+        (GlassCount == 0u) &&
+        (Config.DebugChannel == 0u) &&
+        !Config.NaniteWireframeOverlay;
+
+    // Pre-register active non-SurfelGI compute pipelines lazily BEFORE opening Cmd (never compile SPIR-V inside an open command buffer!)
+    const auto LazyViewportSlots = BuildLazyViewportSlots();
+    if (DenoiseProgramHandle == UINT32_MAX)
+    {
+        HarvestBackgroundIsaPrewarm(true);
+        DenoiseProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportDenoiseCompute.comp.spv",
+            LazyViewportSlots,
+            "DenoiseCompositeEntry");
+        if (ActiveEventPump) ActiveEventPump();
+    }
+    if (EngIdxPre == HighEndBvhOrdinalPre && CwbvhFastEligible && HalfResHighEndGiProgramHandle == UINT32_MAX)
+    {
+        HarvestBackgroundIsaPrewarm(true);
+        HalfResHighEndGiProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportHalfResHighEndGiCompute.comp.spv",
+            LazyViewportSlots,
+            "HalfResHighEndGiEntry");
+        if (ActiveEventPump) ActiveEventPump();
+    }
+    if ((EngIdxPre == 4u || EngIdxPre == 5u) && Config.DebugChannel == 0u && ViewportPathTraceProgramHandle == UINT32_MAX)
+    {
+        HarvestBackgroundIsaPrewarm(true);
+        ViewportPathTraceProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportPathTraceCompute.comp.spv",
+            LazyViewportSlots,
+            "ViewportPathTraceEntry");
+        if (ActiveEventPump) ActiveEventPump();
+    }
+    if (UseHighEndFastCwbvh && HighEndFastCwbvhProgramHandle == UINT32_MAX)
+    {
+        const auto FastHighEndPath = CachedCompiledShaderDir / "WorldViewportHighEndFastCompute.comp.spv";
+        if (std::filesystem::exists(FastHighEndPath))
+        {
+            HarvestBackgroundIsaPrewarm(true);
+            HighEndFastCwbvhProgramHandle = DispatchEncoder.RegisterProgram(
+                FastHighEndPath,
+                LazyViewportSlots,
+                "HighEndFastCwbvhEntry");
+            if (ActiveEventPump) ActiveEventPump();
+        }
+    }
+    if (EngIdxPre == HighEndBvhOrdinalPre &&
+        (!UseHighEndFastCwbvh || HighEndFastCwbvhProgramHandle == UINT32_MAX) &&
+        HighEndBvhProgramHandle == UINT32_MAX)
+    {
+        HarvestBackgroundIsaPrewarm(true);
+        HighEndBvhProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportHighEndCompute.comp.spv",
+            LazyViewportSlots,
+            "HighEndBvhComputeEntry");
+        if (ActiveEventPump) ActiveEventPump();
+    }
+    const bool NeedsLegacyRadiometric =
+        (EngIdxPre != HighEndBvhOrdinalPre && !PathTracePre) ||
+        (EngIdxPre == HighEndBvhOrdinalPre && HighEndFastCwbvhProgramHandle == UINT32_MAX && HighEndBvhProgramHandle == UINT32_MAX) ||
+        (PathTracePre && ViewportPathTraceProgramHandle == UINT32_MAX);
+    if (NeedsLegacyRadiometric && RadiometricProgramHandle == UINT32_MAX)
+    {
+        HarvestBackgroundIsaPrewarm(true);
+        RadiometricProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportRadiometricCompute.comp.spv",
+            LazyViewportSlots,
+            "ComputeEntry");
+        if (ActiveEventPump) ActiveEventPump();
+    }
+    const bool NeedsLegacyHalfRes =
+        !PathTracePre &&
+        ((EngIdxPre != HighEndBvhOrdinalPre) || !CwbvhFastEligible);
+    if (NeedsLegacyHalfRes && HalfResIndirectProgramHandle == UINT32_MAX)
+    {
+        HarvestBackgroundIsaPrewarm(true);
+        HalfResIndirectProgramHandle = DispatchEncoder.RegisterProgram(
+            CachedCompiledShaderDir / "WorldViewportHalfResIndirectCompute.comp.spv",
+            LazyViewportSlots,
+            "HalfResIndirectEntry");
+        if (ActiveEventPump) ActiveEventPump();
+    }
+
+    const bool     HalfResProgramReady =
+        (EngIdxPre == HighEndBvhOrdinalPre && CwbvhFastEligible)
+            ? (HalfResHighEndGiProgramHandle != UINT32_MAX)
+            : (HalfResIndirectProgramHandle != UINT32_MAX);
+    const bool     NeedsHalfResGiDebug   =
+        (Config.DebugChannel == DebugChannelShadedLit) ||
+        (Config.DebugChannel >= DebugChannelSunShadow && Config.DebugChannel <= DebugChannelSpecular && Config.DebugChannel != DebugChannelFilteredAo) ||
+        (Config.DebugChannel >= 30u && Config.DebugChannel <= 37u);
     const bool     UseHalfResIndirect    =
         !PathTracePre &&
-        (HalfResIndirectProgramHandle != UINT32_MAX) &&
-        (EngIdxPre == DirectPbrOrdinalPre || EngIdxPre == LowEndGtxOrdinalPre) &&
-        (Config.DebugChannel == DebugChannelShadedLit ||
-         (Config.DebugChannel >= DebugChannelSunShadow && Config.DebugChannel <= DebugChannelSpecular)) &&
-        (Config.DebugChannel != DebugChannelFilteredAo);
+        HalfResProgramReady &&
+        (EngIdxPre == DirectPbrOrdinalPre || EngIdxPre == SurfelGiOrdinalPre || EngIdxPre == HighEndBvhOrdinalPre) &&
+        NeedsHalfResGiDebug;
+    const bool     NeedsTemporalSvgfDebug =
+        (Config.DebugChannel == DebugChannelShadedLit) ||
+        (Config.DebugChannel >= 30u && Config.DebugChannel <= 36u);
+    const bool     TemporalSvgfEnabled   =
+        !PathTracePre &&
+        (EngIdxPre == SurfelGiOrdinalPre || EngIdxPre == HighEndBvhOrdinalPre) &&
+        NeedsTemporalSvgfDebug;
+    if (WidthPx != TemporalHistoryWidthPx ||
+        HeightPx != TemporalHistoryHeightPx ||
+        EngIdxPre != TemporalHistoryEngineIndex)
+    {
+        TemporalHistoryValid = false;
+    }
+    Uniforms.PrevCameraUpPad[3] = (TemporalSvgfEnabled && TemporalHistoryValid) ? 1.0f : 0.0f;
+    {
+        const uint32_t RawFrameSeq = Uniforms.DenoiseStepParams[3];
+        const uint32_t TempSeqBits = TemporalSvgfEnabled ? (RawFrameSeq & 1023u) : 0u;
+        Uniforms.DenoiseStepParams[3] = (RawFrameSeq & 0xFFFFu) | (TempSeqBits << 16u);
+    }
+
+    const bool UseBackgroundSkyComposite =
+        !PathTracePre &&
+        (Config.DebugChannel == 0u) &&
+        (AtmoActive || CelestialOrCloudsActive) &&
+        EnsureBackgroundSkyProgram();
+    const bool VolumetricMediaActive =
+        (Uniforms.FogParams.HeightParams0[0] > 0.5f) ||
+        (Uniforms.FogParams.AerialParams[0] > 0.5f) ||
+        (Uniforms.FogParams.FogMeta[0] > 0.5f) ||
+        (Uniforms.CloudParams.FormationOptics[3] > 0.5f) ||
+        (Uniforms.FogParams.GodRayParams0[0] > 0.5f) ||
+        (Uniforms.LensFlareParams.GhostRotationTint[3] > 0.5f);
+    const bool UseVolumetricMediaComposite =
+        !PathTracePre &&
+        (Config.DebugChannel == 0u) &&
+        VolumetricMediaActive &&
+        EnsureVolumetricMediaProgram();
 
     if (UseHardwarePrimaryVis)
     {
         Uniforms.AtmosphereMaskPad[3] |= (1u << 24u);
+        if (UseInstancedClusterVis)
+        {
+            Uniforms.AtmosphereMaskPad[3] |= (1u << 28u);
+        }
     }
     if (UseHalfResIndirect)
     {
         Uniforms.AtmosphereMaskPad[3] |= (1u << 25u);
+    }
+    if (UseBackgroundSkyComposite)
+    {
+        Uniforms.AtmosphereMaskPad[3] |= (1u << 26u);
+    }
+    if (UseVolumetricMediaComposite)
+    {
+        Uniforms.AtmosphereMaskPad[3] |= (1u << 27u);
+    }
+    if (TemporalSvgfEnabled)
+    {
+        Uniforms.AtmosphereMaskPad[3] |= (1u << 29u);
     }
 
     uint8_t* UniformBytes = reinterpret_cast<uint8_t*>(ActiveSlot.UniformBuffer.HostAddress);
@@ -6916,6 +9673,13 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     {
         return false;
     }
+
+    // Initialize newly resized PrimaryVis + Hi-Z images inline (zero extra submit / zero AwaitTimelineTick!)
+    RecordPrimaryVisLayoutInitIfNeeded(Cmd);
+
+    // Flush any deferred CWBVH8 TLAS / cluster instance uploads (e.g., carried over when switching from 3D Surfel GI)
+    RecordPendingCwbvhTlasUpload(Cmd, SlotIdx, !PendingClusterInstGpuCopy);
+    RecordPendingClusterInstanceUpload(Cmd, SlotIdx);
 
     const VkQueryPool ActiveQueryPool = ActiveSlot.TimestampQueryPool;
     const bool UseGpuTimers = (ActiveQueryPool != VK_NULL_HANDLE && BoundDevice->QueryTimestampValidBits() > 0u);
@@ -6950,52 +9714,72 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     WriteStamp(1u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
     EnsureBufferCapacity(ActiveClusterMaskBuffer, MaskSliceOffsetBytes * 2ull, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    auto ConstructStepSlots = [&](uint64_t UniOffset, bool SwapPingPong) -> std::array<ComputeSlotDescriptor, 39u>
+    auto ConstructStepSlots = [&](uint64_t UniOffset, bool SwapPingPong) -> std::array<ComputeSlotDescriptor, 53u>
     {
-        const auto& InShadow  = SwapPingPong ? PongShadowAoBuffer : PingShadowAoBuffer;
-        const auto& OutShadow = SwapPingPong ? PingShadowAoBuffer : PongShadowAoBuffer;
-        const auto& InIndir   = SwapPingPong ? PongIndirectIrradianceBuffer : PingIndirectIrradianceBuffer;
-        const auto& OutIndir  = SwapPingPong ? PingIndirectIrradianceBuffer : PongIndirectIrradianceBuffer;
+        const auto& InShadow      = SwapPingPong ? PongShadowAoBuffer : PingShadowAoBuffer;
+        const auto& OutShadow     = SwapPingPong ? PingShadowAoBuffer : PongShadowAoBuffer;
+        const auto& InIndir       = SwapPingPong ? PongIndirectIrradianceBuffer : PingIndirectIrradianceBuffer;
+        const auto& OutIndir      = SwapPingPong ? PingIndirectIrradianceBuffer : PongIndirectIrradianceBuffer;
+        const auto& InDirectDiff  = SwapPingPong ? PongDirectDiffuseBuffer : PingDirectDiffuseBuffer;
+        const auto& OutDirectDiff = SwapPingPong ? PingDirectDiffuseBuffer : PongDirectDiffuseBuffer;
+        const auto& PrevTempInd   = TemporalHistoryFlip ? TemporalIndirectBufferB : TemporalIndirectBufferA;
+        const auto& CurrTempInd   = TemporalHistoryFlip ? TemporalIndirectBufferA : TemporalIndirectBufferB;
+        const auto& PrevTempMom   = TemporalHistoryFlip ? TemporalMomentsBufferB  : TemporalMomentsBufferA;
+        const auto& CurrTempMom   = TemporalHistoryFlip ? TemporalMomentsBufferA  : TemporalMomentsBufferB;
         return {{
             {  0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, ActiveSlot.UniformBuffer.BufferHandle,        sizeof(WorldViewportUniformBlockStd140), UniOffset },
             {  1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BvhEntryBuffer.BufferHandle,                  VK_WHOLE_SIZE },
             {  2u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ShadedTriangleBuffer.BufferHandle,            VK_WHOLE_SIZE },
             {  3u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MaterialEntryBuffer.BufferHandle,             VK_WHOLE_SIZE },
-            {  4u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, OutputPixelBuffer.BufferHandle,               OutBytes      },
+            {  4u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, OutputPixelBuffer.BufferHandle,               VK_WHOLE_SIZE },
             {  5u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SolarShadowDepthBuffer.BufferHandle,          VK_WHOLE_SIZE },
-            {  6u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, AccumulationHdrBuffer.BufferHandle,           AccBytes      },
+            {  6u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, AccumulationHdrBuffer.BufferHandle,           VK_WHOLE_SIZE },
             {  7u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, AtmosphericSkyViewLutBuffer.BufferHandle,     VK_WHOLE_SIZE },
             {  8u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LunarSurfaceAtlasBuffer.BufferHandle,         VK_WHOLE_SIZE },
             {  9u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BakedLensFlareAtlasBuffer.BufferHandle,       VK_WHOLE_SIZE },
-            { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufPosMaskBuffer.BufferHandle,               AccBytes      },
-            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufNormAoBuffer.BufferHandle,                AccBytes      },
-            { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufDirectBaseBuffer.BufferHandle,            AccBytes      },
-            { 13u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufSunContribBuffer.BufferHandle,            AccBytes      },
-            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufAlbedoBuffer.BufferHandle,                AccBytes      },
-            { 15u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, InShadow.BufferHandle,                        AccBytes      },
-            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, OutShadow.BufferHandle,                       AccBytes      },
-            { 17u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CloudRadiometricBuffer.BufferHandle,          CloudBytes    },
+            { 10u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufPosMaskBuffer.BufferHandle,               VK_WHOLE_SIZE },
+            { 11u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufNormAoBuffer.BufferHandle,                VK_WHOLE_SIZE },
+            { 12u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufDirectBaseBuffer.BufferHandle,            VK_WHOLE_SIZE },
+            { 13u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufSunContribBuffer.BufferHandle,            VK_WHOLE_SIZE },
+            { 14u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GBufAlbedoBuffer.BufferHandle,                VK_WHOLE_SIZE },
+            { 15u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, InShadow.BufferHandle,                        VK_WHOLE_SIZE },
+            { 16u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, OutShadow.BufferHandle,                       VK_WHOLE_SIZE },
+            { 17u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CloudRadiometricBuffer.BufferHandle,          VK_WHOLE_SIZE },
             { 18u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ProjectedCatalogStarBuffer.BufferHandle,      VK_WHOLE_SIZE },
             { 19u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, StellarTileBinsBuffer.BufferHandle,           VK_WHOLE_SIZE },
             { 20u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PlanetaryCloudNoiseBuffer.BufferHandle,       VK_WHOLE_SIZE },
             { 21u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, RawCatalogStarBuffer.BufferHandle,            VK_WHOLE_SIZE },
             { 22u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PhotometricProfileTableBuffer.BufferHandle,   VK_WHOLE_SIZE },
             { 23u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PhotometricLampEntryBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 24u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GlobalDistanceFieldBuffer.BufferHandle,       VK_WHOLE_SIZE },
-            { 25u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GlobalRadiosityFieldBuffer.BufferHandle,      VK_WHOLE_SIZE },
-            { 26u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, InIndir.BufferHandle,                         AccBytes      },
-            { 27u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, OutIndir.BufferHandle,                        AccBytes      },
-            { 28u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, GlobalSurfaceShellBuffer.BufferHandle,        VK_WHOLE_SIZE },
-            { 29u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, LocalAssetSdfVoxelBuffer.BufferHandle,        VK_WHOLE_SIZE },
-            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, DynamicLocalSdfInstanceBuffer.BufferHandle,   VK_WHOLE_SIZE },
-            { 31u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveClusterMaskBuffer.BufferHandle,         MaskSliceOffsetBytes, MaskSliceOffsetBytes },
-            { 32u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, GdfFineImage3D.ViewHandle,         LinearRepeatSampler3D, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
-            { 33u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, GdfCoarseImage3D.ViewHandle,       LinearRepeatSampler3D, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
-            { 34u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, RadiosityMip0Image3D.ViewHandle,   LinearRepeatSampler3D, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
-            { 35u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, RadiosityCoarseImage3D.ViewHandle, LinearClampSampler3D,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
-            { 36u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, DummyFloat1x1x1Image3D.ViewHandle, VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
-            { 37u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, DummyRgba1x1x1Image3D.ViewHandle,  VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
-            { 38u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,          VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisImage2D.ViewHandle,      VK_NULL_HANDLE,        VK_IMAGE_LAYOUT_GENERAL },
+            { 24u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, InIndir.BufferHandle,                         VK_WHOLE_SIZE },
+            { 25u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, OutIndir.BufferHandle,                        VK_WHOLE_SIZE },
+            { 26u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ActiveClusterMaskBuffer.BufferHandle,         MaskSliceOffsetBytes, MaskSliceOffsetBytes },
+            { 27u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisImage2D.ViewHandle, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL },
+            { 28u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CockpitDisplayAtlasBuffer.BufferHandle,       VK_WHOLE_SIZE },
+            { 29u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveTriangleBuffer.BufferHandle,          VK_WHOLE_SIZE },
+            { 30u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, EmissiveClusterBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 31u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SurfelRadiosityBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 32u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PortalPairBuffer.BufferHandle,                VK_WHOLE_SIZE },
+            { 33u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClipInstanceRangeBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 34u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, InDirectDiff.BufferHandle,                    VK_WHOLE_SIZE },
+            { 35u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, OutDirectDiff.BufferHandle,                   VK_WHOLE_SIZE },
+            { 36u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_NULL_HANDLE, 0ull, 0ull, PrimaryVisDepthImage2D.ViewHandle, NearestClampSampler2D, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL },
+            { 37u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhNodeBuffer.BufferHandle,                 VK_WHOLE_SIZE },
+            { 38u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTriBuffer.BufferHandle,                  VK_WHOLE_SIZE },
+            { 39u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTriShadingBuffer.BufferHandle,           VK_WHOLE_SIZE },
+            { 40u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasNodeBuffer.BufferHandle,             VK_WHOLE_SIZE },
+            { 41u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasInstanceBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 42u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CwbvhTlasPrimIndexBuffer.BufferHandle,        VK_WHOLE_SIZE },
+            { 43u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterVertexPoolBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 44u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterIndexPoolBuffer.BufferHandle,          VK_WHOLE_SIZE },
+            { 45u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterTriAttribPoolBuffer.BufferHandle,      VK_WHOLE_SIZE },
+            { 46u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterHeaderPoolBuffer.BufferHandle,         VK_WHOLE_SIZE },
+            { 47u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, ClusterInstanceTableBuffer.BufferHandle,      VK_WHOLE_SIZE },
+            { 48u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VisibleClusterDrawBuffer.BufferHandle,        VK_WHOLE_SIZE },
+            { 49u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PrevTempInd.BufferHandle,                     VK_WHOLE_SIZE },
+            { 50u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CurrTempInd.BufferHandle,                     VK_WHOLE_SIZE },
+            { 51u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PrevTempMom.BufferHandle,                     VK_WHOLE_SIZE },
+            { 52u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, CurrTempMom.BufferHandle,                     VK_WHOLE_SIZE },
         }};
     };
 
@@ -7026,9 +9810,9 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     const auto     InitialSlots = ConstructStepSlots(0ull, false);
 
     WriteStamp(2u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-    if (AtmoActive && Scene.Atmosphere.Clouds.CloudsEnabled && Config.DebugChannel == 0u)
+    if (AtmoActive && Scene.Atmosphere.Clouds.CloudsEnabled && Config.DebugChannel == 0u && EnsureCloudLayerProgram())
     {
-        if (!DispatchEncoder.EncodeComputeDispatch(Cmd, CloudLayerProgramHandle, InitialSlots, CloudGroupsX, CloudGroupsY, 1u))
+        if (!DispatchEncoder.EncodeComputeDispatch(Cmd, CloudLayerProgramHandle, InitialSlots, CloudGroupsX, CloudGroupsY, 1u, nullptr, 0u, false))
         {
             BoundDevice->FreeCommandBuffer(Cmd);
             return false;
@@ -7036,39 +9820,6 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         InsertComputeSyncBarrier();
     }
     WriteStamp(3u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-
-    auto MakeLazyViewportSlots = []() -> std::array<VkDescriptorType, 39u>
-    {
-        std::array<VkDescriptorType, 39u> LazySlots {};
-        LazySlots.fill(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        LazySlots[0]  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        LazySlots[32] = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        LazySlots[33] = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        LazySlots[34] = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        LazySlots[35] = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        LazySlots[36] = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        LazySlots[37] = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        LazySlots[38] = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        return LazySlots;
-    };
-    if ((EngIdx == 4u || EngIdx == 5u) && Config.DebugChannel == 0u && ViewportPathTraceProgramHandle == UINT32_MAX)
-    {
-        const auto LazyPtSlots = MakeLazyViewportSlots();
-        ViewportPathTraceProgramHandle = DispatchEncoder.RegisterProgram(
-            CachedCompiledShaderDir / "WorldViewportPathTraceCompute.comp.spv",
-            LazyPtSlots,
-            "ViewportPathTraceEntry");
-        DispatchEncoder.PersistProgramCache();
-    }
-    if (EngIdx == 3u && HighEndBvhProgramHandle == UINT32_MAX)
-    {
-        const auto LazyHighEndSlots = MakeLazyViewportSlots();
-        HighEndBvhProgramHandle = DispatchEncoder.RegisterProgram(
-            CachedCompiledShaderDir / "WorldViewportHighEndCompute.comp.spv",
-            LazyHighEndSlots,
-            "HighEndBvhComputeEntry");
-        DispatchEncoder.PersistProgramCache();
-    }
 
     const bool UseDedicatedPathTracer =
         (EngIdx == 4u || EngIdx == 5u) &&
@@ -7093,12 +9844,13 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 std::memcpy(UniformBytes + SampleUniOffs, &SampleUni, sizeof(SampleUni));
                 SampleSlots = ConstructStepSlots(SampleUniOffs, false);
             }
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ViewportPathTraceProgramHandle, SampleSlots, GroupsX, GroupsY, 1u))
+            const bool MoreSamplesRemain = (BatchIdx + 1u < ProgressiveBatchSpp);
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ViewportPathTraceProgramHandle, SampleSlots, GroupsX, GroupsY, 1u, nullptr, 0u, !MoreSamplesRemain))
             {
                 BoundDevice->FreeCommandBuffer(Cmd);
                 return false;
             }
-            if (BatchIdx + 1u < ProgressiveBatchSpp)
+            if (MoreSamplesRemain)
             {
                 InsertComputeSyncBarrier();
             }
@@ -7106,6 +9858,7 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         WriteStamp(5u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
         WriteStamp(6u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
         WriteStamp(7u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        TemporalHistoryValid = false;
     }
     else
     {
@@ -7115,37 +9868,129 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             const float PrimaryFarZ = std::max(120.0f, Uniforms.SolarIrradiancePad[3]);
             const float CamUpNearZ[4]     { Uniforms.CameraUpWidth[0],       Uniforms.CameraUpWidth[1],       Uniforms.CameraUpWidth[2],       0.08f       };
             const float CamForwardFarZ[4] { Uniforms.CameraForwardHeight[0], Uniforms.CameraForwardHeight[1], Uniforms.CameraForwardHeight[2], PrimaryFarZ };
-            RecordPrimaryVisRasterPass(
-                Cmd,
-                SlotIdx,
-                WidthPx,
-                HeightPx,
-                Uniforms.CameraOriginTanX,
-                Uniforms.CameraRightTanY,
-                CamUpNearZ,
-                CamForwardFarZ);
+            if (UseInstancedClusterVis)
+            {
+                const int32_t EffectiveForcedLod = (Config.NaniteForcedLodLevel >= 0)
+                    ? Config.NaniteForcedLodLevel
+                    : (Config.NaniteLodEnabled ? -1 : 0);
+                const float EffectiveMaxErrPx = Config.NaniteLodEnabled
+                    ? std::clamp(Config.NanitePixelError, 0.05f, 32.0f)
+                    : 0.0f;
+                RecordInstancedClusterVisTwoPhasePass(
+                    Cmd,
+                    SlotIdx,
+                    WidthPx,
+                    HeightPx,
+                    Uniforms.CameraOriginTanX,
+                    Uniforms.CameraRightTanY,
+                    CamUpNearZ,
+                    CamForwardFarZ,
+                    EffectiveForcedLod,
+                    EffectiveMaxErrPx);
+            }
+            else
+            {
+                RecordPrimaryVisRasterPass(
+                    Cmd,
+                    SlotIdx,
+                    WidthPx,
+                    HeightPx,
+                    Uniforms.CameraOriginTanX,
+                    Uniforms.CameraRightTanY,
+                    CamUpNearZ,
+                    CamForwardFarZ);
+            }
         }
 
         const uint32_t PrimaryProgramHandle =
-            (EngIdx == 3u && HighEndBvhProgramHandle != UINT32_MAX)
-                ? HighEndBvhProgramHandle
-                : RadiometricProgramHandle;
-        if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, InitialSlots, GroupsX, GroupsY, 1u))
+            (EngIdx == 3u && UseHighEndFastCwbvh && UseHalfResIndirect && HighEndFastCwbvhProgramHandle != UINT32_MAX)
+                ? HighEndFastCwbvhProgramHandle
+                : ((EngIdx == 3u && HighEndBvhProgramHandle != UINT32_MAX)
+                    ? HighEndBvhProgramHandle
+                    : RadiometricProgramHandle);
+        const bool IsHighEndPrimary =
+            (PrimaryProgramHandle == HighEndFastCwbvhProgramHandle || PrimaryProgramHandle == HighEndBvhProgramHandle);
+        const bool SplitHighEndStrips =
+            IsHighEndPrimary &&
+            (HeightPx > 384u) &&
+            (LowVramBudgetAdapter || PreviousGpuPassMilliseconds > 25.0f);
+        if (SplitHighEndStrips)
         {
-            BoundDevice->FreeCommandBuffer(Cmd);
-            return false;
+            // Split High-End CWBVH8 shading into WDDM-preemptible horizontal strip submits (<= 4 strips, 384+ rows each)
+            // so Windows DWM can preempt smoothly between strips and NEVER triggers a 2s TDR freeze on GTX-class GPUs!
+            const uint32_t RowsPerChunk = std::max(384u, (((HeightPx + 3u) / 4u + 7u) & ~7u));
+            uint32_t       StripIdx     = 0u;
+            for (uint32_t StripY = 0u; StripY < HeightPx; StripY += RowsPerChunk, ++StripIdx)
+            {
+                const uint32_t ChunkRows    = std::min(RowsPerChunk, HeightPx - StripY);
+                const uint32_t ChunkGroupsY = (ChunkRows + 7u) / 8u;
+                const bool     MoreStrips   = (StripY + ChunkRows < HeightPx);
+                auto           StripSlots   = InitialSlots;
+                if (StripIdx > 0u)
+                {
+                    const uint64_t StripUniOffs = static_cast<uint64_t>(14u + std::min(StripIdx, 7u)) * UniformStrideBytes;
+                    WorldViewportUniformBlockStd140 StripUni = Uniforms;
+                    StripUni.DenoiseStepParams[0] = StripY;
+                    std::memcpy(UniformBytes + StripUniOffs, &StripUni, sizeof(StripUni));
+                    StripSlots = ConstructStepSlots(StripUniOffs, false);
+                }
+                // Keep AppendPostBarrier = true when closing a strip command buffer so L2 writes flush before the next submit!
+                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, StripSlots, GroupsX, ChunkGroupsY, 1u, nullptr, 0u, MoreStrips))
+                {
+                    BoundDevice->FreeCommandBuffer(Cmd);
+                    return false;
+                }
+                if (MoreStrips)
+                {
+                    const uint64_t StripSignal = BoundDevice->DispatchCommandBufferAsync(Cmd);
+                    if (StripSignal == 0ull)
+                    {
+                        BoundDevice->FreeCommandBuffer(Cmd);
+                        return false;
+                    }
+                    ActiveSlot.ExtraChunkCmds.push_back(Cmd);
+                    Cmd = BoundDevice->BeginSingleTimeCommands();
+                    if (Cmd == VK_NULL_HANDLE)
+                    {
+                        return false;
+                    }
+                    InsertComputeSyncBarrier();
+                }
+            }
+        }
+        else
+        {
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, PrimaryProgramHandle, InitialSlots, GroupsX, GroupsY, 1u, nullptr, 0u, false))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
         }
         InsertComputeSyncBarrier();
+
+        if (UseBackgroundSkyComposite)
+        {
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, BackgroundSkyProgramHandle, InitialSlots, GroupsX, GroupsY, 1u, nullptr, 0u, false))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
+            InsertComputeSyncBarrier();
+        }
 
         constexpr uint32_t EnableHalfResIndirectBit = 8u;
         const uint32_t HalfW       = (WidthPx  + 1u) >> 1u;
         const uint32_t HalfH       = (HeightPx + 1u) >> 1u;
         const uint32_t HalfGroupsX = (HalfW + 7u) / 8u;
         const uint32_t HalfGroupsY = (HalfH + 7u) / 8u;
+        const uint32_t ActiveHalfResProgram =
+            (EngIdx == 3u && CwbvhFastEligible && HalfResHighEndGiProgramHandle != UINT32_MAX)
+                ? HalfResHighEndGiProgramHandle
+                : HalfResIndirectProgramHandle;
         auto DispatchHalfResIndirect = [&](bool SwapPingPongForFinalStep) -> bool
         {
             const auto HalfSlots = ConstructStepSlots(0ull, SwapPingPongForFinalStep);
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, HalfResIndirectProgramHandle, HalfSlots, HalfGroupsX, HalfGroupsY, 1u))
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, ActiveHalfResProgram, HalfSlots, HalfGroupsX, HalfGroupsY, 1u, nullptr, 0u, false))
             {
                 return false;
             }
@@ -7154,35 +9999,31 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         };
 
         const uint32_t DirectPbrOrdinal  = static_cast<uint32_t>(WorldRenderEngine::OpenPbrDirect);
-        const uint32_t LowEndGtxOrdinal  = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiGtxLowEnd);
+        const uint32_t SurfelGiOrdinal   = static_cast<uint32_t>(WorldRenderEngine::SurfelGi);
         const uint32_t HighEndBvhOrdinal = static_cast<uint32_t>(WorldRenderEngine::RealTimeGiHighEnd);
         const bool ShadingDebug =
             (Config.DebugChannel == DebugChannelShadedLit) ||
             (Config.DebugChannel >= DebugChannelSunShadow && Config.DebugChannel <= DebugChannelSpecular) ||
-            (Config.DebugChannel == DebugChannelRawUdfAo);
+            (Config.DebugChannel == 15u) ||
+            (Config.DebugChannel >= 28u && Config.DebugChannel <= 37u);
         const bool MultiStepBilateralDenoise =
             ShadingDebug &&
-            (Config.DebugChannel != DebugChannelRawUdfAo) &&
             ((EngIdx >= DirectPbrOrdinal && EngIdx <= HighEndBvhOrdinal) ||
-             Config.DebugChannel == DebugChannelFilteredAo);
+             Config.DebugChannel == DebugChannelFilteredAo ||
+             Config.DebugChannel == 28u ||
+             Config.DebugChannel == 29u);
         const bool MultiStepSunFilter =
-            (EngIdx == HighEndBvhOrdinal) ||
-            ((EngIdx == DirectPbrOrdinal || EngIdx == LowEndGtxOrdinal) &&
-             PenumbraOrdinal >= PenumbraMultiStepThreshold);
+            (EngIdx == HighEndBvhOrdinal) || (EngIdx == SurfelGiOrdinal);
         const bool FirstStepSunFilter =
-            MultiStepSunFilter ||
-            (EngIdx == DirectPbrOrdinal || EngIdx == LowEndGtxOrdinal);
+            MultiStepSunFilter || (EngIdx == DirectPbrOrdinal);
 
-        // Collapse 3-step sequential Denoise -> 1 fused pass on DirectPBR / GTX GDF GI when multi-step sun denoise isn't required.
-        const bool UseSingleFusedDenoisePass =
-            MultiStepBilateralDenoise &&
-            !MultiStepSunFilter &&
-            (Config.DebugChannel != DebugChannelFilteredAo) &&
-            (EngIdx == DirectPbrOrdinal || EngIdx == LowEndGtxOrdinal);
-
-        if (UseHalfResIndirect && (UseSingleFusedDenoisePass || !MultiStepBilateralDenoise))
+        // Phase 8: Full 5-step Temporal SVGF (Step 0 = half-res upsample + temporal reprojection +
+        // moment tracking; Steps 1..4 = variance-guided À-Trous bilateral spatial filter at strides 1/2/4/8).
+        if (UseHalfResIndirect)
         {
-            if (!DispatchHalfResIndirect(false))
+            // Write half-res indirect samples into PingIndirectIrradianceBuffer (SwapPingPong=true)
+            // so Step 0 reads PingIndirectIrradiance and writes full-res PongIndirectIrradiance race-free!
+            if (!DispatchHalfResIndirect(true))
             {
                 BoundDevice->FreeCommandBuffer(Cmd);
                 return false;
@@ -7191,54 +10032,32 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         WriteStamp(5u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 
         WriteStamp(6u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-        if (UseSingleFusedDenoisePass)
-        {
-            const uint64_t UniformOffset = UniformStrideBytes;
-            WorldViewportUniformBlockStd140 StepUniforms = Uniforms;
-            StepUniforms.DenoiseStepParams[0] = 2u;
-            StepUniforms.DenoiseStepParams[1] =
-                EnableFinalToneStackBit |
-                (UseHalfResIndirect ? EnableHalfResIndirectBit : EnableSpatialAoDenoiseBit) |
-                (FirstStepSunFilter ? EnableSpatialSunDenoiseBit : 0u);
-            std::memcpy(UniformBytes + UniformOffset, &StepUniforms, sizeof(StepUniforms));
-
-            const auto StepSlots = ConstructStepSlots(UniformOffset, false);
-            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, DenoiseProgramHandle, StepSlots, GroupsX, GroupsY, 1u))
-            {
-                BoundDevice->FreeCommandBuffer(Cmd);
-                return false;
-            }
-        }
-        else if (MultiStepBilateralDenoise)
+        if (MultiStepBilateralDenoise)
         {
             for (uint32_t StepIndex = 0u; StepIndex < BilateralDenoiseStepCount; ++StepIndex)
             {
-                const bool IsFinalStep = (StepIndex + 1u == BilateralDenoiseStepCount);
+                const bool IsFinalStep  = (StepIndex + 1u == BilateralDenoiseStepCount);
                 const bool SwapPingPong = (StepIndex & 1u) != 0u;
                 if (IsFinalStep)
                 {
                     MotionBlurSourceSwapPingPong = SwapPingPong;
                 }
-                if (IsFinalStep && UseHalfResIndirect)
-                {
-                    if (!DispatchHalfResIndirect(SwapPingPong))
-                    {
-                        BoundDevice->FreeCommandBuffer(Cmd);
-                        return false;
-                    }
-                }
                 const uint64_t UniformOffset = static_cast<uint64_t>(StepIndex + 1u) * UniformStrideBytes;
                 WorldViewportUniformBlockStd140 StepUniforms = Uniforms;
-                const bool FilterSunThisStep = (StepIndex == 0u) ? FirstStepSunFilter : MultiStepSunFilter;
+                const bool FilterSunThisStep  = (StepIndex == 0u) ? FirstStepSunFilter : MultiStepSunFilter;
+                const bool UpsampleHalfResNow = UseHalfResIndirect && (StepIndex == 0u);
+                const bool RunTemporalSvgfNow = TemporalSvgfEnabled && (StepIndex == 0u);
                 StepUniforms.DenoiseStepParams[0] = BilateralDenoiseStrides[StepIndex];
                 StepUniforms.DenoiseStepParams[1] =
                     (IsFinalStep ? EnableFinalToneStackBit : 0u) |
-                    (UseHalfResIndirect ? (IsFinalStep ? EnableHalfResIndirectBit : 0u) : EnableSpatialAoDenoiseBit) |
-                    (FilterSunThisStep ? EnableSpatialSunDenoiseBit : 0u);
+                    (UpsampleHalfResNow ? EnableHalfResIndirectBit : EnableSpatialAoDenoiseBit) |
+                    (FilterSunThisStep ? EnableSpatialSunDenoiseBit : 0u) |
+                    (RunTemporalSvgfNow ? EnableTemporalSvgfBit : 0u) |
+                    ((StepIndex == 0u) ? 32u : 0u);
                 std::memcpy(UniformBytes + UniformOffset, &StepUniforms, sizeof(StepUniforms));
 
                 const auto StepSlots = ConstructStepSlots(UniformOffset, SwapPingPong);
-                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, DenoiseProgramHandle, StepSlots, GroupsX, GroupsY, 1u))
+                if (!DispatchEncoder.EncodeComputeDispatch(Cmd, DenoiseProgramHandle, StepSlots, GroupsX, GroupsY, 1u, nullptr, 0u, IsFinalStep))
                 {
                     BoundDevice->FreeCommandBuffer(Cmd);
                     return false;
@@ -7266,7 +10085,34 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
                 return false;
             }
         }
+        if (UseVolumetricMediaComposite)
+        {
+            InsertComputeSyncBarrier();
+            const auto MediaSlots = ConstructStepSlots(0ull, MotionBlurSourceSwapPingPong);
+            if (!DispatchEncoder.EncodeComputeDispatch(Cmd, VolumetricMediaProgramHandle, MediaSlots, GroupsX, GroupsY, 1u))
+            {
+                BoundDevice->FreeCommandBuffer(Cmd);
+                return false;
+            }
+        }
         WriteStamp(7u, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        if (TemporalSvgfEnabled && MultiStepBilateralDenoise)
+        {
+            TemporalHistoryFlip        = !TemporalHistoryFlip;
+            TemporalHistoryValid       = true;
+            TemporalHistoryWidthPx     = WidthPx;
+            TemporalHistoryHeightPx    = HeightPx;
+            TemporalHistoryEngineIndex = EngIdx;
+            if (HighEndSvgfSettleFramesRemaining > 0u)
+            {
+                --HighEndSvgfSettleFramesRemaining;
+            }
+        }
+        else
+        {
+            TemporalHistoryValid             = false;
+            HighEndSvgfSettleFramesRemaining = 0u;
+        }
     }
 
     if (MotionBlurActive)
@@ -7400,13 +10246,26 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     WriteStamp(9u, VK_PIPELINE_STAGE_TRANSFER_BIT);
 
     const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd);
+    if (SyncPoint == 0ull)
+    {
+        std::fprintf(stderr, "[VulkanWorldRenderSequence] DispatchCommandBufferAsync failed (Engine=%u, %ux%u, DeviceLost=%d)\n",
+                     static_cast<unsigned>(Config.Engine), WidthPx, HeightPx, BoundDevice->QueryDeviceLost() ? 1 : 0);
+        BoundDevice->FreeCommandBuffer(Cmd);
+        ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
+        ActiveSlot.TimelineSignal   = 0ull;
+        ActiveSlot.HasGpuTimestamps = false;
+        return false;
+    }
     ActiveSlot.CommandBuffer    = Cmd;
     ActiveSlot.TimelineSignal   = SyncPoint;
     ActiveSlot.HasGpuTimestamps = UseGpuTimers;
 
     if (SyncReadbackMode)
     {
-        if (!BoundDevice->AwaitTimelineTick(SyncPoint, 60000000000ull))
+        const uint64_t ReadbackTimeoutNs = QueryHardwareGpuActive()
+            ? 60000000000ull
+            : 180000000000ull;
+        if (!BoundDevice->AwaitTimelineTick(SyncPoint, ReadbackTimeoutNs))
         {
             std::fprintf(stderr, "[VulkanWorldRenderSequence] AwaitTimelineTick timed out (Engine=%u, %ux%u)\n",
                          static_cast<unsigned>(Config.Engine), WidthPx, HeightPx);
@@ -7417,6 +10276,10 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
             return false;
         }
         RetireLiveFrameSlot(SlotIdx, false);
+        if (UseHardwarePrimaryVis && UseInstancedClusterVis)
+        {
+            RefreshClusterVisCountersFromHost();
+        }
     }
 
     const auto CopyStart = std::chrono::steady_clock::now();
@@ -7434,21 +10297,820 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
     LastViewportTiming.RenderWidthPx       = WidthPx;
     LastViewportTiming.RenderHeightPx      = HeightPx;
     LastViewportTiming.EngineMode          = EngIdx;
-    LastViewportTiming.ShadowAlgorithm     = static_cast<uint32_t>(Config.ShadowAlgorithm);
+    LastViewportTiming.ShadowAlgorithm     = static_cast<uint32_t>(EffectiveShadowAlgorithm);
     LastViewportTiming.QualityTier         = Config.QualityTier;
     LastViewportTiming.HardwareGpuActive   = QueryHardwareGpuActive();
     LastViewportTiming.WorldDispatched     = true;
     LastViewportTiming.AdapterName         = std::string(QueryAdapterTitle());
+    const float LocalSyncMs = std::max(0.0f, LastViewportTiming.SceneSyncGpuMs - PriorSceneSyncMs);
     LastViewportTiming.GpuHostSubmitWaitMs = SyncReadbackMode
-        ? std::max(0.0f, TotalDispatchMs - LastViewportTiming.GpuTotalPassMs - LastViewportTiming.SceneSyncGpuMs) + CpuUniformMs * 0.0f + CopyMs * 0.0f
-        : std::max(0.0f, TotalDispatchMs - LastViewportTiming.SceneSyncGpuMs) + CpuUniformMs * 0.0f + CopyMs * 0.0f;
+        ? std::max(0.0f, TotalDispatchMs - LastViewportTiming.GpuTotalPassMs - LocalSyncMs) + CpuUniformMs * 0.0f + CopyMs * 0.0f
+        : std::max(0.0f, TotalDispatchMs - LocalSyncMs) + CpuUniformMs * 0.0f + CopyMs * 0.0f;
     if (LastViewportTiming.SceneSyncGpuMs <= 0.0f && LastSceneSyncMilliseconds > 0.0f)
     {
         LastViewportTiming.SceneSyncGpuMs = LastSceneSyncMilliseconds;
         LastSceneSyncMilliseconds          = 0.0f;
     }
 
+    LastRenderedPickWidthPx     = WidthPx;
+    LastRenderedPickHeightPx    = HeightPx;
+    LastRenderedUsedSurfelGi    = false;
+    HasValidRadiometricPickGBuf = true;
+    LastDispatchMilliseconds    = TotalDispatchMs;
+    return true;
+}
+
+void VulkanWorldRenderSequence::RecordPendingCwbvhTlasUpload(VkCommandBuffer Cmd, uint32_t SlotIdx, bool AppendBarrier)
+{
+    if (!PendingTlasGpuCopy || BoundDevice == nullptr || Cmd == VK_NULL_HANDLE)
+    {
+        return;
+    }
+    const uint64_t NodesB = std::max<uint64_t>(sizeof(SpatialAcceleration::GpuCwbvhTlasNode32),
+        static_cast<uint64_t>(PendingTlasNodes.size()) * sizeof(SpatialAcceleration::GpuCwbvhTlasNode32));
+    const uint64_t InstsB = std::max<uint64_t>(sizeof(SpatialAcceleration::GpuCwbvhTlasInstance128),
+        static_cast<uint64_t>(PendingTlasInstances.size()) * sizeof(SpatialAcceleration::GpuCwbvhTlasInstance128));
+    const uint64_t PrimsB = std::max<uint64_t>(sizeof(uint32_t),
+        static_cast<uint64_t>(PendingTlasPrimIndices.size()) * sizeof(uint32_t));
+
+    const VkBufferUsageFlags DstUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    EnsureDeviceBufferCapacity(CwbvhTlasNodeBuffer,      NodesB, DstUsage);
+    EnsureDeviceBufferCapacity(CwbvhTlasInstanceBuffer,  InstsB, DstUsage);
+    EnsureDeviceBufferCapacity(CwbvhTlasPrimIndexBuffer, PrimsB, DstUsage);
+
+    const uint64_t OffNodes = 0ull;
+    const uint64_t OffInsts = (NodesB + 15ull) & ~15ull;
+    const uint64_t OffPrims = (OffInsts + InstsB + 15ull) & ~15ull;
+    const uint64_t TotalB   = OffPrims + PrimsB;
+
+    DeviceBufferResource& Stage = CwbvhTlasStagingRing[SlotIdx % kLiveFrameSlots];
+    if (Stage.BufferHandle == VK_NULL_HANDLE || Stage.ByteCapacity < TotalB)
+    {
+        if (Stage.BufferHandle != VK_NULL_HANDLE)
+        {
+            RetiredStagingBuffers.push_back(RetiredStagingBufferEntry { Stage, QueryLatestSubmittedTimelineSignal() });
+            Stage = {};
+        }
+        const uint64_t AllocB = std::max<uint64_t>(65536ull, (TotalB * 3ull) / 2ull);
+        Stage = DispatchEncoder.AllocateUploadStagingBuffer(AllocB);
+    }
+
+    if (Stage.BufferHandle == VK_NULL_HANDLE || Stage.HostAddress == nullptr)
+    {
+        return;
+    }
+
+    auto* DstPtr = static_cast<uint8_t*>(Stage.HostAddress);
+    if (!PendingTlasNodes.empty())       std::memcpy(DstPtr + OffNodes, PendingTlasNodes.data(),       NodesB);
+    if (!PendingTlasInstances.empty())   std::memcpy(DstPtr + OffInsts, PendingTlasInstances.data(),   InstsB);
+    if (!PendingTlasPrimIndices.empty()) std::memcpy(DstPtr + OffPrims, PendingTlasPrimIndices.data(), PrimsB);
+
+    const VkBufferCopy CopyNodes { OffNodes, 0ull, NodesB };
+    const VkBufferCopy CopyInsts { OffInsts, 0ull, InstsB };
+    const VkBufferCopy CopyPrims { OffPrims, 0ull, PrimsB };
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, CwbvhTlasNodeBuffer.BufferHandle,      1u, &CopyNodes);
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, CwbvhTlasInstanceBuffer.BufferHandle,  1u, &CopyInsts);
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, CwbvhTlasPrimIndexBuffer.BufferHandle, 1u, &CopyPrims);
+
+    if (AppendBarrier)
+    {
+        VkMemoryBarrier TlasBarrier {};
+        TlasBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        TlasBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        TlasBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &TlasBarrier, 0u, nullptr, 0u, nullptr);
+    }
+
+    PendingTlasGpuCopy = false;
+}
+
+void VulkanWorldRenderSequence::RecordPendingClusterInstanceUpload(VkCommandBuffer Cmd, uint32_t SlotIdx)
+{
+    if (!PendingClusterInstGpuCopy || BoundDevice == nullptr || Cmd == VK_NULL_HANDLE)
+    {
+        return;
+    }
+    const uint64_t InstB = std::max<uint64_t>(sizeof(GpuClusterInstance128), static_cast<uint64_t>(PendingClusterInstanceBytes.size()));
+    const uint64_t PrefB = std::max<uint64_t>(sizeof(uint32_t) * 2ull, static_cast<uint64_t>(PendingClusterPrefixSums.size()) * sizeof(uint32_t));
+
+    const VkBufferUsageFlags DstUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    EnsureDeviceBufferCapacity(ClusterInstanceTableBuffer,  InstB, DstUsage);
+    EnsureDeviceBufferCapacity(InstanceClusterPrefixBuffer, PrefB, DstUsage);
+
+    const uint64_t OffInst  = 0ull;
+    const uint64_t OffPref  = (InstB + 15ull) & ~15ull;
+    const uint64_t TotalB   = OffPref + PrefB;
+
+    DeviceBufferResource& Stage = ClusterInstStagingRing[SlotIdx % kLiveFrameSlots];
+    if (Stage.BufferHandle == VK_NULL_HANDLE || Stage.ByteCapacity < TotalB)
+    {
+        if (Stage.BufferHandle != VK_NULL_HANDLE)
+        {
+            RetiredStagingBuffers.push_back(RetiredStagingBufferEntry { Stage, QueryLatestSubmittedTimelineSignal() });
+            Stage = {};
+        }
+        const uint64_t AllocB = std::max<uint64_t>(32768ull, (TotalB * 3ull) / 2ull);
+        Stage = DispatchEncoder.AllocateUploadStagingBuffer(AllocB);
+    }
+    if (Stage.BufferHandle == VK_NULL_HANDLE || Stage.HostAddress == nullptr)
+    {
+        return;
+    }
+
+    auto* DstPtr = static_cast<uint8_t*>(Stage.HostAddress);
+    if (!PendingClusterInstanceBytes.empty())
+    {
+        std::memcpy(DstPtr + OffInst, PendingClusterInstanceBytes.data(), PendingClusterInstanceBytes.size());
+    }
+    if (!PendingClusterPrefixSums.empty())
+    {
+        std::memcpy(DstPtr + OffPref, PendingClusterPrefixSums.data(), PendingClusterPrefixSums.size() * sizeof(uint32_t));
+    }
+
+    const VkBufferCopy CopyInst { OffInst, 0ull, InstB };
+    const VkBufferCopy CopyPref { OffPref, 0ull, PrefB };
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, ClusterInstanceTableBuffer.BufferHandle,  1u, &CopyInst);
+    vkCmdCopyBuffer(Cmd, Stage.BufferHandle, InstanceClusterPrefixBuffer.BufferHandle, 1u, &CopyPref);
+
+    VkMemoryBarrier InstBarrier {};
+    InstBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    InstBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    InstBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+        0u, 1u, &InstBarrier, 0u, nullptr, 0u, nullptr);
+
+    PendingClusterInstGpuCopy = false;
+}
+
+bool VulkanWorldRenderSequence::ExecuteSurfelGiDispatch(
+    const WorldRenderConfiguration& Config,
+    uint32_t                        FrameIndex,
+    const PerspectiveCameraBasis&   Camera,
+    const WorldSceneSpecification&  Scene,
+    bool                            CopyToReadbackStaging,
+    bool                            CopyToDisplayImage2D,
+    std::vector<uint8_t>*           OutDisplayRgba8)
+{
+    const auto StartClock = std::chrono::steady_clock::now();
+    const float PriorSceneSyncMs = LastViewportTiming.SceneSyncGpuMs;
+    const uint32_t WidthPx  = std::max(1u, Camera.ViewportWidthPx);
+    const uint32_t HeightPx = std::max(1u, Camera.ViewportHeightPx);
+    const uint64_t OutBytes = static_cast<uint64_t>(WidthPx) * HeightPx * 4ull;
+
+    // Release High-End / OpenPBR / PathTracer full-resolution intermediate buffers when transitioning into 3D Surfel GI
+    // on low-VRAM adapters (< 6 GiB) to reclaim ~165-205 MB of DEVICE_LOCAL memory before allocating Surfel GI's screen targets.
+    if (LowVramBudgetAdapter && !LastRenderedUsedSurfelGi && AccumulationHdrBuffer.ByteCapacity > 65536ull)
+    {
+        FlushAllAsyncDispatches();
+        ReleaseScreenIntermediateBuffers();
+    }
+
+    // 1. Keep CWBVH8 TLAS/BLAS + Phase 7A Cluster Instance Pools live on rigid-body transforms (zero-stall deferred GPU copies!)
+    const auto SyncStart = std::chrono::steady_clock::now();
+    SynchronizeCompressedBvh8Accelerator(Scene, true);
+    SynchronizeInstancedClusterPools(Scene, true);
+
+    const bool UseInstancedClusterVis =
+        InstancedClusterVisReady &&
+        !ForceLegacyFlatVisBuffer &&
+        (ClusterVisStats.TotalCandidateWorkItems > 0u) &&
+        (ClusterVisPipeline != VK_NULL_HANDLE);
+    const bool UseLegacyFlatVis =
+        !UseInstancedClusterVis &&
+        ForceLegacyFlatVisBuffer &&
+        (PrimaryVisPipeline != VK_NULL_HANDLE);
+
+    if (UseLegacyFlatVis)
+    {
+        // Legacy Flat VisBuffer needs active cut triangles uploaded to ShadedTriangleBuffer
+        RefreshNaniteLodGeometry(Config, Camera, Scene, false);
+    }
+
+    const bool UseHardwarePrimaryVis =
+        (UseInstancedClusterVis || (UseLegacyFlatVis && UploadedTriangleCount > 0u)) &&
+        EnsurePrimaryVisTargets(WidthPx, HeightPx);
+    ClusterVisStats.Active = UseHardwarePrimaryVis && UseInstancedClusterVis;
+    const auto SyncEnd = std::chrono::steady_clock::now();
+    LastViewportTiming.SceneSyncGpuMs += static_cast<float>(
+        std::chrono::duration<double, std::milli>(SyncEnd - SyncStart).count());
+
+    if (CopyToReadbackStaging)
+    {
+        EnsureReadbackBufferCapacity(OutputReadbackStagingBuffer, OutBytes);
+        if (OutputReadbackStagingBuffer.HostAddress == nullptr)
+        {
+            return false;
+        }
+    }
+    if (CopyToDisplayImage2D)
+    {
+        EnsureDisplayOutputImage(WidthPx, HeightPx);
+        if (DisplayOutputImage2D.ImageHandle == VK_NULL_HANDLE)
+        {
+            return false;
+        }
+    }
+
+    // 2. Acquire async frame slot + run Phase 1 split warmup BEFORE starting the main frame command buffer
+    //    (prevents monolithic 8-bounce GPU submits from hitting Windows 2s WDDM TDR!)
+    const bool     SyncReadbackMode = CopyToReadbackStaging || (OutDisplayRgba8 != nullptr);
+    const uint32_t SlotIdx          = SyncReadbackMode ? 0u : LiveFrameCursor;
+    if (!SyncReadbackMode)
+    {
+        LiveFrameCursor = (LiveFrameCursor + 1u) % kLiveFrameSlots;
+    }
+    RetireLiveFrameSlot(SlotIdx, true);
+    AsyncLiveFrameSlot& ActiveSlot = LiveFrameSlots[SlotIdx];
+
+    // Ensure CWBVH8 TLAS is live ONLY before split warmup traces hemisphere rays;
+    // normal live drags record the TLAS copy inline inside Cmd with ZERO GPU queue drain!
+    if (PendingTlasGpuCopy && SurfelGiPass->QueryNeedsWarmup())
+    {
+        VkCommandBuffer TlasCmd = BoundDevice->BeginSingleTimeCommands();
+        if (TlasCmd != VK_NULL_HANDLE)
+        {
+            RecordPendingCwbvhTlasUpload(TlasCmd, SlotIdx);
+            const uint64_t TlasTick = BoundDevice->DispatchCommandBufferAsync(TlasCmd);
+            if (TlasTick != 0ull)
+            {
+                (void)BoundDevice->AwaitTimelineTick(TlasTick, 10000000000ull);
+            }
+            BoundDevice->FreeCommandBuffer(TlasCmd);
+        }
+    }
+
+    SurfelGiExternalBindings WarmupExt {};
+    WarmupExt.CwbvhNodes           = CwbvhNodeBuffer.BufferHandle;
+    WarmupExt.CwbvhTris            = CwbvhTriBuffer.BufferHandle;
+    WarmupExt.CwbvhTriShading      = CwbvhTriShadingBuffer.BufferHandle;
+    WarmupExt.CwbvhTlasNodes       = CwbvhTlasNodeBuffer.BufferHandle;
+    WarmupExt.CwbvhTlasInstances   = CwbvhTlasInstanceBuffer.BufferHandle;
+    WarmupExt.CwbvhTlasPrimIndices = CwbvhTlasPrimIndexBuffer.BufferHandle;
+    WarmupExt.CwbvhTlasNodeCount   = UploadedCwbvhTlasNodeCount;
+
+    if (!SurfelGiPass->PrepareSceneAndRunSplitWarmupIfNeeded(SlotIdx, Config, Camera, Scene, WarmupExt))
+    {
+        return false;
+    }
+
+    DispatchEncoder.SelectDescriptorRingSlot(SlotIdx);
+    DispatchEncoder.ResetTransientDescriptors();
+    VkCommandBuffer Cmd = BoundDevice->BeginSingleTimeCommands();
+    if (Cmd == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    const VkQueryPool ActiveQueryPool = ActiveSlot.TimestampQueryPool;
+    const bool        UseGpuTimers    = (ActiveQueryPool != VK_NULL_HANDLE && BoundDevice->QueryTimestampValidBits() > 0u);
+    if (UseGpuTimers)
+    {
+        vkCmdResetQueryPool(Cmd, ActiveQueryPool, 0u, 10u);
+    }
+
+    // Phase 1 Tightened InterFrameBarrier: only synchronize graphics stages when hardware primary VisBuffer raster is active!
+    {
+        VkMemoryBarrier InterFrameBarrier {};
+        InterFrameBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        if (UseHardwarePrimaryVis)
+        {
+            InterFrameBarrier.srcAccessMask =
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            InterFrameBarrier.dstAccessMask =
+                VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            vkCmdPipelineBarrier(
+                Cmd,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                0u, 1u, &InterFrameBarrier, 0u, nullptr, 0u, nullptr);
+        }
+        else
+        {
+            InterFrameBarrier.srcAccessMask =
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            InterFrameBarrier.dstAccessMask =
+                VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+            vkCmdPipelineBarrier(
+                Cmd,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                0u, 1u, &InterFrameBarrier, 0u, nullptr, 0u, nullptr);
+        }
+    }
+
+    // Initialize newly resized PrimaryVis + Hi-Z images inline (zero extra submit / zero AwaitTimelineTick!)
+    RecordPrimaryVisLayoutInitIfNeeded(Cmd);
+
+    // Flush any deferred CWBVH8 TLAS & Phase 7A Cluster Instance transform updates inline (zero queue stall!)
+    RecordPendingCwbvhTlasUpload(Cmd, SlotIdx, !PendingClusterInstGpuCopy);
+    RecordPendingClusterInstanceUpload(Cmd, SlotIdx);
+
+    // 3. Optional Hardware Primary VisBuffer raster pass (Phase 7A ClusterVis or Legacy Flat)
+    const OrthonormalCameraBasis Basis = ComputeCameraBasis(Camera);
+    const float CamOriginTanX[4]  = { Camera.CameraOrigin.X, Camera.CameraOrigin.Y, Camera.CameraOrigin.Z, Basis.TanHalfFovX };
+    const float CamRightTanY[4]   = { Basis.RightAxis.X,     Basis.RightAxis.Y,     Basis.RightAxis.Z,     Basis.TanHalfFovY };
+    const float CamUpNearZ[4]     = { Basis.UpAxis.X,        Basis.UpAxis.Y,        Basis.UpAxis.Z,        std::max(0.05f, Camera.NearClipMeters) };
+    const float CamForwardFarZ[4] = { Basis.ForwardAxis.X,   Basis.ForwardAxis.Y,   Basis.ForwardAxis.Z,   std::max(120.0f, Camera.FarClipMeters) };
+
+    uint32_t VisBufferMode = 0u;
+    if (UseHardwarePrimaryVis)
+    {
+        if (UseInstancedClusterVis)
+        {
+            VisBufferMode = 1u;
+            const int32_t EffectiveForcedLod = (Config.NaniteForcedLodLevel >= 0)
+                ? Config.NaniteForcedLodLevel
+                : (Config.NaniteLodEnabled ? -1 : 0);
+            const float EffectiveMaxErrPx = Config.NaniteLodEnabled
+                ? std::clamp(Config.NanitePixelError, 0.05f, 32.0f)
+                : 0.0f;
+            RecordInstancedClusterVisTwoPhasePass(
+                Cmd, SlotIdx, WidthPx, HeightPx,
+                CamOriginTanX, CamRightTanY, CamUpNearZ, CamForwardFarZ,
+                EffectiveForcedLod, EffectiveMaxErrPx);
+        }
+        else
+        {
+            VisBufferMode = 2u;
+            RecordPrimaryVisRasterPass(
+                Cmd, SlotIdx, WidthPx, HeightPx,
+                CamOriginTanX, CamRightTanY, CamUpNearZ, CamForwardFarZ);
+        }
+
+        VkMemoryBarrier VisToCompute {};
+        VisToCompute.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        VisToCompute.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        VisToCompute.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(
+            Cmd,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 1u, &VisToCompute, 0u, nullptr, 0u, nullptr);
+    }
+
+    // 4. Record all 6 modular Surfel GI passes (timestamps 0..6)
+    SurfelGiExternalBindings Ext {};
+    Ext.CwbvhNodes              = CwbvhNodeBuffer.BufferHandle;
+    Ext.CwbvhTris               = CwbvhTriBuffer.BufferHandle;
+    Ext.CwbvhTriShading         = CwbvhTriShadingBuffer.BufferHandle;
+    Ext.CwbvhTlasNodes          = CwbvhTlasNodeBuffer.BufferHandle;
+    Ext.CwbvhTlasInstances      = CwbvhTlasInstanceBuffer.BufferHandle;
+    Ext.CwbvhTlasPrimIndices    = CwbvhTlasPrimIndexBuffer.BufferHandle;
+    Ext.CwbvhTlasNodeCount      = UploadedCwbvhTlasNodeCount;
+    Ext.VisBufferMode           = VisBufferMode;
+    Ext.PrimaryVisImageView     = UseHardwarePrimaryVis ? PrimaryVisImage2D.ViewHandle : VK_NULL_HANDLE;
+    Ext.ClusterVertexPool       = ClusterVertexPoolBuffer.BufferHandle;
+    Ext.ClusterIndexPool        = ClusterIndexPoolBuffer.BufferHandle;
+    Ext.ClusterTriAttribPool    = ClusterTriAttribPoolBuffer.BufferHandle;
+    Ext.ClusterHeaderPool       = ClusterHeaderPoolBuffer.BufferHandle;
+    Ext.ClusterInstanceTable    = ClusterInstanceTableBuffer.BufferHandle;
+    Ext.VisibleClusterDrawTable = VisibleClusterDrawBuffer.BufferHandle;
+    Ext.LegacyShadedTriangles   = ShadedTriangleBuffer.BufferHandle;
+
+    if (!SurfelGiPass->RecordSurfelGiFrame(
+            Cmd, SlotIdx, Config, FrameIndex, Camera, Scene, Ext,
+            UseGpuTimers ? ActiveQueryPool : VK_NULL_HANDLE, 0u))
+    {
+        BoundDevice->FreeCommandBuffer(Cmd);
+        return false;
+    }
+
+    // 5. Copy DisplayRgba8 -> DisplayOutputImage2D (editor viewport) and/or OutputReadbackStagingBuffer (validation)
+    const VkImage SrcImg = SurfelGiPass->AccessDisplayImage();
+    if (SrcImg != VK_NULL_HANDLE && (CopyToDisplayImage2D || CopyToReadbackStaging))
+    {
+        VkImageMemoryBarrier SrcToXfer {};
+        SrcToXfer.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        SrcToXfer.srcAccessMask       = VK_ACCESS_SHADER_WRITE_BIT;
+        SrcToXfer.dstAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+        SrcToXfer.oldLayout           = VK_IMAGE_LAYOUT_GENERAL;
+        SrcToXfer.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        SrcToXfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        SrcToXfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        SrcToXfer.image               = SrcImg;
+        SrcToXfer.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+        vkCmdPipelineBarrier(
+            Cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0u, 0u, nullptr, 0u, nullptr, 1u, &SrcToXfer);
+
+        if (CopyToDisplayImage2D && DisplayOutputImage2D.ImageHandle != VK_NULL_HANDLE)
+        {
+            VkImageMemoryBarrier DstToXfer {};
+            DstToXfer.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            DstToXfer.srcAccessMask       = 0u;
+            DstToXfer.dstAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+            DstToXfer.oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED;
+            DstToXfer.newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            DstToXfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            DstToXfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            DstToXfer.image               = DisplayOutputImage2D.ImageHandle;
+            DstToXfer.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+            vkCmdPipelineBarrier(
+                Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0u, 0u, nullptr, 0u, nullptr, 1u, &DstToXfer);
+
+            VkImageCopy CopyRegion {};
+            CopyRegion.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
+            CopyRegion.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
+            CopyRegion.extent         = { WidthPx, HeightPx, 1u };
+            vkCmdCopyImage(
+                Cmd,
+                SrcImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                DisplayOutputImage2D.ImageHandle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                1u, &CopyRegion);
+
+            VkImageMemoryBarrier DstToSampled {};
+            DstToSampled.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            DstToSampled.srcAccessMask       = VK_ACCESS_TRANSFER_WRITE_BIT;
+            DstToSampled.dstAccessMask       = VK_ACCESS_SHADER_READ_BIT;
+            DstToSampled.oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            DstToSampled.newLayout           = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            DstToSampled.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            DstToSampled.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            DstToSampled.image               = DisplayOutputImage2D.ImageHandle;
+            DstToSampled.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+            vkCmdPipelineBarrier(
+                Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                0u, 0u, nullptr, 0u, nullptr, 1u, &DstToSampled);
+        }
+
+        if (CopyToReadbackStaging && OutputReadbackStagingBuffer.BufferHandle != VK_NULL_HANDLE)
+        {
+            VkBufferImageCopy ImgToBuf {};
+            ImgToBuf.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u };
+            ImgToBuf.imageExtent      = { WidthPx, HeightPx, 1u };
+            vkCmdCopyImageToBuffer(
+                Cmd, SrcImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                OutputReadbackStagingBuffer.BufferHandle, 1u, &ImgToBuf);
+
+            VkMemoryBarrier TransferToHost {};
+            TransferToHost.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            TransferToHost.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            TransferToHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(
+                Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                0u, 1u, &TransferToHost, 0u, nullptr, 0u, nullptr);
+        }
+
+        VkImageMemoryBarrier SrcToGen {};
+        SrcToGen.sType               = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        SrcToGen.srcAccessMask       = VK_ACCESS_TRANSFER_READ_BIT;
+        SrcToGen.dstAccessMask       = VK_ACCESS_SHADER_WRITE_BIT;
+        SrcToGen.oldLayout           = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        SrcToGen.newLayout           = VK_IMAGE_LAYOUT_GENERAL;
+        SrcToGen.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        SrcToGen.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        SrcToGen.image               = SrcImg;
+        SrcToGen.subresourceRange    = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
+        vkCmdPipelineBarrier(
+            Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0u, 0u, nullptr, 0u, nullptr, 1u, &SrcToGen);
+    }
+
+    if (UseGpuTimers)
+    {
+        vkCmdWriteTimestamp(Cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, ActiveQueryPool, 8u);
+    }
+
+    // 6. Zero-Bubble Low-Latency Frame Pacing:
+    //    Frame N was recorded into SlotIdx in parallel while Frame N-1 (PrevSlotIdx) ran on GPU.
+    //    Retire PrevSlotIdx right before submitting Frame N so AT MOST ONE heavy Surfel GI compute
+    //    frame occupies the WDDM queue at a time (kills Present 6-13 ms sawtooth & 2x WDDM preemption
+    //    spikes while preserving 100% CPU/GPU recording overlap and harvesting 1-frame-fresh timestamps!).
+    if (!SyncReadbackMode && kLiveFrameSlots > 1u)
+    {
+        const uint32_t PrevSlotIdx = (SlotIdx + kLiveFrameSlots - 1u) % kLiveFrameSlots;
+        RetireLiveFrameSlot(PrevSlotIdx, true);
+    }
+
+    // Submit async & await when readback requested (Phase 1: immediate failure on submit error / VK_ERROR_DEVICE_LOST)
+    const uint64_t SyncPoint = BoundDevice->DispatchCommandBufferAsync(Cmd);
+    SurfelGiPass->NotifySubmittedTick(SyncPoint);
+    if (SyncPoint == 0ull)
+    {
+        std::fprintf(stderr, "[VulkanWorldRenderSequence] SurfelGi DispatchCommandBufferAsync failed (%ux%u, DeviceLost=%d)\n",
+                     WidthPx, HeightPx, BoundDevice->QueryDeviceLost() ? 1 : 0);
+        BoundDevice->FreeCommandBuffer(Cmd);
+        ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
+        ActiveSlot.TimelineSignal   = 0ull;
+        ActiveSlot.HasGpuTimestamps = false;
+        ActiveSlot.UsedSurfelGi     = false;
+        return false;
+    }
+    ActiveSlot.CommandBuffer    = Cmd;
+    ActiveSlot.TimelineSignal   = SyncPoint;
+    ActiveSlot.HasGpuTimestamps = UseGpuTimers;
+    ActiveSlot.UsedSurfelGi     = true;
+
+    if (SyncReadbackMode)
+    {
+        const uint64_t ReadbackTimeoutNs = QueryHardwareGpuActive() ? 60000000000ull : 180000000000ull;
+        if (!BoundDevice->AwaitTimelineTick(SyncPoint, ReadbackTimeoutNs))
+        {
+            std::fprintf(stderr, "[VulkanWorldRenderSequence] SurfelGi AwaitTimelineTick timed out (%ux%u)\n", WidthPx, HeightPx);
+            BoundDevice->FreeCommandBuffer(Cmd);
+            ActiveSlot.CommandBuffer    = VK_NULL_HANDLE;
+            ActiveSlot.TimelineSignal   = 0ull;
+            ActiveSlot.HasGpuTimestamps = false;
+            ActiveSlot.UsedSurfelGi     = false;
+            return false;
+        }
+        RetireLiveFrameSlot(SlotIdx, false);
+        if (UseHardwarePrimaryVis && UseInstancedClusterVis)
+        {
+            RefreshClusterVisCountersFromHost();
+        }
+    }
+
+    if (CopyToReadbackStaging && OutDisplayRgba8 != nullptr)
+    {
+        OutDisplayRgba8->resize(static_cast<std::size_t>(OutBytes));
+        std::memcpy(OutDisplayRgba8->data(), OutputReadbackStagingBuffer.HostAddress, static_cast<std::size_t>(OutBytes));
+    }
+
+    const auto EndClock = std::chrono::steady_clock::now();
+    const float TotalDispatchMs = static_cast<float>(
+        std::chrono::duration<double, std::milli>(EndClock - StartClock).count());
+
+    LastViewportTiming.RenderWidthPx       = WidthPx;
+    LastViewportTiming.RenderHeightPx      = HeightPx;
+    LastViewportTiming.EngineMode          = static_cast<uint32_t>(Config.Engine);
+    LastViewportTiming.ShadowAlgorithm     = static_cast<uint32_t>(Config.ShadowAlgorithm);
+    LastViewportTiming.QualityTier         = Config.QualityTier;
+    LastViewportTiming.HardwareGpuActive   = QueryHardwareGpuActive();
+    LastViewportTiming.WorldDispatched     = true;
+    LastViewportTiming.AdapterName         = std::string(QueryAdapterTitle());
+    const float LocalSyncMs = std::max(0.0f, LastViewportTiming.SceneSyncGpuMs - PriorSceneSyncMs);
+    LastViewportTiming.GpuHostSubmitWaitMs = SyncReadbackMode
+        ? std::max(0.0f, TotalDispatchMs - LastViewportTiming.GpuTotalPassMs - LocalSyncMs)
+        : std::max(0.0f, TotalDispatchMs - LocalSyncMs);
+    LastRenderedPickWidthPx  = WidthPx;
+    LastRenderedPickHeightPx = HeightPx;
+    LastRenderedUsedSurfelGi = true;
     LastDispatchMilliseconds = TotalDispatchMs;
+    ++FrameSequenceIndex;
+    return true;
+}
+
+bool VulkanWorldRenderSequence::PickObjectAtPixel(
+    uint32_t                             PixelX,
+    uint32_t                             PixelY,
+    GpuViewportPickResult&               OutResult,
+    const std::function<bool(uint32_t)>& IsSelectableInstance)
+{
+    OutResult = {};
+    if (BoundDevice == nullptr || LastRenderedPickWidthPx == 0u || LastRenderedPickHeightPx == 0u)
+    {
+        return false;
+    }
+
+    // Ensure the latest rendered frame's G-buffer writes have completed before copying the 5x5 pick patch
+    const uint64_t LatestSig = QueryLatestSubmittedTimelineSignal();
+    if (LatestSig > 0ull)
+    {
+        (void)BoundDevice->AwaitTimelineTick(LatestSig, 10000000000ull);
+    }
+
+    if (LastRenderedUsedSurfelGi)
+    {
+        if (SurfelGiPass && SurfelGiPass->Ready())
+        {
+            return SurfelGiPass->PickObjectAtPixel(PixelX, PixelY, OutResult, IsSelectableInstance);
+        }
+        return false;
+    }
+
+    if (!HasValidRadiometricPickGBuf ||
+        GBufNormAoBuffer.BufferHandle == VK_NULL_HANDLE ||
+        GBufDirectBaseBuffer.BufferHandle == VK_NULL_HANDLE ||
+        GBufPosMaskBuffer.BufferHandle == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    const auto StartClock = std::chrono::steady_clock::now();
+
+    // Persistent 2 KB host-visible readback buffer (25 pixels * 16 B * 3 buffers = 1200 B)
+    constexpr uint64_t kPickBufBytes = 2048ull;
+    if (PickReadbackBuffer.BufferHandle == VK_NULL_HANDLE || PickReadbackBuffer.HostAddress == nullptr)
+    {
+        PickReadbackBuffer = BoundDevice->AllocateBuffer(
+            kPickBufBytes,
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        if (PickReadbackBuffer.BufferHandle == VK_NULL_HANDLE || PickReadbackBuffer.HostAddress == nullptr)
+        {
+            return false;
+        }
+    }
+
+    const uint32_t WidthPx  = LastRenderedPickWidthPx;
+    const uint32_t HeightPx = LastRenderedPickHeightPx;
+    const uint32_t ClampedX = std::min(PixelX, WidthPx - 1u);
+    const uint32_t ClampedY = std::min(PixelY, HeightPx - 1u);
+    const int32_t  MinX     = std::max(0, static_cast<int32_t>(ClampedX) - 2);
+    const int32_t  MinY     = std::max(0, static_cast<int32_t>(ClampedY) - 2);
+    const int32_t  MaxX     = std::min(static_cast<int32_t>(WidthPx) - 1, static_cast<int32_t>(ClampedX) + 2);
+    const int32_t  MaxY     = std::min(static_cast<int32_t>(HeightPx) - 1, static_cast<int32_t>(ClampedY) + 2);
+    const uint32_t PatchW   = static_cast<uint32_t>(MaxX - MinX + 1);
+    const uint32_t PatchH   = static_cast<uint32_t>(MaxY - MinY + 1);
+    const uint64_t PlaneB   = static_cast<uint64_t>(PatchW) * PatchH * 16ull;
+
+    VkCommandBuffer Cmd = BoundDevice->BeginSingleTimeCommands();
+    if (Cmd == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    VkMemoryBarrier PreBarrier {};
+    PreBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    PreBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    PreBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0u, 1u, &PreBarrier, 0u, nullptr, 0u, nullptr);
+
+    std::array<VkBufferCopy, 5u> NormCopies {};
+    std::array<VkBufferCopy, 5u> DepCopies  {};
+    std::array<VkBufferCopy, 5u> PosCopies  {};
+    const uint64_t RowBytes = static_cast<uint64_t>(PatchW) * 16ull;
+    for (uint32_t Row = 0u; Row < PatchH; ++Row)
+    {
+        const uint64_t SrcOff = (static_cast<uint64_t>(MinY + static_cast<int32_t>(Row)) * WidthPx +
+                                 static_cast<uint64_t>(MinX)) * 16ull;
+        const uint64_t DstOff = static_cast<uint64_t>(Row) * RowBytes;
+        NormCopies[Row] = { SrcOff, DstOff,                RowBytes };
+        DepCopies[Row]  = { SrcOff, PlaneB + DstOff,       RowBytes };
+        PosCopies[Row]  = { SrcOff, PlaneB * 2ull + DstOff, RowBytes };
+    }
+    vkCmdCopyBuffer(Cmd, GBufNormAoBuffer.BufferHandle,     PickReadbackBuffer.BufferHandle, PatchH, NormCopies.data());
+    vkCmdCopyBuffer(Cmd, GBufDirectBaseBuffer.BufferHandle, PickReadbackBuffer.BufferHandle, PatchH, DepCopies.data());
+    vkCmdCopyBuffer(Cmd, GBufPosMaskBuffer.BufferHandle,    PickReadbackBuffer.BufferHandle, PatchH, PosCopies.data());
+
+    VkMemoryBarrier HostBarrier {};
+    HostBarrier.sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    HostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    HostBarrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(
+        Cmd,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_HOST_BIT,
+        0u, 1u, &HostBarrier, 0u, nullptr, 0u, nullptr);
+
+    const uint64_t Tick = BoundDevice->DispatchCommandBufferAsync(Cmd);
+    const bool Ok = (Tick != 0ull) && BoundDevice->AwaitTimelineTick(Tick, 10000000000ull);
+    BoundDevice->FreeCommandBuffer(Cmd);
+    if (!Ok)
+    {
+        return false;
+    }
+
+    const auto* BaseBytes   = static_cast<const uint8_t*>(PickReadbackBuffer.HostAddress);
+    const auto* NormSamples = reinterpret_cast<const float*>(BaseBytes);
+    const auto* DepSamples  = reinterpret_cast<const float*>(BaseBytes + PlaneB);
+    const auto* PosSamples  = reinterpret_cast<const float*>(BaseBytes + PlaneB * 2ull);
+
+    auto DecodeSample = [&](uint32_t LocalX, uint32_t LocalY, uint32_t& OutInst, float& OutDep, float OutPos[3]) -> bool
+    {
+        const uint32_t Idx = LocalY * PatchW + LocalX;
+        const float Dep = DepSamples[Idx * 4u + 3u];
+        if (!(Dep > 0.0f && Dep < 50000.0f))
+        {
+            return false;
+        }
+        uint32_t PackedBits = 0u;
+        std::memcpy(&PackedBits, &NormSamples[Idx * 4u + 3u], sizeof(uint32_t));
+        if ((PackedBits & 0xFF800000u) != 0x3F800000u)
+        {
+            return false;
+        }
+        const uint32_t InstPlus1 = PackedBits & 0x007FFFFFu;
+        if (InstPlus1 == 0u)
+        {
+            return false;
+        }
+        OutInst   = InstPlus1 - 1u;
+        OutDep    = Dep;
+        OutPos[0] = PosSamples[Idx * 4u + 0u];
+        OutPos[1] = PosSamples[Idx * 4u + 1u];
+        OutPos[2] = PosSamples[Idx * 4u + 2u];
+        return true;
+    };
+
+    const uint32_t CenterLX = static_cast<uint32_t>(static_cast<int32_t>(ClampedX) - MinX);
+    const uint32_t CenterLY = static_cast<uint32_t>(static_cast<int32_t>(ClampedY) - MinY);
+    const auto IsSelectable = [&](uint32_t InstIdx) -> bool
+    {
+        return !IsSelectableInstance || IsSelectableInstance(InstIdx);
+    };
+
+    OutResult.Valid         = true;
+    OutResult.SampledPixelX = ClampedX;
+    OutResult.SampledPixelY = ClampedY;
+
+    uint32_t CenterInst = UINT32_MAX;
+    float    CenterDep  = 1.0e6f;
+    float    CenterPos[3] {};
+    const bool CenterHit = DecodeSample(CenterLX, CenterLY, CenterInst, CenterDep, CenterPos);
+
+    if (CenterHit && IsSelectable(CenterInst))
+    {
+        OutResult.Hit                  = true;
+        OutResult.UsedNeighborhoodPick = false;
+        OutResult.ClusterInstanceIndex = CenterInst;
+        OutResult.DepthMeters          = CenterDep;
+        OutResult.WorldHitX            = CenterPos[0];
+        OutResult.WorldHitY            = CenterPos[1];
+        OutResult.WorldHitZ            = CenterPos[2];
+    }
+    else
+    {
+        int32_t  BestDistSq = 1000000;
+        float    BestDepth  = 1.0e9f;
+        uint32_t BestInst   = UINT32_MAX;
+        float    BestPos[3] {};
+        uint32_t BestPxX    = ClampedX;
+        uint32_t BestPxY    = ClampedY;
+
+        for (uint32_t Ly = 0u; Ly < PatchH; ++Ly)
+        {
+            for (uint32_t Lx = 0u; Lx < PatchW; ++Lx)
+            {
+                if (Lx == CenterLX && Ly == CenterLY) continue;
+                uint32_t InstIdx = UINT32_MAX;
+                float    Dep     = 1.0e6f;
+                float    Pos[3] {};
+                if (!DecodeSample(Lx, Ly, InstIdx, Dep, Pos) || !IsSelectable(InstIdx))
+                {
+                    continue;
+                }
+                const int32_t Dx = static_cast<int32_t>(Lx) - static_cast<int32_t>(CenterLX);
+                const int32_t Dy = static_cast<int32_t>(Ly) - static_cast<int32_t>(CenterLY);
+                const int32_t D2 = Dx * Dx + Dy * Dy;
+                if (D2 < BestDistSq || (D2 == BestDistSq && Dep < BestDepth))
+                {
+                    BestDistSq = D2;
+                    BestDepth  = Dep;
+                    BestInst   = InstIdx;
+                    BestPos[0] = Pos[0];
+                    BestPos[1] = Pos[1];
+                    BestPos[2] = Pos[2];
+                    BestPxX    = static_cast<uint32_t>(MinX + static_cast<int32_t>(Lx));
+                    BestPxY    = static_cast<uint32_t>(MinY + static_cast<int32_t>(Ly));
+                }
+            }
+        }
+
+        if (BestInst != UINT32_MAX)
+        {
+            OutResult.Hit                  = true;
+            OutResult.UsedNeighborhoodPick = true;
+            OutResult.ClusterInstanceIndex = BestInst;
+            OutResult.DepthMeters          = BestDepth;
+            OutResult.WorldHitX            = BestPos[0];
+            OutResult.WorldHitY            = BestPos[1];
+            OutResult.WorldHitZ            = BestPos[2];
+            OutResult.SampledPixelX        = BestPxX;
+            OutResult.SampledPixelY        = BestPxY;
+        }
+        else if (CenterHit && !IsSelectableInstance)
+        {
+            OutResult.Hit                  = true;
+            OutResult.ClusterInstanceIndex = CenterInst;
+            OutResult.DepthMeters          = CenterDep;
+            OutResult.WorldHitX            = CenterPos[0];
+            OutResult.WorldHitY            = CenterPos[1];
+            OutResult.WorldHitZ            = CenterPos[2];
+        }
+    }
+
+    const auto EndClock = std::chrono::steady_clock::now();
+    OutResult.ReadbackMs = static_cast<float>(
+        std::chrono::duration<double, std::milli>(EndClock - StartClock).count());
     return true;
 }
 

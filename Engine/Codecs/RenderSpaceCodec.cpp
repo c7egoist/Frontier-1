@@ -31,7 +31,7 @@ SpaceContainerPayload RenderSpaceEncoder::BuildPayload(
     ConfigTbl.insert_or_assign("ShadowAlgorithmOrdinal", static_cast<int64_t>(Model.RenderConfiguration.ShadowAlgorithm));
     ConfigTbl.insert_or_assign("ReflectionSourceOrdinal", static_cast<int64_t>(Model.RenderConfiguration.ReflectionSource));
     ConfigTbl.insert_or_assign("GlobalIlluminationCandidateOrdinal", static_cast<int64_t>(Model.RenderConfiguration.GiCandidate));
-    ConfigTbl.insert_or_assign("DistanceFieldPenumbraOrdinal", static_cast<int64_t>(Model.RenderConfiguration.SdfPenumbraMode));
+    ConfigTbl.insert_or_assign("SurfelGiTierOrdinal", static_cast<int64_t>(Model.RenderConfiguration.SurfelGiTier));
     ConfigTbl.insert_or_assign("DebugChannelOrdinal", static_cast<int64_t>(Model.RenderConfiguration.DebugChannel));
     ConfigTbl.insert_or_assign("ReflectionsEnabled", Model.RenderConfiguration.ReflectionsEnabled);
     ConfigTbl.insert_or_assign("RaytracingEnabled", Model.RenderConfiguration.RaytracingEnabled);
@@ -117,7 +117,7 @@ bool RenderSpaceDecoder::ExtractModel(
         OutModel.RenderConfiguration.ShadowAlgorithm  = static_cast<GeometricRaster::SolarShadowAlgorithm>((*ConfigTbl)["ShadowAlgorithmOrdinal"].value_or(int64_t{ 4 }));
         OutModel.RenderConfiguration.ReflectionSource = static_cast<GeometricRaster::SpecularReflectionSource>((*ConfigTbl)["ReflectionSourceOrdinal"].value_or(int64_t{ 1 }));
         OutModel.RenderConfiguration.GiCandidate      = static_cast<GeometricRaster::RealTimeGiCandidate>((*ConfigTbl)["GlobalIlluminationCandidateOrdinal"].value_or(int64_t{ 1 }));
-        OutModel.RenderConfiguration.SdfPenumbraMode  = static_cast<GeometricRaster::DirectLighting::SdfShadowPenumbraMode>((*ConfigTbl)["DistanceFieldPenumbraOrdinal"].value_or(int64_t{ 0 }));
+        OutModel.RenderConfiguration.SurfelGiTier     = static_cast<GeometricRaster::SurfelGiQualityTier>((*ConfigTbl)["SurfelGiTierOrdinal"].value_or(int64_t{ 1 }));
         OutModel.RenderConfiguration.DebugChannel     = static_cast<uint32_t>((*ConfigTbl)["DebugChannelOrdinal"].value_or(int64_t{ 0 }));
         OutModel.RenderConfiguration.ReflectionsEnabled = (*ConfigTbl)["ReflectionsEnabled"].value_or(true);
         OutModel.RenderConfiguration.RaytracingEnabled  = (*ConfigTbl)["RaytracingEnabled"].value_or(true);

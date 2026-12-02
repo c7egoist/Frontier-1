@@ -783,7 +783,7 @@ int main()
 
         std::vector<uint8_t> DefaultSceneRgba {};
         WorldRenderConfiguration DefaultCfg {};
-        DefaultCfg.Engine             = WorldRenderEngine::RealTimeGiGtxLowEnd;
+        DefaultCfg.Engine             = WorldRenderEngine::SurfelGi;
         DefaultCfg.ShadowAlgorithm    = SolarShadowAlgorithm::ContactPcss;
         DefaultCfg.ReflectionSource   = SpecularReflectionSource::WideTreeRaytrace;
         DefaultCfg.ReflectionsEnabled = true;

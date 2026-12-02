@@ -71,7 +71,7 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
             "Procedural studio.forest_backdrop · backlit LED volume & V-flats",
             BuildForestBackdropSurface({ 12.4f, 6.2f, 20.5f, 7.25f, true }, Palette),
             ConvertHtmlPositionToWorldZUp(0.0f, 0.0f, -5.65f),
-            Palette.Resolve(StudioMaterialCode::ForestBackdrop), SetFolder, true);
+            Palette.Resolve(StudioMaterialCode::ForestBackdrop), SetFolder, false);
 
         (void)Ctx.AppendSurfaceEntity(
             "studio-floor", "Studio Concrete Floor",
@@ -157,6 +157,11 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
     Scene.Atmosphere.Medium.AtmosphereEnabled = false;
     Scene.Atmosphere.Solar.SolarEnabled       = false;
     Scene.Atmosphere.Clouds.CloudsEnabled     = false;
+    Scene.Atmosphere.Stars.StarfieldEnabled   = false;
+    for (auto& Moon : Scene.Atmosphere.Moons)
+    {
+        Moon.Visible = false;
+    }
     Scene.Sun.SolarIrradiance                  = { 0.0f, 0.0f, 0.0f };
     Scene.SkyRadiance                          = { 0.018f, 0.024f, 0.022f };
 

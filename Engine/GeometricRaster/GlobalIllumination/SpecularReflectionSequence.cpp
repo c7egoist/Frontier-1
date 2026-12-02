@@ -234,18 +234,18 @@ void SampleOwenSobol02Pixel(uint32_t PX, uint32_t PY, uint32_t SampleIdx, float&
     }
 
     const auto DiffAlb = UnpackBounceDiffuse(Slab);
-    if (SecondaryGi != nullptr && SecondaryGi->OccluderEnv != nullptr)
+    if (SecondaryGi != nullptr && SecondaryGi->SceneBvh != nullptr)
     {
         Mathematics::LinearRGB SecGiE {};
         if (SecondaryGi->StokesIrradiance != nullptr)
         {
             SecGiE = SecondaryGi->StokesIrradiance->EvaluateTotalIrradiance(
-                HitPos, HitNrm, *SecondaryGi->OccluderEnv, SecondaryGi->StokesSettings);
+                HitPos, HitNrm, SecondaryGi->SceneBvh, SecondaryGi->StokesSettings);
         }
         else if (SecondaryGi->SurfelLattice != nullptr)
         {
             SecGiE = SecondaryGi->SurfelLattice->EvaluateTotalIrradiance(
-                HitPos, HitNrm, *SecondaryGi->OccluderEnv, SecondaryGi->SurfelSettings);
+                HitPos, HitNrm, SecondaryGi->SceneBvh, SecondaryGi->SurfelSettings);
         }
         OutRad.R += (DiffAlb.R / Constants::PiFloat) * SecGiE.R;
         OutRad.G += (DiffAlb.G / Constants::PiFloat) * SecGiE.G;

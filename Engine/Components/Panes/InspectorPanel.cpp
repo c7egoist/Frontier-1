@@ -14,6 +14,7 @@
 #include "Engine/Components/Controls/ScalarSlider.h"
 #include "Engine/Components/VectorIcons/VectorIconRepository.h"
 #include "Engine/Lifecycle/ThoughtLog.h"
+#include "Engine/Constants/EngineConstants.h"
 
 #include <imgui.h>
 
@@ -1850,17 +1851,21 @@ void InspectorPanel::PresentInImGuiPane(double Δt, float ScaleFactor)
 
     auto MixString = [](uint64_t Seed, std::string_view Text) noexcept -> uint64_t
     {
-        uint64_t Fnv = 14695981039346656037ull;
+        uint64_t Fnv = Frontier::Constants::Fnv1a64OffsetBasis;
         for (const char Ch : Text)
         {
             Fnv ^= static_cast<uint8_t>(Ch);
-            Fnv *= 1099511628211ull;
+            Fnv *= Frontier::Constants::Fnv1a64Prime;
         }
         return RetainedCanvasCache::MixHash(Seed, Fnv);
     };
     auto MixFloat = [](uint64_t Seed, float Quantity) noexcept -> uint64_t
     {
         return RetainedCanvasCache::MixHash(Seed, static_cast<uint64_t>(std::llround(Quantity * 1000.0f)));
+    };
+    auto MixTransformFloat = [](uint64_t Seed, float Quantity) noexcept -> uint64_t
+    {
+        return RetainedCanvasCache::MixHash(Seed, static_cast<uint64_t>(std::llround(Quantity * 100.0f)));
     };
     auto PackRgba = [](ColorRgba C) noexcept -> uint64_t
     {
@@ -1914,15 +1919,21 @@ void InspectorPanel::PresentInImGuiPane(double Δt, float ScaleFactor)
                     OutSig = MixString(OutSig, Rec->CategoryLabel);
                     OutSig = MixString(OutSig, Rec->Subtitle);
                     OutSig = MixString(OutSig, Rec->AuthorNotes);
-                    OutSig = MixFloat(OutSig, Rec->PositionX);
-                    OutSig = MixFloat(OutSig, Rec->PositionY);
-                    OutSig = MixFloat(OutSig, Rec->PositionZ);
-                    OutSig = MixFloat(OutSig, Rec->RotationX);
-                    OutSig = MixFloat(OutSig, Rec->RotationY);
-                    OutSig = MixFloat(OutSig, Rec->RotationZ);
-                    OutSig = MixFloat(OutSig, Rec->ScaleX);
-                    OutSig = MixFloat(OutSig, Rec->ScaleY);
-                    OutSig = MixFloat(OutSig, Rec->ScaleZ);
+                    const bool DisplaysTransformFields =
+                        (Rec->Category != ConstructSlotCategory::OpticsCamera) &&
+                        (Rec->Category != ConstructSlotCategory::Folder);
+                    if (DisplaysTransformFields)
+                    {
+                        OutSig = MixTransformFloat(OutSig, Rec->PositionX);
+                        OutSig = MixTransformFloat(OutSig, Rec->PositionY);
+                        OutSig = MixTransformFloat(OutSig, Rec->PositionZ);
+                        OutSig = MixTransformFloat(OutSig, Rec->RotationX);
+                        OutSig = MixTransformFloat(OutSig, Rec->RotationY);
+                        OutSig = MixTransformFloat(OutSig, Rec->RotationZ);
+                        OutSig = MixTransformFloat(OutSig, Rec->ScaleX);
+                        OutSig = MixTransformFloat(OutSig, Rec->ScaleY);
+                        OutSig = MixTransformFloat(OutSig, Rec->ScaleZ);
+                    }
                     const uint64_t CapBits =
                         (Rec->VisibilityEnabled ? 1ull : 0ull) |
                         (Rec->Expanded ? 2ull : 0ull) |

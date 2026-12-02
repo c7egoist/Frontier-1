@@ -66,59 +66,42 @@ void SampleOwenSobol02Surfel(uint32_t SampleIdx, uint32_t Seed, float& OutU, flo
 }
 
 [[nodiscard]] float EvaluateBakeSegmentVisibility(
-    Mathematics::Axis3D                              OriginPos,
-    Mathematics::Axis3D                              OriginNormal,
-    Mathematics::Axis3D                              TargetPos,
-    float                                            SourceRadius,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const SurfelLatticeTierSettings&                 Settings) noexcept
+    Mathematics::Axis3D                            OriginPos,
+    Mathematics::Axis3D                            OriginNormal,
+    Mathematics::Axis3D                            TargetPos,
+    float                                          /*SourceRadius*/,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const SurfelLatticeTierSettings&               /*Settings*/) noexcept
 {
-    if (Settings.HighEndZeroSdfTier)
+    if (SceneBvh == nullptr)
     {
-        if (Occluders.SceneBvh == nullptr)
-        {
-            return 1.0f;
-        }
-        return DirectLighting::EvaluateHighEndBvhLuminaireVisibility(
-            *Occluders.SceneBvh, OriginPos, OriginNormal, TargetPos);
+        return 1.0f;
     }
-    return DirectLighting::EvaluateGtxHybridLuminaireVisibility(
-        Occluders, OriginPos, OriginNormal, TargetPos, SourceRadius);
+    const Mathematics::Axis3D Origin = OriginPos + OriginNormal * 0.02f;
+    const Mathematics::Axis3D Delta  = TargetPos - Origin;
+    const float Dist = Mathematics::EvaluateLength(Delta);
+    if (Dist <= 0.03f)
+    {
+        return 1.0f;
+    }
+    SpatialAcceleration::RaySegmentQuery Ray {};
+    Ray.Origin          = Origin;
+    Ray.UnitDirection   = Delta * (1.0f / Dist);
+    Ray.MinimumDistance = 1.0e-3f;
+    Ray.MaximumDistance = std::max(0.01f, Dist - 0.03f);
+    return SceneBvh->QueryRayOccluded(Ray) ? 0.0f : 1.0f;
 }
 
-// Relocate lattice cell gather position out of walls, columns, vehicle, and character capsules (>= 0.26 m clearance)
+// Relocate lattice cell gather position out of walls and geometry using 6 cardinal BVH clearance rays (zero SDF!)
 [[nodiscard]] Mathematics::Axis3D RelocateLatticeGatherOrigin(
-    Mathematics::Axis3D                              NominalPos,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const SurfelLatticeTierSettings&                 Settings) noexcept
+    Mathematics::Axis3D                            NominalPos,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const SurfelLatticeTierSettings&               /*Settings*/) noexcept
 {
     constexpr float MinClearance = 0.26f;
     Mathematics::Axis3D Pos = NominalPos;
 
-    if (!Settings.HighEndZeroSdfTier)
-    {
-        for (uint32_t Iter = 0u; Iter < 3u; ++Iter)
-        {
-            const float Dist = DirectLighting::EvaluateInteriorOccluderDistance(Occluders, Pos);
-            if (Dist >= MinClearance)
-            {
-                break;
-            }
-            constexpr float Eps = 0.04f;
-            const float GX = DirectLighting::EvaluateInteriorOccluderDistance(Occluders, { Pos.X + Eps, Pos.Y, Pos.Z })
-                           - DirectLighting::EvaluateInteriorOccluderDistance(Occluders, { Pos.X - Eps, Pos.Y, Pos.Z });
-            const float GY = DirectLighting::EvaluateInteriorOccluderDistance(Occluders, { Pos.X, Pos.Y + Eps, Pos.Z })
-                           - DirectLighting::EvaluateInteriorOccluderDistance(Occluders, { Pos.X, Pos.Y - Eps, Pos.Z });
-            const float GZ = DirectLighting::EvaluateInteriorOccluderDistance(Occluders, { Pos.X, Pos.Y, Pos.Z + Eps })
-                           - DirectLighting::EvaluateInteriorOccluderDistance(Occluders, { Pos.X, Pos.Y, Pos.Z - Eps });
-            const Mathematics::Axis3D Grad = Mathematics::NormalizeAxis({ GX, GY, GZ }, { 0.0f, 0.0f, 1.0f });
-            Pos = Pos + Grad * std::min(0.42f, (MinClearance - Dist) + 0.02f);
-        }
-        return Pos;
-    }
-
-    // HighEnd 0-SDF tier: 6 short cardinal BVH4 clearance rays (zero SDF memory!)
-    if (Occluders.SceneBvh != nullptr)
+    if (SceneBvh != nullptr)
     {
         constexpr std::array<Mathematics::Axis3D, 6u> CardinalDirs {{
             {  1.0f,  0.0f,  0.0f },
@@ -136,11 +119,10 @@ void SampleOwenSobol02Surfel(uint32_t SampleIdx, uint32_t Seed, float& OutU, flo
             Ray.UnitDirection   = Dir;
             Ray.MinimumDistance = 1.0e-3f;
             Ray.MaximumDistance = MinClearance;
-            const auto Hit = Occluders.SceneBvh->TraceClosestRay(Ray, false);
+            const auto Hit = SceneBvh->TraceClosestRay(Ray, false);
             if (Hit.HitConfirmed && Hit.HitDistanceMeters < MinClearance)
             {
                 const float Deficit = MinClearance - Hit.HitDistanceMeters;
-                // If hitting the inside/backface of a closed box or wall, push along Hit.GeometricNormal; otherwise push opposite Dir
                 if (Mathematics::EvaluateDot(Hit.GeometricNormal, Dir) > 0.0f)
                 {
                     Push = Push + Hit.GeometricNormal * (Hit.HitDistanceMeters + MinClearance);
@@ -159,31 +141,6 @@ void SampleOwenSobol02Surfel(uint32_t SampleIdx, uint32_t Seed, float& OutU, flo
         Pos = Pos + Push;
     }
     return Pos;
-}
-
-[[nodiscard]] float TraceGtxSdfRadialDistance(
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    Mathematics::Axis3D                              Origin,
-    Mathematics::Axis3D                              UnitDir,
-    float                                            MaxDist) noexcept
-{
-    float Travel = 0.05f;
-    for (uint32_t Step = 0u; Step < 22u && Travel < MaxDist; ++Step)
-    {
-        const Mathematics::Axis3D SampleP = Origin + UnitDir * Travel;
-        // Also terminate on floor/ceiling Z planes if present in scene bounds
-        float Dist = DirectLighting::EvaluateInteriorOccluderDistance(Occluders, SampleP);
-        if (UnitDir.Z < -1.0e-3f && SampleP.Z < 0.0f)
-        {
-            return std::max(0.05f, Travel);
-        }
-        if (Dist <= 0.025f)
-        {
-            return Travel;
-        }
-        Travel += std::max(0.06f, Dist * 0.78f);
-    }
-    return MaxDist;
 }
 
 void SetupCascadeGrid(
@@ -381,7 +338,7 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
     std::span<const SpatialAcceleration::RayTrianglePrimitive> Primitives,
     std::span<const Mathematics::LinearRGB>                    MaterialDiffuseAlbedos,
     std::span<const Mathematics::LinearRGB>                    MaterialEmissiveRadiance,
-    const DirectLighting::HybridOccluderEnvironment&           Occluders,
+    const SpatialAcceleration::CompressedWideTree*             SceneBvh,
     const SurfelLatticeTierSettings&                           Settings)
 {
     Surfels.clear();
@@ -393,12 +350,12 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
 
     // Build exact Stokes luminaire cluster representation for analytical near-field ceiling/emissive lighting
     StokesContourTierSettings StokesTier {};
-    StokesTier.HighEndZeroSdfTier = Settings.HighEndZeroSdfTier;
+    StokesTier.HighEndZeroSdfTier = true;
     StokesTier.TargetPatchBudget  = 32u;
     StokesTier.SunDirection       = Settings.SunDirection;
     StokesTier.SunRadiance        = Settings.SunRadiance;
     StokesTier.AreaLights         = Settings.AreaLights;
-    NearFieldStokes.BuildFromScene(Primitives, MaterialDiffuseAlbedos, MaterialEmissiveRadiance, Occluders, StokesTier);
+    NearFieldStokes.BuildFromScene(Primitives, MaterialDiffuseAlbedos, MaterialEmissiveRadiance, SceneBvh, StokesTier);
 
     Mathematics::Axis3D SceneMin {  1.0e9f,  1.0e9f,  1.0e9f };
     Mathematics::Axis3D SceneMax { -1.0e9f, -1.0e9f, -1.0e9f };
@@ -528,7 +485,6 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
     }
 
     // Seed direct solar irradiance onto diffuse surfels before multi-bounce relaxation
-    DirectLighting::HybridConeShadowSetup SunSetup {};
     std::vector<Mathematics::LinearRGB> DirectSunIrrad(Surfels.size(), { 0.0f, 0.0f, 0.0f });
     if (PeakChannel(Settings.SunRadiance) > 1.0e-3f)
     {
@@ -537,13 +493,16 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
             if (Surfels[I].EmissiveSurface) continue;
             const float NdotL = std::max(0.0f, Mathematics::EvaluateDot(Surfels[I].Normal, Settings.SunDirection));
             if (NdotL <= 0.0f) continue;
-            const float Vis = Settings.HighEndZeroSdfTier
-                ? ((Occluders.SceneBvh != nullptr)
-                    ? DirectLighting::EvaluateHighEndBvhDirectionalShadow(
-                        *Occluders.SceneBvh, Surfels[I].Position, Surfels[I].Normal, Settings.SunDirection, static_cast<uint32_t>(I + 1u), SunSetup)
-                    : 1.0f)
-                : DirectLighting::EvaluateGtxHybridDirectionalShadow(
-                    Occluders, Surfels[I].Position, Surfels[I].Normal, Settings.SunDirection, SunSetup);
+            float Vis = 1.0f;
+            if (SceneBvh != nullptr)
+            {
+                SpatialAcceleration::RaySegmentQuery SunRay {};
+                SunRay.Origin          = Surfels[I].Position + Surfels[I].Normal * 0.02f;
+                SunRay.UnitDirection   = Settings.SunDirection;
+                SunRay.MinimumDistance = 1.0e-3f;
+                SunRay.MaximumDistance = 200.0f;
+                Vis = SceneBvh->QueryRayOccluded(SunRay) ? 0.0f : 1.0f;
+            }
             DirectSunIrrad[I] = Settings.SunRadiance * (NdotL * Vis);
             Surfels[I].ExitantRadiance = {
                 (Surfels[I].DiffuseAlbedo.R * DirectSunIrrad[I].R) * (1.0f / Constants::PiFloat),
@@ -585,7 +544,7 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
 
                 const float SrcRad = std::sqrt(Src.Area * (1.0f / Constants::PiFloat));
                 const float Vis    = EvaluateBakeSegmentVisibility(
-                    Dst.Position, Dst.Normal, Src.Position, SrcRad, Occluders, Settings);
+                    Dst.Position, Dst.Normal, Src.Position, SrcRad, SceneBvh, Settings);
                 if (Vis <= 1.0e-4f) continue;
 
                 const float SolidAngle = std::min(0.65f, (Src.Area * CosSrc) / (DistSq + std::max(Src.Area * 0.72f, 0.14f)));
@@ -604,9 +563,7 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
         }
     }
 
-    // Configure Dual-Cascade Lattice:
-    // GtxLowEnd: Inner 12x10x4 + Outer 8x6x3 (624 entries + SDF Chebyshev moments)
-    // HighEnd  : Inner 19x15x6 + Outer 9x7x4 (1,962 entries + 96 BVH4 Chebyshev rays per entry, 0 MB SDF)
+    // Configure Dual-Cascade Lattice (100% pure BVH Chebyshev moments, 0 MB SDF)
     const Mathematics::Axis3D PadOuter { 0.35f, 0.35f, 0.25f };
     const Mathematics::Axis3D OuterMin = SceneMin - PadOuter;
     const Mathematics::Axis3D OuterMax = SceneMax + PadOuter;
@@ -641,10 +598,7 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
             }
         }
 
-        // Dual-tier Chebyshev depth moments: 96 BVH4 rays on HighEnd (0 SDF), 48 SDF sphere-trace rays on GtxLowEnd!
-        const bool BuildChebyshev = Settings.HighEndZeroSdfTier
-            ? (Occluders.SceneBvh != nullptr)
-            : (!Occluders.ForbidDistanceField);
+        const bool BuildChebyshev = (SceneBvh != nullptr);
         if (BuildChebyshev)
         {
             const std::size_t Texels = static_cast<std::size_t>(Cascade.GridDimX) * Cascade.GridDimY * Cascade.GridDimZ * SheetRes * SheetRes;
@@ -657,7 +611,7 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
         {
             const float Z     = 1.0f - 2.0f * (static_cast<float>(R) + 0.5f) / static_cast<float>(RayCount);
             const float RadXY = std::sqrt(std::max(0.0f, 1.0f - Z * Z));
-            const float Phi   = static_cast<float>(R) * 2.39996323f;
+            const float Phi   = static_cast<float>(R) * Frontier::Constants::GoldenAngleRadiansFloat;
             FibDirs[R]        = { RadXY * std::cos(Phi), RadXY * std::sin(Phi), Z };
         }
 
@@ -673,15 +627,13 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
                         Cascade.WorldMin.Y + (static_cast<float>(IY) + 0.5f) * Cascade.CellSpacing.Y,
                         Cascade.WorldMin.Z + (static_cast<float>(IZ) + 0.5f) * Cascade.CellSpacing.Z,
                     };
-                    // Relocate gather point out of walls/columns/vehicle so boundary cells never bake dark interior values
-                    const Mathematics::Axis3D GatherPos = RelocateLatticeGatherOrigin(NominalPos, Occluders, Settings);
+                    const Mathematics::Axis3D GatherPos = RelocateLatticeGatherOrigin(NominalPos, SceneBvh, Settings);
 
                     std::array<Mathematics::LinearRGB, 64u> DirIrrad {};
                     const uint32_t TotalTexels = SheetRes * SheetRes;
 
                     for (const auto& Src : Surfels)
                     {
-                        // Direct luminaires are evaluated analytically per pixel via DirectLighting; lattice stores pure diffuse indirect bounce!
                         if (Src.EmissiveSurface) continue;
                         if (PeakChannel(Src.ExitantRadiance) <= 1.0e-4f) continue;
                         const Mathematics::Axis3D Delta = Src.Position - GatherPos;
@@ -694,7 +646,7 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
 
                         const float SrcRad = std::sqrt(Src.Area * (1.0f / Constants::PiFloat));
                         const float Vis    = EvaluateBakeSegmentVisibility(
-                            GatherPos, Wi, Src.Position, SrcRad, Occluders, Settings);
+                            GatherPos, Wi, Src.Position, SrcRad, SceneBvh, Settings);
                         if (Vis <= 1.0e-4f) continue;
 
                         const float dOmega = std::min(0.65f, (Src.Area * CosEmit) / (DistSq + std::max(Src.Area * 0.72f, 0.14f))) * Vis;
@@ -718,25 +670,16 @@ void SurfelRadiosityLatticeSequence::BuildRelaxedLatticeFromScene(
 
                     if (BuildChebyshev)
                     {
-                        std::array<float, 48u> RayDistsHigh {};
-                        std::vector<float>     RayDists(RayCount, 12.0f);
-                        (void)RayDistsHigh;
+                        std::vector<float> RayDists(RayCount, 14.0f);
                         for (uint32_t R = 0u; R < RayCount; ++R)
                         {
-                            if (Settings.HighEndZeroSdfTier)
-                            {
-                                SpatialAcceleration::RaySegmentQuery Ray {};
-                                Ray.Origin          = GatherPos;
-                                Ray.UnitDirection   = FibDirs[R];
-                                Ray.MinimumDistance = 0.02f;
-                                Ray.MaximumDistance = 14.0f;
-                                const auto Hit      = Occluders.SceneBvh->TraceClosestRay(Ray, false);
-                                RayDists[R]         = Hit.HitConfirmed ? Hit.HitDistanceMeters : 14.0f;
-                            }
-                            else
-                            {
-                                RayDists[R] = TraceGtxSdfRadialDistance(Occluders, GatherPos, FibDirs[R], 12.0f);
-                            }
+                            SpatialAcceleration::RaySegmentQuery Ray {};
+                            Ray.Origin          = GatherPos;
+                            Ray.UnitDirection   = FibDirs[R];
+                            Ray.MinimumDistance = 0.02f;
+                            Ray.MaximumDistance = 14.0f;
+                            const auto Hit      = SceneBvh->TraceClosestRay(Ray, false);
+                            RayDists[R]         = Hit.HitConfirmed ? Hit.HitDistanceMeters : 14.0f;
                         }
                         for (uint32_t TIdx = 0u; TIdx < TotalTexels; ++TIdx)
                         {
@@ -806,17 +749,17 @@ Mathematics::LinearRGB SurfelRadiosityLatticeSequence::EvaluateIndirectIrradianc
 }
 
 Mathematics::LinearRGB SurfelRadiosityLatticeSequence::EvaluateTotalIrradiance(
-    Mathematics::Axis3D                              ShadingPos,
-    Mathematics::Axis3D                              ShadingNormal,
-    const DirectLighting::HybridOccluderEnvironment& Occluders,
-    const SurfelLatticeTierSettings&                 Settings) const noexcept
+    Mathematics::Axis3D                            ShadingPos,
+    Mathematics::Axis3D                            ShadingNormal,
+    const SpatialAcceleration::CompressedWideTree* SceneBvh,
+    const SurfelLatticeTierSettings&               Settings) const noexcept
 {
     StokesContourTierSettings StokesTier {};
-    StokesTier.HighEndZeroSdfTier = Settings.HighEndZeroSdfTier;
+    StokesTier.HighEndZeroSdfTier = true;
     StokesTier.SunDirection       = Settings.SunDirection;
     StokesTier.SunRadiance        = Settings.SunRadiance;
     StokesTier.AreaLights         = Settings.AreaLights;
-    return NearFieldStokes.EvaluateDirectEmissiveIrradiance(ShadingPos, ShadingNormal, Occluders, StokesTier)
+    return NearFieldStokes.EvaluateDirectEmissiveIrradiance(ShadingPos, ShadingNormal, SceneBvh, StokesTier)
          + EvaluateIndirectIrradiance(ShadingPos, ShadingNormal);
 }
 

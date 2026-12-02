@@ -15,6 +15,8 @@
 #include "Engine/GeometrySpace/Fracture/FastRuntimeFracture.h"
 #include "Engine/GeometrySpace/Primitives/AnalyticPrimitives.h"
 #include "Engine/Tools/DefaultContentGenerator.h"
+#include "Engine/Constants/PhysicsConstants.h"
+#include "Engine/Mathematics/ScalarMath.h"
 
 #include <algorithm>
 #include <array>
@@ -62,19 +64,15 @@ namespace
     return static_cast<float>(H & 0x00FFFFFFu) * (1.0f / 16777216.0f);
 }
 
-[[nodiscard]] float SmoothHermite(float T) noexcept
-{
-    return T * T * (3.0f - 2.0f * T);
-}
 
 [[nodiscard]] float CoherentNoise3D(Mathematics::Axis3D SamplePt) noexcept
 {
     const int32_t X0 = static_cast<int32_t>(std::floor(SamplePt.X));
     const int32_t Y0 = static_cast<int32_t>(std::floor(SamplePt.Y));
     const int32_t Z0 = static_cast<int32_t>(std::floor(SamplePt.Z));
-    const float   Fx = SmoothHermite(SamplePt.X - static_cast<float>(X0));
-    const float   Fy = SmoothHermite(SamplePt.Y - static_cast<float>(Y0));
-    const float   Fz = SmoothHermite(SamplePt.Z - static_cast<float>(Z0));
+    const float   Fx = Frontier::Mathematics::EvaluateSmoothHermite(SamplePt.X - static_cast<float>(X0));
+    const float   Fy = Frontier::Mathematics::EvaluateSmoothHermite(SamplePt.Y - static_cast<float>(Y0));
+    const float   Fz = Frontier::Mathematics::EvaluateSmoothHermite(SamplePt.Z - static_cast<float>(Z0));
 
     const float C000 = LatticeHash3D(X0,     Y0,     Z0);
     const float C100 = LatticeHash3D(X0 + 1, Y0,     Z0);
@@ -358,55 +356,7 @@ void PopulateCenteredAssetEntry(
         }
     }
 
-    if (MaxLocalUdfAxisRes >= MinimumUdfBakeResolution && !InOutEntry.LocalSmoothTriangles.empty())
-    {
-        std::vector<SpatialAcceleration::RayTrianglePrimitive> LocalPrimitives;
-        LocalPrimitives.reserve(InOutEntry.LocalSmoothTriangles.size());
-        for (uint32_t TriangleIndex = 0u; TriangleIndex < static_cast<uint32_t>(InOutEntry.LocalSmoothTriangles.size()); ++TriangleIndex)
-        {
-            const CachedLocalSmoothTriangle& SourceTriangle = InOutEntry.LocalSmoothTriangles[TriangleIndex];
-            SpatialAcceleration::RayTrianglePrimitive Primitive {};
-            Primitive.Corner0          = SourceTriangle.Corner0;
-            Primitive.Edge01           = SourceTriangle.Corner1 - SourceTriangle.Corner0;
-            Primitive.Edge02           = SourceTriangle.Corner2 - SourceTriangle.Corner0;
-            Primitive.SourceFaceIndex  = TriangleIndex;
-            Primitive.MaterialOrdinal  = (SourceTriangle.MaterialSlotOverride != UnassignedMaterialOverride)
-                ? SourceTriangle.MaterialSlotOverride
-                : 0u;
-            Primitive.OpaqueMask       = 1u;
-            Primitive.PrimitiveOrdinal = TriangleIndex;
-            LocalPrimitives.push_back(Primitive);
-        }
-
-        // 💡 Unsigned local surface distance prevents hollow drivable interiors and skybridges from sealing into solid boxes
-        const float MaximumSpanMeters = std::max({
-            MinimumUdfSpanMeters,
-            InOutEntry.DimensionsMeters.X,
-            InOutEntry.DimensionsMeters.Y,
-            InOutEntry.DimensionsMeters.Z
-        });
-        const float VoxelPitchMeters  = std::max(
-            MinimumUdfVoxelPitchMeters,
-            MaximumSpanMeters / static_cast<float>(MaxLocalUdfAxisRes));
-        const auto ResolveAxisResolution = [VoxelPitchMeters, MaxLocalUdfAxisRes](float SpanMeters) noexcept -> uint32_t
-        {
-            const uint32_t UnalignedCells = static_cast<uint32_t>(
-                std::lround(std::max(MinimumUdfAxisExtentMeters, SpanMeters) / VoxelPitchMeters));
-            const uint32_t AlignedCells   =
-                ((UnalignedCells + (UdfResolutionAlignment - 1u)) / UdfResolutionAlignment) * UdfResolutionAlignment;
-            return std::clamp(AlignedCells, MinimumUdfAxisCells, MaxLocalUdfAxisRes);
-        };
-        const float MarginMeters = std::clamp(
-            MaximumSpanMeters * UdfMarginSpanFraction,
-            MinimumUdfMarginMeters,
-            MaximumUdfMarginMeters);
-        (void)InOutGeom.LocalSdf.BakeFromTrianglesAspect(
-            LocalPrimitives,
-            ResolveAxisResolution(InOutEntry.DimensionsMeters.X),
-            ResolveAxisResolution(InOutEntry.DimensionsMeters.Y),
-            ResolveAxisResolution(InOutEntry.DimensionsMeters.Z),
-            MarginMeters);
-    }
+    (void)MaxLocalUdfAxisRes;
 }
 
 uint32_t RegisterDynamicAssetInBundle(
@@ -433,9 +383,7 @@ uint32_t RegisterDynamicAssetInBundle(
         std::max(0.03f, Entry.AuthoredDimensions.Y * 0.5f),
         std::max(0.03f, Entry.AuthoredDimensions.Z * 0.5f),
     };
-    const bool LocalSdfPresent = !GeomAsset->LocalSdf.HalfDistanceSamples.empty() || !GeomAsset->LocalSdf.DistanceSamples.empty();
-    Inst.AnalyticalShapeCode   = LocalSdfPresent ? DistanceShapeBakedVolume : AnalyticalShapeCode;
-    Inst.LocalSdfVolume        = LocalSdfPresent ? &GeomAsset->LocalSdf : nullptr;
+    Inst.AnalyticalShapeCode   = AnalyticalShapeCode;
 
     InOutBundle.Scene.ClusterInstances.push_back(Inst);
     InOutBundle.DynamicGeometryAssets.push_back(std::move(GeomAsset));
@@ -1859,7 +1807,7 @@ bool StepApocalypticCitySimulation(
             const float Scaled = InOutSimulation.HeroSplineProgress * static_cast<float>(SegCount);
             const std::size_t I0 = static_cast<std::size_t>(std::floor(Scaled)) % SegCount;
             const std::size_t I1 = (I0 + 1u) % SegCount;
-            const float LocalT   = SmoothHermite(Scaled - std::floor(Scaled));
+            const float LocalT   = Frontier::Mathematics::EvaluateSmoothHermite(Scaled - std::floor(Scaled));
             const Mathematics::Axis3D P0 = InOutSimulation.HeroCourseWaypoints[I0];
             const Mathematics::Axis3D P1 = InOutSimulation.HeroCourseWaypoints[I1];
             HeroPos = P0 + (P1 - P0) * LocalT;
@@ -1961,7 +1909,7 @@ bool StepApocalypticCitySimulation(
             }
         }
 
-        Frag.VelocityMetersSec.Z -= 9.81f * Dt;
+        Frag.VelocityMetersSec.Z -= Frontier::Constants::StandardGravityFloat * Dt;
         Frag.CurrentCenterWorld   = Frag.CurrentCenterWorld + Frag.VelocityMetersSec * Dt;
         Frag.CurrentYawDegrees   += Frag.YawRateDegPerSec * Dt;
 

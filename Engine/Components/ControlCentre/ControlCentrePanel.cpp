@@ -177,10 +177,15 @@ bool ControlCentrePanel::AttachProjectSpace(const std::filesystem::path& Reposit
     DraftInput             = AppliedInput;
     AppliedNotifications   = Loaded.Notifications;
     DraftNotifications     = AppliedNotifications;
+    AppliedRenderSettings  = Loaded.RenderSettings;
     DetachedWindowsAllowed = Loaded.WorkspaceLayout.DetachedWindowsEnabled;
     if (DetachedWindowsCallback)
     {
         DetachedWindowsCallback(DetachedWindowsAllowed);
+    }
+    if (RenderSettingsCallback)
+    {
+        RenderSettingsCallback(AppliedRenderSettings);
     }
 
     SyncAppliedControlColors();
@@ -213,6 +218,7 @@ bool ControlCentrePanel::SaveToProjectSpace(std::string* OutDiagnostic) noexcept
     Document.WorkspaceLayout.DetachedWindowsEnabled = DetachedWindowsAllowed;
     Document.Input                                  = AppliedInput;
     Document.Notifications                          = AppliedNotifications;
+    Document.RenderSettings                         = AppliedRenderSettings;
 
     std::string Diagnostic{};
     const bool  Saved = ProjectSpaceRepository::Save(AttachedRepositoryPath, Document, Diagnostic);
@@ -229,6 +235,37 @@ void ControlCentrePanel::ConfigureWorkspaceCallbacks(
 {
     DetachedWindowsCallback = std::move(OnDetachedWindowsChanged);
     ResetLayoutCallback     = std::move(OnResetLayoutRequested);
+}
+
+void ControlCentrePanel::ConfigureRenderSettingsCallback(
+    std::function<void(const RenderPresentationSettings&)> OnRenderSettingsChanged) noexcept
+{
+    RenderSettingsCallback = std::move(OnRenderSettingsChanged);
+    if (RenderSettingsCallback)
+    {
+        RenderSettingsCallback(AppliedRenderSettings);
+    }
+}
+
+void ControlCentrePanel::ConfigureRenderSettings(
+    const RenderPresentationSettings& Settings,
+    bool                              PersistAndNotify) noexcept
+{
+    RenderPresentationSettings Sanitized = Settings;
+    Sanitized.FrameRateCapHz = RenderPresentationSettings::SanitizeFrameRateCapHz(Settings.FrameRateCapHz);
+    if (AppliedRenderSettings == Sanitized)
+    {
+        return;
+    }
+    AppliedRenderSettings = Sanitized;
+    if (RenderSettingsCallback)
+    {
+        RenderSettingsCallback(AppliedRenderSettings);
+    }
+    if (PersistAndNotify)
+    {
+        (void)SaveToProjectSpace(nullptr);
+    }
 }
 
 void ControlCentrePanel::ConfigureDetent(DrawerDetentStop RequestedDetent, bool Immediate) noexcept
@@ -668,7 +705,7 @@ void ControlCentrePanel::Render(Rectangle2D HostBoundsPhysical, double Δt, floa
                                       : std::min(ActivePage == ControlCentrePage::QuickControls ? 920.0f : 420.0f, MaxSheetWidth);
     const float TargetHeight    = SubPageActive
                                       ? MaxSheetHeight
-                                      : std::min(ActivePage == ControlCentrePage::QuickControls ? 480.0f : 403.0f, MaxSheetHeight);
+                                      : std::min(ActivePage == ControlCentrePage::QuickControls ? 480.0f : 479.0f, MaxSheetHeight);
 
     if (!SheetGeometrySeeded)
     {
@@ -1035,20 +1072,21 @@ void ControlCentrePanel::ConstructSettingsDirectoryPage(
         ControlCentrePage Target;   // [-] - Destination page
     };
 
-    constexpr DirectoryRowEntry Rows[4] = {
-        { ControlIcon::AppearanceSwatches, "Appearance",    "Typography, theme, and interface scale", ControlCentrePage::Appearance    },
-        { ControlIcon::ShieldInput,        "Input",         "Shortcuts and pointer response",         ControlCentrePage::Input         },
-        { ControlIcon::NotificationsBell,  "Notifications", "FPS overlay and interface alerts",       ControlCentrePage::Notifications },
-        { ControlIcon::DisplayMonitor,     "Workspace",     "Docked tabs and optional OS windows",    ControlCentrePage::Workspace     },
+    constexpr DirectoryRowEntry Rows[5] = {
+        { ControlIcon::AppearanceSwatches, "Appearance",      "Typography, theme, and interface scale",  ControlCentrePage::Appearance     },
+        { ControlIcon::GaugeRate,          "Render Settings", "VSync, present mode, and frame-rate cap", ControlCentrePage::RenderSettings },
+        { ControlIcon::ShieldInput,        "Input",           "Shortcuts and pointer response",          ControlCentrePage::Input          },
+        { ControlIcon::NotificationsBell,  "Notifications",   "FPS overlay and interface alerts",        ControlCentrePage::Notifications  },
+        { ControlIcon::DisplayMonitor,     "Workspace",       "Docked tabs and optional OS windows",     ControlCentrePage::Workspace      },
     };
 
     const float       RowHeight = 76.0f;
-    const Rectangle2D DirectoryContainer{ ContainerBounds.X, ContainerBounds.Y + 56.0f, ContainerBounds.Width, RowHeight * 4.0f };
+    const Rectangle2D DirectoryContainer{ ContainerBounds.X, ContainerBounds.Y + 56.0f, ContainerBounds.Width, RowHeight * 5.0f };
     Surface.FillRectangle(DirectoryContainer, Colors.Raised.Faded(Opacity).ToRgba8(), 24.0f);
     ControlAppearance::ConstructRoundedOutline(Surface, DirectoryContainer, Colors.Stroke.Faded(Opacity), 24.0f);
 
     Surface.PushClip(DirectoryContainer);
-    for (std::size_t Index = 0u; Index < 4u; ++Index)
+    for (std::size_t Index = 0u; Index < 5u; ++Index)
     {
         const Rectangle2D RowRect{
             DirectoryContainer.X,
@@ -1080,7 +1118,7 @@ void ControlCentrePanel::ConstructSettingsDirectoryPage(
             ControlIcon::ChevronForward,
             2.0f);
 
-        if (Index < 3u)
+        if (Index < 4u)
         {
             ControlAppearance::ConstructHairline(Surface, RowRect.X + 20.0f, RowRect.Bottom(), RowRect.Width - 40.0f, Colors.Divider.Faded(Opacity));
         }
@@ -1126,6 +1164,11 @@ void ControlCentrePanel::ConstructSubPageContainer(
     {
         TitleText    = "Workspace";
         SubtitleText = "Panel hosting — persisted inside .projectspace";
+    }
+    else if (Page == ControlCentrePage::RenderSettings)
+    {
+        TitleText    = "Render Settings";
+        SubtitleText = "Swapchain sync and frame-rate cap - live hot-switch & .projectspace persisted";
     }
 
     const float HorizontalPadding = 40.0f;
@@ -1177,7 +1220,7 @@ void ControlCentrePanel::ConstructSubPageContainer(
 
     ControlAppearance::ConstructHairline(Surface, ContainerBounds.X, HeaderBottomY, ContainerBounds.Width, Colors.Divider.Faded(Opacity));
 
-    const bool        FooterVisible = (Page != ControlCentrePage::Workspace);
+    const bool        FooterVisible = (Page != ControlCentrePage::Workspace && Page != ControlCentrePage::RenderSettings);
     const float       FooterHeight  = FooterVisible ? 88.0f : 0.0f;
     const Rectangle2D BodyViewport{
         ContainerBounds.X + HorizontalPadding,
@@ -1234,6 +1277,10 @@ void ControlCentrePanel::ConstructSubPageContainer(
     else if (Page == ControlCentrePage::Workspace)
     {
         LastContentHeight = ConstructWorkspaceBody(Surface, BodyViewport, ScrollOffset, BodyPointer, Opacity);
+    }
+    else if (Page == ControlCentrePage::RenderSettings)
+    {
+        LastContentHeight = ConstructRenderSettingsBody(Surface, BodyViewport, ScrollOffset, BodyPointer, Opacity);
     }
 
     ControlAppearance::ConstructScrollIndicator(
@@ -2382,6 +2429,215 @@ float ControlCentrePanel::ConstructWorkspaceBody(
     }
 
     CursorY += 56.0f;
+    return (CursorY + ScrollY) - BodyBounds.Y;
+}
+
+float ControlCentrePanel::ConstructRenderSettingsBody(
+    PixelSpace&           Surface,
+    Rectangle2D           BodyBounds,
+    float                 ScrollY,
+    const ControlPointer& Pointer,
+    float                 Opacity)
+{
+    const ControlColorSet& Colors  = ControlAppearance::Colors();
+    const float            Radius  = std::clamp(AppliedAppearance.CornerRadius, 8.0f, 24.0f);
+    const float            LeftX   = BodyBounds.X + 16.0f;
+    const float            Width   = std::min(BodyBounds.Width - 32.0f, 768.0f);
+    float                  CursorY = BodyBounds.Y - ScrollY;
+
+    // ① Swapchain Present Mode (MAILBOX vs FIFO)
+    {
+        const float       HeaderHeight = 64.0f;
+        const float       OptionHeight = 66.0f;
+        const float       OptionGap    = 12.0f;
+        const float       BoxHeight    = ControlMetrics::SectionPadding * 2.0f + HeaderHeight + OptionHeight * 2.0f + OptionGap;
+        const Rectangle2D Content      = ControlAppearance::ConstructSectionContainer(Surface, { LeftX, CursorY, Width, BoxHeight }, Radius, Opacity);
+        ControlAppearance::ConstructSectionHeading(
+            Surface,
+            Content.X,
+            Content.Y,
+            Content.Width,
+            "Swapchain Present Mode",
+            "Live oldSwapchain hot-switch without restarting the viewport",
+            Colors.Text,
+            Colors.TextDim,
+            Opacity);
+
+        struct PresentModeChoice
+        {
+            PresentSyncMode Mode;
+            const char*     Title;
+            const char*     Detail;
+        };
+        constexpr PresentModeChoice Choices[2] = {
+            {
+                PresentSyncMode::LowLatencyMailbox,
+                "Low-Latency Uncapped [MAILBOX]",
+                "Triple-buffered lowest input latency with tear-free presentation (IMMEDIATE / FIFO fallback)",
+            },
+            {
+                PresentSyncMode::VSyncFifo,
+                "VSync On [FIFO]",
+                "Strict vertical sync locked to monitor refresh rate; eliminates tearing and GPU overspin",
+            },
+        };
+
+        for (uint32_t Idx = 0u; Idx < 2u; ++Idx)
+        {
+            const Rectangle2D Card{
+                Content.X,
+                Content.Y + HeaderHeight + static_cast<float>(Idx) * (OptionHeight + OptionGap),
+                Content.Width,
+                OptionHeight,
+            };
+            const bool Selected = (AppliedRenderSettings.PresentMode == Choices[Idx].Mode);
+            const bool Hover    = ControlAppearance::QueryPointerOver(Card, Pointer);
+            const ColorQuad Fill = Selected ? Colors.Selected : (Hover ? Colors.Field : Colors.Raised);
+            const ColorQuad Edge = Selected ? Colors.Primary : Colors.Stroke;
+            Surface.FillRectangle(Card, Fill.Faded(Opacity).ToRgba8(), std::min(Radius, 14.0f));
+            ControlAppearance::ConstructRoundedOutline(Surface, Card, Edge.Faded(Opacity), std::min(Radius, 14.0f));
+
+            // Leading radio indicator dot
+            const float DotX = Card.X + 20.0f;
+            const float DotY = Card.Y + Card.Height * 0.5f;
+            Surface.FillCircle({ DotX, DotY }, 8.0f, (Selected ? Colors.Primary : Colors.Field).Faded(Opacity).ToRgba8());
+            Surface.StrokeCircle({ DotX, DotY }, 8.0f, (Selected ? Colors.Primary : Colors.StrokeStrong).Faded(Opacity).ToRgba8(), 1.5f);
+            if (Selected)
+            {
+                Surface.FillCircle({ DotX, DotY }, 3.2f, Colors.Field.Faded(Opacity).ToRgba8());
+            }
+
+            Surface.Text({ Card.X + 42.0f, Card.Y + 13.0f }, 13.5f, Colors.Text.Faded(Opacity).ToRgba8(), Choices[Idx].Title);
+            Surface.Text({ Card.X + 42.0f, Card.Y + 36.0f }, 11.5f, Colors.TextDim.Faded(Opacity).ToRgba8(), Choices[Idx].Detail);
+
+            if (Hover && Pointer.Released && !Selected)
+            {
+                RenderPresentationSettings Next = AppliedRenderSettings;
+                Next.PresentMode                = Choices[Idx].Mode;
+                ConfigureRenderSettings(Next, true);
+                if (AppliedNotifications.AppliedAlertsEnabled)
+                {
+                    Notifications.Broadcast(
+                        NotificationSeverity::Success,
+                        "Swapchain present mode updated",
+                        Choices[Idx].Title,
+                        AppliedNotifications.AlertHoldSeconds,
+                        true);
+                }
+            }
+        }
+        CursorY += BoxHeight + ControlMetrics::SectionGap;
+    }
+
+    // ② Power-Save Frame-Rate Cap (Uncapped / 60 / 120 / 144 Hz)
+    {
+        const float       HeaderHeight = 64.0f;
+        const float       PillHeight   = 44.0f;
+        const float       BoxHeight    = ControlMetrics::SectionPadding * 2.0f + HeaderHeight + PillHeight + 8.0f;
+        const Rectangle2D Content      = ControlAppearance::ConstructSectionContainer(Surface, { LeftX, CursorY, Width, BoxHeight }, Radius, Opacity);
+        ControlAppearance::ConstructSectionHeading(
+            Surface,
+            Content.X,
+            Content.Y,
+            Content.Width,
+            "Power-Save Cap",
+            "Precision hybrid host frame pacer (sleep + sub-ms yield) to reduce GPU & CPU heat",
+            Colors.Text,
+            Colors.TextDim,
+            Opacity);
+
+        struct CapOption
+        {
+            uint32_t    CapHz;
+            const char* Label;
+        };
+        constexpr CapOption CapOptions[4] = {
+            {   0u, "Uncapped" },
+            {  60u, "60 Hz"    },
+            { 120u, "120 Hz"   },
+            { 144u, "144 Hz"   },
+        };
+
+        const float Gap       = 12.0f;
+        const float PillWidth = std::max(64.0f, (Content.Width - Gap * 3.0f) * 0.25f);
+        for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
+        {
+            const Rectangle2D Pill{
+                Content.X + static_cast<float>(Idx) * (PillWidth + Gap),
+                Content.Y + HeaderHeight,
+                PillWidth,
+                PillHeight,
+            };
+            const bool Selected = (AppliedRenderSettings.FrameRateCapHz == CapOptions[Idx].CapHz);
+            const bool Hover    = ControlAppearance::QueryPointerOver(Pill, Pointer);
+            const ColorQuad Fill = Selected ? Colors.Primary : (Hover ? Colors.Selected : Colors.Raised);
+            const ColorQuad Edge = Selected ? Colors.Primary : Colors.Stroke;
+            const ColorQuad Ink  = Selected ? Colors.Field : Colors.Text;
+            Surface.FillRectangle(Pill, Fill.Faded(Opacity).ToRgba8(), std::min(Radius, 12.0f));
+            ControlAppearance::ConstructRoundedOutline(Surface, Pill, Edge.Faded(Opacity), std::min(Radius, 12.0f));
+
+            const Point2D LabelExt = Surface.MeasureText(13.0f, CapOptions[Idx].Label);
+            Surface.Text(
+                { Pill.X + (Pill.Width - LabelExt.X) * 0.5f, Pill.Y + (Pill.Height - LabelExt.Y) * 0.5f },
+                13.0f,
+                Ink.Faded(Opacity).ToRgba8(),
+                CapOptions[Idx].Label);
+
+            if (Hover && Pointer.Released && !Selected)
+            {
+                RenderPresentationSettings Next = AppliedRenderSettings;
+                Next.FrameRateCapHz             = CapOptions[Idx].CapHz;
+                ConfigureRenderSettings(Next, true);
+                if (AppliedNotifications.AppliedAlertsEnabled)
+                {
+                    char ToastMsg[96]{};
+                    if (Next.FrameRateCapHz == 0u)
+                    {
+                        std::snprintf(ToastMsg, sizeof(ToastMsg), "Power-Save frame cap disabled (Uncapped).");
+                    }
+                    else
+                    {
+                        std::snprintf(
+                            ToastMsg,
+                            sizeof(ToastMsg),
+                            "Host frame pacer locked to %u Hz (%.2f ms/frame).",
+                            Next.FrameRateCapHz,
+                            1000.0 / static_cast<double>(Next.FrameRateCapHz));
+                    }
+                    Notifications.Broadcast(
+                        NotificationSeverity::Success,
+                        "Frame-rate cap updated",
+                        ToastMsg,
+                        AppliedNotifications.AlertHoldSeconds,
+                        true);
+                }
+            }
+        }
+        CursorY += BoxHeight + 16.0f;
+    }
+
+    // Live configuration summary line
+    char SummaryLine[160]{};
+    const char* ModeDesc = (AppliedRenderSettings.PresentMode == PresentSyncMode::VSyncFifo)
+                               ? "VSync On [FIFO]"
+                               : "Low-Latency Uncapped [MAILBOX]";
+    if (AppliedRenderSettings.FrameRateCapHz == 0u)
+    {
+        std::snprintf(SummaryLine, sizeof(SummaryLine), "Active: %s  |  Power-Save Cap: Uncapped  |  Persisted in .projectspace", ModeDesc);
+    }
+    else
+    {
+        std::snprintf(
+            SummaryLine,
+            sizeof(SummaryLine),
+            "Active: %s  |  Power-Save Cap: %u Hz (%.2f ms)  |  Persisted in .projectspace",
+            ModeDesc,
+            AppliedRenderSettings.FrameRateCapHz,
+            1000.0 / static_cast<double>(AppliedRenderSettings.FrameRateCapHz));
+    }
+    Surface.Text({ LeftX, CursorY }, 12.0f, Colors.TextDim.Faded(Opacity).ToRgba8(), SummaryLine);
+    CursorY += 28.0f;
+
     return (CursorY + ScrollY) - BodyBounds.Y;
 }
 

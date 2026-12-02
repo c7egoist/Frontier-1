@@ -8,6 +8,7 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/GeometrySpace/Procedural/Botanical/BotanicalSpeciesSchema.h"
+#include "Engine/ColourSpace/TransferFunction.h"
 
 #include <toml++/toml.hpp>
 
@@ -22,11 +23,6 @@ namespace Frontier::GeometrySpace::Botanical
 namespace
 {
 
-[[nodiscard]] float SrgbChannelToLinear(float c) noexcept
-{
-    c = std::clamp(c, 0.0f, 1.0f);
-    return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
 
 [[nodiscard]] int HexDigit(char ch) noexcept
 {
@@ -104,7 +100,7 @@ std::array<float, 3> ParseHexSrgbToLinearRgb(std::string_view hex, const std::ar
     const float r = static_cast<float>((d0 << 4) | d1) / 255.0f;
     const float g = static_cast<float>((d2 << 4) | d3) / 255.0f;
     const float b = static_cast<float>((d4 << 4) | d5) / 255.0f;
-    return { SrgbChannelToLinear(r), SrgbChannelToLinear(g), SrgbChannelToLinear(b) };
+    return { Frontier::ColourSpace::DecodePiecewiseSrgbChannel(r), Frontier::ColourSpace::DecodePiecewiseSrgbChannel(g), Frontier::ColourSpace::DecodePiecewiseSrgbChannel(b) };
 }
 
 std::string_view QueryGrowthFormToken(BotanicalGrowthForm form) noexcept

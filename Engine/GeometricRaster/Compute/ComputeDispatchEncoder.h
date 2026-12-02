@@ -72,12 +72,23 @@ public:
     [[nodiscard]] bool EncodeComputeDispatch(
         VkCommandBuffer                             CmdBuffer,
         uint32_t                                    ProgramHandle,
-        std::span<const ComputeSlotDescriptor>   Slots,
+        std::span<const ComputeSlotDescriptor>      Slots,
         uint32_t                                    GroupCountX,
-        uint32_t                                    GroupCountY = 1u,
-        uint32_t                                    GroupCountZ = 1u,
-        const void*                                 PushData    = nullptr,
-        uint32_t                                    PushBytes   = 0u);
+        uint32_t                                    GroupCountY       = 1u,
+        uint32_t                                    GroupCountZ       = 1u,
+        const void*                                 PushData          = nullptr,
+        uint32_t                                    PushBytes         = 0u,
+        bool                                        AppendPostBarrier = true);
+
+    [[nodiscard]] bool EncodeComputeDispatchIndirect(
+        VkCommandBuffer                             CmdBuffer,
+        uint32_t                                    ProgramHandle,
+        std::span<const ComputeSlotDescriptor>      Slots,
+        VkBuffer                                    IndirectBufferHandle,
+        uint64_t                                    IndirectOffsetBytes = 0ull,
+        const void*                                 PushData            = nullptr,
+        uint32_t                                    PushBytes           = 0u,
+        bool                                        AppendPostBarrier   = true);
 
     [[nodiscard]] DeviceBufferResource AllocateHostWritableBuffer(
         uint64_t           ByteSize,
@@ -103,12 +114,8 @@ public:
     }
 
 private:
-    void WriteProgramCacheToDisk() const noexcept;
-
     static constexpr uint32_t           kDescriptorRingSlots     = 4u;
     VulkanInterchange*                  DeviceInterchange        = nullptr;        // [-] - Non-owning Vulkan device interchange
-    VkPipelineCache                     ProgramBinaryCache       = VK_NULL_HANDLE; // [-] - Driver-UUID validated persistent ISA binary cache
-    std::filesystem::path               ProgramCacheFilePath     {};               // [-] - On-disk cache file path in OS temp directory
     std::array<std::vector<VkDescriptorPool>, kDescriptorRingSlots> DescriptorRingAllocators {}; // [-] - Isolated descriptor rings for async timeline slots
     uint32_t                            ActiveDescriptorRingSlot = 0u;             // [idx] - Active descriptor ring slot
     uint32_t                            MaxDispatchesPerAllocator = 128u;          // [-] - Capacity of each retained allocator

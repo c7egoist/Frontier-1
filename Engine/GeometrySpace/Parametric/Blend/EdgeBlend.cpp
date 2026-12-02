@@ -11,6 +11,7 @@
 
 #include "Engine/GeometrySpace/Parametric/Construction/BodyArrangement.h"
 #include "Engine/GeometrySpace/Parametric/Containment/FaceDomain.h"
+#include "Engine/GeometrySpace/Parametric/Geometry/NurbsCarrier.h"
 #include "Engine/GeometrySpace/Parametric/Geometry/ProjectedCurve.h"
 #include "Engine/GeometrySpace/Parametric/Geometry/RollingBallCarrier.h"
 #include "Engine/GeometrySpace/Parametric/Intersection/CurveSurfaceIntersection.h"
@@ -127,6 +128,10 @@ namespace
             for (EdgeBlendSheet& Sheet : Outcome.Sheets)
             {
                 if (std::string Refusal = ResolveSmoothOverflow(Sheet); !Refusal.empty()) return Refusal;
+            }
+            if (Settings.ClampOverlapEnabled)
+            {
+                ApplyBlockingVertexClamping();
             }
 
             // ② Vertex resolution, ③ pieces, ④ faces.
@@ -447,6 +452,349 @@ namespace
             return {};
         }
 
+        // 💡 Blender-style reversible vertex clamp & merge: when one side of a straight convex planar blend reaches a
+        //    blocking vertex or an opposing parallel blend on the same face, clamp THAT side onto the exact merge line
+        //    so MergeCoincidences fuses the vertices into one (instead of leaving 2 separate vertices or refusing),
+        //    while the OTHER side continues beveling freely. Because the parametric FeatureStep stores the unmodified
+        //    requested Size against the pre-blend body, shrinking Size later cleanly unmerges them automatically.
+        void ApplyBlockingVertexClamping()
+        {
+            if (Outcome.Sheets.empty()) return;
+
+            // Precompute vertex degrees and incident blended-edge flags on the input body.
+            std::map<uint32_t, int>  VertexDegree;
+            std::set<uint32_t>       BlendedVertexSlots;
+            for (EdgeToken Edge : Inventory.Edges)
+            {
+                const EdgeProfile& P = Partition.Edges.Resolve(Edge);
+                if (P.Start != P.End)
+                {
+                    ++VertexDegree[P.Start.Slot];
+                    ++VertexDegree[P.End.Slot];
+                }
+                if (SheetIndex.count(Edge.Slot) != 0)
+                {
+                    BlendedVertexSlots.insert(P.Start.Slot);
+                    BlendedVertexSlots.insert(P.End.Slot);
+                }
+            }
+
+            // Helper: requested setback of a straight planar sheet along one of its planar supports.
+            const auto MeasureSheetSetback = [&](const EdgeBlendSheet& Sheet, int Side, Vector3& OutInward) -> double
+            {
+                const EdgeProfile& Profile = Partition.Edges.Resolve(Sheet.Edge);
+                const auto*        Line    = std::get_if<StraightLine>(&Partition.Curves.Resolve(Profile.Curve));
+                const auto*        Contact = std::get_if<StraightLine>(&Sheet.Contacts[Side]);
+                if (!Line || !Contact) return -1.0;
+                const Vector3 Dir   = Normalize(Line->Direction);
+                const Vector3 Delta = Contact->Origin - Line->Origin;
+                const Vector3 Perp  = Delta - Dir * Dot(Delta, Dir);
+                const double  Dist  = Length(Perp);
+                if (Dist <= Tolerance) return -1.0;
+                OutInward = Perp * (1.0 / Dist);
+                return Dist;
+            };
+
+            // Measure initial requested setbacks before clamping any sheet (symmetric between opposing parallel blends).
+            std::vector<std::array<double, 2>>  ReqSetback(Outcome.Sheets.size(), { -1.0, -1.0 });
+            std::vector<std::array<Vector3, 2>> InwardDirs(Outcome.Sheets.size());
+            for (size_t Idx = 0; Idx < Outcome.Sheets.size(); ++Idx)
+            {
+                const EdgeBlendSheet& Sheet = Outcome.Sheets[Idx];
+                if (!Sheet.ConvexCondition || Sheet.VariableCondition() || Sheet.LawCondition()) continue;
+                const EdgeProfile& Profile = Partition.Edges.Resolve(Sheet.Edge);
+                if (Profile.Start == Profile.End || !std::holds_alternative<StraightLine>(Partition.Curves.Resolve(Profile.Curve))) continue;
+                if (!std::holds_alternative<PlaneSurface>(SurfaceOf(Sheet.Faces[0])) || !std::holds_alternative<PlaneSurface>(SurfaceOf(Sheet.Faces[1]))) continue;
+                for (int Side = 0; Side < 2; ++Side)
+                {
+                    ReqSetback[Idx][Side] = MeasureSheetSetback(Sheet, Side, InwardDirs[Idx][Side]);
+                }
+            }
+
+            // Check whether a planar face can cleanly cliff-overflow past FarEdge (strict 4-edge convex cliff strip with
+            // unblended degree-3 far vertices); anything else is a blocking vertex that must clamp & merge instead.
+            const auto CanCliffOverflowCleanly = [&](FaceToken Face, EdgeToken BlendedEdge, EdgeToken FarEdge) -> bool
+            {
+                const FaceProfile& Rec = Partition.Faces.Resolve(Face);
+                if (Rec.Loops.size() != 1) return false;
+                int FinCount = 0;
+                Partition.EnumerateLoopFins(Rec.Loops.front(), [&](FinToken) { ++FinCount; });
+                if (FinCount != 4) return false;
+                if (!FarEdge.PresentCondition() || FarEdge == BlendedEdge) return false;
+                if (SheetIndex.count(FarEdge.Slot) != 0) return false;
+                const EdgeProfile& FarProf = Partition.Edges.Resolve(FarEdge);
+                if (FarProf.Start == FarProf.End || !std::holds_alternative<StraightLine>(Partition.Curves.Resolve(FarProf.Curve))) return false;
+                if (VertexDegree[FarProf.Start.Slot] != 3 || VertexDegree[FarProf.End.Slot] != 3) return false;
+                if (BlendedVertexSlots.count(FarProf.Start.Slot) != 0 || BlendedVertexSlots.count(FarProf.End.Slot) != 0) return false;
+                if (SmoothEdgeCondition(Partition, FarEdge)) return false;
+                return true;
+            };
+
+            for (size_t Idx = 0; Idx < Outcome.Sheets.size(); ++Idx)
+            {
+                EdgeBlendSheet& Sheet = Outcome.Sheets[Idx];
+                if (!(ReqSetback[Idx][0] > 0.0) || !(ReqSetback[Idx][1] > 0.0)) continue;
+                const EdgeProfile& Profile = Partition.Edges.Resolve(Sheet.Edge);
+                const auto&        Line    = std::get<StraightLine>(Partition.Curves.Resolve(Profile.Curve));
+                const Vector3      Dir     = Normalize(Line.Direction);
+                const Vector3      StartP  = Partition.Vertices.Resolve(Profile.Start).Position;
+                const Vector3      EndP    = Partition.Vertices.Resolve(Profile.End).Position;
+
+                double Limit[2] = { std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() };
+                bool   MustClamp[2] = { false, false };
+
+                for (int Side = 0; Side < 2; ++Side)
+                {
+                    if (Smooths.count({ Sheet.Edge.Slot, Side }) != 0) continue;
+                    const FaceToken    Face = Sheet.Faces[Side];
+                    const FaceProfile& Rec  = Partition.Faces.Resolve(Face);
+                    const Vector3      Inw  = InwardDirs[Idx][Side];
+                    const double       Req  = ReqSetback[Idx][Side];
+
+                    // Walk every edge & vertex of Face[Side] to find opposing parallel blends and blocking vertices.
+                    for (LoopToken Loop : Rec.Loops)
+                    {
+                        Partition.EnumerateLoopFins(Loop, [&](FinToken Fin)
+                        {
+                            const EdgeToken    Other = Partition.Fins.Resolve(Fin).Edge;
+                            if (Other == Sheet.Edge) return;
+                            const EdgeProfile& Op    = Partition.Edges.Resolve(Other);
+                            if (Op.Start == Op.End) return;
+
+                            const Vector3 Pa = Partition.Vertices.Resolve(Op.Start).Position;
+                            const Vector3 Pb = Partition.Vertices.Resolve(Op.End).Position;
+                            const double  Da = Dot(Pa - StartP, Inw);
+                            const double  Db = Dot(Pb - StartP, Inw);
+
+                            // Case A: Parallel opposing edge on the same planar face
+                            if (const auto* Across = std::get_if<StraightLine>(&Partition.Curves.Resolve(Op.Curve));
+                                Across && std::fabs(std::fabs(Dot(Normalize(Across->Direction), Dir)) - 1.0) <= 1.0e-9)
+                            {
+                                const double Width = 0.5 * (Da + Db);
+                                if (!(Width > 1.0e-7 * Scale)) return;
+
+                                // A1: Parallel edge is ALSO being beveled -> share face proportionally and merge at midpoint!
+                                if (const auto FoundOther = SheetIndex.find(Other.Slot); FoundOther != SheetIndex.end())
+                                {
+                                    const size_t OtherIdx = static_cast<size_t>(FoundOther->second);
+                                    const int OtherSide = SideOn(Outcome.Sheets[OtherIdx], Face);
+                                    const double OtherReq = (OtherSide >= 0 && ReqSetback[OtherIdx][OtherSide] > 0.0)
+                                                          ? ReqSetback[OtherIdx][OtherSide]
+                                                          : Req;
+                                    const double SumReq = Req + OtherReq;
+                                    const double Share  = Width * (Req / std::max(SumReq, 1.0e-12));
+                                    const double Snap   = std::max(10.0 * Agreement, 0.002 * Share);
+                                    if (Req >= Share - Snap && Share < Limit[Side])
+                                    {
+                                        Limit[Side]     = Share;
+                                        MustClamp[Side] = true;
+                                    }
+                                    return;
+                                }
+
+                                // A2: Unblended parallel edge — clamp & merge directly onto the blocking edge so the far wall stays intact
+                                // while the unclamped side continues beveling past Width!
+                                const double Snap = std::max(10.0 * Agreement, 0.002 * Width);
+                                if (Req >= Width - Snap && Width < Limit[Side])
+                                {
+                                    Limit[Side]     = Width;
+                                    MustClamp[Side] = true;
+                                }
+                                return;
+                            }
+
+                            // Case B: Incident sharp edge leaving Start or End of the beveled edge onto a blocking vertex Far
+                            const bool AtStart = (Op.Start == Profile.Start || Op.End == Profile.Start);
+                            const bool AtEnd   = (Op.Start == Profile.End   || Op.End == Profile.End);
+                            if (AtStart || AtEnd)
+                            {
+                                const VertexToken Far    = (Op.Start == Profile.Start || Op.Start == Profile.End) ? Op.End : Op.Start;
+                                const Vector3     FarPos = Partition.Vertices.Resolve(Far).Position;
+                                const double      Perp   = Dot(FarPos - StartP, Inw);
+                                if (!(Perp > 1.0e-7 * Scale)) return;
+
+                                const double Snap = std::max(10.0 * Agreement, 0.002 * Perp);
+                                if (Req >= Perp - Snap && Perp < Limit[Side])
+                                {
+                                    Limit[Side]     = Perp;
+                                    MustClamp[Side] = true;
+                                }
+                                return;
+                            }
+
+                            // Case C: Any other non-incident blocking vertex inside Face[Side] (e.g. step / inner loop / N-gon)
+                            for (const Vector3& Pt : { Pa, Pb })
+                            {
+                                const double Perp = Dot(Pt - StartP, Inw);
+                                if (!(Perp > 1.0e-7 * Scale)) continue;
+                                const double Along = Dot(Pt - StartP, Dir);
+                                const double EdgeLen = Distance(StartP, EndP);
+                                if (Along < -Tolerance || Along > EdgeLen + Tolerance) continue;
+                                const double Snap = std::max(10.0 * Agreement, 0.002 * Perp);
+                                if (Req >= Perp - Snap && Perp < Limit[Side])
+                                {
+                                    Limit[Side]     = Perp;
+                                    MustClamp[Side] = true;
+                                }
+                            }
+                        });
+                    }
+                }
+
+                if (!MustClamp[0] && !MustClamp[1]) continue;
+
+                const double FinalD0 = MustClamp[0] ? Limit[0] : ReqSetback[Idx][0];
+                const double FinalD1 = MustClamp[1] ? Limit[1] : ReqSetback[Idx][1];
+                if (!(FinalD0 > 1.0e-7 * Scale) || !(FinalD1 > 1.0e-7 * Scale)) continue;
+
+                EdgeBlendSheetOutcome Clamped = ResolveClampedPlanarBlendSheet(
+                    Partition, Sheet.Edge, Settings, FinalD0, FinalD1, MustClamp[0], MustClamp[1]);
+                if (!Clamped.Sheet) continue;
+
+                Sheet = *Clamped.Sheet;
+                Outcome.Statistics.ClampedSides += (MustClamp[0] ? 1 : 0) + (MustClamp[1] ? 1 : 0);
+            }
+
+            // Variable-size convex straight planar sheets: clamp each end's requested size against the tightest blocking
+            // edge/vertex on its two planar supports so dragging a corner handle on a bevel that reaches the opposite
+            // edge smoothly tapers and merges instead of triggering a cliff-overflow refusal.
+            for (size_t Idx = 0; Idx < Outcome.Sheets.size(); ++Idx)
+            {
+                EdgeBlendSheet& Sheet = Outcome.Sheets[Idx];
+                if (!Sheet.ConvexCondition || !Sheet.VariableCondition() || Sheet.LawCondition()) continue;
+                const EdgeProfile& Profile = Partition.Edges.Resolve(Sheet.Edge);
+                if (Profile.Start == Profile.End || !std::holds_alternative<StraightLine>(Partition.Curves.Resolve(Profile.Curve))) continue;
+                if (!std::holds_alternative<PlaneSurface>(SurfaceOf(Sheet.Faces[0])) || !std::holds_alternative<PlaneSurface>(SurfaceOf(Sheet.Faces[1]))) continue;
+
+                const auto&   Line    = std::get<StraightLine>(Partition.Curves.Resolve(Profile.Curve));
+                const Vector3 Dir     = Normalize(Line.Direction);
+                const Vector3 StartP  = Partition.Vertices.Resolve(Profile.Start).Position;
+                const Vector3 EndP    = Partition.Vertices.Resolve(Profile.End).Position;
+                const double  EdgeLen = Distance(StartP, EndP);
+                if (!(EdgeLen > 1.0e-7 * Scale)) continue;
+
+                // Recover the exact start/end sizes requested on this edge.
+                double ReqStart = Settings.Size;
+                double ReqEnd   = Settings.EndSize.value_or(Settings.Size);
+                if (!Settings.AnchorSizes.empty() && Settings.AnchorSizes.size() == Settings.SizeAnchors.size())
+                {
+                    const auto SizeAt = [&](VertexToken Vertex)
+                    {
+                        const auto Found = std::find(Settings.SizeAnchors.begin(), Settings.SizeAnchors.end(), Vertex);
+                        return Found == Settings.SizeAnchors.end() ? Settings.Size : Settings.AnchorSizes[size_t(Found - Settings.SizeAnchors.begin())];
+                    };
+                    ReqStart = SizeAt(Profile.Start);
+                    ReqEnd   = SizeAt(Profile.End);
+                }
+                else if (Settings.EndSize && !Settings.SizeAnchors.empty())
+                {
+                    const auto Anchored = [&](VertexToken Vertex) { return std::find(Settings.SizeAnchors.begin(), Settings.SizeAnchors.end(), Vertex) != Settings.SizeAnchors.end(); };
+                    if (Anchored(Profile.End) && !Anchored(Profile.Start)) std::swap(ReqStart, ReqEnd);
+                }
+
+                // Compute inward planar directions on both support faces.
+                const double  Middle  = 0.5 * (Profile.IntervalLow + Profile.IntervalHigh);
+                const Vector3 MidPos  = EvaluateCurve(Partition.Curves.Resolve(Profile.Curve), Middle).Position;
+                Vector3 Normals[2];
+                Vector3 Inw[2];
+                for (int Side = 0; Side < 2; ++Side)
+                {
+                    Normals[Side] = EvaluateOutwardNormal(Partition, Sheet.Faces[Side], MidPos);
+                }
+                for (int Side = 0; Side < 2; ++Side)
+                {
+                    const FinProfile& Fin   = Partition.Fins.Resolve(Sheet.Fins[Side]);
+                    const Vector3     FDir  = Dir * (Fin.Sense == Orientation::Forward ? 1.0 : -1.0);
+                    Vector3           Cand  = Normalize(Cross(Normals[Side], FDir));
+                    if (Dot(Cand, Normals[1 - Side]) > 0.0) Cand = Cand * -1.0;
+                    Inw[Side] = Cand;
+                }
+
+                const double HalfTan        = std::tan(0.5 * Sheet.Dihedral);
+                const double SetbackPerSize = (Settings.Profile == BlendProfile::Chamfer) ? 1.0 : (HalfTan > 1.0e-9 ? (1.0 / HalfTan) : 1.0);
+                const double MaxReqSetback  = std::max(ReqStart, ReqEnd) * SetbackPerSize;
+
+                double Limit[2] = { std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() };
+                for (int Side = 0; Side < 2; ++Side)
+                {
+                    if (Smooths.count({ Sheet.Edge.Slot, Side }) != 0) continue;
+                    const FaceProfile& Rec = Partition.Faces.Resolve(Sheet.Faces[Side]);
+                    for (LoopToken Loop : Rec.Loops)
+                    {
+                        Partition.EnumerateLoopFins(Loop, [&](FinToken Fin)
+                        {
+                            const EdgeToken    Other = Partition.Fins.Resolve(Fin).Edge;
+                            if (Other == Sheet.Edge) return;
+                            const EdgeProfile& Op    = Partition.Edges.Resolve(Other);
+                            if (Op.Start == Op.End) return;
+
+                            const Vector3 Pa = Partition.Vertices.Resolve(Op.Start).Position;
+                            const Vector3 Pb = Partition.Vertices.Resolve(Op.End).Position;
+                            const double  Da = Dot(Pa - StartP, Inw[Side]);
+                            const double  Db = Dot(Pb - StartP, Inw[Side]);
+
+                            if (const auto* Across = std::get_if<StraightLine>(&Partition.Curves.Resolve(Op.Curve));
+                                Across && std::fabs(std::fabs(Dot(Normalize(Across->Direction), Dir)) - 1.0) <= 1.0e-9)
+                            {
+                                const double Width = 0.5 * (Da + Db);
+                                if (Width > 1.0e-7 * Scale)
+                                {
+                                    const double Bound = (SheetIndex.count(Other.Slot) != 0) ? (0.5 * Width) : Width;
+                                    if (Bound < Limit[Side]) Limit[Side] = Bound;
+                                }
+                                return;
+                            }
+                            for (const Vector3& Pt : { Pa, Pb })
+                            {
+                                const double Perp = Dot(Pt - StartP, Inw[Side]);
+                                if (!(Perp > 1.0e-7 * Scale)) continue;
+                                const double Along = Dot(Pt - StartP, Dir);
+                                if (Along < -Tolerance || Along > EdgeLen + Tolerance) continue;
+                                if (Perp < Limit[Side]) Limit[Side] = Perp;
+                            }
+                        });
+                    }
+                }
+
+                const double TightLimit = std::min(Limit[0], Limit[1]);
+                if (!std::isfinite(TightLimit) || !(TightLimit > 1.0e-7 * Scale)) continue;
+                const double MaxAllowedSize = TightLimit / SetbackPerSize;
+                const double Snap           = std::max(10.0 * Agreement, 0.002 * MaxAllowedSize);
+
+                const bool ClampStart = ReqStart >= MaxAllowedSize - Snap;
+                const bool ClampEnd   = ReqEnd   >= MaxAllowedSize - Snap;
+                if (!ClampStart && !ClampEnd) continue;
+
+                const double FinalStart = ClampStart ? MaxAllowedSize : ReqStart;
+                const double FinalEnd   = ClampEnd   ? MaxAllowedSize : ReqEnd;
+                const bool   Side0Hit   = std::isfinite(Limit[0]) && MaxReqSetback >= Limit[0] - std::max(10.0 * Agreement, 0.002 * Limit[0]);
+                const bool   Side1Hit   = std::isfinite(Limit[1]) && MaxReqSetback >= Limit[1] - std::max(10.0 * Agreement, 0.002 * Limit[1]);
+
+                if (std::fabs(FinalStart - FinalEnd) <= 1.0e-7 * Scale)
+                {
+                    const double FinalD = FinalStart * SetbackPerSize;
+                    EdgeBlendSheetOutcome Clamped = ResolveClampedPlanarBlendSheet(
+                        Partition, Sheet.Edge, Settings, FinalD, FinalD, Side0Hit, Side1Hit);
+                    if (!Clamped.Sheet) continue;
+                    Sheet = *Clamped.Sheet;
+                }
+                else
+                {
+                    BlendSettings ClampedSettings = Settings;
+                    ClampedSettings.Size          = FinalStart;
+                    ClampedSettings.EndSize       = FinalEnd;
+                    ClampedSettings.SizeAnchors.clear();
+                    ClampedSettings.AnchorSizes.clear();
+                    EdgeBlendSheetOutcome Clamped = ResolveEdgeBlendSheet(Partition, Sheet.Edge, ClampedSettings);
+                    if (!Clamped.Sheet) continue;
+                    Sheet = *Clamped.Sheet;
+                    Sheet.ClampedSides[0] = Side0Hit;
+                    Sheet.ClampedSides[1] = Side1Hit;
+                }
+                Outcome.Statistics.ClampedSides += (Sheet.ClampedSides[0] ? 1 : 0) + (Sheet.ClampedSides[1] ? 1 : 0);
+            }
+        }
+
         [[nodiscard]] int EndAt(EdgeToken Edge, VertexToken Vertex) const { return Partition.Edges.Resolve(Edge).Start == Vertex ? 0 : 1; }
 
         // Point where a curve meets a surface nearest a vertex (lines searched within Reach of it, conics over a turn).
@@ -707,10 +1055,10 @@ namespace
             if (Blended.empty()) return {};
             // ⚠️ A variable sheet ends in a plain cap or a mitre with one other blend at a degree-3 vertex (its contacts do not
             //    share the spine's τ, see VariableCondition, so the mitre takes the general carrier section).
-            const bool MitrePair = Blended.size() == 2 && Blended[0].first != Blended[1].first && Ends.size() == 3;   // [-] - Two blends + one sharp edge
+            const bool MitrePair = Blended.size() == 2 && Blended[0].first != Blended[1].first && (Ends.size() == 3 || Ends.size() == 4);   // [-] - Two blends + one/two sharp edges
             for (const auto& End : Blended)
             {
-                if (SheetOf(End.first)->VariableCondition() && !((Blended.size() == 1 && Ends.size() == 3) || MitrePair))
+                if (SheetOf(End.first)->VariableCondition() && !((Blended.size() == 1 && Ends.size() >= 3) || MitrePair))
                     return "variable size where three blends meet or at a vertex of degree ≠ 3 (🚧)";
                 if (!SheetOf(End.first)->LawCondition()) continue;
                 // 📝 A ball-law sheet ends in a cap, runs through a seam (continuation) or meets its own curve's next edge at
@@ -718,7 +1066,7 @@ namespace
                 const bool Continuation = Blended.size() == 2 && Blended[0].first == Blended[1].first;   // [-] - Closed rim through a seam
                 bool SeamsOnly = Blended.size() == 2 && !Continuation && !Sharp.empty();             // [-] - Every sharp edge is a seam
                 for (const auto& Other : Sharp) { const auto Faces = FacesOfEdge(Other.first); SeamsOnly = SeamsOnly && Faces.first == Faces.second; }
-                if (!SeamsOnly && (!(Blended.size() == 1 || Continuation) || Ends.size() != 3)) return LawSubject() + " where blends meet or at a vertex of degree ≠ 3 (🚧)";
+                if (!SeamsOnly && !((Blended.size() == 1 && Ends.size() >= 3) || (Continuation && Ends.size() == 3))) return LawSubject() + " where blends meet or at a vertex of degree ≠ 3 (🚧)";
             }
             const bool Convex = SheetOf(Blended.front().first)->ConvexCondition;
             for (const auto& End : Blended)
@@ -737,6 +1085,9 @@ namespace
             if (Ends.size() != 3)
             {
                 if (Sharp.empty()) return ResolveSetback(Vertex, Ends);
+                if (Blended.size() == 1 && Sharp.size() >= 3) return ResolveMultiFaceCap(Vertex, Blended[0], Sharp);
+                if (Ends.size() == 4 && Blended.size() == 2 && Blended[0].first != Blended[1].first && Sharp.size() == 2)
+                    return ResolveDegree4Mitre(Vertex, Blended[0], Blended[1], Sharp[0].first, Sharp[1].first);
                 return "degree " + std::to_string(Ends.size()) + " vertex with blended and sharp edges (🚧)";
             }
             if (Blended.size() == 2 && Blended[0].first == Blended[1].first) return ResolveContinuation(Vertex, Blended[0].first, Sharp[0].first);
@@ -1271,6 +1622,7 @@ namespace
                     Overflow[Side] = true;
                     continue;
                 }
+                if (Sheet.ClampedSides[Side]) continue;
                 const CliffCorner Corner = DetectCliff(Sheet, Vertex, Sharp, Support, PositionOf(Feet[Side]), nullptr);
                 if (!Corner.Refusal.empty()) return Corner.Refusal;
                 if (Corner.Point < 0) continue;
@@ -1282,14 +1634,26 @@ namespace
                 TrimVertices[{ Corner.Trimmed.Slot, Corner.TrimmedEnd }] = Corner.Point;
                 if (Corner.NotchCondition) Extensions.insert({ Corner.Trimmed.Slot, Corner.TrimmedEnd });   // the ledge grows under the blend
             }
-            // 📝 Cap = blend carrier ∩ third face between the feet. A cylinder on a plane is a closed-form conic; every
-            //    other pair (torus or cone blends, curved third faces) goes through the exact section primitive.
+            // 📝 Cap = blend carrier ∩ third face between the feet. A cylinder on a plane is a closed-form conic; an
+            //    asymmetric G1 clamped rational fillet on a plane is an exact affine-projected rational quadratic Bézier;
+            //    every other pair goes through the exact section primitive.
             int Cap = -1;
             const auto* Cylinder = std::get_if<CylinderSurface>(&Sheet.Surface);
             if (Cylinder && Plane)
             {
                 const std::optional<CurveGeometry> Conic = SectionCylinderByPlane(*Cylinder, Plane->Frame.Origin, Plane->Frame.ZAxis);
                 if (Conic) Cap = IssueConicArc(*Conic, Feet[0], Feet[1]);
+            }
+            else if (Sheet.AsymmetricMiddleWeight > 0.0 && Plane)
+            {
+                const CurveGeometry& EdgeCurve = Partition.Curves.Resolve(Partition.Edges.Resolve(End.first).Curve);
+                const Vector3        Apex      = CrossCurveSurface(EdgeCurve, Position, SurfaceOf(Third)).value_or(Position);
+                const std::optional<NurbsCurve> CapArc = ConstructNurbsCurve(
+                    2,
+                    { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 },
+                    { PositionOf(Feet[0]), Apex, PositionOf(Feet[1]) },
+                    { 1.0, Sheet.AsymmetricMiddleWeight, 1.0 });
+                if (CapArc) Cap = IssueEdge(*CapArc, 0.0, 1.0, Feet[0], Feet[1]);
             }
             else Cap = IssueSection(Sheet.Surface, SurfaceOf(Third), Feet[0], Feet[1]);
             if (Cap < 0) return std::string("cap: no exact section of the ") + SurfaceCategoryLabel(Sheet.Surface) + " blend and the " + SurfaceCategoryLabel(SurfaceOf(Third)) + " face through both feet";
@@ -1311,6 +1675,420 @@ namespace
             Terminations[{ End.first.Slot, End.second }]       = { { Cap, Feet[0], Feet[1] } };
             CapEdges[{ Third.Slot, Vertex.Slot }]              = Cap;
             ++Outcome.Statistics.Vertices[static_cast<int>(VertexBlendCategory::Cap)];
+            return {};
+        }
+
+        // Exact transversal meeting of a blend contact rail with an incident sharp edge bounding FarFace.
+        // Prefers curve-curve intersection against the sharp edge (exact even when FarFace meets the support G1-tangently),
+        // falling back to curve-surface intersection on FarFace.
+        [[nodiscard]] std::optional<Vector3> CrossRailSharpEdge(const CurveGeometry& Contact, EdgeToken SharpEdge, FaceToken FarFace, Vector3 Near)
+        {
+            const CurveGeometry&   SharpCurve = Partition.Curves.Resolve(Partition.Edges.Resolve(SharpEdge).Curve);
+            const SurfaceGeometry& FarSurface = SurfaceOf(FarFace);
+            if (std::holds_alternative<StraightLine>(Contact) && std::holds_alternative<StraightLine>(SharpCurve))
+            {
+                if (const std::optional<Vector3> Hit = MeetLines(Contact, SharpCurve))
+                {
+                    if (Distance(ProjectPointOntoSurface(FarSurface, *Hit), *Hit) <= Agreement) return Hit;
+                }
+            }
+            else if (const std::optional<std::pair<double, double>> Meet = MeetRails(Contact, SharpCurve, Near))
+            {
+                const Vector3 Hit = (EvaluateCurve(Contact, Meet->first).Position + EvaluateCurve(SharpCurve, Meet->second).Position) * 0.5;
+                if (Distance(ProjectPointOntoSurface(FarSurface, Hit), Hit) <= Agreement) return Hit;
+            }
+            return CrossCurveFace(Contact, Near, FarFace);
+        }
+
+        // Exact section of a blend carrier against a cap/ledge face between two blueprint vertices lying on both.
+        [[nodiscard]] int IssueBlendFaceSection(const EdgeBlendSheet& Sheet, const SurfaceGeometry& FaceSurface, int From, int To, Vector3 OriginalVertex)
+        {
+            const auto* Cylinder = std::get_if<CylinderSurface>(&Sheet.Surface);
+            const auto* Plane    = std::get_if<PlaneSurface>(&FaceSurface);
+            if (Cylinder && Plane)
+            {
+                if (const std::optional<CurveGeometry> Conic = SectionCylinderByPlane(*Cylinder, Plane->Frame.Origin, Plane->Frame.ZAxis))
+                {
+                    const int Arc = IssueConicArc(*Conic, From, To);
+                    if (Arc >= 0) return Arc;
+                }
+            }
+            if (Sheet.AsymmetricMiddleWeight > 0.0 && Plane)
+            {
+                const CurveGeometry& EdgeCurve = Partition.Curves.Resolve(Partition.Edges.Resolve(Sheet.Edge).Curve);
+                const Vector3        Peak      = CrossCurveSurface(EdgeCurve, OriginalVertex, FaceSurface).value_or(OriginalVertex);
+                if (const std::optional<NurbsCurve> CapArc = ConstructNurbsCurve(
+                        2,
+                        { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 },
+                        { PositionOf(From), Peak, PositionOf(To) },
+                        { 1.0, Sheet.AsymmetricMiddleWeight, 1.0 }))
+                {
+                    const int Edge = IssueEdge(*CapArc, 0.0, 1.0, From, To);
+                    if (Edge >= 0) return Edge;
+                }
+            }
+            return IssueSection(Sheet.Surface, FaceSurface, From, To);
+        }
+
+        // 📝 Degree >= 4 vertex with one blended edge and K >= 3 sharp edges forming a face fan from Support 0 to Support 1
+        //    (e.g. a pocket's vertical or sloped bevel edges terminating where N walls meet N bottom bevel/fillet strips).
+        //    Each interior sharp edge pierces the blend surface at an exact ridge vertex; the blend ends in a multi-segment
+        //    cap chain across the fan faces, and every sharp edge trims/extends cleanly onto its intersection vertex.
+        [[nodiscard]] std::string ResolveMultiFaceCap(VertexToken Vertex, std::pair<EdgeToken, int> End, const std::vector<std::pair<EdgeToken, int>>& SharpEnds)
+        {
+            const EdgeBlendSheet& Sheet = *SheetOf(End.first);
+            const FaceToken       Sup0  = Sheet.Faces[0];
+            const FaceToken       Sup1  = Sheet.Faces[1];
+            const Vector3         Position = Partition.Vertices.Resolve(Vertex).Position;
+
+            // ① Walk the face fan around Vertex from Sup0 across the sharp edges to Sup1.
+            std::vector<EdgeToken> OrderedSharp;
+            std::vector<FaceToken> CapFaces;
+            std::vector<bool>      Taken(SharpEnds.size(), false);
+            FaceToken              Current = Sup0;
+            OrderedSharp.reserve(SharpEnds.size());
+            CapFaces.reserve(SharpEnds.size() - 1);
+            for (size_t Step = 0; Step < SharpEnds.size(); ++Step)
+            {
+                bool Found = false;
+                for (size_t Index = 0; Index < SharpEnds.size(); ++Index)
+                {
+                    if (Taken[Index]) continue;
+                    const EdgeToken Candidate = SharpEnds[Index].first;
+                    const auto      Around    = FacesOfEdge(Candidate);
+                    if (Around.first != Current && Around.second != Current) continue;
+                    const FaceToken Next = Around.first == Current ? Around.second : Around.first;
+                    if (Next == Current) continue;
+                    if (Step + 1 < SharpEnds.size() && (Next == Sup0 || Next == Sup1)) continue;
+                    if (Step + 1 == SharpEnds.size() && Next != Sup1) continue;
+                    Taken[Index] = true;
+                    OrderedSharp.push_back(Candidate);
+                    if (Step + 1 < SharpEnds.size()) CapFaces.push_back(Next);
+                    Current = Next;
+                    Found   = true;
+                    break;
+                }
+                if (!Found) return "multi-face cap: sharp edges do not form a face fan between supports";
+            }
+            if (Current != Sup1 || CapFaces.size() + 1 != OrderedSharp.size()) return "multi-face cap: fan does not close between supports";
+            std::set<uint32_t> UniqueCaps{ Sup0.Slot, Sup1.Slot };
+            for (FaceToken CapFace : CapFaces)
+            {
+                if (!UniqueCaps.insert(CapFace.Slot).second) return "multi-face cap: repeated face in fan";
+            }
+
+            // ② Outer feet where each contact rail meets the boundary sharp edge of its support.
+            const std::optional<Vector3> Point0 = CrossRailSharpEdge(Sheet.Contacts[0], OrderedSharp.front(), CapFaces.front(), Position);
+            const std::optional<Vector3> Point1 = CrossRailSharpEdge(Sheet.Contacts[1], OrderedSharp.back(), CapFaces.back(), Position);
+            if (!Point0 || !Point1) return "multi-face cap: contact rail misses adjacent cap face";
+            const int     Foot0   = IssueVertex(*Point0);
+            const int     Foot1   = IssueVertex(*Point1);
+            const Vector3 MidSeed = (*Point0 + *Point1) * 0.5;
+
+            // ③ Interior ridge intersections: each interior sharp edge S_k pierces Sheet.Surface.
+            //    Test seeds both near MidSeed and along the surviving edge interval, preferring the hit that lies
+            //    inside the edge interval, on the active angular arc of cylindrical sheets (never the far side of
+            //    the 360° cylinder), and closest to MidSeed (never the symmetric ghost branch of curved ridges).
+            const auto* CylinderSheet = std::get_if<CylinderSurface>(&Sheet.Surface);
+            Vector3     RadialMid{};
+            double      RadialCosFloor = -2.0;
+            if (CylinderSheet)
+            {
+                const auto RadialOf = [&](Vector3 Point)
+                {
+                    const Vector3 Delta = Point - CylinderSheet->Frame.Origin;
+                    return Normalize(Delta - CylinderSheet->Frame.ZAxis * Dot(Delta, CylinderSheet->Frame.ZAxis));
+                };
+                const Vector3 R0 = RadialOf(*Point0);
+                const Vector3 R1 = RadialOf(*Point1);
+                if (Length(R0 + R1) > 1.0e-6)
+                {
+                    RadialMid      = Normalize(R0 + R1);
+                    RadialCosFloor = std::min(Dot(R0, RadialMid), Dot(R1, RadialMid)) - 1.0e-5;
+                }
+            }
+            const auto WithinActiveArc = [&](Vector3 Point)
+            {
+                if (!CylinderSheet || RadialCosFloor <= -1.5) return true;
+                const Vector3 Delta = Point - CylinderSheet->Frame.Origin;
+                const Vector3 Rad   = Delta - CylinderSheet->Frame.ZAxis * Dot(Delta, CylinderSheet->Frame.ZAxis);
+                if (Length(Rad) <= Tolerance) return false;
+                return Dot(Normalize(Rad), RadialMid) >= RadialCosFloor;
+            };
+            std::vector<int> ChainVerts;
+            ChainVerts.reserve(CapFaces.size() + 1);
+            ChainVerts.push_back(Foot0);
+            for (size_t Index = 1; Index < OrderedSharp.size() - 1; ++Index)
+            {
+                const EdgeToken      Ridge = OrderedSharp[Index];
+                const EdgeProfile&   Prof  = Partition.Edges.Resolve(Ridge);
+                const CurveGeometry& Curve = Partition.Curves.Resolve(Prof.Curve);
+                const int            EndIx = EndAt(Ridge, Vertex);
+                const double         Span  = Prof.IntervalHigh - Prof.IntervalLow;
+                const double         ParamScale = std::max(MeasureParameterScale(Curve), 1.0e-300);
+                const double         Slack = Agreement / ParamScale;
+                const auto SurfaceHitValid = [&](const std::optional<Vector3>& Cand)
+                {
+                    return Cand && DistanceToCurve(Curve, *Cand) <= Agreement
+                        && Distance(ProjectPointOntoSurface(Sheet.Surface, *Cand), *Cand) <= Agreement
+                        && WithinActiveArc(*Cand);
+                };
+                const auto InsideInterval = [&](const Vector3& Pt)
+                {
+                    const double Fold  = PeriodicCondition(Curve) ? Prof.IntervalLow - 0.5 * (2.0 * std::numbers::pi - Span) : Prof.IntervalLow - 0.25 * Span;
+                    const double Param = ProjectOntoCurve(Curve, Pt, Fold);
+                    return Param >= Prof.IntervalLow - Slack && Param <= Prof.IntervalHigh + Slack;
+                };
+                std::optional<Vector3> BestInside;
+                double                 BestInsideDist = std::numeric_limits<double>::infinity();
+                std::optional<Vector3> BestOutside;
+                double                 BestOutsideDist = std::numeric_limits<double>::infinity();
+                const auto Consider = [&](const std::optional<Vector3>& Cand)
+                {
+                    if (!SurfaceHitValid(Cand)) return;
+                    const double Dist = Distance(*Cand, MidSeed);
+                    if (InsideInterval(*Cand))
+                    {
+                        if (Dist < BestInsideDist) { BestInside = Cand; BestInsideDist = Dist; }
+                    }
+                    else if (Dist < BestOutsideDist)
+                    {
+                        BestOutside = Cand; BestOutsideDist = Dist;
+                    }
+                };
+                Consider(CrossCurveSurface(Curve, MidSeed, Sheet.Surface));
+                for (const double Frac : { 0.02, 0.06, 0.14, 0.30, 0.55 })
+                {
+                    const double  SeedParam = EndIx == 0 ? Prof.IntervalLow + Frac * Span : Prof.IntervalHigh - Frac * Span;
+                    const Vector3 SeedPt    = EvaluateCurve(Curve, SeedParam).Position;
+                    Consider(CrossCurveSurface(Curve, SeedPt, Sheet.Surface));
+                }
+                Consider(CrossCurveSurface(Curve, Position, Sheet.Surface));
+                const std::optional<Vector3> Hit = BestInside ? BestInside : BestOutside;
+                if (!Hit) return "multi-face cap: ridge edge misses blend surface";
+                ChainVerts.push_back(IssueVertex(*Hit));
+            }
+            ChainVerts.push_back(Foot1);
+
+            // ④ Cap curve chain across each fan face from ChainVerts[k] to ChainVerts[k + 1].
+            std::vector<ChainLink> TerminationChain;
+            TerminationChain.reserve(CapFaces.size());
+            for (size_t Index = 0; Index < CapFaces.size(); ++Index)
+            {
+                const int From = ChainVerts[Index], To = ChainVerts[Index + 1];
+                const int Cap  = IssueBlendFaceSection(Sheet, SurfaceOf(CapFaces[Index]), From, To, Position);
+                if (Cap < 0)
+                {
+                    return std::string("multi-face cap: no exact section of the ") + SurfaceCategoryLabel(Sheet.Surface)
+                         + " blend and " + SurfaceCategoryLabel(SurfaceOf(CapFaces[Index])) + " face";
+                }
+                if (!Agree(MeasureEdgeDeparture(Cap, Sheet.Surface, 5)) || !Agree(MeasureEdgeDeparture(Cap, SurfaceOf(CapFaces[Index]), 5)))
+                    return "multi-face cap: cap curve leaves blend or cap face";
+                CapEdges[{ CapFaces[Index].Slot, Vertex.Slot }] = Cap;
+                TerminationChain.push_back({ Cap, From, To });
+            }
+
+            // ⑤ Trim/extend every sharp edge in the fan to its exact intersection vertex.
+            for (size_t Index = 0; Index < OrderedSharp.size(); ++Index)
+            {
+                const EdgeToken SharpEdge = OrderedSharp[Index];
+                const int       EndIdx    = EndAt(SharpEdge, Vertex);
+                const int       TrimVert  = ChainVerts[Index];
+                TrimVertices[{ SharpEdge.Slot, EndIdx }] = TrimVert;
+                const EdgeProfile&   Prof  = Partition.Edges.Resolve(SharpEdge);
+                const CurveGeometry& Curve = Partition.Curves.Resolve(Prof.Curve);
+                const double         Param = ProjectOntoCurve(Curve, PositionOf(TrimVert), EndIdx == 0 ? Prof.IntervalLow : Prof.IntervalHigh);
+                if ((EndIdx == 0 && Param < Prof.IntervalLow - Tolerance) || (EndIdx == 1 && Param > Prof.IntervalHigh + Tolerance))
+                {
+                    if (!Sheet.ConvexCondition || !ConvexEdge(SharpEdge)) Extensions.insert({ SharpEdge.Slot, EndIdx });
+                }
+            }
+            ContactVertices[{ End.first.Slot, 0, End.second }] = Foot0;
+            ContactVertices[{ End.first.Slot, 1, End.second }] = Foot1;
+            Terminations[{ End.first.Slot, End.second }]       = std::move(TerminationChain);
+            ++Outcome.Statistics.Vertices[static_cast<int>(VertexBlendCategory::Cap)];
+            return {};
+        }
+
+        // 📝 Degree-4 vertex with two opposite blended edges and two opposite sharp edges (e.g. a horizontal transition crease
+        //    loop around a beveled pocket, or a vertical+sloped corner spine). Each sharp edge receives both outer rails; when
+        //    they coincide it is a clean equal mitre, and when one blend sets back farther along the sharp edge the shallower
+        //    support receives an exact ledge section up to the dominant blend surface (identical to ResolveUnequalMitre).
+        [[nodiscard]] std::string ResolveDegree4Mitre(VertexToken Vertex, std::pair<EdgeToken, int> EndA, std::pair<EdgeToken, int> EndB, EdgeToken Sharp0, EdgeToken Sharp1)
+        {
+            const EdgeBlendSheet& SheetA   = *SheetOf(EndA.first);
+            const EdgeBlendSheet& SheetB   = *SheetOf(EndB.first);
+            const Vector3         Position = Partition.Vertices.Resolve(Vertex).Position;
+            for (FaceToken Face : SheetA.Faces)
+            {
+                if (SideOn(SheetB, Face) >= 0) return "degree 4 vertex with adjacent blended and sharp edges (🚧)";
+            }
+
+            // ① Pair each side k of SheetA with its incident sharp edge S[k] and the opposite face FB[k] on SheetB.
+            EdgeToken SharpSide[2] = {};
+            FaceToken FaceA[2]     = { SheetA.Faces[0], SheetA.Faces[1] };
+            FaceToken FaceB[2]     = {};
+            int       SideB[2]     = { -1, -1 };
+            for (int Side = 0; Side < 2; ++Side)
+            {
+                for (EdgeToken Candidate : { Sharp0, Sharp1 })
+                {
+                    const auto Around = FacesOfEdge(Candidate);
+                    if (Around.first != FaceA[Side] && Around.second != FaceA[Side]) continue;
+                    const FaceToken Across = Around.first == FaceA[Side] ? Around.second : Around.first;
+                    const int       BSide  = SideOn(SheetB, Across);
+                    if (BSide < 0) continue;
+                    SharpSide[Side] = Candidate;
+                    FaceB[Side]     = Across;
+                    SideB[Side]     = BSide;
+                    break;
+                }
+            }
+            if (!SharpSide[0].PresentCondition() || !SharpSide[1].PresentCondition() || SharpSide[0] == SharpSide[1] || SideB[0] == SideB[1])
+                return "degree 4 mitre: blended and sharp edges do not alternate around the vertex";
+
+            // ② Resolve each sharp edge side (equal crossing vs dominant/shallow ledge).
+            int Dominant[2] = { 0, 0 };                                                      // 0 equal · 1 SheetA dominates · 2 SheetB dominates
+            int Deep[2]     = { -1, -1 };
+            int Knee[2]     = { -1, -1 };
+            int FootA[2]    = { -1, -1 };
+            int FootB[2]    = { -1, -1 };
+            int Ledge[2]    = { -1, -1 };
+            for (int Side = 0; Side < 2; ++Side)
+            {
+                const EdgeToken              Sk     = SharpSide[Side];
+                const std::optional<Vector3> PointA = CrossRailSharpEdge(SheetA.Contacts[Side], Sk, FaceB[Side], Position);
+                const std::optional<Vector3> PointB = CrossRailSharpEdge(SheetB.Contacts[SideB[Side]], Sk, FaceA[Side], Position);
+                if (!PointA || !PointB) return "degree 4 mitre: contact rails miss sharp edge";
+                const EdgeProfile&   ProfS  = Partition.Edges.Resolve(Sk);
+                const CurveGeometry& CurveS = Partition.Curves.Resolve(ProfS.Curve);
+                const int            EndS   = EndAt(Sk, Vertex);
+                const Vector3        AwayS  = Normalize(EvaluateCurve(CurveS, EndS == 0 ? ProfS.IntervalLow : ProfS.IntervalHigh).Derivative * (EndS == 0 ? 1.0 : -1.0));
+                if (Distance(*PointA, *PointB) <= Agreement)
+                {
+                    const int SharedVert = IssueVertex((*PointA + *PointB) * 0.5);
+                    Dominant[Side] = 0;
+                    Deep[Side]     = SharedVert;
+                    Knee[Side]     = SharedVert;
+                    FootA[Side]    = SharedVert;
+                    FootB[Side]    = SharedVert;
+                }
+                else
+                {
+                    const double DistA = Dot(*PointA - Position, AwayS);
+                    const double DistB = Dot(*PointB - Position, AwayS);
+                    if (DistA > DistB)
+                    {
+                        Dominant[Side] = 1;
+                        Deep[Side]     = IssueVertex(*PointA);
+                        const std::optional<Vector3> Meet = CrossCurveSurface(SheetB.Contacts[SideB[Side]], *PointB, SheetA.Surface);
+                        if (!Meet) return "degree 4 mitre: shallow contact misses dominant blend";
+                        Knee[Side]  = IssueVertex(*Meet);
+                        Ledge[Side] = IssueBlendFaceSection(SheetA, SurfaceOf(FaceB[Side]), Deep[Side], Knee[Side], Position);
+                        if (Ledge[Side] < 0) return "degree 4 mitre: no exact ledge section on shallow face";
+                        if (!Agree(MeasureEdgeDeparture(Ledge[Side], SurfaceOf(FaceB[Side]), 5)) || !Agree(MeasureEdgeDeparture(Ledge[Side], SheetA.Surface, 5)))
+                            return "degree 4 mitre: ledge section leaves face or blend";
+                        CapEdges[{ FaceB[Side].Slot, Vertex.Slot }] = Ledge[Side];
+                        FootA[Side] = Deep[Side];
+                        FootB[Side] = Knee[Side];
+                    }
+                    else
+                    {
+                        Dominant[Side] = 2;
+                        Deep[Side]     = IssueVertex(*PointB);
+                        const std::optional<Vector3> Meet = CrossCurveSurface(SheetA.Contacts[Side], *PointA, SheetB.Surface);
+                        if (!Meet) return "degree 4 mitre: shallow contact misses dominant blend";
+                        Knee[Side]  = IssueVertex(*Meet);
+                        Ledge[Side] = IssueBlendFaceSection(SheetB, SurfaceOf(FaceA[Side]), Deep[Side], Knee[Side], Position);
+                        if (Ledge[Side] < 0) return "degree 4 mitre: no exact ledge section on shallow face";
+                        if (!Agree(MeasureEdgeDeparture(Ledge[Side], SurfaceOf(FaceA[Side]), 5)) || !Agree(MeasureEdgeDeparture(Ledge[Side], SheetB.Surface, 5)))
+                            return "degree 4 mitre: ledge section leaves face or blend";
+                        CapEdges[{ FaceA[Side].Slot, Vertex.Slot }] = Ledge[Side];
+                        FootA[Side] = Knee[Side];
+                        FootB[Side] = Deep[Side];
+                    }
+                }
+                TrimVertices[{ Sk.Slot, EndS }] = Deep[Side];
+                const double Param = ProjectOntoCurve(CurveS, PositionOf(Deep[Side]), EndS == 0 ? ProfS.IntervalLow : ProfS.IntervalHigh);
+                if ((EndS == 0 && Param < ProfS.IntervalLow - Tolerance) || (EndS == 1 && Param > ProfS.IntervalHigh + Tolerance))
+                {
+                    if (!SheetA.ConvexCondition || !ConvexEdge(Sk)) Extensions.insert({ Sk.Slot, EndS });
+                }
+            }
+
+            // ③ Mitre curve SheetA ∩ SheetB from Knee[0] to Knee[1]:
+            //    (a) Equal-radius intersecting cylinders -> exact bisector-plane ellipse arc.
+            //    (b) G1-smooth cylinder-to-rolling-ball/cylinder continuation -> exact normal cross-section circular arc.
+            //    (c) General surface-surface intersection -> IssueSection.
+            int Mitre = -1;
+            const auto* CylinderA = std::get_if<CylinderSurface>(&SheetA.Surface);
+            const auto* CylinderB = std::get_if<CylinderSurface>(&SheetB.Surface);
+            if (CylinderA && CylinderB && std::fabs(CylinderA->Radius - CylinderB->Radius) <= Agreement)
+            {
+                const StraightLine AxisA{ CylinderA->Frame.Origin, CylinderA->Frame.ZAxis };
+                const StraightLine AxisB{ CylinderB->Frame.Origin, CylinderB->Frame.ZAxis };
+                if (const std::optional<Vector3> AxisMeet = MeetLines(AxisA, AxisB))
+                {
+                    const Vector3 Normal = Cross(PositionOf(Knee[0]) - *AxisMeet, PositionOf(Knee[1]) - *AxisMeet);
+                    if (Length(Normal) > Tolerance * Tolerance)
+                    {
+                        if (const std::optional<CurveGeometry> Conic = SectionCylinderByPlane(*CylinderA, *AxisMeet, Normal))
+                        {
+                            const int Candidate = IssueConicArc(*Conic, Knee[0], Knee[1]);
+                            if (Candidate >= 0 && MeasureEdgeDeparture(Candidate, SheetB.Surface, 5) <= Agreement) Mitre = Candidate;
+                        }
+                    }
+                }
+            }
+            if (Mitre < 0 && CylinderA)
+            {
+                if (const std::optional<CurveGeometry> Conic = SectionCylinderByPlane(*CylinderA, PositionOf(Knee[0]), CylinderA->Frame.ZAxis))
+                {
+                    const int Candidate = IssueConicArc(*Conic, Knee[0], Knee[1]);
+                    if (Candidate >= 0 && MeasureEdgeDeparture(Candidate, SheetB.Surface, 5) <= Agreement) Mitre = Candidate;
+                }
+            }
+            if (Mitre < 0 && CylinderB)
+            {
+                if (const std::optional<CurveGeometry> Conic = SectionCylinderByPlane(*CylinderB, PositionOf(Knee[0]), CylinderB->Frame.ZAxis))
+                {
+                    const int Candidate = IssueConicArc(*Conic, Knee[0], Knee[1]);
+                    if (Candidate >= 0 && MeasureEdgeDeparture(Candidate, SheetA.Surface, 5) <= Agreement) Mitre = Candidate;
+                }
+            }
+            if (Mitre < 0) Mitre = IssueSection(SheetA.Surface, SheetB.Surface, Knee[0], Knee[1]);
+            if (Mitre < 0) Mitre = IssueSection(SheetB.Surface, SheetA.Surface, Knee[1], Knee[0]);
+            if (Mitre < 0)
+            {
+                return std::string("degree 4 mitre: no exact section of the ") + SurfaceCategoryLabel(SheetA.Surface)
+                     + " and " + SurfaceCategoryLabel(SheetB.Surface) + " blends";
+            }
+            if (!Agree(MeasureEdgeDeparture(Mitre, SheetA.Surface, 5)) || !Agree(MeasureEdgeDeparture(Mitre, SheetB.Surface, 5)))
+                return "degree 4 mitre: mitre curve leaves a blend";
+
+            // ④ Wire ContactVertices and multi-link Terminations for both sheets (ordered Faces[0] -> Faces[1]).
+            ContactVertices[{ EndA.first.Slot, 0, EndA.second }] = FootA[0];
+            ContactVertices[{ EndA.first.Slot, 1, EndA.second }] = FootA[1];
+            std::vector<ChainLink> TermA;
+            if (Dominant[0] == 1) TermA.push_back({ Ledge[0], Deep[0], Knee[0] });
+            TermA.push_back({ Mitre, Knee[0], Knee[1] });
+            if (Dominant[1] == 1) TermA.push_back({ Ledge[1], Knee[1], Deep[1] });
+            Terminations[{ EndA.first.Slot, EndA.second }] = std::move(TermA);
+
+            ContactVertices[{ EndB.first.Slot, SideB[0], EndB.second }] = FootB[0];
+            ContactVertices[{ EndB.first.Slot, SideB[1], EndB.second }] = FootB[1];
+            std::vector<ChainLink> TermB;
+            if (Dominant[0] == 2) TermB.push_back({ Ledge[0], Deep[0], Knee[0] });
+            TermB.push_back({ Mitre, Knee[0], Knee[1] });
+            if (Dominant[1] == 2) TermB.push_back({ Ledge[1], Knee[1], Deep[1] });
+            if (SideB[0] == 1)
+            {
+                std::reverse(TermB.begin(), TermB.end());
+                for (ChainLink& Link : TermB) std::swap(Link.From, Link.To);
+            }
+            Terminations[{ EndB.first.Slot, EndB.second }] = std::move(TermB);
+
+            ++Outcome.Statistics.Vertices[static_cast<int>(VertexBlendCategory::Mitre)];
             return {};
         }
 
@@ -1739,9 +2517,17 @@ namespace
                 const double High = EndFound != TrimVertices.end() ? ProjectOntoCurve(Curve, PositionOf(To), Low) : Profile.IntervalHigh;
                 const bool   LowExtended  = Extensions.count({ Edge.Slot, 0 }) != 0;
                 const bool   HighExtended = Extensions.count({ Edge.Slot, 1 }) != 0;
-                if (!(High - Low > Tolerance) && Distance(PositionOf(From), PositionOf(To)) <= Agreement)
+                const double MergeDist    = Settings.ClampOverlapEnabled ? std::max(Agreement, 10.0 * Agreement) : Agreement;
+                if (!(High - Low > Tolerance) && Distance(PositionOf(From), PositionOf(To)) <= MergeDist)
                 {
-                    // Both trims land on the same point (two blends meeting on this edge): a zero-length piece to collapse.
+                    // Both trims land on the same point (two blends meeting on this edge or bevel foot landing on a
+                    // blocking vertex): emit a zero-length piece so MergeCoincidences fuses them into one vertex.
+                    Pieces[Edge.Slot] = IssueEdge(Curve, Low, Low, From, To);
+                    Collapsed.insert(Pieces[Edge.Slot]);
+                    continue;
+                }
+                if (Settings.ClampOverlapEnabled && Distance(PositionOf(From), PositionOf(To)) <= MergeDist)
+                {
                     Pieces[Edge.Slot] = IssueEdge(Curve, Low, Low, From, To);
                     Collapsed.insert(Pieces[Edge.Slot]);
                     continue;
@@ -1804,10 +2590,17 @@ namespace
                 while (Root[Vertex] != Vertex) Vertex = Root[Vertex] = Root[Root[Vertex]];
                 return Vertex;
             };
+            std::set<int> OriginalIndices;
+            for (const auto& [Slot, BlueprintIdx] : OriginalVertices) OriginalIndices.insert(BlueprintIdx);
             for (int Edge : Collapsed)
             {
                 const int Start = Find(Blueprint.Edges[Edge].Start), End = Find(Blueprint.Edges[Edge].End);
-                if (Start != End) Root[std::max(Start, End)] = std::min(Start, End);
+                if (Start == End) continue;
+                const bool StartOrig = OriginalIndices.count(Start) != 0;
+                const bool EndOrig   = OriginalIndices.count(End) != 0;
+                if (StartOrig && !EndOrig)      Root[End]   = Start;
+                else if (EndOrig && !StartOrig) Root[Start] = End;
+                else                            Root[std::max(Start, End)] = std::min(Start, End);
             }
             for (BlueprintEdge& Block : Blueprint.Edges)
             {
@@ -1931,6 +2724,16 @@ namespace
                 {
                     std::vector<FinToken> Fins;
                     Partition.EnumerateLoopFins(Loop, [&](FinToken Fin) { Fins.push_back(Fin); });
+                    // Rotate cyclic loop start off any consumed fin so a cap / setback attached to its end vertex
+                    // always has the preceding surviving use in Uses (independent of loop starting-edge ordering).
+                    if (Fins.size() > 1u && ConsumedEdges.count(Partition.Fins.Resolve(Fins.front()).Edge.Slot) != 0)
+                    {
+                        const auto FirstSurviving = std::find_if(Fins.begin(), Fins.end(), [&](FinToken Candidate)
+                        {
+                            return ConsumedEdges.count(Partition.Fins.Resolve(Candidate).Edge.Slot) == 0;
+                        });
+                        if (FirstSurviving != Fins.end()) std::rotate(Fins.begin(), FirstSurviving, Fins.end());
+                    }
                     std::vector<BlueprintUse> Uses;
                     for (FinToken Fin : Fins)
                     {

@@ -90,26 +90,37 @@ struct ConstructRegistryEntry
 struct ViewportDisplaySettings
 {
     uint32_t QualityTier           = 3u;     // [idx] - 0=Low, 1=Medium, 2=Standard, 3=High, 4=Ultra
-    uint32_t DebugChannelIndex     = 0u;     // [idx] - 0=Off, 1..16=Modular Debug Channels (12..16 = SDF views)
-    uint32_t RenderEngineIndex     = 2u;     // [idx] - 0=MatCap, 1=OpenPbrDirect, 2=GtxSdfGi, 3=HighEndBvh4Gi, 4=PtRealtime, 5=PtFinal
+    uint32_t DebugChannelIndex     = 0u;     // [idx] - 0=Off, 1..22=Modular/Nanite, 28..29=Hi-Z GTAO, 30..37=3D Surfel GI Debug Views
+    uint32_t RenderEngineIndex     = 2u;     // [idx] - 0=MatCap, 1=OpenPbrDirect, 2=SurfelGi, 3=HighEndCwbvh8Gi, 4=PtRealtime, 5=PtFinal
     uint32_t ShadowAlgorithmIndex  = 0u;     // [idx] - 0=ContactPcss, 1=PcssPlaneAware, 2=ShadowRayMarch, 3=PcfBilinear, 4=WideTreeRayQuery
-    uint32_t SdfShadowPenumbraIndex = 3u;    // [idx] - 0=PointSdf, 1=AnalyticCone, 2=VoxelClipmap, 3=VoxelConeGi, 4=HybridSobolCap, 5=SdfMcRef96Spp
+    uint32_t SurfelGiTierIndex     = 1u;     // [idx] - 0=LowStaticBaked, 1=MidDynamicHiZ, 2=HighFullDynamic
     uint32_t ReflectionSourceIndex = 0u;     // [idx] - 0=WideTreeRaytrace, 1=SkyEnvironment
+    uint32_t SurfelReflectionMethodIndex = 0u; // [idx] - 0=GI 1/2 RIS, 1=BVH Full Direct, 2=GI Cache Fast (0-Ray)
+    uint32_t SurfelDirectLightingIndex   = 0u; // [idx] - 0=4-Tier Hybrid (Default), 1=Exact Top-4, 2=Sun+Analytical Fast
     uint32_t TraceResolutionIndex  = 0u;     // [idx] - 0=Full Trace, 1=1/2 Trace, 2=1/4 Trace
     float    RenderScalePercent    = 100.0f; // [%]   - Internal resolution percentage [50..200]
     bool     ReflectionsEnabled    = true;   // [-]   - Specular reflections toggle
     bool     AntiAliasingEnabled   = true;   // [-]   - Spatial shadow filter / AA toggle
-    bool     RaytracingEnabled     = true;   // [-]   - Hardware BVH4 raytracing toggle
-    bool     XeGtaoEnabled         = false;  // [-]   - XeGTAO screen-space AO for direct PBR (no GI)
-    float    XeGtaoStrength        = 1.0f;   // [x]   - XeGTAO occlusion strength [0..2]
-    uint32_t XeGtaoSliceCount      = 4u;     // [cnt] - XeGTAO directional slices [2..8]
-    uint32_t XeGtaoStepsPerSide    = 4u;     // [cnt] - XeGTAO horizon march steps per side [2..8]
-    float    XeGtaoSearchRadiusM   = 0.85f;  // [m]   - XeGTAO world-space search radius [0.25..3.0]
-    uint32_t GiCandidateIndex      = 1u;     // [idx] - 0=StokesContour, 1=SurfelRadiosity
-    uint32_t SdfConeSteps          = 6u;     // [cnt] - GDF voxel cone GI march steps [3..12]
-    float    SdfGiIntensity        = 1.0f;   // [x]   - GDF voxel cone GI indirect scale [0..2.5]
-    float    SdfAoRadiusM          = 1.55f;  // [m]   - SDF UDF ambient occlusion reach [0.35..3.0]
-    float    SdfAoContrast         = 1.50f;  // [x]   - SDF UDF ambient occlusion contrast/darkness [0.40..3.0]
+    bool     RaytracingEnabled     = true;   // [-]   - Hardware CWBVH8 raytracing toggle
+    bool     HiZGtaoEnabled        = true;   // [-]   - Hi-Z GTAO screen-space horizon AO + bent normals
+    float    HiZGtaoStrength       = 1.0f;   // [x]   - Hi-Z GTAO occlusion strength [0..2]
+    uint32_t HiZGtaoSliceCount     = 4u;     // [cnt] - Hi-Z GTAO directional slices [2..8]
+    uint32_t HiZGtaoStepsPerSide   = 4u;     // [cnt] - Hi-Z GTAO horizon march steps per side [2..8]
+    float    HiZGtaoSearchRadiusM  = 0.85f;  // [m]   - Hi-Z GTAO world-space search radius [0.25..3.0]
+    uint32_t GiCandidateIndex         = 1u;     // [idx] - 0=StokesContour, 1=SurfelRadiosity
+    uint32_t SurfelGiRenderMode       = 0u;     // [0..8]- HTML 3D Surfel GI render/diagnostic mode
+    bool     SurfelFreezeRadiosity    = false;  // [-]   - Freeze Pass 2b surfel radiosity (0 ms GI)
+    bool     SurfelContactRayEnabled  = true;   // [-]   - Short-range CWBVH8 contact AO ray
+    float    SurfelContactRayRangeM   = 0.42f;  // [m]   - Contact ray reach [0..1.5]
+    bool     SurfelDynamicSceneMode   = false;  // [-]   - Dynamic scene responsiveness mode
+    float    SurfelReflectionStrength = 1.0f;   // [x]   - CWBVH8 glossy/clearcoat reflection multiplier [0..2]
+    float    SurfelShadowSoftness     = 1.0f;   // [x]   - Area/emissive penumbra softness [0.2..2.5]
+    float    SurfelSplitRatio         = 0.50f;  // [0-1] - Mode 7 split-screen wipe position [0.05..0.95]
+    float    SurfelLodDetail          = 1.0f;   // [x]   - Adaptive Surfel LOD detail multiplier [0.25..2.0]
+    float    SurfelBaseSpacingM       = 0.24f;  // [m]   - Finest Surfel lattice spacing [0.10..0.60]
+    float    SurfelGiIntensity        = 1.0f;   // [x]   - Surfel GI indirect bounce intensity [0..2.5]
+    float    SurfelMaxTraceDistanceM  = 18.0f;  // [m]   - Surfel hemisphere BVH gather reach [4..64]
+    uint32_t EmissiveShadowRayBudget = 2u;   // [cnt] - Emissive shadow/visibility ray budget [1..8]
     uint32_t MatcapChannelIndex    = 0u;     // [idx] - 0=Clay, 1=Ceramic, 2=Metallic, 3=Normal
     float    MatcapRimGain         = 0.35f;  // [0-1] - MatCap silhouette rim boost
     float    CameraFocalLengthMm   = 35.0f;  // [mm]  - Active viewport camera focal length [12..200]
@@ -216,9 +227,9 @@ public:
     }
     void ConfigureSplitViewport(bool SplitEnabled) noexcept;
     void ConfigureDiagnosticsVisible(bool Visible) noexcept;
-    void AdvanceDebugChannelCycle() noexcept { DisplaySettings.DebugChannelIndex = (DisplaySettings.DebugChannelIndex + 1u) % 23u; }
+    void AdvanceDebugChannelCycle() noexcept;
     void ConfigureRenderSettingsSheetOpen(bool Open) noexcept;
-    void ConfigureSdfPenumbraDropdownOpen(bool Open) noexcept { SdfPenumbraDropdownOpen = Open; }
+    void ConfigureSurfelTierDropdownOpen(bool Open) noexcept { SurfelTierDropdownOpen = Open; }
     void ConfigureConstructSheetOpen(bool Open) noexcept;
     void ConfigureProjectionDropdownOpen(bool Open) noexcept;
     void ConfigurePrimaryProjection(ViewportProjectionPreset Preset) noexcept;
@@ -298,12 +309,13 @@ private:
     bool                       DebugDropdownOpen       = false;                                   // [-]   - Debug View DropdownSelector open
     bool                       EngineDropdownOpen      = false;                                   // [-]   - Render Engine DropdownSelector open
     bool                       ShadowDropdownOpen      = false;                                   // [-]   - Shadow Algorithm DropdownSelector open
-    bool                       SdfPenumbraDropdownOpen = false;                                   // [-]   - 6-Mode SDF Shadow/Penumbra DropdownSelector open
+    bool                       SurfelTierDropdownOpen  = false;                                   // [-]   - Surfel GI Quality Tier DropdownSelector open
     Rectangle2D                HeaderDebugButtonBounds {};                                        // [px]  - Last Header Debug button bounds
+    Rectangle2D                ActiveProjectionAnchorBounds {};                                   // [px]  - Active Projection selector anchor (toolbar or pane chip)
     Rectangle2D                DebugButtonBounds       {};                                        // [px]  - Last Debug View button bounds
     Rectangle2D                EngineButtonBounds      {};                                        // [px]  - Last Engine selector button bounds
     Rectangle2D                ShadowButtonBounds      {};                                        // [px]  - Last Shadow selector button bounds
-    Rectangle2D                SdfPenumbraButtonBounds {};                                        // [px]  - Last SDF Penumbra selector button bounds
+    Rectangle2D                SurfelTierButtonBounds  {};                                        // [px]  - Last Surfel Tier selector button bounds
     ViewportProjectionPreset   PrimaryProjection       = ViewportProjectionPreset::Perspective;   // [-]   - Primary pane projection
     ViewportProjectionPreset   SecondaryProjection     = ViewportProjectionPreset::Top;           // [-]   - Split secondary pane projection
     uint32_t                   ActivePaneIndex         = 0u;                                      // [idx] - Focused pane in split mode (0/1)

@@ -35,6 +35,7 @@
 #include "Engine/Editor/WorldInstanceEditorBridge.h"
 #endif
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -50,9 +51,11 @@ namespace AutoSpace
 
 struct LobbyGeometryAsset
 {
-    std::string                                   StableId {};
-    Frontier::GeometrySpace::PolygonNetwork       Network  {};
-    Frontier::SpatialAcceleration::ClusterPyramid Pyramid  {};
+    std::string                                   StableId     {};
+    std::string                                   DisplayTitle {};
+    std::string                                   Subtitle     {};
+    Frontier::GeometrySpace::PolygonNetwork       Network      {};
+    Frontier::SpatialAcceleration::ClusterPyramid Pyramid      {};
 };
 
 struct LobbyLifecycleTelemetry
@@ -97,12 +100,23 @@ public:
 #endif
 
     void TickSimulation(double FixedDeltaSeconds) noexcept;
+    void ApplySimulationTime(double ElapsedSeconds) noexcept;
 
     [[nodiscard]] bool SubmitHeroVehicleDirective(
         const Frontier::SimulationSpace::PhysicsSpace::VehicleControlDirective& Directive) noexcept;
     [[nodiscard]] Frontier::SimulationSpace::PhysicsSpace::VehiclePhysicsRig::VehicleReadingLease
         AcquireHeroVehicleReading() const noexcept;
     [[nodiscard]] bool QueryHeroVehiclePhysicsActive() const noexcept { return HeroVehiclePhysicsActive; }
+    [[nodiscard]] bool QueryDynamicEmissiveOrbActive() const noexcept { return DynamicEmissiveOrbClusterIdx != UINT32_MAX; }
+    void               ResetHeroVehicleToSpawn() noexcept;
+    void               CycleActivePortalShape() noexcept;
+    void               SelectActivePortalShape(Frontier::World::PortalApertureShapeCategory Shape) noexcept;
+    void               PlaceHeroVehicleForPortalStraddleTest(float PenetrationMeters) noexcept;
+    [[nodiscard]] uint32_t QueryHeroPortalTransitCount() const noexcept;
+    [[nodiscard]] uint32_t QueryHeroWheelPortalSide(uint32_t CornerIdx) const noexcept;
+    void               QueryHeroVehicleWorldPose(
+        Frontier::Mathematics::Axis3D& OutPositionZUp,
+        float&                         OutYawZUpDegrees) const noexcept;
 
     [[nodiscard]] LobbyLifecycleTelemetry                                       InspectTelemetry() const noexcept;
     [[nodiscard]] const LobbyPolicy&                                            InspectPolicy() const noexcept { return ActivePolicy; }
@@ -110,6 +124,7 @@ public:
     [[nodiscard]] const Frontier::GeometricRaster::WorldSceneSpecification&     InspectWorldScene() const noexcept { return WorldScene; }
     [[nodiscard]] const Frontier::World::WorldInstanceRegister&               InspectWorldRegister() const noexcept { return WorldRegister; }
     [[nodiscard]] const std::vector<StudioCameraPresetView>&                  InspectCameraPresets() const noexcept { return CameraPresets; }
+    [[nodiscard]] const std::vector<std::unique_ptr<LobbyGeometryAsset>>&     InspectGeometryAssets() const noexcept { return GeometryAssets; }
     [[nodiscard]] const std::vector<Frontier::ParticleSpace::ParticleCloudNode>& InspectParticleClouds() const noexcept { return ParticleClouds; }
     [[nodiscard]] const Frontier::ParticleSpace::ParticleGpuSimulation&         InspectParticleSimulation() const noexcept { return ParticleSimulation; }
     [[nodiscard]] const Frontier::ParticleSpace::ParticleSimulationRegion&      InspectParticleRegion() const noexcept { return ParticleRegion; }
@@ -209,17 +224,43 @@ private:
     Frontier::ParticleSpace::ParticleSimulationRegion                    ParticleRegion         {};
 
     // Optional live Jolt VehiclePhysicsRig (3-lane fan trace + socket-free ConstraintSolver rig) bound to Hero Vehicle
-    bool                                                                 ControlVehicleClassReady = false;
-    Frontier::ComponentClass::ControlVehicleBuildResult                  ControlVehicleClass      {};
-    bool                                                                 HeroVehiclePhysicsActive = false;
-    Frontier::World::InstanceToken                                       HeroVehicleEntityToken   {};
-    Frontier::Mathematics::Axis3D                                        HeroVehicleSpawnZUp      {};
-    std::unique_ptr<Frontier::SimulationSpace::PhysicsSpace::PhysicsExtension>  HeroPhysics       {};
-    std::unique_ptr<Frontier::SimulationSpace::PhysicsSpace::VehiclePhysicsRig> HeroVehicleRig    {};
+    bool                                                                 ControlVehicleClassReady    = false;
+    Frontier::ComponentClass::ControlVehicleBuildResult                  ControlVehicleClass         {};
+    bool                                                                 HeroVehiclePhysicsActive    = false;
+    Frontier::World::InstanceToken                                       HeroVehicleEntityToken      {};
+    Frontier::World::InstanceToken                                       HeroPortalCloneEntityToken  {};
+    uint32_t                                                             HeroVehicleClusterIdx       = UINT32_MAX;
+    uint32_t                                                             HeroPortalCloneClusterIdx   = UINT32_MAX;
+    std::array<Frontier::World::InstanceToken, 4u>                       HeroWheelEntityTokens       {};
+    std::array<uint32_t, 4u>                                             HeroWheelClusterIndices     { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    std::array<Frontier::World::InstanceToken, 4u>                       HeroPortalCloneWheelTokens  {};
+    std::array<uint32_t, 4u>                                             HeroPortalCloneWheelClusterIndices { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+    std::array<Frontier::Mathematics::Axis3D, 4u>                        HeroWheelLocalHubsZUp       {};
+    std::array<float, 4u>                                                HeroSettledWheelCompM       { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastRollDeg        { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastPitchDeg       { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastSteerOffsetDeg { 0.0f, 0.0f, 0.0f, 0.0f };
+    std::array<float, 4u>                                                HeroWheelLastSuspDeltaZ     { 0.0f, 0.0f, 0.0f, 0.0f };
+    float                                                                HeroVehicleBakedYawDeg      = 0.0f;
+    Frontier::Mathematics::Axis3D                                        HeroVehicleSpawnZUp         {};
+    Frontier::Mathematics::Axis3D                                        HeroCurrentPositionZUp      {};
+    float                                                                HeroCurrentYawZUpDegrees    = 0.0f;
+    float                                                                HeroSettledChassisHeightY   = 0.41715f;
+    Frontier::SimulationSpace::PhysicsSpace::VehicleRigSpecification     HeroVehicleSpec             {};
+    std::unique_ptr<Frontier::SimulationSpace::PhysicsSpace::PhysicsExtension>     HeroPhysics       {};
+    std::unique_ptr<Frontier::SimulationSpace::PhysicsSpace::VehiclePhysicsRig>    HeroVehicleRig    {};
 
-    double                                                               SimulationClockSeconds = 0.0;
-    uint32_t                                                             VehicleCount           = 0u;
-    uint32_t                                                             TotalMeshTriangles     = 0u;
+    double                                                               SimulationClockSeconds       = 0.0;
+    uint32_t                                                             VehicleCount                 = 0u;
+    uint32_t                                                             TotalMeshTriangles           = 0u;
+    Frontier::World::InstanceToken                                       DynamicEmissiveOrbToken      {};
+    uint32_t                                                             DynamicEmissiveOrbClusterIdx = UINT32_MAX;
+    uint16_t                                                             DynamicEmissiveOrbMatSlot    = 0u;
+
+    void UpdateDynamicEmissiveOrb(double ElapsedSeconds) noexcept;
+    void InitializeHeroVehicleSimulation() noexcept;
+    void SyncHeroWheelTransforms(const Frontier::SimulationSpace::PhysicsSpace::VehicleReading* Reading) noexcept;
+    void SyncHeroPortalStraddlingProjection() noexcept;
 
 #if FRONTIER_PROFILE_EDITOR
     Frontier::OutlinerPanel*                                             BoundOutliner          = nullptr;

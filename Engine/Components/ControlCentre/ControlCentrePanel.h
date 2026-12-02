@@ -41,12 +41,13 @@ namespace Frontier
 
 enum class ControlCentrePage : uint8_t
 {
-    QuickControls = 0, // [-] - Top-level quick tiles and notification stream
-    Settings      = 1, // [-] - 4-row settings directory
-    Appearance    = 2, // [-] - Display scale, Typography, and Theme inspector
-    Input         = 3, // [-] - Shortcut profile, chords, and pointer sensitivity
-    Notifications = 4, // [-] - Rate overlay and interface alert preferences
-    Workspace     = 5, // [-] - Detached OS window toggle and layout reset
+    QuickControls  = 0, // [-] - Top-level quick tiles and notification stream
+    Settings       = 1, // [-] - 5-row settings directory
+    Appearance     = 2, // [-] - Display scale, Typography, and Theme inspector
+    Input          = 3, // [-] - Shortcut profile, chords, and pointer sensitivity
+    Notifications  = 4, // [-] - Rate overlay and interface alert preferences
+    Workspace      = 5, // [-] - Detached OS window toggle and layout reset
+    RenderSettings = 6, // [-] - Swapchain present mode (MAILBOX/FIFO) and host frame-rate cap
 };
 
 enum class AppearanceSectionTab : uint8_t
@@ -72,6 +73,11 @@ public:
     void ConfigureWorkspaceCallbacks(
         std::function<void(bool)> OnDetachedWindowsChanged,
         std::function<void()>     OnResetLayoutRequested) noexcept;
+
+    void ConfigureRenderSettingsCallback(
+        std::function<void(const RenderPresentationSettings&)> OnRenderSettingsChanged) noexcept;
+
+    void ConfigureRenderSettings(const RenderPresentationSettings& Settings, bool PersistAndNotify = true) noexcept;
 
     void ConfigureDetent(DrawerDetentStop RequestedDetent, bool Immediate = false) noexcept;
     void ConfigureOpen(bool OpenRequested, bool Immediate = false) noexcept;
@@ -104,6 +110,7 @@ public:
     [[nodiscard]] InputPreferences&              AccessDraftInput() noexcept;
     [[nodiscard]] const NotificationPreferences& QueryAppliedNotifications() const noexcept;
     [[nodiscard]] NotificationPreferences&       AccessDraftNotifications() noexcept;
+    [[nodiscard]] const RenderPresentationSettings& QueryAppliedRenderSettings() const noexcept;
     [[nodiscard]] NotificationSequence&          AccessNotificationStream() noexcept;
     [[nodiscard]] ConfirmationDialogue&          AccessConfirmationModal() noexcept;
     [[nodiscard]] bool                           QueryDetachedWindowsAllowed() const noexcept;
@@ -201,6 +208,13 @@ private:
         const ControlPointer& Pointer,
         float                 Opacity);
 
+    float ConstructRenderSettingsBody(
+        PixelSpace&           Surface,
+        Rectangle2D           BodyBounds,
+        float                 ScrollY,
+        const ControlPointer& Pointer,
+        float                 Opacity);
+
     TypographyRepository*     Typefaces                 = nullptr;                        // [-]   - Attached font repository
     std::filesystem::path     AttachedRepositoryPath    {};                               // [-]   - Active .projectspace path
     ThemeRepository           AppliedTheme              {};                               // [-]   - Committed workspace theme
@@ -210,6 +224,7 @@ private:
     InputPreferences          DraftInput                {};                               // [-]   - Unsaved input edits
     NotificationPreferences   AppliedNotifications      {};                               // [-]   - Committed notification preferences
     NotificationPreferences   DraftNotifications        {};                               // [-]   - Unsaved notification edits
+    RenderPresentationSettings AppliedRenderSettings    {};                               // [-]   - Committed swapchain & frame-cap settings
     bool                      DetachedWindowsAllowed    = false;                          // [-]   - Multi-window OS tear-off toggle
     PanelExpansionTab         Notch                     {};                               // [-]   - Top pull-down trapezoidal notch
     SpringIntegrator          SheetSprings              {};                               // [-]   - Width/height sheet spring solver
@@ -238,6 +253,7 @@ private:
     ControlCentrePage         DiscardTargetPage         = ControlCentrePage::Settings;    // [-]   - Target page after discard confirmation
     std::function<void(bool)> DetachedWindowsCallback   {};                               // [-]   - Host detached-window callback
     std::function<void()>     ResetLayoutCallback       {};                               // [-]   - Host layout-reset callback
+    std::function<void(const RenderPresentationSettings&)> RenderSettingsCallback {};     // [-]   - Host swapchain & frame-pacer callback
     Rectangle2D               LastHostBoundsPhysical    {};                               // [px]  - Most recent physical host viewport rect
     float                     LastScaleFactor           = 1.0f;                           // [-]   - Most recent interface scale factor
     Rectangle2D               LastSheetLogicalBounds    {};                               // [px]  - Most recent active sheet logical bounds
@@ -328,6 +344,11 @@ inline const NotificationPreferences& ControlCentrePanel::QueryAppliedNotificati
 inline NotificationPreferences& ControlCentrePanel::AccessDraftNotifications() noexcept
 {
     return DraftNotifications;
+}
+
+inline const RenderPresentationSettings& ControlCentrePanel::QueryAppliedRenderSettings() const noexcept
+{
+    return AppliedRenderSettings;
 }
 
 inline NotificationSequence& ControlCentrePanel::AccessNotificationStream() noexcept

@@ -73,34 +73,105 @@ namespace
     return Names[std::min<std::size_t>(Tier, Names.size() - 1u)];
 }
 
+struct DebugDropdownEntry
+{
+    uint32_t    ChannelId   = 0u;
+    const char* ShortLabel  = "Off";
+    const char* HeaderLabel = "00 · Lit (Off)";
+    const char* SheetLabel  = "Debug View: Off";
+};
+
+constexpr std::array<DebugDropdownEntry, 28u> kDebugDropdownEntries = {{
+    {  0u, "Off",                    "Lit (Off)",                            "Debug View: Off" },
+    { 28u, "Hi-Z GTAO",              "Hi-Z GTAO · Occlusion",                "Debug View: Hi-Z GTAO Occlusion" },
+    { 29u, "GTAO Bent Nrm",          "Hi-Z GTAO · Bent Normals",             "Debug View: Hi-Z GTAO Bent Normals" },
+    { 30u, "GI Only (Clay)",         "GI · Indirect GI (Clay)",              "Debug View: Indirect GI (Clay)" },
+    { 31u, "Shadows (Clay)",         "GI · Shadows Only (Clay)",             "Debug View: Shadows Only (Clay)" },
+    { 32u, "Direct Only",            "GI · Direct Only (GI Off)",            "Debug View: Direct Only (GI Off)" },
+    { 33u, "GI Radiosity",           "GI · Surfel Discs / GI Field",         "Debug View: Surfel Discs / GI Radiosity" },
+    { 34u, "Glossy Refl",            "GI · Glossy Reflections",              "Debug View: Glossy Reflections" },
+    { 35u, "Coverage / SVGF",        "GI · Coverage / SVGF Audit",           "Debug View: Coverage / SVGF Heatmap" },
+    { 36u, "GI Split View",          "GI · GI On / Off Split",               "Debug View: GI On / Off Split" },
+    { 37u, "GI LOD Tiers",           "GI · Adaptive LOD Levels",             "Debug View: Adaptive GI LOD Tiers" },
+    {  1u, "Depth",                  "G-Buffer · Depth",                     "Debug View: Depth" },
+    {  2u, "Albedo",                 "G-Buffer · Albedo",                    "Debug View: Albedo" },
+    {  3u, "Shading Nrm",            "G-Buffer · Shading Normal",            "Debug View: Shading Normal" },
+    {  4u, "Roughness",              "G-Buffer · Roughness",                 "Debug View: Roughness" },
+    {  5u, "Metalness",              "G-Buffer · Metalness",                 "Debug View: Metalness" },
+    {  6u, "Cluster ID",             "G-Buffer · Material / Cluster ID",     "Debug View: Material / Cluster ID" },
+    {  7u, "Geom Nrm",               "G-Buffer · Geometric Normal",          "Debug View: Geometric Normal" },
+    {  8u, "Direct Shadow",          "Lighting · Direct Shadow",             "Debug View: Direct Shadow" },
+    {  9u, "Ambient Occl",           "Lighting · Ambient Occlusion",         "Debug View: Ambient Occlusion" },
+    { 10u, "Direct Lit",             "Lighting · Direct Lighting",           "Debug View: Direct Lighting" },
+    { 11u, "Specular",               "Lighting · Specular & Reflections",    "Debug View: Specular & Reflections" },
+    { 17u, "Nanite LOD Level",       "Nanite · LOD Level",                   "Debug View: Nanite LOD Level" },
+    { 18u, "Nanite Clusters",        "Nanite · Clusters",                    "Debug View: Nanite Clusters" },
+    { 19u, "Nanite Groups",          "Nanite · Groups",                      "Debug View: Nanite Groups" },
+    { 20u, "Nanite Triangles",       "Nanite · Triangles",                   "Debug View: Nanite Triangles" },
+    { 21u, "Nanite Error",           "Nanite · Error",                       "Debug View: Nanite Error" },
+    { 22u, "Nanite UV Seams",        "Nanite · UV Seams",                    "Debug View: Nanite UV Seams" },
+}};
+
+[[nodiscard]] bool QueryDebugChannelSupportedForEngine(uint32_t EngineIdx, uint32_t ChannelId) noexcept
+{
+    if (ChannelId == 0u)
+    {
+        return true;
+    }
+    const bool IsGBufferBasic = (ChannelId == 1u || ChannelId == 2u || ChannelId == 3u || ChannelId == 6u || ChannelId == 7u);
+    const bool IsGBufferFull  = (ChannelId >= 1u && ChannelId <= 7u);
+    const bool IsLighting     = (ChannelId >= 8u && ChannelId <= 11u);
+    const bool IsNanite       = (ChannelId >= 17u && ChannelId <= 22u);
+    const bool IsHiZGtao      = (ChannelId == 28u || ChannelId == 29u);
+    const bool IsGiMode       = (ChannelId >= 30u && ChannelId <= 37u);
+
+    switch (EngineIdx)
+    {
+    case 0u: // MatCap — geometry, normals & Nanite only (no shadows, reflections, GTAO, or GI)
+        return IsGBufferBasic || IsNanite;
+    case 1u: // OpenPBR Direct — G-Buffer, direct lighting, Hi-Z GTAO, Nanite (no GI modes)
+        return IsGBufferFull || IsLighting || IsHiZGtao || IsNanite;
+    case 2u: // 3D Surfel GI — native Surfel GI modes, Hi-Z GTAO, G-Buffer, Direct/Shadow/Specular
+        return IsGBufferFull || IsLighting || IsHiZGtao || IsGiMode;
+    case 3u: // HighEnd CWBVH8 GI — full GI modes, Hi-Z GTAO, G-Buffer, Lighting, Nanite
+        return IsGBufferFull || IsLighting || IsHiZGtao || IsGiMode || IsNanite;
+    case 4u: // Path Tracer Realtime — G-Buffer inspection only
+    case 5u: // Path Tracer Final
+        return IsGBufferFull;
+    default:
+        return IsGBufferFull;
+    }
+}
+
+[[nodiscard]] std::vector<const DebugDropdownEntry*> CollectDebugEntriesForEngine(uint32_t EngineIdx)
+{
+    std::vector<const DebugDropdownEntry*> Entries;
+    Entries.reserve(kDebugDropdownEntries.size());
+    for (const DebugDropdownEntry& Entry : kDebugDropdownEntries)
+    {
+        if (QueryDebugChannelSupportedForEngine(EngineIdx, Entry.ChannelId))
+        {
+            Entries.push_back(&Entry);
+        }
+    }
+    return Entries;
+}
+
+[[nodiscard]] uint32_t FindDebugDropdownRowForChannel(uint32_t Channel) noexcept
+{
+    for (uint32_t I = 0u; I < static_cast<uint32_t>(kDebugDropdownEntries.size()); ++I)
+    {
+        if (kDebugDropdownEntries[I].ChannelId == Channel)
+        {
+            return I;
+        }
+    }
+    return 0u;
+}
+
 [[nodiscard]] const char* QueryDebugChannelName(uint32_t Channel) noexcept
 {
-    constexpr std::array<const char*, 23> Names = {{
-        "Off",
-        "Depth",
-        "Albedo",
-        "Shading Nrm",
-        "Roughness",
-        "Metalness",
-        "Cluster ID",
-        "Geom Nrm",
-        "Sun Shadow",
-        "UDF Clipmap AO",
-        "Direct Lit",
-        "Specular",
-        "UDF Dist",
-        "UDF Material",
-        "UDF Normal",
-        "UDF AO Raw",
-        "UDF Cascade",
-        "Nanite LOD Level",
-        "Nanite Clusters",
-        "Nanite Groups",
-        "Nanite Triangles",
-        "Nanite Error",
-        "Nanite UV Seams"
-    }};
-    return Names[std::min<std::size_t>(Channel, Names.size() - 1u)];
+    return kDebugDropdownEntries[FindDebugDropdownRowForChannel(Channel)].ShortLabel;
 }
 
 [[nodiscard]] const char* QueryRenderEngineName(uint32_t EngineIdx) noexcept
@@ -108,8 +179,8 @@ namespace
     constexpr std::array<const char*, 6> Names = {{
         "MatCap",
         "OpenPBR Direct",
-        "GTX SDF GI",
-        "HighEnd BVH4 GI",
+        "Surfel GI",
+        "HighEnd CWBVH8 GI",
         "Path Tracer (Real-Time)",
         "Path Tracer (Final)",
     }};
@@ -118,19 +189,16 @@ namespace
 
 [[nodiscard]] const char* QueryShadowAlgorithmName(uint32_t AlgIdx) noexcept
 {
-    constexpr std::array<const char*, 5> Names = {{ "Contact PCSS", "PCSS + Filter", "SMRT", "PCF 3x3", "BVH4 Ray" }};
+    constexpr std::array<const char*, 5> Names = {{ "Contact PCSS", "PCSS + Filter", "SMRT", "PCF 3x3", "CWBVH8 Ray" }};
     return Names[std::min<std::size_t>(AlgIdx, Names.size() - 1u)];
 }
 
-[[nodiscard]] const char* QuerySdfPenumbraName(uint32_t ModeIdx) noexcept
+[[nodiscard]] const char* QuerySurfelGiTierName(uint32_t ModeIdx) noexcept
 {
-    constexpr std::array<const char*, 6> Names = {{
-        "0. Point SDF",
-        "1. Analytic SDF Cone",
-        "2. Voxel SDF Clipmap",
-        "3. Voxel SDF + Cone GI",
-        "4. Hybrid Sobol Cap",
-        "5. SDF MC Ref (96spp)",
+    constexpr std::array<const char*, 3> Names = {{
+        "Low (Baked .Irradiance)",
+        "Mid (Dynamic + Hi-Z GTAO)",
+        "High (Full Dynamic + Specular GI)",
     }};
     return Names[std::min<std::size_t>(ModeIdx, Names.size() - 1u)];
 }
@@ -154,6 +222,27 @@ ViewportPanel::~ViewportPanel() noexcept
 {
     CanvasRasterTexture.DestroyPixels();
     WorkspaceAppearance::ReleasePanePointerOwnership(this);
+}
+
+void ViewportPanel::AdvanceDebugChannelCycle() noexcept
+{
+    const auto Entries = CollectDebugEntriesForEngine(DisplaySettings.RenderEngineIndex);
+    if (Entries.empty())
+    {
+        DisplaySettings.DebugChannelIndex = 0u;
+        return;
+    }
+    uint32_t Row = 0u;
+    for (uint32_t I = 0u; I < static_cast<uint32_t>(Entries.size()); ++I)
+    {
+        if (Entries[I]->ChannelId == DisplaySettings.DebugChannelIndex)
+        {
+            Row = I;
+            break;
+        }
+    }
+    const uint32_t Next = (Row + 1u) % static_cast<uint32_t>(Entries.size());
+    DisplaySettings.DebugChannelIndex = Entries[Next]->ChannelId;
 }
 
 void ViewportPanel::AssignCanvasRasterImage(const uint8_t* RgbaPixels, uint32_t WidthPx, uint32_t HeightPx)
@@ -510,12 +599,13 @@ void ViewportPanel::RenderCanvasPane(
         const ControlContact ChipHit = DropdownSelector::ConstructButton(Surface, ProjChip, ProjName, ProjectionDropdownOpen, Input.PrimaryPointer);
         if (ChipHit.Pressed)
         {
-            ProjectionChipConsumed = true;
-            ActivePaneIndex        = PaneIndex;
-            ProjectionDropdownOpen = !ProjectionDropdownOpen;
-            ConstructSheetOpen     = false;
+            ProjectionChipConsumed       = true;
+            ActivePaneIndex              = PaneIndex;
+            ActiveProjectionAnchorBounds = ProjChip;
+            ProjectionDropdownOpen       = !ProjectionDropdownOpen;
+            ConstructSheetOpen           = false;
             RenderSettingsSheetOpen      = false;
-            DebugDropdownOpen      = false;
+            DebugDropdownOpen            = false;
         }
         else if (!OverlayCoversCanvas && PaneBounds.Contains(Cursor) &&
                  (Input.PrimaryPointer.Pressed || Input.SecondaryPressed))
@@ -684,24 +774,8 @@ void ViewportPanel::RenderDiagnosticsPanel(
     uint32_t                VisibleCount,
     const PaneInputReading& Input)
 {
-    const std::size_t ActiveSampleCount = (HistoryPendingFrames > 0u)
-        ? std::min<std::size_t>(HistoryPendingFrames, IntervalHistoryMs.size())
-        : IntervalHistoryMs.size();
-    std::vector<float> Sorted {};
-    Sorted.reserve(ActiveSampleCount);
-    const std::size_t RingSize = IntervalHistoryMs.size();
-    for (std::size_t Step = 0u; Step < ActiveSampleCount; ++Step)
-    {
-        Sorted.push_back(IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u - Step) % RingSize]);
-    }
-    std::sort(Sorted.begin(), Sorted.end());
-    const float MinMs = Sorted.front();
-    const float MaxMs = Sorted.back();
-    const float AvgMs = std::accumulate(Sorted.begin(), Sorted.end(), 0.0f) / static_cast<float>(Sorted.size());
-    const float P95Ms = Sorted[static_cast<std::size_t>(Sorted.size() * 95u / 100u)];
-    const float CurMs = (LastViewportTiming.TotalFrameMs > 0.01f && !DiagnosticsPaused)
-        ? LastViewportTiming.TotalFrameMs
-        : IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u) % RingSize];
+    const uint32_t ActiveTabIdx    = std::min<uint32_t>(static_cast<uint32_t>(DiagnosticsCategory), 5u);
+    const bool     PopulateAllTabs = Input.PrimaryPointer.Pressed;
 
     auto FormatMs = [](float V) -> std::string
     {
@@ -709,22 +783,6 @@ void ViewportPanel::RenderDiagnosticsPanel(
         std::snprintf(Buf, sizeof(Buf), "%.2f ms", V);
         return std::string(Buf);
     };
-
-    char WholeMs[16]{};
-    char FracMs[16]{};
-    const int WholeInt = static_cast<int>(CurMs);
-    const int Tenths   = std::clamp(static_cast<int>(std::round((CurMs - static_cast<float>(WholeInt)) * 10.0f)), 0, 9);
-    std::snprintf(WholeMs, sizeof(WholeMs), "%d", WholeInt);
-    std::snprintf(FracMs, sizeof(FracMs), ".%d", Tenths);
-
-    const uint32_t WindowSamples = std::clamp(DiagnosticsSession.HistorySeconds, 15u, 60u) * 10u;
-    std::vector<float> OrderedSamples(WindowSamples);
-    for (std::size_t Step = 0u; Step < OrderedSamples.size(); ++Step)
-    {
-        const std::size_t Back = OrderedSamples.size() - 1u - Step;
-        OrderedSamples[Step] = IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u - (Back % RingSize)) % RingSize];
-    }
-
     auto FormatCount = [](uint32_t V) -> std::string
     {
         char Buf[24]{};
@@ -732,275 +790,302 @@ void ViewportPanel::RenderDiagnosticsPanel(
         return std::string(Buf);
     };
 
-    char BigCnt[24]{};
-    std::snprintf(BigCnt, sizeof(BigCnt), "%u", ConstructedCount);
-    char VisSummary[64]{};
-    std::snprintf(VisSummary, sizeof(VisSummary), "Visible: %u   Hidden: %u", VisibleCount, ConstructedCount - VisibleCount);
-
-    char ResolutionText[32]{};
-    std::snprintf(ResolutionText, sizeof(ResolutionText), "%u x %u", LastViewportTiming.RenderWidthPx, LastViewportTiming.RenderHeightPx);
-
-    char ScaleText[48]{};
-    std::snprintf(ScaleText, sizeof(ScaleText), "%.0f", DisplaySettings.RenderScalePercent);
-
-    char FpsText[24]{};
-    std::snprintf(FpsText, sizeof(FpsText), "%.1f fps", 1000.0f / std::max(0.05f, AvgMs));
-    const float RealFps = 1000.0f / std::max(0.05f, CurMs);
-    char FpsUnitBuf[32]{};
-    std::snprintf(FpsUnitBuf, sizeof(FpsUnitBuf), "ms  (%.1f fps)", RealFps);
-
-    const float ProfMs = (LastViewportTiming.TotalFrameMs > 0.0f)
+    const std::size_t RingSize = IntervalHistoryMs.size();
+    const float CurMs = (LastViewportTiming.TotalFrameMs > 0.01f && !DiagnosticsPaused)
         ? LastViewportTiming.TotalFrameMs
-        : CurMs;
-    char ProfWhole[16]{};
-    char ProfFrac[16]{};
-    const int ProfWholeInt = static_cast<int>(ProfMs);
-    const int ProfTenths   = std::clamp(static_cast<int>(std::round((ProfMs - static_cast<float>(ProfWholeInt)) * 10.0f)), 0, 9);
-    std::snprintf(ProfWhole, sizeof(ProfWhole), "%d", ProfWholeInt);
-    std::snprintf(ProfFrac, sizeof(ProfFrac), ".%d", ProfTenths);
+        : IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u) % RingSize];
 
-    char ProfSub[64]{};
-    std::snprintf(
-        ProfSub,
-        sizeof(ProfSub),
-        "%ux%u  |  %s / %s",
-        LastViewportTiming.RenderWidthPx,
-        LastViewportTiming.RenderHeightPx,
-        QueryEngineShortLabel(LastViewportTiming.EngineMode),
-        QueryShadowShortLabel(LastViewportTiming.ShadowAlgorithm));
-
-    char ProfDebug[80]{};
-    std::snprintf(
-        ProfDebug,
-        sizeof(ProfDebug),
-        "Log: FrontierTiming.log  |  Scene sync: %.2f ms",
-        LastViewportTiming.SceneSyncGpuMs);
-
-    // Physics & Vehicle F3 telemetry formatting
-    const auto& Phys = LastPhysicsTelemetry;
-    char PhysWhole[16]{};
-    char PhysFrac[16]{};
-    const int PhysWholeInt = static_cast<int>(Phys.StepComputeMs);
-    const int PhysHundred  = std::clamp(static_cast<int>(std::round((Phys.StepComputeMs - static_cast<float>(PhysWholeInt)) * 100.0f)), 0, 99);
-    std::snprintf(PhysWhole, sizeof(PhysWhole), "%d", PhysWholeInt);
-    std::snprintf(PhysFrac, sizeof(PhysFrac), ".%02d", PhysHundred);
-
-    char PhysUnit[32]{};
-    std::snprintf(PhysUnit, sizeof(PhysUnit), "ms  (@ %.0f Hz)", Phys.FixedStepHz);
-    char PhysSub[80]{};
-    std::snprintf(
-        PhysSub,
-        sizeof(PhysSub),
-        "Jolt: %u bodies  |  %u constraints  |  %u triggers",
-        Phys.ActiveBodies,
-        Phys.ActiveConstraints,
-        Phys.ActiveTriggerOverlaps);
-
-    std::vector<float> OrderedPhysSamples(PhysicsStepHistoryMs.size());
-    for (std::size_t Step = 0u; Step < OrderedPhysSamples.size(); ++Step)
-    {
-        const std::size_t Back = OrderedPhysSamples.size() - 1u - Step;
-        OrderedPhysSamples[Step] = PhysicsStepHistoryMs[(PhysicsHistoryCursor + PhysicsStepHistoryMs.size() - 1u - (Back % PhysicsStepHistoryMs.size())) % PhysicsStepHistoryMs.size()];
-    }
-
-    char PhysBodiesBuf[40]{};
-    std::snprintf(PhysBodiesBuf, sizeof(PhysBodiesBuf), "%u / %u", Phys.ActiveBodies, Phys.ActiveConstraints);
-    char PhysStepsBuf[40]{};
-    std::snprintf(PhysStepsBuf, sizeof(PhysStepsBuf), "%llu  (%llu logs)", static_cast<unsigned long long>(Phys.CompletedSteps), static_cast<unsigned long long>(Phys.DebugLogSequence));
-
-    std::vector<DiagnosticsStatRow> PhysRows {
-        { "Bodies / Constraints", PhysBodiesBuf },
-        { "Trigger Overlaps",     FormatCount(Phys.ActiveTriggerOverlaps) },
-        { "Materials",            FormatCount(Phys.RegisteredMaterials) },
-        { "Sim Steps / Logs",     PhysStepsBuf },
-    };
-    const std::size_t MaxLogRows = std::min<std::size_t>(Phys.RecentLogLines.size(), 3u);
-    for (std::size_t L = 0u; L < MaxLogRows; ++L)
-    {
-        char TagBuf[16]{};
-        std::snprintf(TagBuf, sizeof(TagBuf), "Log #%zu", L + 1u);
-        PhysRows.push_back({ TagBuf, Phys.RecentLogLines[Phys.RecentLogLines.size() - 1u - L] });
-    }
-
-    char VehWhole[16]{};
-    char VehFrac[16]{};
-    const int VehWholeInt = static_cast<int>(Phys.SpeedKmh);
-    const int VehTenths   = std::clamp(static_cast<int>(std::round((Phys.SpeedKmh - static_cast<float>(VehWholeInt)) * 10.0f)), 0, 9);
-    std::snprintf(VehWhole, sizeof(VehWhole), "%d", VehWholeInt);
-    std::snprintf(VehFrac, sizeof(VehFrac), ".%d", VehTenths);
-
-    char VehSub[80]{};
-    std::snprintf(
-        VehSub,
-        sizeof(VehSub),
-        "G%d  |  %.0f RPM  |  %+.2f bar  |  %u/4 wheels",
-        Phys.ActiveGear,
-        Phys.EngineRpm,
-        Phys.BoostBar,
-        Phys.WheelsInContact);
-    char VehDebug[96]{};
-    std::snprintf(
-        VehDebug,
-        sizeof(VehDebug),
-        "Contact: %s  |  Surface: %s (%.2fx)",
-        Phys.WheelContactModeLabel.c_str(),
-        Phys.ActiveSurfaceLabel.c_str(),
-        Phys.AvgSurfaceGrip);
-    char VehEngBuf[48]{};
-    std::snprintf(VehEngBuf, sizeof(VehEngBuf), "%.0f RPM  (%+.2f bar)", Phys.EngineRpm, Phys.BoostBar);
-    char VehSurfBuf[48]{};
-    std::snprintf(VehSurfBuf, sizeof(VehSurfBuf), "%s  (%.2fx)", Phys.ActiveSurfaceLabel.c_str(), Phys.AvgSurfaceGrip);
-    char VehDfBuf[32]{};
-    std::snprintf(VehDfBuf, sizeof(VehDfBuf), "%.0f N", Phys.DownforceNewtons);
-    char VehFuelBuf[36]{};
-    std::snprintf(VehFuelBuf, sizeof(VehFuelBuf), "%.1f / %.0f L", Phys.FuelLiters, Phys.FuelCapacityLiters);
-    char VehTempBuf[28]{};
-    std::snprintf(VehTempBuf, sizeof(VehTempBuf), "%.1f C", Phys.AvgTreadTempC);
-    char VehAssistBuf[32]{};
-    std::snprintf(
-        VehAssistBuf,
-        sizeof(VehAssistBuf),
-        "%s / %s / %s",
-        Phys.AbsActive ? "ABS" : "--",
-        Phys.TcsActive ? "TCS" : "--",
-        Phys.EscActive ? "ESC" : "--");
-
-    const std::array<DiagnosticsMetricChannel, 6> Channels = {{
-        DiagnosticsMetricChannel{
-            "Frame time",
-            "Timing",
-            WholeMs,
-            FracMs,
-            FpsUnitBuf,
-            "",
-            "",
-            OrderedSamples,
-            0.0f,
-            33.3f,
-            16.67f,
-            true,
-            true,
-            ColorRgba{ 142, 198, 152, 240 },
-            {
-                { "Current",  FormatMs(CurMs) },
-                { "Average",  FormatMs(AvgMs) },
-                { "FPS (avg)", FpsText },
-                { "Minimum",  FormatMs(MinMs) },
-                { "95th pct", FormatMs(P95Ms) },
-                { "Maximum",  FormatMs(MaxMs) },
-            }
-        },
-        DiagnosticsMetricChannel{
-            "Scene inventory",
-            "Scene",
-            BigCnt,
-            "",
-            "slots",
-            VisSummary,
-            "",
-            {},
-            0.0f,
-            1.0f,
-            0.0f,
-            false,
-            false,
-            ColorRgba{ 142, 198, 152, 240 },
-            {
-                { "Constructed", FormatCount(ConstructedCount) },
-                { "Visible",     FormatCount(VisibleCount) },
-                { "Hidden",      FormatCount(ConstructedCount - VisibleCount) },
-            }
-        },
-        DiagnosticsMetricChannel{
-            "Render configuration",
-            "Render",
-            ScaleText,
-            "",
-            "%",
-            QueryQualityTierName(DisplaySettings.QualityTier),
-            "",
-            {},
-            0.0f,
-            1.0f,
-            0.0f,
-            false,
-            false,
-            ColorRgba{ 142, 198, 152, 240 },
-            {
-                { "Engine",      QueryRenderEngineName(DisplaySettings.RenderEngineIndex) },
-                { "Debug View",  QueryDebugChannelName(DisplaySettings.DebugChannelIndex) },
-                { "Quality",     QueryQualityTierName(DisplaySettings.QualityTier) },
-                { "Resolution",  ResolutionText },
-            }
-        },
-        DiagnosticsMetricChannel{
-            "Stage profiler",
-            "Profiler",
-            ProfWhole,
-            ProfFrac,
-            "ms  (frame)",
-            ProfSub,
-            ProfDebug,
-            {},
-            0.0f,
-            1.0f,
-            0.0f,
-            false,
-            false,
-            ColorRgba{ 142, 198, 152, 240 },
-            {
-                { "GPU World",      FormatMs(LastViewportTiming.GpuPrimaryTraceMs) },
-                { "GPU Denoise",    FormatMs(LastViewportTiming.GpuDenoiseMs) },
-                { "GPU Clouds+Sky", FormatMs(LastViewportTiming.GpuCloudsMs + LastViewportTiming.GpuSkyLutMs) },
-                { "GPU Readback",   FormatMs(LastViewportTiming.GpuReadbackCopyMs) },
-                { "GPU Frame Total",FormatMs(LastViewportTiming.GpuTotalPassMs) },
-                { "UI + Gizmo",     FormatMs(LastViewportTiming.DesktopPollAndUiMs + LastViewportTiming.GizmoOverlayMs) },
-                { "Present / Swap", FormatMs(LastViewportTiming.SwapchainPresentMs) },
-            }
-        },
-        DiagnosticsMetricChannel{
-            "Jolt physics",
-            "Physics",
-            PhysWhole,
-            PhysFrac,
-            PhysUnit,
-            PhysSub,
-            Phys.LatestLogSummary.empty() ? "PhysicsDebugLog: idle" : Phys.LatestLogSummary,
-            OrderedPhysSamples,
-            0.0f,
-            8.33f,
-            2.0f,
-            true,
-            true,
-            ColorRgba{ 118, 196, 232, 240 },
-            std::move(PhysRows)
-        },
-        DiagnosticsMetricChannel{
-            "Vehicle dynamics",
-            "Vehicle",
-            VehWhole,
-            VehFrac,
-            "km/h",
-            VehSub,
-            VehDebug,
-            {},
-            0.0f,
-            1.0f,
-            0.0f,
-            false,
-            false,
-            ColorRgba{ 238, 178, 96, 240 },
-            {
-                { "Engine / Boost", VehEngBuf },
-                { "Contact Mode",   Phys.WheelContactModeLabel },
-                { "Surface / Grip", VehSurfBuf },
-                { "Aero Downforce", VehDfBuf },
-                { "Fuel Remaining", VehFuelBuf },
-                { "Tire Tread",     VehTempBuf },
-                { "Assists",        VehAssistBuf },
-            }
-        },
+    std::array<DiagnosticsMetricChannel, 6> Channels = {{
+        DiagnosticsMetricChannel{ "Frame time",           "Timing"   },
+        DiagnosticsMetricChannel{ "Scene inventory",      "Scene"    },
+        DiagnosticsMetricChannel{ "Render configuration", "Render"   },
+        DiagnosticsMetricChannel{ "Stage profiler",       "Profiler" },
+        DiagnosticsMetricChannel{ "Jolt physics",         "Physics"  },
+        DiagnosticsMetricChannel{ "Vehicle dynamics",     "Vehicle"  },
     }};
+
+    if (PopulateAllTabs || ActiveTabIdx == 0u)
+    {
+        const std::size_t ActiveSampleCount = (HistoryPendingFrames > 0u)
+            ? std::min<std::size_t>(HistoryPendingFrames, RingSize)
+            : RingSize;
+        std::array<float, 600u> ScratchRing {};
+        const std::size_t SafeCount = std::min<std::size_t>(ActiveSampleCount, ScratchRing.size());
+        float MinMs = 1.0e9f;
+        float MaxMs = 0.0f;
+        float SumMs = 0.0f;
+        for (std::size_t Step = 0u; Step < SafeCount; ++Step)
+        {
+            const float SampleVal = IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u - Step) % RingSize];
+            ScratchRing[Step] = SampleVal;
+            MinMs = std::min(MinMs, SampleVal);
+            MaxMs = std::max(MaxMs, SampleVal);
+            SumMs += SampleVal;
+        }
+        const float AvgMs = (SafeCount > 0u) ? (SumMs / static_cast<float>(SafeCount)) : CurMs;
+        const std::size_t P95Idx = (SafeCount > 1u) ? std::min<std::size_t>(SafeCount - 1u, (SafeCount * 95u) / 100u) : 0u;
+        if (SafeCount > 0u)
+        {
+            std::nth_element(ScratchRing.begin(), ScratchRing.begin() + P95Idx, ScratchRing.begin() + SafeCount);
+        }
+        const float P95Ms = (SafeCount > 0u) ? ScratchRing[P95Idx] : CurMs;
+
+        char WholeMs[16]{};
+        char FracMs[16]{};
+        const int WholeInt = static_cast<int>(CurMs);
+        const int Tenths   = std::clamp(static_cast<int>(std::round((CurMs - static_cast<float>(WholeInt)) * 10.0f)), 0, 9);
+        std::snprintf(WholeMs, sizeof(WholeMs), "%d", WholeInt);
+        std::snprintf(FracMs, sizeof(FracMs), ".%d", Tenths);
+
+        const uint32_t WindowSamples = std::clamp(DiagnosticsSession.HistorySeconds, 15u, 60u) * 10u;
+        std::vector<float> OrderedSamples(WindowSamples);
+        for (std::size_t Step = 0u; Step < OrderedSamples.size(); ++Step)
+        {
+            const std::size_t Back = OrderedSamples.size() - 1u - Step;
+            OrderedSamples[Step] = IntervalHistoryMs[(HistoryWriteCursor + RingSize - 1u - (Back % RingSize)) % RingSize];
+        }
+
+        char FpsText[24]{};
+        std::snprintf(FpsText, sizeof(FpsText), "%.1f fps", 1000.0f / std::max(0.05f, AvgMs));
+        const float RealFps = 1000.0f / std::max(0.05f, CurMs);
+        char FpsUnitBuf[32]{};
+        std::snprintf(FpsUnitBuf, sizeof(FpsUnitBuf), "ms  (%.1f fps)", RealFps);
+
+        auto& Ch = Channels[0];
+        Ch.PrimaryWhole    = WholeMs;
+        Ch.PrimaryFraction = FracMs;
+        Ch.PrimaryUnit     = FpsUnitBuf;
+        Ch.Samples         = std::move(OrderedSamples);
+        Ch.PlotMinBound    = 0.0f;
+        Ch.PlotMaxBound    = 33.3f;
+        Ch.BudgetThreshold = 16.67f;
+        Ch.HasBudgetLine   = true;
+        Ch.FixedPlotScale  = true;
+        Ch.AccentColor     = ColorRgba{ 142, 198, 152, 240 };
+        Ch.Rows            = {
+            { "Current",   FormatMs(CurMs) },
+            { "Average",   FormatMs(AvgMs) },
+            { "FPS (avg)", FpsText         },
+            { "Minimum",   FormatMs(MinMs) },
+            { "95th pct",  FormatMs(P95Ms) },
+            { "Maximum",   FormatMs(MaxMs) },
+        };
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 1u)
+    {
+        char BigCnt[24]{};
+        std::snprintf(BigCnt, sizeof(BigCnt), "%u", ConstructedCount);
+        char VisSummary[64]{};
+        std::snprintf(VisSummary, sizeof(VisSummary), "Visible: %u   Hidden: %u", VisibleCount, ConstructedCount - VisibleCount);
+
+        auto& Ch = Channels[1];
+        Ch.PrimaryWhole  = BigCnt;
+        Ch.PrimaryUnit   = "slots";
+        Ch.SourceCaption = VisSummary;
+        Ch.AccentColor   = ColorRgba{ 142, 198, 152, 240 };
+        Ch.Rows         = {
+            { "Constructed", FormatCount(ConstructedCount) },
+            { "Visible",     FormatCount(VisibleCount)     },
+            { "Hidden",      FormatCount(ConstructedCount - VisibleCount) },
+        };
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 2u)
+    {
+        char ResolutionText[32]{};
+        std::snprintf(ResolutionText, sizeof(ResolutionText), "%u x %u", LastViewportTiming.RenderWidthPx, LastViewportTiming.RenderHeightPx);
+        char ScaleText[48]{};
+        std::snprintf(ScaleText, sizeof(ScaleText), "%.0f", DisplaySettings.RenderScalePercent);
+
+        auto& Ch = Channels[2];
+        Ch.PrimaryWhole  = ScaleText;
+        Ch.PrimaryUnit   = "%";
+        Ch.SourceCaption = QueryQualityTierName(DisplaySettings.QualityTier);
+        Ch.AccentColor   = ColorRgba{ 142, 198, 152, 240 };
+        Ch.Rows         = {
+            { "Engine",     QueryRenderEngineName(DisplaySettings.RenderEngineIndex) },
+            { "Debug View", QueryDebugChannelName(DisplaySettings.DebugChannelIndex) },
+            { "Quality",    QueryQualityTierName(DisplaySettings.QualityTier)        },
+            { "Resolution", ResolutionText                                           },
+        };
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 3u)
+    {
+        const float ProfMs = (LastViewportTiming.TotalFrameMs > 0.0f)
+            ? LastViewportTiming.TotalFrameMs
+            : CurMs;
+        char ProfWhole[16]{};
+        char ProfFrac[16]{};
+        const int ProfWholeInt = static_cast<int>(ProfMs);
+        const int ProfTenths   = std::clamp(static_cast<int>(std::round((ProfMs - static_cast<float>(ProfWholeInt)) * 10.0f)), 0, 9);
+        std::snprintf(ProfWhole, sizeof(ProfWhole), "%d", ProfWholeInt);
+        std::snprintf(ProfFrac, sizeof(ProfFrac), ".%d", ProfTenths);
+
+        char ProfSub[64]{};
+        std::snprintf(
+            ProfSub,
+            sizeof(ProfSub),
+            "%ux%u  |  %s / %s",
+            LastViewportTiming.RenderWidthPx,
+            LastViewportTiming.RenderHeightPx,
+            QueryEngineShortLabel(LastViewportTiming.EngineMode),
+            QueryEngineShadowShortLabel(LastViewportTiming.EngineMode, LastViewportTiming.ShadowAlgorithm));
+
+        char ProfDebug[80]{};
+        std::snprintf(
+            ProfDebug,
+            sizeof(ProfDebug),
+            "Log: FrontierTiming.log  |  Scene sync: %.2f ms",
+            LastViewportTiming.SceneSyncGpuMs);
+
+        auto& Ch = Channels[3];
+        Ch.PrimaryWhole    = ProfWhole;
+        Ch.PrimaryFraction = ProfFrac;
+        Ch.PrimaryUnit     = "ms  (frame)";
+        Ch.SourceCaption   = ProfSub;
+        Ch.DebugSummary    = ProfDebug;
+        Ch.AccentColor     = ColorRgba{ 142, 198, 152, 240 };
+        Ch.Rows            = {
+            { "GPU World",       FormatMs(LastViewportTiming.GpuPrimaryTraceMs) },
+            { "GPU Denoise",     FormatMs(LastViewportTiming.GpuDenoiseMs)      },
+            { "GPU Clouds+Sky",  FormatMs(LastViewportTiming.GpuCloudsMs + LastViewportTiming.GpuSkyLutMs) },
+            { "GPU Readback",    FormatMs(LastViewportTiming.GpuReadbackCopyMs) },
+            { "GPU Frame Total", FormatMs(LastViewportTiming.GpuTotalPassMs)    },
+            { "OS Event Poll",   FormatMs(LastViewportTiming.DesktopEventPollMs) },
+            { "UI + Gizmo",      FormatMs(LastViewportTiming.DesktopPollAndUiMs + LastViewportTiming.GizmoOverlayMs) },
+            { "Present / Swap",  FormatMs(LastViewportTiming.SwapchainPresentMs) },
+            { "P99 / 1% Low",    FormatMs(LastViewportTiming.P99FrameMs)        },
+        };
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 4u)
+    {
+        const auto& Phys = LastPhysicsTelemetry;
+        char PhysWhole[16]{};
+        char PhysFrac[16]{};
+        const int PhysWholeInt = static_cast<int>(Phys.StepComputeMs);
+        const int PhysHundred  = std::clamp(static_cast<int>(std::round((Phys.StepComputeMs - static_cast<float>(PhysWholeInt)) * 100.0f)), 0, 99);
+        std::snprintf(PhysWhole, sizeof(PhysWhole), "%d", PhysWholeInt);
+        std::snprintf(PhysFrac, sizeof(PhysFrac), ".%02d", PhysHundred);
+
+        char PhysUnit[32]{};
+        std::snprintf(PhysUnit, sizeof(PhysUnit), "ms  (@ %.0f Hz)", Phys.FixedStepHz);
+        char PhysSub[80]{};
+        std::snprintf(
+            PhysSub,
+            sizeof(PhysSub),
+            "Jolt: %u bodies  |  %u constraints  |  %u triggers",
+            Phys.ActiveBodies,
+            Phys.ActiveConstraints,
+            Phys.ActiveTriggerOverlaps);
+
+        std::vector<float> OrderedPhysSamples(PhysicsStepHistoryMs.size());
+        for (std::size_t Step = 0u; Step < OrderedPhysSamples.size(); ++Step)
+        {
+            const std::size_t Back = OrderedPhysSamples.size() - 1u - Step;
+            OrderedPhysSamples[Step] = PhysicsStepHistoryMs[(PhysicsHistoryCursor + PhysicsStepHistoryMs.size() - 1u - (Back % PhysicsStepHistoryMs.size())) % PhysicsStepHistoryMs.size()];
+        }
+
+        char PhysBodiesBuf[40]{};
+        std::snprintf(PhysBodiesBuf, sizeof(PhysBodiesBuf), "%u / %u", Phys.ActiveBodies, Phys.ActiveConstraints);
+        char PhysStepsBuf[40]{};
+        std::snprintf(PhysStepsBuf, sizeof(PhysStepsBuf), "%llu  (%llu logs)", static_cast<unsigned long long>(Phys.CompletedSteps), static_cast<unsigned long long>(Phys.DebugLogSequence));
+
+        std::vector<DiagnosticsStatRow> PhysRows {
+            { "Bodies / Constraints", PhysBodiesBuf                         },
+            { "Trigger Overlaps",     FormatCount(Phys.ActiveTriggerOverlaps) },
+            { "Materials",            FormatCount(Phys.RegisteredMaterials) },
+            { "Sim Steps / Logs",     PhysStepsBuf                          },
+        };
+        const std::size_t MaxLogRows = std::min<std::size_t>(Phys.RecentLogLines.size(), 3u);
+        for (std::size_t L = 0u; L < MaxLogRows; ++L)
+        {
+            char TagBuf[16]{};
+            std::snprintf(TagBuf, sizeof(TagBuf), "Log #%zu", L + 1u);
+            PhysRows.push_back({ TagBuf, Phys.RecentLogLines[Phys.RecentLogLines.size() - 1u - L] });
+        }
+
+        auto& Ch = Channels[4];
+        Ch.PrimaryWhole    = PhysWhole;
+        Ch.PrimaryFraction = PhysFrac;
+        Ch.PrimaryUnit     = PhysUnit;
+        Ch.SourceCaption   = PhysSub;
+        Ch.DebugSummary    = Phys.LatestLogSummary.empty() ? "PhysicsDebugLog: idle" : Phys.LatestLogSummary;
+        Ch.Samples         = std::move(OrderedPhysSamples);
+        Ch.PlotMinBound    = 0.0f;
+        Ch.PlotMaxBound    = 8.33f;
+        Ch.BudgetThreshold = 2.0f;
+        Ch.HasBudgetLine   = true;
+        Ch.FixedPlotScale  = true;
+        Ch.AccentColor     = ColorRgba{ 118, 196, 232, 240 };
+        Ch.Rows            = std::move(PhysRows);
+    }
+
+    if (PopulateAllTabs || ActiveTabIdx == 5u)
+    {
+        const auto& Phys = LastPhysicsTelemetry;
+        char VehWhole[16]{};
+        char VehFrac[16]{};
+        const int VehWholeInt = static_cast<int>(Phys.SpeedKmh);
+        const int VehTenths   = std::clamp(static_cast<int>(std::round((Phys.SpeedKmh - static_cast<float>(VehWholeInt)) * 10.0f)), 0, 9);
+        std::snprintf(VehWhole, sizeof(VehWhole), "%d", VehWholeInt);
+        std::snprintf(VehFrac, sizeof(VehFrac), ".%d", VehTenths);
+
+        char VehSub[80]{};
+        std::snprintf(
+            VehSub,
+            sizeof(VehSub),
+            "G%d  |  %.0f RPM  |  %+.2f bar  |  %u/4 wheels",
+            Phys.ActiveGear,
+            Phys.EngineRpm,
+            Phys.BoostBar,
+            Phys.WheelsInContact);
+        char VehDebug[96]{};
+        std::snprintf(
+            VehDebug,
+            sizeof(VehDebug),
+            "Contact: %s  |  Surface: %s (%.2fx)",
+            Phys.WheelContactModeLabel.c_str(),
+            Phys.ActiveSurfaceLabel.c_str(),
+            Phys.AvgSurfaceGrip);
+        char VehEngBuf[48]{};
+        std::snprintf(VehEngBuf, sizeof(VehEngBuf), "%.0f RPM  (%+.2f bar)", Phys.EngineRpm, Phys.BoostBar);
+        char VehSurfBuf[48]{};
+        std::snprintf(VehSurfBuf, sizeof(VehSurfBuf), "%s  (%.2fx)", Phys.ActiveSurfaceLabel.c_str(), Phys.AvgSurfaceGrip);
+        char VehDfBuf[32]{};
+        std::snprintf(VehDfBuf, sizeof(VehDfBuf), "%.0f N", Phys.DownforceNewtons);
+        char VehFuelBuf[36]{};
+        std::snprintf(VehFuelBuf, sizeof(VehFuelBuf), "%.1f / %.0f L", Phys.FuelLiters, Phys.FuelCapacityLiters);
+        char VehTempBuf[28]{};
+        std::snprintf(VehTempBuf, sizeof(VehTempBuf), "%.1f C", Phys.AvgTreadTempC);
+        char VehAssistBuf[32]{};
+        std::snprintf(
+            VehAssistBuf,
+            sizeof(VehAssistBuf),
+            "%s / %s / %s",
+            Phys.AbsActive ? "ABS" : "--",
+            Phys.TcsActive ? "TCS" : "--",
+            Phys.EscActive ? "ESC" : "--");
+
+        auto& Ch = Channels[5];
+        Ch.PrimaryWhole    = VehWhole;
+        Ch.PrimaryFraction = VehFrac;
+        Ch.PrimaryUnit     = "km/h";
+        Ch.SourceCaption   = VehSub;
+        Ch.DebugSummary    = VehDebug;
+        Ch.AccentColor     = ColorRgba{ 238, 178, 96, 240 };
+        Ch.Rows            = {
+            { "Engine / Boost", VehEngBuf                 },
+            { "Contact Mode",   Phys.WheelContactModeLabel },
+            { "Surface / Grip", VehSurfBuf                },
+            { "Aero Downforce", VehDfBuf                  },
+            { "Fuel Remaining", VehFuelBuf                },
+            { "Tire Tread",     VehTempBuf                },
+            { "Assists",        VehAssistBuf              },
+        };
+    }
 
     DiagnosticsSession.Visible            = DiagnosticsVisible;
     DiagnosticsSession.Paused             = DiagnosticsPaused;
@@ -1812,11 +1897,19 @@ void ViewportPanel::RenderSettingsSheet(
     const PaneInputReading& Input)
 {
     const float SheetW = 286.0f;
-    // Dedicated Render Settings panel: height follows the active section.
-    constexpr std::array<float, 5> SectionHeights = {{ 560.0f, 220.0f, 240.0f, 360.0f, 380.0f }};
+    // Dedicated Render Settings panel: height adapts cleanly to both active section and active render engine.
+    const uint32_t ActiveEngine = DisplaySettings.RenderEngineIndex;
+    const float RenderSecH = (ActiveEngine == 0u) ? 356.0f
+                           : (ActiveEngine >= 4u) ? 344.0f
+                           : (ActiveEngine == 2u) ? 592.0f
+                           : 560.0f;
+    const float LightsSecH = (ActiveEngine == 2u) ? 236.0f
+                           : (ActiveEngine == 1u || ActiveEngine == 3u) ? 168.0f
+                           : 146.0f;
+    const std::array<float, 5> SectionHeights = {{ RenderSecH, LightsSecH, 240.0f, 360.0f, 380.0f }};
     const float SheetH = std::min(
         SectionHeights[std::min(4u, RenderSettingsSection)],
-        std::max(240.0f, Bounds.Height - 22.0f));
+        std::max(146.0f, Bounds.Height - 22.0f));
     const float SheetX = std::clamp(GearButtonRightBottom.X - SheetW, Bounds.X + 10.0f, std::max(Bounds.X + 10.0f, Bounds.Right() - SheetW - 10.0f));
     const float SheetY = GearButtonRightBottom.Y + 6.0f;
     const Rectangle2D Sheet{ SheetX, SheetY, SheetW, SheetH };
@@ -1882,7 +1975,7 @@ void ViewportPanel::RenderSettingsSheet(
         RowY += 36.0f;
     }
 
-    const bool AnyDropdownOpen = (EngineDropdownOpen || ShadowDropdownOpen || SdfPenumbraDropdownOpen || DebugDropdownOpen);
+    const bool AnyDropdownOpen = (EngineDropdownOpen || ShadowDropdownOpen || SurfelTierDropdownOpen || DebugDropdownOpen);
 
     // ExclusiveSelector rows for Global Illumination, Reflections, Anti-Aliasing, Raytracing
     auto ConstructToggleRow = [&](const char* Label, bool& ToggleRef)
@@ -1906,48 +1999,157 @@ void ViewportPanel::RenderSettingsSheet(
 
     if (RenderSettingsSection == 0u)
     {
-    ConstructToggleRow("Reflections",         DisplaySettings.ReflectionsEnabled);
-    ConstructToggleRow("Anti-aliasing",       DisplaySettings.AntiAliasingEnabled);
-    ConstructToggleRow("Raytracing",          DisplaySettings.RaytracingEnabled);
-    ConstructToggleRow("XeGTAO (PBR AO)",     DisplaySettings.XeGtaoEnabled);
-    if (DisplaySettings.XeGtaoEnabled)
+    const bool IsMatCap      = (DisplaySettings.RenderEngineIndex == 0u);
+    const bool IsSurfelGi    = (DisplaySettings.RenderEngineIndex == 2u);
+    const bool IsPathTracer  = (DisplaySettings.RenderEngineIndex >= 4u);
+    const bool IsDirectOrHi  = (DisplaySettings.RenderEngineIndex == 1u || DisplaySettings.RenderEngineIndex == 3u);
+
+    if (IsMatCap)
     {
+        // MatCap only uses studio clay/ceramic/metallic/normal shading (no lighting/shadows/GI/GTAO/reflections)
         WorkspaceAppearance::ConstructWeightedText(
             Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
-            WorkspaceSurfaceColors::SecondaryInk, "XeGTAO Strength");
-        constexpr std::array<const char*, 4> StrLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
-        constexpr std::array<float, 4>       StrValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
-        const float StrGroupW   = 172.0f;
-        const float StrCapsuleW = (StrGroupW - 12.0f) / 4.0f;
-        const float StrGroupX   = Sheet.Right() - 16.0f - StrGroupW;
+            WorkspaceSurfaceColors::SecondaryInk, "MatCap");
+        constexpr std::array<const char*, 4> MatcapLabels = {{ "Clay", "Ceram", "Metal", "Norm" }};
+        const float GroupW   = 176.0f;
+        const float CapsuleW = (GroupW - 12.0f) / 4.0f;
+        const float GroupX   = Sheet.Right() - 16.0f - GroupW;
         for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
         {
-            const Rectangle2D Capsule{ StrGroupX + static_cast<float>(Idx) * (StrCapsuleW + 4.0f), RowY + 1.0f, StrCapsuleW, 22.0f };
-            const bool        Active = (std::fabs(DisplaySettings.XeGtaoStrength - StrValues[Idx]) < 0.01f);
+            const Rectangle2D Capsule{ GroupX + static_cast<float>(Idx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
+            const bool        Active = ((DisplaySettings.MatcapChannelIndex % 4u) == Idx);
             Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
             Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
-            const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, StrLabels[Idx]);
+            const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 8.8f, MatcapLabels[Idx]);
             WorkspaceAppearance::ConstructWeightedText(
-                Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.0f }, 9.0f,
-                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, StrLabels[Idx]);
+                Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.5f }, 8.8f,
+                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, MatcapLabels[Idx]);
             if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
             {
-                DisplaySettings.XeGtaoStrength = StrValues[Idx];
+                DisplaySettings.MatcapChannelIndex = Idx;
             }
         }
         RowY += 32.0f;
     }
-
-    // BVH4 Reflection Raytrace vs Sky Environment toggle
+    else if (IsSurfelGi)
     {
+        // 3D Surfel GI native controls only (no unused OpenPBR AA/Raytracing switches)
+        ConstructToggleRow("Reflections", DisplaySettings.ReflectionsEnabled);
+
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+            WorkspaceSurfaceColors::SecondaryInk, "Refl Method");
+        constexpr std::array<const char*, 3> ReflLabels = {{ "GI 1/2", "BVH Full", "GI Fast" }};
+        const float GroupW   = 156.0f;
+        const float CapsuleW = (GroupW - 8.0f) / 3.0f;
+        const float GroupX   = Sheet.Right() - 16.0f - GroupW;
+        for (uint32_t ModeIdx = 0u; ModeIdx < 3u; ++ModeIdx)
+        {
+            const Rectangle2D Capsule{ GroupX + static_cast<float>(ModeIdx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
+            const bool        Active = ((DisplaySettings.SurfelReflectionMethodIndex % 3u) == ModeIdx);
+            Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+            Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+            const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, ReflLabels[ModeIdx]);
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.5f }, 9.0f,
+                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, ReflLabels[ModeIdx]);
+            if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+            {
+                DisplaySettings.SurfelReflectionMethodIndex = ModeIdx;
+            }
+        }
+        RowY += 32.0f;
+
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+            WorkspaceSurfaceColors::SecondaryInk, "Direct Light");
+        constexpr std::array<const char*, 3> DirectLabels = {{ "4-Tier", "Exact", "Fast" }};
+        for (uint32_t ModeIdx = 0u; ModeIdx < 3u; ++ModeIdx)
+        {
+            const Rectangle2D Capsule{ GroupX + static_cast<float>(ModeIdx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
+            const bool        Active = ((DisplaySettings.SurfelDirectLightingIndex % 3u) == ModeIdx);
+            Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+            Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+            const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, DirectLabels[ModeIdx]);
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.5f }, 9.0f,
+                Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, DirectLabels[ModeIdx]);
+            if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+            {
+                DisplaySettings.SurfelDirectLightingIndex = ModeIdx;
+            }
+        }
+        RowY += 32.0f;
+
+        ConstructToggleRow("Hi-Z GTAO", DisplaySettings.HiZGtaoEnabled);
+        if (DisplaySettings.HiZGtaoEnabled)
+        {
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+                WorkspaceSurfaceColors::SecondaryInk, "GTAO Strength");
+            constexpr std::array<const char*, 4> StrLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
+            constexpr std::array<float, 4>       StrValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
+            const float StrGroupW   = 172.0f;
+            const float StrCapsuleW = (StrGroupW - 12.0f) / 4.0f;
+            const float StrGroupX   = Sheet.Right() - 16.0f - StrGroupW;
+            for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
+            {
+                const Rectangle2D Capsule{ StrGroupX + static_cast<float>(Idx) * (StrCapsuleW + 4.0f), RowY + 1.0f, StrCapsuleW, 22.0f };
+                const bool        Active = (std::fabs(DisplaySettings.HiZGtaoStrength - StrValues[Idx]) < 0.01f);
+                Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+                Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+                const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, StrLabels[Idx]);
+                WorkspaceAppearance::ConstructWeightedText(
+                    Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.0f }, 9.0f,
+                    Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, StrLabels[Idx]);
+                if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+                {
+                    DisplaySettings.HiZGtaoStrength = StrValues[Idx];
+                }
+            }
+            RowY += 32.0f;
+        }
+        ConstructToggleRow("Contact Crevice Ray", DisplaySettings.SurfelContactRayEnabled);
+        ConstructToggleRow("Freeze GI (0 ms)",    DisplaySettings.SurfelFreezeRadiosity);
+    }
+    else if (IsDirectOrHi)
+    {
+        ConstructToggleRow("Reflections",         DisplaySettings.ReflectionsEnabled);
+        ConstructToggleRow("Anti-aliasing",       DisplaySettings.AntiAliasingEnabled);
+        ConstructToggleRow("Raytracing",          DisplaySettings.RaytracingEnabled);
+        ConstructToggleRow("Hi-Z GTAO",           DisplaySettings.HiZGtaoEnabled);
+        if (DisplaySettings.HiZGtaoEnabled)
+        {
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+                WorkspaceSurfaceColors::SecondaryInk, "GTAO Strength");
+            constexpr std::array<const char*, 4> StrLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
+            constexpr std::array<float, 4>       StrValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
+            const float StrGroupW   = 172.0f;
+            const float StrCapsuleW = (StrGroupW - 12.0f) / 4.0f;
+            const float StrGroupX   = Sheet.Right() - 16.0f - StrGroupW;
+            for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
+            {
+                const Rectangle2D Capsule{ StrGroupX + static_cast<float>(Idx) * (StrCapsuleW + 4.0f), RowY + 1.0f, StrCapsuleW, 22.0f };
+                const bool        Active = (std::fabs(DisplaySettings.HiZGtaoStrength - StrValues[Idx]) < 0.01f);
+                Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+                Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+                const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, StrLabels[Idx]);
+                WorkspaceAppearance::ConstructWeightedText(
+                    Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.0f }, 9.0f,
+                    Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, StrLabels[Idx]);
+                if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+                {
+                    DisplaySettings.HiZGtaoStrength = StrValues[Idx];
+                }
+            }
+            RowY += 32.0f;
+        }
+
         bool BvhRefl = (DisplaySettings.ReflectionSourceIndex == 0u);
         WorkspaceAppearance::ConstructWeightedText(
-            Overlay,
-            FontWeightClass::Regular,
-            { Sheet.X + 16.0f, RowY + 5.0f },
-            11.5f,
-            WorkspaceSurfaceColors::SecondaryInk,
-            "BVH4 Specular Trace");
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.5f,
+            WorkspaceSurfaceColors::SecondaryInk, "CWBVH8 Specular Trace");
         const Rectangle2D SwitchRect{ Sheet.Right() - 16.0f - 44.0f, RowY + 1.0f, 44.0f, 22.0f };
         ControlPointer Ptr = Input.PrimaryPointer;
         if (AnyDropdownOpen) Ptr.Enabled = false;
@@ -1957,8 +2159,15 @@ void ViewportPanel::RenderSettingsSheet(
         }
         RowY += 32.0f;
     }
+    else if (IsPathTracer)
+    {
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 10.0f,
+            ColorRgba{ 152, 156, 164, 255 }, "Physical MIS PT active (SPP & bounces in PT tab).");
+        RowY += 24.0f;
+    }
 
-    // Trace Resolution capsules (Full / 1/2 / 1/4) for all render & shadow algorithms
+    // Trace Resolution capsules (Full / 1/2 / 1/4) for all render engines
     {
         WorkspaceAppearance::ConstructWeightedText(
             Overlay,
@@ -2231,7 +2440,7 @@ void ViewportPanel::RenderSettingsSheet(
         {
             EngineDropdownOpen      = !EngineDropdownOpen;
             ShadowDropdownOpen      = false;
-            SdfPenumbraDropdownOpen = false;
+            SurfelTierDropdownOpen  = false;
             DebugDropdownOpen       = false;
         }
     }
@@ -2241,41 +2450,130 @@ void ViewportPanel::RenderSettingsSheet(
 
     if (RenderSettingsSection == 1u)
     {
-    // 2. Shadow Algorithm Dropdown Button
-    const Rectangle2D ShadowBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
-    ShadowButtonBounds      = ShadowBtn;
-    std::string ShadowLabel = "Shadow: ";
-    ShadowLabel += QueryShadowAlgorithmName(DisplaySettings.ShadowAlgorithmIndex);
+    const uint32_t LightEng = DisplaySettings.RenderEngineIndex;
+    if (LightEng == 0u)
     {
-        ControlPointer Ptr = Input.PrimaryPointer;
-        if (AnyDropdownOpen) Ptr.Enabled = ShadowBtn.Contains(Cursor);
-        if (DropdownSelector::ConstructButton(Overlay, ShadowBtn, ShadowLabel.c_str(), ShadowDropdownOpen, Ptr).Pressed)
-        {
-            ShadowDropdownOpen      = !ShadowDropdownOpen;
-            EngineDropdownOpen      = false;
-            SdfPenumbraDropdownOpen = false;
-            DebugDropdownOpen       = false;
-        }
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Medium, { Sheet.X + 16.0f, RowY + 4.0f }, 11.0f,
+            WorkspaceSurfaceColors::PrimaryInk, "MatCap Studio Shading");
+        RowY += 20.0f;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.8f,
+            ColorRgba{ 148, 152, 160, 255 }, "Uses normal/rim shading (no shadows or GI).");
+        RowY += 24.0f;
+        ShadowDropdownOpen     = false;
+        SurfelTierDropdownOpen = false;
     }
-    RowY += 34.0f;
+    else if (LightEng == 1u)
+    {
+        // Solar Shadow Algorithm Dropdown Button (OpenPBR Direct only)
+        const Rectangle2D ShadowBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
+        ShadowButtonBounds      = ShadowBtn;
+        std::string ShadowLabel = "Shadow: ";
+        ShadowLabel += QueryShadowAlgorithmName(DisplaySettings.ShadowAlgorithmIndex);
+        {
+            ControlPointer Ptr = Input.PrimaryPointer;
+            if (AnyDropdownOpen) Ptr.Enabled = ShadowBtn.Contains(Cursor);
+            if (DropdownSelector::ConstructButton(Overlay, ShadowBtn, ShadowLabel.c_str(), ShadowDropdownOpen, Ptr).Pressed)
+            {
+                ShadowDropdownOpen      = !ShadowDropdownOpen;
+                EngineDropdownOpen      = false;
+                SurfelTierDropdownOpen  = false;
+                DebugDropdownOpen       = false;
+            }
+        }
+        RowY += 34.0f;
+        SurfelTierDropdownOpen = false;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.6f,
+            ColorRgba{ 144, 148, 156, 255 },
+            "Direct solar shading (no indirect GI).");
+        RowY += 22.0f;
+    }
+    else if (LightEng == 3u)
+    {
+        // High-End CWBVH8 always traces exact solar cone rays against CWBVH8 (never raster PCSS shadow maps)
+        ShadowDropdownOpen     = false;
+        SurfelTierDropdownOpen = false;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Medium, { Sheet.X + 16.0f, RowY + 4.0f }, 11.0f,
+            WorkspaceSurfaceColors::PrimaryInk, "Shadow: CWBVH8 Ray");
+        RowY += 20.0f;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.6f,
+            ColorRgba{ 144, 148, 156, 255 },
+            "CWBVH8 Stokes GI + Temporal SVGF active.");
+        RowY += 22.0f;
+    }
+    else if (LightEng == 2u)
+    {
+        // 3D Surfel GI uses 4-Tier Deterministic Direct Lighting + 3-Step SVGF Denoiser (zero ReSTIR)
+        ShadowDropdownOpen = false;
+        const Rectangle2D SurfelTierBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
+        SurfelTierButtonBounds      = SurfelTierBtn;
+        std::string SurfelTierLabel = "Surfel Tier: ";
+        SurfelTierLabel += QuerySurfelGiTierName(DisplaySettings.SurfelGiTierIndex);
+        {
+            ControlPointer Ptr = Input.PrimaryPointer;
+            if (AnyDropdownOpen) Ptr.Enabled = SurfelTierBtn.Contains(Cursor);
+            if (DropdownSelector::ConstructButton(Overlay, SurfelTierBtn, SurfelTierLabel.c_str(), SurfelTierDropdownOpen, Ptr).Pressed)
+            {
+                SurfelTierDropdownOpen  = !SurfelTierDropdownOpen;
+                EngineDropdownOpen      = false;
+                ShadowDropdownOpen      = false;
+                DebugDropdownOpen       = false;
+            }
+        }
+        RowY += 36.0f;
 
-    // 2b. 6-Mode SDF Shadow & Penumbra Dropdown Button
-    const Rectangle2D SdfPenumbraBtn{ Sheet.X + 16.0f, RowY - 2.0f, Sheet.Width - 32.0f, 28.0f };
-    SdfPenumbraButtonBounds      = SdfPenumbraBtn;
-    std::string SdfPenumbraLabel = "SDF Penumbra: ";
-    SdfPenumbraLabel += QuerySdfPenumbraName(DisplaySettings.SdfShadowPenumbraIndex);
-    {
-        ControlPointer Ptr = Input.PrimaryPointer;
-        if (AnyDropdownOpen) Ptr.Enabled = SdfPenumbraBtn.Contains(Cursor);
-        if (DropdownSelector::ConstructButton(Overlay, SdfPenumbraBtn, SdfPenumbraLabel.c_str(), SdfPenumbraDropdownOpen, Ptr).Pressed)
+        auto ConstructScaleCapsules = [&](const char* Label, float& TargetRef)
         {
-            SdfPenumbraDropdownOpen = !SdfPenumbraDropdownOpen;
-            EngineDropdownOpen      = false;
-            ShadowDropdownOpen      = false;
-            DebugDropdownOpen       = false;
-        }
+            WorkspaceAppearance::ConstructWeightedText(
+                Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 5.0f }, 11.0f,
+                WorkspaceSurfaceColors::SecondaryInk, Label);
+            constexpr std::array<const char*, 4> CapsLabels = {{ "0.5", "1.0", "1.5", "2.0" }};
+            constexpr std::array<float, 4>       CapsValues = {{ 0.5f, 1.0f, 1.5f, 2.0f }};
+            const float GroupW   = 152.0f;
+            const float CapsuleW = (GroupW - 12.0f) / 4.0f;
+            const float GroupX   = Sheet.Right() - 16.0f - GroupW;
+            for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
+            {
+                const Rectangle2D Capsule{ GroupX + static_cast<float>(Idx) * (CapsuleW + 4.0f), RowY + 1.0f, CapsuleW, 22.0f };
+                const bool        Active = (std::fabs(TargetRef - CapsValues[Idx]) < 0.05f);
+                Overlay.FillRectangle(Capsule, Active ? ColorRgba{ 62, 62, 62, 255 } : ColorRgba{ 36, 36, 36, 255 }, 11.0f);
+                Overlay.StrokeRectangle(Capsule, Active ? WorkspaceSurfaceColors::PreviewGoldInk : ColorRgba{ 255, 255, 255, 16 }, 11.0f, 1.0f);
+                const float TW = WorkspaceAppearance::MeasureWeightedTextWidth(Overlay, FontWeightClass::Regular, 9.0f, CapsLabels[Idx]);
+                WorkspaceAppearance::ConstructWeightedText(
+                    Overlay, FontWeightClass::Regular, { Capsule.Center().X - TW * 0.5f, Capsule.Y + 5.0f }, 9.0f,
+                    Active ? WorkspaceSurfaceColors::PrimaryInk : ColorRgba{ 162, 162, 162, 255 }, CapsLabels[Idx]);
+                if (!AnyDropdownOpen && Capsule.Contains(Cursor) && Input.PrimaryPointer.Pressed)
+                {
+                    TargetRef = CapsValues[Idx];
+                }
+            }
+            RowY += 32.0f;
+        };
+        ConstructScaleCapsules("Shadow Soft", DisplaySettings.SurfelShadowSoftness);
+        ConstructScaleCapsules("GI Bounce",   DisplaySettings.SurfelGiIntensity);
+
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.6f,
+            ColorRgba{ 144, 148, 156, 255 }, "4-Tier Deterministic Direct + SVGF active.");
+        RowY += 22.0f;
     }
-    RowY += 34.0f;
+    else
+    {
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Medium, { Sheet.X + 16.0f, RowY + 4.0f }, 11.0f,
+            WorkspaceSurfaceColors::PrimaryInk, "Path Tracer Physical Lighting");
+        RowY += 20.0f;
+        WorkspaceAppearance::ConstructWeightedText(
+            Overlay, FontWeightClass::Regular, { Sheet.X + 16.0f, RowY + 4.0f }, 9.8f,
+            ColorRgba{ 148, 152, 160, 255 }, "Exact MIS shadows & GI (configure in PT tab).");
+        RowY += 24.0f;
+        ShadowDropdownOpen     = false;
+        SurfelTierDropdownOpen = false;
+    }
 
     } // Section: Lighting
 
@@ -2294,7 +2592,7 @@ void ViewportPanel::RenderSettingsSheet(
             DebugDropdownOpen       = !DebugDropdownOpen;
             EngineDropdownOpen      = false;
             ShadowDropdownOpen      = false;
-            SdfPenumbraDropdownOpen = false;
+            SurfelTierDropdownOpen  = false;
         }
     }
     RowY += 36.0f;
@@ -2396,8 +2694,8 @@ void ViewportPanel::RenderSettingsSheet(
         constexpr std::array<const char*, 6> EngineOptions = {{
             "Engine: MatCap",
             "Engine: OpenPBR Direct",
-            "Engine: GTX SDF GI",
-            "Engine: HighEnd BVH4 GI",
+            "Engine: 3D Surfel GI",
+            "Engine: HighEnd CWBVH8 GI",
             "Engine: Path Tracer (Real-Time)",
             "Engine: Path Tracer (Final)",
         }};
@@ -2410,7 +2708,13 @@ void ViewportPanel::RenderSettingsSheet(
                 CurIdx, Input.PrimaryPointer, ChosenIdx).Clicked)
         {
             DisplaySettings.RenderEngineIndex = ChosenIdx;
-            EngineDropdownOpen                = false;
+            if (!QueryDebugChannelSupportedForEngine(ChosenIdx, DisplaySettings.DebugChannelIndex))
+            {
+                DisplaySettings.DebugChannelIndex = 0u;
+            }
+            EngineDropdownOpen     = false;
+            ShadowDropdownOpen     = false;
+            SurfelTierDropdownOpen = false;
         }
         else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !EngineButtonBounds.Contains(Cursor))
         {
@@ -2424,7 +2728,7 @@ void ViewportPanel::RenderSettingsSheet(
             "Shadow: PCSS + Filter",
             "Shadow: SMRT",
             "Shadow: PCF 3x3",
-            "Shadow: BVH4 Ray",
+            "Shadow: CWBVH8 Ray",
         }};
         const Rectangle2D DropBounds = DropdownSelector::QuerySheetBounds(
             Overlay, ShadowButtonBounds, ShadowOptions.data(), static_cast<uint32_t>(ShadowOptions.size()));
@@ -2442,74 +2746,60 @@ void ViewportPanel::RenderSettingsSheet(
             ShadowDropdownOpen = false;
         }
     }
-    else if (SdfPenumbraDropdownOpen)
+    else if (SurfelTierDropdownOpen)
     {
-        constexpr std::array<const char*, 6> SdfOptions = {{
-            "0. Point-Sample SDF (No Penumbra)",
-            "1. Analytic SDF Cone Penumbra",
-            "2. 3D Voxel SDF Clipmap Penumbra",
-            "3. 3D Voxel SDF Penumbra + Cone GI",
-            "4. Hybrid SDF + Sobol Spherical Cap",
-            "5. SDF Monte Carlo PT Ref (96 SPP)",
+        constexpr std::array<const char*, 3> TierOptions = {{
+            "0. Low (Baked .Irradiance Surfels)",
+            "1. Mid (Dynamic Surfels + Hi-Z GTAO)",
+            "2. High (Full Dynamic + Specular GI)",
         }};
         const Rectangle2D DropBounds = DropdownSelector::QuerySheetBounds(
-            Overlay, SdfPenumbraButtonBounds, SdfOptions.data(), static_cast<uint32_t>(SdfOptions.size()));
-        const uint32_t    CurIdx     = DisplaySettings.SdfShadowPenumbraIndex % static_cast<uint32_t>(SdfOptions.size());
+            Overlay, SurfelTierButtonBounds, TierOptions.data(), static_cast<uint32_t>(TierOptions.size()));
+        const uint32_t    CurIdx     = DisplaySettings.SurfelGiTierIndex % static_cast<uint32_t>(TierOptions.size());
         uint32_t          ChosenIdx  = CurIdx;
         if (DropdownSelector::ConstructOptionSheet(
-                Overlay, SdfPenumbraButtonBounds, SdfOptions.data(), static_cast<uint32_t>(SdfOptions.size()),
+                Overlay, SurfelTierButtonBounds, TierOptions.data(), static_cast<uint32_t>(TierOptions.size()),
                 CurIdx, Input.PrimaryPointer, ChosenIdx).Clicked)
         {
-            DisplaySettings.SdfShadowPenumbraIndex = ChosenIdx;
-            SdfPenumbraDropdownOpen                = false;
+            DisplaySettings.SurfelGiTierIndex = ChosenIdx;
+            SurfelTierDropdownOpen            = false;
         }
-        else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !SdfPenumbraButtonBounds.Contains(Cursor))
+        else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !SurfelTierButtonBounds.Contains(Cursor))
         {
-            SdfPenumbraDropdownOpen = false;
+            SurfelTierDropdownOpen = false;
         }
     }
     else if (DebugDropdownOpen)
     {
-        constexpr std::array<const char*, 23> DebugOptions = {{
-            "Debug View: Off",
-            "Debug View: Depth",
-            "Debug View: Albedo",
-            "Debug View: Shading Normal",
-            "Debug View: Roughness",
-            "Debug View: Metalness",
-            "Debug View: Material / Cluster ID",
-            "Debug View: Geometric Normal",
-            "Debug View: Solar Shadow",
-            "Debug View: UDF Clipmap AO",
-            "Debug View: Direct Lighting",
-            "Debug View: Specular & Reflections",
-            "Debug View: UDF Distance",
-            "Debug View: UDF with Materials",
-            "Debug View: UDF Normal",
-            "Debug View: UDF Clipmap AO Raw",
-            "Debug View: UDF Cascade",
-            "Debug View: Nanite LOD Level",
-            "Debug View: Nanite Clusters",
-            "Debug View: Nanite Groups",
-            "Debug View: Nanite Triangles",
-            "Debug View: Nanite Error",
-            "Debug View: Nanite UV Seams",
-        }};
+        const auto Filtered = CollectDebugEntriesForEngine(DisplaySettings.RenderEngineIndex);
+        std::vector<const char*> DebugOptions;
+        DebugOptions.reserve(Filtered.size());
+        uint32_t CurrentRow = 0u;
+        for (uint32_t I = 0u; I < static_cast<uint32_t>(Filtered.size()); ++I)
+        {
+            DebugOptions.push_back(Filtered[I]->SheetLabel);
+            if (Filtered[I]->ChannelId == DisplaySettings.DebugChannelIndex)
+            {
+                CurrentRow = I;
+            }
+        }
         const Rectangle2D DropBounds = DropdownSelector::QuerySheetBounds(
             Overlay, DebugButtonBounds, DebugOptions.data(), static_cast<uint32_t>(DebugOptions.size()));
-        const uint32_t    CurrentIdx = DisplaySettings.DebugChannelIndex % static_cast<uint32_t>(DebugOptions.size());
-        uint32_t          ChosenIdx  = CurrentIdx;
+        uint32_t ChosenRow = CurrentRow;
         if (DropdownSelector::ConstructOptionSheet(
                 Overlay,
                 DebugButtonBounds,
                 DebugOptions.data(),
                 static_cast<uint32_t>(DebugOptions.size()),
-                CurrentIdx,
+                CurrentRow,
                 Input.PrimaryPointer,
-                ChosenIdx).Clicked)
+                ChosenRow).Clicked)
         {
-            DisplaySettings.DebugChannelIndex = ChosenIdx;
-            DebugDropdownOpen                 = false;
+            if (!Filtered.empty())
+            {
+                DisplaySettings.DebugChannelIndex = Filtered[ChosenRow % Filtered.size()]->ChannelId;
+            }
+            DebugDropdownOpen = false;
         }
         else if (Input.PrimaryPointer.Pressed && !DropBounds.Contains(Cursor) && !DebugButtonBounds.Contains(Cursor))
         {
@@ -2766,10 +3056,11 @@ void ViewportPanel::Render(
             ControlIcon::CameraBody);
         if (ProjHit.Pressed)
         {
-            ProjectionDropdownOpen = !ProjectionDropdownOpen;
-            ConstructSheetOpen     = false;
+            ActiveProjectionAnchorBounds = ProjectionBtn;
+            ProjectionDropdownOpen       = !ProjectionDropdownOpen;
+            ConstructSheetOpen           = false;
             RenderSettingsSheetOpen      = false;
-            DebugDropdownOpen      = false;
+            DebugDropdownOpen            = false;
         }
     }
 
@@ -2924,6 +3215,52 @@ void ViewportPanel::Render(
         WorkspaceAppearance::ConstructWeightedText(Surface, FontWeightClass::Regular, { FootX, FootY }, 10.0f, StatusInk, StatusWord);
         FootX += WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.0f, StatusWord) + 8.0f;
 
+        float RightReservedW = 4.0f;
+        if (LastViewportTiming.SmoothedFps > 0.1f)
+        {
+            const float ActiveWorldMs = (LastViewportTiming.SmoothedFps > 0.1f)
+                ? (1000.0f / LastViewportTiming.SmoothedFps)
+                : LastViewportTiming.TotalFrameMs;
+            char PerfSummary[96]{};
+            if (LastViewportTiming.RenderWidthPx > 0u && LastViewportTiming.RenderHeightPx > 0u)
+            {
+                std::snprintf(
+                    PerfSummary,
+                    sizeof(PerfSummary),
+                    "%.1f FPS  -  %.1f ms  -  %ux%u",
+                    LastViewportTiming.SmoothedFps,
+                    ActiveWorldMs,
+                    LastViewportTiming.RenderWidthPx,
+                    LastViewportTiming.RenderHeightPx);
+            }
+            else
+            {
+                std::snprintf(
+                    PerfSummary,
+                    sizeof(PerfSummary),
+                    "%.1f FPS  -  %.1f ms",
+                    LastViewportTiming.SmoothedFps,
+                    ActiveWorldMs);
+            }
+            const float PerfW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Medium, 10.0f, PerfSummary);
+            if (FooterBounds.Right() - PerfW - 8.0f > FootX + 64.0f)
+            {
+                const ColorRgba PerfInk = (LastViewportTiming.SmoothedFps >= 30.0f)
+                    ? WorkspaceSurfaceColors::StatusGreen
+                    : ((LastViewportTiming.SmoothedFps >= 20.0f)
+                        ? WorkspaceSurfaceColors::SelectionAmber
+                        : ColorRgba{ 226, 118, 104, 255 });
+                WorkspaceAppearance::ConstructWeightedText(
+                    Surface,
+                    FontWeightClass::Medium,
+                    { FooterBounds.Right() - PerfW - 6.0f, FootY },
+                    10.0f,
+                    PerfInk,
+                    PerfSummary);
+                RightReservedW = PerfW + 18.0f;
+            }
+        }
+
         char TailSummary[224]{};
         std::snprintf(
             TailSummary,
@@ -2939,7 +3276,7 @@ void ViewportPanel::Render(
             Surface,
             FontWeightClass::Regular,
             { FootX, FootY },
-            std::max(20.0f, FooterBounds.Right() - FootX),
+            std::max(20.0f, FooterBounds.Right() - RightReservedW - FootX),
             10.0f,
             ColorRgba{ 118, 118, 118, 255 },
             TailSummary);
@@ -2950,6 +3287,10 @@ void ViewportPanel::Render(
     // 4. Projection Dropdown (DropdownSelector::ConstructOptionSheet), Construct Dialog & Settings Sheet Overlays (zero shadow)
     if (ProjectionDropdownOpen)
     {
+        const Rectangle2D ProjAnchor =
+            (ActiveProjectionAnchorBounds.Width > 1.0f && ActiveProjectionAnchorBounds.Height > 1.0f)
+                ? ActiveProjectionAnchorBounds
+                : ProjectionBtn;
         constexpr std::array<const char*, 5> ProjectionOptions = {{
             "Perspective",
             "Orthographic",
@@ -2962,11 +3303,11 @@ void ViewportPanel::Render(
         const uint32_t    CurrentIdx = static_cast<uint32_t>(Current);
         uint32_t          ChosenIdx  = CurrentIdx;
         const Rectangle2D DropSheet  = DropdownSelector::QuerySheetBounds(
-            ActiveOverlay, ProjectionBtn, ProjectionOptions.data(), static_cast<uint32_t>(ProjectionOptions.size()));
+            ActiveOverlay, ProjAnchor, ProjectionOptions.data(), static_cast<uint32_t>(ProjectionOptions.size()));
 
         if (DropdownSelector::ConstructOptionSheet(
                 ActiveOverlay,
-                ProjectionBtn,
+                ProjAnchor,
                 ProjectionOptions.data(),
                 static_cast<uint32_t>(ProjectionOptions.size()),
                 CurrentIdx,
@@ -2984,7 +3325,7 @@ void ViewportPanel::Render(
             }
             ProjectionDropdownOpen = false;
         }
-        else if (OverlayOpenBefore && Input.PrimaryPointer.Pressed && !DropSheet.Contains(Cursor) && !ProjectionBtn.Contains(Cursor))
+        else if (OverlayOpenBefore && Input.PrimaryPointer.Pressed && !DropSheet.Contains(Cursor) && !ProjAnchor.Contains(Cursor) && !ProjectionBtn.Contains(Cursor))
         {
             ProjectionDropdownOpen = false;
         }
@@ -2992,41 +3333,30 @@ void ViewportPanel::Render(
 
     if (HeaderDebugDropdownOpen)
     {
-        constexpr std::array<const char*, 23> HeaderDebugOptions = {{
-            "00 · Lit (Off)",
-            "01 · Depth",
-            "02 · Albedo",
-            "03 · Shading Normal",
-            "04 · Roughness",
-            "05 · Metalness",
-            "06 · Material / Cluster ID",
-            "07 · Geometric Normal",
-            "08 · Solar Shadow",
-            "09 · UDF Clipmap AO",
-            "10 · Direct Lighting",
-            "11 · Specular & Reflections",
-            "12 · UDF Distance",
-            "13 · UDF with Materials",
-            "14 · UDF Normal",
-            "15 · UDF Clipmap AO Raw",
-            "16 · UDF Cascade",
-            "17 · Nanite LOD Level",
-            "18 · Nanite Clusters",
-            "19 · Nanite Groups",
-            "20 · Nanite Triangles",
-            "21 · Nanite Error",
-            "22 · Nanite UV Seams",
-        }};
+        const auto Filtered = CollectDebugEntriesForEngine(DisplaySettings.RenderEngineIndex);
+        std::vector<const char*> HeaderDebugOptions;
+        HeaderDebugOptions.reserve(Filtered.size());
+        uint32_t CurRow = 0u;
+        for (uint32_t I = 0u; I < static_cast<uint32_t>(Filtered.size()); ++I)
+        {
+            HeaderDebugOptions.push_back(Filtered[I]->HeaderLabel);
+            if (Filtered[I]->ChannelId == DisplaySettings.DebugChannelIndex)
+            {
+                CurRow = I;
+            }
+        }
         const Rectangle2D DropSheet = DropdownSelector::QuerySheetBounds(
             ActiveOverlay, HeaderDebugButtonBounds, HeaderDebugOptions.data(), static_cast<uint32_t>(HeaderDebugOptions.size()));
-        const uint32_t CurIdx    = DisplaySettings.DebugChannelIndex % static_cast<uint32_t>(HeaderDebugOptions.size());
-        uint32_t       ChosenIdx = CurIdx;
+        uint32_t ChosenRow = CurRow;
         if (DropdownSelector::ConstructOptionSheet(
                 ActiveOverlay, HeaderDebugButtonBounds, HeaderDebugOptions.data(),
-                static_cast<uint32_t>(HeaderDebugOptions.size()), CurIdx, Input.PrimaryPointer, ChosenIdx).Clicked)
+                static_cast<uint32_t>(HeaderDebugOptions.size()), CurRow, Input.PrimaryPointer, ChosenRow).Clicked)
         {
-            DisplaySettings.DebugChannelIndex = ChosenIdx;
-            HeaderDebugDropdownOpen           = false;
+            if (!Filtered.empty())
+            {
+                DisplaySettings.DebugChannelIndex = Filtered[ChosenRow % Filtered.size()]->ChannelId;
+            }
+            HeaderDebugDropdownOpen = false;
         }
         else if (OverlayOpenBefore && Input.PrimaryPointer.Pressed &&
                  !DropSheet.Contains(Cursor) && !HeaderDebugButtonBounds.Contains(Cursor))
@@ -3085,21 +3415,22 @@ void ViewportPanel::Render(
             const float SheetH = std::min(796.0f, std::max(426.0f, Bounds.Height - 22.0f));
             const float SheetX = std::clamp(RenderBtn.Right() - SheetW, Bounds.X + 10.0f, std::max(Bounds.X + 10.0f, Bounds.Right() - SheetW - 10.0f));
             const Rectangle2D SheetRect{ SheetX, RenderBtn.Bottom() + 6.0f, SheetW, SheetH };
+            const uint32_t    FilteredDebugCnt     = static_cast<uint32_t>(CollectDebugEntriesForEngine(DisplaySettings.RenderEngineIndex).size());
             const Rectangle2D EngineSheetRect      = DropdownSelector::QuerySheetBounds(EngineButtonBounds, 6u);
             const Rectangle2D ShadowSheetRect      = DropdownSelector::QuerySheetBounds(ShadowButtonBounds, 5u);
-            const Rectangle2D SdfPenumbraSheetRect = DropdownSelector::QuerySheetBounds(SdfPenumbraButtonBounds, 6u);
-            const Rectangle2D DebugSheetRect       = DropdownSelector::QuerySheetBounds(DebugButtonBounds, 23u);
+            const Rectangle2D SurfelTierSheetRect  = DropdownSelector::QuerySheetBounds(SurfelTierButtonBounds, 3u);
+            const Rectangle2D DebugSheetRect       = DropdownSelector::QuerySheetBounds(DebugButtonBounds, std::max(1u, FilteredDebugCnt));
             const bool InDropdown =
                 (EngineDropdownOpen      && EngineSheetRect.Contains(Cursor)) ||
                 (ShadowDropdownOpen      && ShadowSheetRect.Contains(Cursor)) ||
-                (SdfPenumbraDropdownOpen && SdfPenumbraSheetRect.Contains(Cursor)) ||
+                (SurfelTierDropdownOpen  && SurfelTierSheetRect.Contains(Cursor)) ||
                 (DebugDropdownOpen       && DebugSheetRect.Contains(Cursor));
             if (!SheetRect.Contains(Cursor) && !InDropdown)
             {
-                RenderSettingsSheetOpen       = false;
+                RenderSettingsSheetOpen = false;
                 EngineDropdownOpen      = false;
                 ShadowDropdownOpen      = false;
-                SdfPenumbraDropdownOpen = false;
+                SurfelTierDropdownOpen  = false;
                 DebugDropdownOpen       = false;
             }
         }

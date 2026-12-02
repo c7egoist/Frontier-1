@@ -9,6 +9,7 @@
 
 #include "Engine/GeometricRaster/Visibility/VisibilityMaterialResolve.h"
 #include "Engine/GeometrySpace/Analysis/CurvatureAnalysis.h"
+#include "Engine/ColourSpace/TransferFunction.h"
 
 #include <algorithm>
 #include <array>
@@ -78,20 +79,10 @@ namespace
     return { BaryW, BaryU, BaryV };
 }
 
-[[nodiscard]] float EncodeLinearToSrgb(float LinearVal) noexcept
-{
-    const float C = std::clamp(LinearVal, 0.0f, 1.0f);
-    return (C <= 0.0031308f) ? (12.92f * C) : (1.055f * std::pow(C, 1.0f / 2.4f) - 0.055f);
-}
 
 [[nodiscard]] Mathematics::LinearRGB ApplyAcesFilmic(Mathematics::LinearRGB Hdr) noexcept
 {
-    const auto Curve = [](float X) noexcept -> float
-    {
-        const float V = std::max(0.0f, X * 0.85f);
-        return std::clamp((V * (2.51f * V + 0.03f)) / (V * (2.43f * V + 0.59f) + 0.14f), 0.0f, 1.0f);
-    };
-    return { Curve(Hdr.R), Curve(Hdr.G), Curve(Hdr.B) };
+    return Frontier::ColourSpace::ApplyAcesFilmicRgb(Hdr, 0.85f);
 }
 
 [[nodiscard]] Mathematics::LinearRGB EvaluateSkyBackdropRadiance(Mathematics::Axis3D RayDir) noexcept
@@ -455,9 +446,9 @@ VisibilityResolveBuffer VisibilityMaterialResolve::ResolveVisibilityFrame(
 
                     Frame.LinearHdrRadiance[PixOff] = PixelHdr;
                     const auto Tone = ApplyAcesFilmic(PixelHdr);
-                    Frame.ToneMappedSrgb8[PixOff * 4u + 0u] = static_cast<uint8_t>( std::round(EncodeLinearToSrgb(Tone.R) * 255.0f));
-                    Frame.ToneMappedSrgb8[PixOff * 4u + 1u] = static_cast<uint8_t>( std::round(EncodeLinearToSrgb(Tone.G) * 255.0f));
-                    Frame.ToneMappedSrgb8[PixOff * 4u + 2u] = static_cast<uint8_t>( std::round(EncodeLinearToSrgb(Tone.B) * 255.0f));
+                    Frame.ToneMappedSrgb8[PixOff * 4u + 0u] = static_cast<uint8_t>( std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.R) * 255.0f));
+                    Frame.ToneMappedSrgb8[PixOff * 4u + 1u] = static_cast<uint8_t>( std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.G) * 255.0f));
+                    Frame.ToneMappedSrgb8[PixOff * 4u + 2u] = static_cast<uint8_t>( std::round(Frontier::ColourSpace::EncodePiecewiseSrgbChannel(Tone.B) * 255.0f));
                     Frame.ToneMappedSrgb8[PixOff * 4u + 3u] = 255u;
                 }
             }

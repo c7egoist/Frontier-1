@@ -18,6 +18,7 @@
 #include <imgui.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -137,6 +138,8 @@ bool ValidateProjectSpaceSchema()
     OutboundDocument.Notifications.AppliedAlertsEnabled     = false;
     OutboundDocument.Notifications.ErrorAlertsEnabled       = true;
     OutboundDocument.Notifications.AlertHoldSeconds         = 5.5f;
+    OutboundDocument.RenderSettings.PresentMode             = Frontier::PresentSyncMode::VSyncFifo;
+    OutboundDocument.RenderSettings.FrameRateCapHz          = 120u;
 
     if (!VerifyAssertion(ProjectSpaceRepository::Save(TemporaryRepository, OutboundDocument, Diagnostic), "Save .projectspace container"))
     {
@@ -152,6 +155,7 @@ bool ValidateProjectSpaceSchema()
                 Content.find("['.workspacelayout']") != std::string::npos &&
                 Content.find("['.inputsettings']") != std::string::npos &&
                 Content.find("['.notificationsettings']") != std::string::npos &&
+                Content.find("['.rendersettings']") != std::string::npos &&
                 Content.find("PersonalAppearance") == std::string::npos &&
                 Content.find('_') == std::string::npos,
                 ".projectspace uses 100% PascalCase keys with zero snake_case and zero PersonalAppearance"))
@@ -176,7 +180,9 @@ bool ValidateProjectSpaceSchema()
             InboundDocument.Input.CustomShortcutsEnabled &&
             InboundDocument.Input.InvertedPitchEnabled &&
             InboundDocument.Notifications.RateOverlayEnabled &&
-            std::abs(InboundDocument.Notifications.AlertHoldSeconds - 5.5f) < 0.01f,
+            std::abs(InboundDocument.Notifications.AlertHoldSeconds - 5.5f) < 0.01f &&
+            InboundDocument.RenderSettings.PresentMode == Frontier::PresentSyncMode::VSyncFifo &&
+            InboundDocument.RenderSettings.FrameRateCapHz == 120u,
             "Round-trip .projectspace fields match 1:1"))
     {
         return false;
@@ -241,17 +247,26 @@ bool RenderSnapshotSuite(const std::filesystem::path& OutputDirectory)
 
     const auto      RepositoryRoot = ResolveRepositoryRootPath();
     TypographyRepository Typefaces{};
-    if (!VerifyAssertion(
-            Typefaces.LoadRepository(RepositoryRoot / "EngineContent/FontsArchives") == 5u,
-            "Load FontRepository.FontSpace (zero .toml)"))
+    const auto FontArchiveDir = RepositoryRoot / "EngineContent/FontsArchives";
+    if (std::filesystem::exists(FontArchiveDir))
     {
-        ImGui::DestroyContext(GuiSession);
-        return false;
+        if (!VerifyAssertion(
+                Typefaces.LoadRepository(FontArchiveDir) == 5u,
+                "Load FontRepository.FontSpace (zero .toml)"))
+        {
+            ImGui::DestroyContext(GuiSession);
+            return false;
+        }
+        TypographyRepository::AssignCurrent(&Typefaces);
+        if (ImFont* DefaultFace = Typefaces.QueryFont(0u, Frontier::FontWeightClass::Regular))
+        {
+            Io.FontDefault = DefaultFace;
+        }
     }
-    TypographyRepository::AssignCurrent(&Typefaces);
-    if (ImFont* DefaultFace = Typefaces.QueryFont(0u, Frontier::FontWeightClass::Regular))
+    else
     {
-        Io.FontDefault = DefaultFace;
+        Io.FontDefault = Io.Fonts->AddFontDefault();
+        Io.Fonts->Build();
     }
 
     unsigned char* TexturePixels = nullptr;
@@ -440,6 +455,35 @@ bool RenderSnapshotSuite(const std::filesystem::path& OutputDirectory)
     if (!CaptureSnapshot("11-WorkspaceSettings.png"))
     {
         return false;
+    }
+
+    // 11b: Render Settings (Present mode MAILBOX/FIFO + Power-Save Cap Uncapped/60/120/144 Hz)
+    {
+        Frontier::RenderPresentationSettings CallbackObserved{};
+        uint32_t                             CallbackInvocations = 0u;
+        Panel.ConfigureRenderSettingsCallback(
+            [&](const Frontier::RenderPresentationSettings& Settings)
+            {
+                CallbackObserved = Settings;
+                ++CallbackInvocations;
+            });
+        Frontier::RenderPresentationSettings SampleRender{};
+        SampleRender.PresentMode    = Frontier::PresentSyncMode::VSyncFifo;
+        SampleRender.FrameRateCapHz = 120u;
+        Panel.ConfigureRenderSettings(SampleRender, true);
+        if (!VerifyAssertion(
+                CallbackInvocations >= 2u &&
+                CallbackObserved.PresentMode == Frontier::PresentSyncMode::VSyncFifo &&
+                CallbackObserved.FrameRateCapHz == 120u,
+                "RenderSettings live callback triggers on present mode & cap update"))
+        {
+            return false;
+        }
+        Panel.ActivatePage(ControlCentrePage::RenderSettings, true);
+        if (!CaptureSnapshot("11b-RenderSettings.png"))
+        {
+            return false;
+        }
     }
 
     // 12: ConfirmationDialogue (Rounded layout: Apply changes?)

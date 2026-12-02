@@ -9,7 +9,6 @@
 //                                                        INCLUDES
 //------------------------------------------------------------------------------------------------------------------------
 
-#include "Engine/GeometricRaster/DirectLighting/HybridConeShadowSequence.h"
 #include "Engine/GeometricRaster/DirectLighting/LinearCosineLightIntegration.h"
 #include "Engine/Mathematics/AxisCoordinates.h"
 #include "Engine/Mathematics/LinearColors.h"
@@ -70,26 +69,26 @@ public:
         std::span<const SpatialAcceleration::RayTrianglePrimitive> Primitives,
         std::span<const Mathematics::LinearRGB>                    MaterialDiffuseAlbedos,
         std::span<const Mathematics::LinearRGB>                    MaterialEmissiveRadiance,
-        const DirectLighting::HybridOccluderEnvironment&           Occluders,
+        const SpatialAcceleration::CompressedWideTree*             SceneBvh,
         const StokesContourTierSettings&                           Settings);
 
     [[nodiscard]] Mathematics::LinearRGB EvaluateDirectEmissiveIrradiance(
-        Mathematics::Axis3D                              ShadingPos,
-        Mathematics::Axis3D                              ShadingNormal,
-        const DirectLighting::HybridOccluderEnvironment& Occluders,
-        const StokesContourTierSettings&                 Settings) const noexcept;
+        Mathematics::Axis3D                            ShadingPos,
+        Mathematics::Axis3D                            ShadingNormal,
+        const SpatialAcceleration::CompressedWideTree* SceneBvh,
+        const StokesContourTierSettings&               Settings) const noexcept;
 
     [[nodiscard]] Mathematics::LinearRGB EvaluateIndirectBounceIrradiance(
-        Mathematics::Axis3D                              ShadingPos,
-        Mathematics::Axis3D                              ShadingNormal,
-        const DirectLighting::HybridOccluderEnvironment& Occluders,
-        const StokesContourTierSettings&                 Settings) const noexcept;
+        Mathematics::Axis3D                            ShadingPos,
+        Mathematics::Axis3D                            ShadingNormal,
+        const SpatialAcceleration::CompressedWideTree* SceneBvh,
+        const StokesContourTierSettings&               Settings) const noexcept;
 
     [[nodiscard]] Mathematics::LinearRGB EvaluateTotalIrradiance(
-        Mathematics::Axis3D                              ShadingPos,
-        Mathematics::Axis3D                              ShadingNormal,
-        const DirectLighting::HybridOccluderEnvironment& Occluders,
-        const StokesContourTierSettings&                 Settings) const noexcept;
+        Mathematics::Axis3D                            ShadingPos,
+        Mathematics::Axis3D                            ShadingNormal,
+        const SpatialAcceleration::CompressedWideTree* SceneBvh,
+        const StokesContourTierSettings&               Settings) const noexcept;
 
     [[nodiscard]] const std::vector<EmissiveTriangleEmitter>&  InspectEmissiveTriangles() const noexcept { return EmissiveTriangles; }
     [[nodiscard]] const std::vector<EmissiveLuminaireCluster>& InspectClusters() const noexcept          { return Clusters; }

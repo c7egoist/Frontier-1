@@ -229,10 +229,50 @@ public:
     [[nodiscard]] bool                                    QueryTileRgbaPixels(std::size_t EntryIndex, std::vector<uint8_t>& OutTileRgba) const;
     [[nodiscard]] uint32_t                                PageCount() const noexcept;
 
+    struct alignas(16) ThumbnailMeshVertex
+    {
+        float    PosX          = 0.0f; // [m]   - Local position X
+        float    PosY          = 0.0f; // [m]   - Local position Y
+        float    PosZ          = 0.0f; // [m]   - Local position Z
+        uint32_t MaterialIndex = 0u;   // [idx] - Index into ThumbnailMeshSnapshotDesc::Materials (bitcast to float in Slang)
+        float    NormalX       = 0.0f; // [-]   - Creased smooth normal X
+        float    NormalY       = 0.0f; // [-]   - Creased smooth normal Y
+        float    NormalZ       = 1.0f; // [-]   - Creased smooth normal Z
+        float    ReservedPad   = 0.0f; // [-]   - Alignment padding
+    };
+    static_assert(sizeof(ThumbnailMeshVertex) == 32u, "ThumbnailMeshVertex must occupy exactly 32 bytes.");
+
+    struct alignas(16) ThumbnailMeshMaterial
+    {
+        float BaseColorR         = 0.72f; // [lin] - OpenPBR diffuse base color R
+        float BaseColorG         = 0.72f; // [lin] - OpenPBR diffuse base color G
+        float BaseColorB         = 0.74f; // [lin] - OpenPBR diffuse base color B
+        float Metallic           = 0.0f;  // [0-1] - Metalness
+        float Roughness          = 0.32f; // [0-1] - GGX roughness
+        float Clearcoat          = 0.0f;  // [0-1] - Clearcoat weight
+        float Transmission       = 0.0f;  // [0-1] - Glass transmission weight
+        float EmissionNits       = 0.0f;  // [nit] - Self-emission luminance
+        float EmissionColorR     = 1.0f;  // [lin] - Emission tint R
+        float EmissionColorG     = 1.0f;  // [lin] - Emission tint G
+        float EmissionColorB     = 1.0f;  // [lin] - Emission tint B
+        float ClearcoatRoughness = 0.08f; // [0-1] - Clearcoat roughness
+    };
+    static_assert(sizeof(ThumbnailMeshMaterial) == 48u, "ThumbnailMeshMaterial must occupy exactly 48 bytes.");
+
+    struct ThumbnailMeshSnapshotDesc
+    {
+        std::span<const ThumbnailMeshVertex>   Vertices      {};
+        std::span<const ThumbnailMeshMaterial> Materials     {};
+        float                                  BoundsMin[3]  { -0.5f, -0.5f, -0.5f };
+        float                                  BoundsMax[3]  {  0.5f,  0.5f,  0.5f };
+        ColorRgba                              FallbackTint  { 180u, 180u, 186u, 255u };
+        uint64_t                               ContentHash64 = 0ull;
+    };
+
     struct ThumbnailGpuBakeDesc
     {
         ContentCategory Category     = ContentCategory::Materials;
-        uint32_t        SubMode      = 0u; // 0=Sphere, 1=Cube, 2=Torus, 3=Cone, 4=Cylinder
+        uint32_t        SubMode      = 0u; // 0=Sphere, 1=Box, 2=Torus, 3=Cone, 4=Cylinder, 5=Coupe, 6=Softbox, 7=Fresnel, 8=Camera, 9=Cyclorama
         ColorRgba       Tint         { 180u, 180u, 186u, 255u };
         float           Metallic     = 0.0f;
         float           Roughness    = 0.28f;
@@ -240,11 +280,33 @@ public:
         float           Transmission = 0.0f;
         float           Emission     = 0.0f;
     };
-    using GpuThumbnailBakerFn = std::function<bool(const ThumbnailGpuBakeDesc&, uint32_t, std::vector<uint8_t>&)>;
+    using GpuThumbnailBakerFn     = std::function<bool(const ThumbnailGpuBakeDesc&, uint32_t, std::vector<uint8_t>&)>;
+    using GpuMeshThumbnailBakerFn = std::function<bool(const ThumbnailMeshSnapshotDesc&, uint32_t, std::vector<uint8_t>&)>;
+
+    void        ClearEntries() noexcept;
+    std::size_t BakeAndRegisterSpecimenTile(
+        std::string_view            DisplayTitle,
+        const ThumbnailGpuBakeDesc& SpecimenDesc);
+    std::size_t BakeAndRegisterMeshSnapshotTile(
+        std::string_view                 DisplayTitle,
+        const ThumbnailMeshSnapshotDesc& MeshDesc,
+        std::vector<uint8_t>*            OutCapturedRgba = nullptr);
+    std::size_t RegisterPrebakedTileRgba(
+        std::string_view         DisplayTitle,
+        ContentCategory          Category,
+        ColorRgba                PreviewTint,
+        uint64_t                 ContentHash64,
+        std::span<const uint8_t> TileRgba128x128);
+    bool        RebakeExistingMeshSnapshotTile(
+        std::size_t                      EntryIndex,
+        const ThumbnailMeshSnapshotDesc& MeshDesc);
 
     static void AssignGpuThumbnailBaker(GpuThumbnailBakerFn Baker);
     static void ClearGpuThumbnailBaker() noexcept;
+    static void AssignGpuMeshThumbnailBaker(GpuMeshThumbnailBakerFn Baker);
+    static void ClearGpuMeshThumbnailBaker() noexcept;
     [[nodiscard]] static bool     QueryGpuThumbnailBakerAttached() noexcept;
+    [[nodiscard]] static bool     QueryGpuMeshThumbnailBakerAttached() noexcept;
     [[nodiscard]] static uint64_t QueryGpuBakedTileCount() noexcept;
     [[nodiscard]] static uint64_t QueryCpuBakedTileCount() noexcept;
 

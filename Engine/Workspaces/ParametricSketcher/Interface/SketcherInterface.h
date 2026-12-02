@@ -201,6 +201,32 @@ struct SketcherBevelSession
     double                            AxisAnchorParameter = 0.0;                             // [len] - Axis parameter when it began
     double                            AxisAnchorValue = 0.0;                                 // [len] - Distance / depth when it began
     bool                              AxisAnchorFine  = false;                               // [-]   - Shift held when it began
+    bool                              ClampOverlapEnabled = true;                            // [-]   - Vertex-merge clamping on blocking vertices with continued unclamped bevel
+};
+
+// 📝 Persistent variable-bevel controls (blue uniform line + white corner lines) kept visible and editable AFTER
+//    committing a bevel. Dismissed only when switching to another bevel face, changing tool, Esc, or Undo.
+struct SketcherCommittedBevelControls
+{
+    bool                                ActiveCondition  = false;                            // [-]   - Blue + white bevel handles active on a committed Blend step
+    std::string                         StepLabel        = {};                               // [-]   - Feature step label (e.g. "Blend#1")
+    std::string                         BodyName         = {};                               // [-]   - Owning body name
+    GeometrySpace::Parametric::BlendProfile Shape        = GeometrySpace::Parametric::BlendProfile::Fillet;
+    std::vector<SketcherBlendHandle>    Handles          = {};                               // [-]   - [0] blue uniform handle, [1..] white corner handles
+    double                              Size             = 0.0;                              // [len] - Uniform bevel size
+    std::vector<double>                 CornerSizes      = {};                               // [len] - Per-handle corner override (0 = follows Size)
+    SketcherBlendFit                    Fit              = {};                               // [len] - Suggested start + blocking-vertex merge distances
+    bool                                ClampOverlapEnabled = true;                          // [-]   - Step clamp-merge mode
+    int                                 HoverHandle      = -1;                               // [idx] - Handle under cursor
+    int                                 DragHandle       = -1;                               // [idx] - Handle currently dragged
+    double                              DragOrigin       = 0.0;                              // [len] - Axis parameter at drag press
+    double                              DragSize         = 0.0;                              // [len] - Size at drag press
+    float                               DragLast         = 0.0f;                             // [px]  - Last cursor X for screen-facing drag
+    bool                                DragScreenCondition = false;                         // [-]   - Screen-X fallback when handle faces camera
+    bool                                DragMutatedCondition = false;                        // [-]   - Whether drag modified the step
+    bool                                DragHistoryRecorded  = false;                        // [-]   - Undo checkpoint pushed once per drag
+    int                                 FocusCorner      = -1;                               // [idx] - Last dragged corner handle
+    uint64_t                            DocumentRevision = 0ull;                             // [-]   - Document revision when handles were measured
 };
 
 // 📝 Drawing session (Shift+A line, Shift+Q rectangle, Shift+W circle, Shift+S curve; arc / slot from the Draw card):
@@ -433,40 +459,57 @@ enum class SketcherTransformTarget : uint8_t
     ImagePlanes  = 7,                                                                        // Focused/selected reference image plane (.ImageSpace / image)
 };
 
+// Incident edge / curve rail available during a Blender-style GG vertex / point / pole / edge slide session.
+struct SketcherSlideRail
+{
+    GeometrySpace::Parametric::Vector3              Origin       = {};                       // [len] - Start point at factor 0
+    GeometrySpace::Parametric::Vector3              Target       = {};                       // [len] - Neighbour endpoint at factor 1
+    std::vector<GeometrySpace::Parametric::Vector3> Samples      = {};                       // [len] - Sampled 3D rail curve from Origin to Target
+    std::string                                     EdgeLabel    = {};                       // [-]   - Display label of the rail edge / curve
+    bool                                            EdgePair     = false;                    // [-]   - True when sliding both endpoints of a B-rep edge
+    GeometrySpace::Parametric::Vector3              SecondOrigin = {};                       // [len] - Second edge endpoint at factor 0
+    GeometrySpace::Parametric::Vector3              SecondTarget = {};                       // [len] - Second edge neighbour at factor 1
+};
+
 struct SketcherTransformSession
 {
-    bool                              ActiveCondition    = false;                            // [-]   - Session open
-    SketcherTransformVerb             Verb               = SketcherTransformVerb::Move;      // [-]   - G / R / S
-    SketcherTransformTarget           TargetKind         = SketcherTransformTarget::Bodies;  // [-]   - Entity class transformed
-    bool                              DuplicateCondition = false;                            // [-]   - Shift+D: commit copies
-    std::vector<std::string>          Keys               = {};                               // [-]   - Bodies / sketches / faces / edges / vertices moved
-    GeometrySpace::Parametric::Vector3       FaceNormal         = {};                               // [-]   - Area-weighted outward normal for face targets
-    std::string                       PointOwner         = {};                               // [-]   - Sketch / curve label for point/pole targets
-    std::vector<int>                  PointIndices       = {};                               // [-]   - Picked sketch points or curve poles
-    int                               Axis               = -1;                               // [-]   - −1 screen · 0 x · 1 y · 2 z
-    bool                              PlaneCondition     = false;                            // [-]   - Move / Scale in the plane normal to Axis
-    bool                              StartCondition     = false;                            // [-]   - Pointer anchor taken
-    bool                              LeftDragCondition  = false;                            // [-]   - LMB held & dragged inside modal session
-    ImVec2                            Start              = {};                               // [px]  - Anchor (screen)
-    ImVec2                            StartLocal         = {};                               // [px]  - Anchor (viewport)
-    GeometrySpace::Parametric::Vector3                 Pivot              = {};                               // [len] - Bounds centre of the target
-    GeometrySpace::Parametric::Vector3                 DisplayPivot       = {};                               // [len] - Live shifted pivot for gizmo & axis line
-    bool                              AnchorCondition    = false;                            // [-]   - Move started on an object snap
-    GeometrySpace::Parametric::Vector3                 Anchor             = {};                               // [len] - That snap point (moves onto the target snap)
-    std::string                       AnchorSource       = {};                               // [-]   - "Endpoint · Edge …"
-    std::string                       Typed              = {};                               // [-]   - Typed amount
-    double                            CurrentValue       = 0.0;                              // [-]   - Live scalar (m, °, ×) shown in Inspector numeric field
-    std::array<char, 48>              ValueText          = {};                               // [-]   - Editable numeric text buffer in Inspector session card
-    GeometrySpace::Parametric::AffineMapping     Map                = {};                               // [-]   - Current map
-    GeometrySpace::Parametric::AffineMapping               StagedMap          = {};                               // [-]   - Map the preview shows
-    bool                              StagedCondition    = false;                            // [-]   - A preview was built
-    std::unique_ptr<SketcherDocument> Preview            = {};                               // [-]   - Staged document
-    SketcherScene                     PreviewScene       = {};                               // [-]   - Its display arrays
-    bool                              RigidCondition     = false;                            // [-]   - PreviewScene is the shown scene mapped (no regeneration)
-    std::string                       Readout            = {};                               // [-]   - "Move x 0.3"
-    std::string                       Refusal            = {};                               // [-]   - Why commit is refused
-    int                               Commits            = 0;                                // [-]   - Committed (script evidence)
-    bool                              SketchCondition    = false;                            // [-]   - Keys are sketch steps (2D objects), no bodies picked
+    bool                              ActiveCondition         = false;                       // [-]   - Session open
+    SketcherTransformVerb             Verb                    = SketcherTransformVerb::Move; // [-]   - G / R / S
+    SketcherTransformTarget           TargetKind              = SketcherTransformTarget::Bodies; // [-] - Entity class transformed
+    bool                              DuplicateCondition      = false;                       // [-]   - Shift+D: commit copies
+    std::vector<std::string>          Keys                    = {};                          // [-]   - Bodies / sketches / faces / edges / vertices moved
+    GeometrySpace::Parametric::Vector3 FaceNormal             = {};                          // [-]   - Area-weighted outward normal for face targets
+    std::string                       PointOwner              = {};                          // [-]   - Sketch / curve label for point/pole targets
+    std::vector<int>                  PointIndices            = {};                          // [-]   - Picked sketch points or curve poles
+    int                               Axis                    = -1;                          // [-]   - −1 screen · 0 x · 1 y · 2 z
+    bool                              PlaneCondition          = false;                       // [-]   - Move / Scale in the plane normal to Axis
+    bool                              SlideCondition          = false;                       // [-]   - GG: slide along incident edge / curve rails
+    bool                              SlideUnclampedCondition = false;                       // [-]   - C / Alt: allow extending slide past [0, 1]
+    int                               ActiveSlideRail         = -1;                          // [-]   - Active rail index in SlideRails
+    double                            SlideFactor             = 0.0;                         // [-]   - Normalized slide parameter along ActiveSlideRail
+    std::vector<SketcherSlideRail>    SlideRails              = {};                          // [-]   - Candidate incident edge / curve rails for GG
+    bool                              StartCondition          = false;                       // [-]   - Pointer anchor taken
+    bool                              LeftDragCondition       = false;                       // [-]   - LMB held & dragged inside modal session
+    ImVec2                            Start                   = {};                          // [px]  - Anchor (screen)
+    ImVec2                            StartLocal              = {};                          // [px]  - Anchor (viewport)
+    GeometrySpace::Parametric::Vector3 Pivot                  = {};                          // [len] - Bounds centre of the target
+    GeometrySpace::Parametric::Vector3 DisplayPivot           = {};                          // [len] - Live shifted pivot for gizmo & axis line
+    bool                              AnchorCondition         = false;                       // [-]   - Move started on an object snap
+    GeometrySpace::Parametric::Vector3 Anchor                 = {};                          // [len] - That snap point (moves onto the target snap)
+    std::string                       AnchorSource            = {};                          // [-]   - "Endpoint · Edge …"
+    std::string                       Typed                   = {};                          // [-]   - Typed amount
+    double                            CurrentValue            = 0.0;                         // [-]   - Live scalar (m, °, ×) shown in Inspector numeric field
+    std::array<char, 48>              ValueText               = {};                          // [-]   - Editable numeric text buffer in Inspector session card
+    GeometrySpace::Parametric::AffineMapping Map              = {};                          // [-]   - Current map
+    GeometrySpace::Parametric::AffineMapping StagedMap        = {};                          // [-]   - Map the preview shows
+    bool                              StagedCondition         = false;                       // [-]   - A preview was built
+    std::unique_ptr<SketcherDocument> Preview                 = {};                          // [-]   - Staged document
+    SketcherScene                     PreviewScene            = {};                          // [-]   - Its display arrays
+    bool                              RigidCondition          = false;                       // [-]   - PreviewScene is the shown scene mapped (no regeneration)
+    std::string                       Readout                 = {};                          // [-]   - "Move x 0.3"
+    std::string                       Refusal                 = {};                          // [-]   - Why commit is refused
+    int                               Commits                 = 0;                           // [-]   - Committed (script evidence)
+    bool                              SketchCondition         = false;                       // [-]   - Keys are sketch steps (2D objects), no bodies picked
 };
 
 // 📝 Multi-view split layouts inside the docked Viewport panel (never undocked; draggable splitters adjust SplitX / SplitY).
@@ -884,19 +927,67 @@ struct SketcherRenderPhase
     int         Calls        = 0;                                                             // [-]  - Entries this frame
 };
 
+struct SketcherPhaseRollingStat
+{
+    const char* Name    = "";
+    double      LastMs  = 0.0;
+    double      AvgMs   = 0.0;
+    double      PeakMs  = 0.0;
+    int         Calls   = 0;
+};
+
+struct SketcherOperationTimingRecord
+{
+    std::string Category   = {};                                                               // [-]  - e.g. "Bevel", "Extrude", "Boolean", "Gizmo", "Render"
+    std::string Label      = {};                                                               // [-]  - Operation name
+    std::string Detail     = {};                                                               // [-]  - Extra metadata (vertex count, size, refusal)
+    double      DurationMs = 0.0;                                                              // [ms] - Measured wall duration
+    uint64_t    Frame      = 0ull;                                                             // [-]  - Frame number when recorded
+};
+
+struct SketcherOperationSummary
+{
+    std::string Category = {};
+    std::string Label    = {};
+    std::string LastDetail = {};
+    double      LastMs   = 0.0;
+    double      AvgMs    = 0.0;
+    double      PeakMs   = 0.0;
+    uint64_t    Calls    = 0ull;
+};
+
 struct SketcherRenderProfile
 {
-    std::vector<SketcherRenderPhase> Phases        = {};                                       // [-]  - This frame's phases (entry order)
-    double                          InterfaceMs   = 0.0;                                      // [ms] - DrawSketcherInterface, whole
-    double                          UploadMs      = 0.0;                                      // [ms] - Host: PrepareViewport (scene / matcap uploads)
-    double                          GpuWaitMs     = 0.0;                                      // [ms] - Host: fence wait for the previous frame
-    double                          SlowThreshold = 50.0;                                     // [ms] - Frame time that writes a trace line
-    uint64_t                        SlowFrames    = 0;                                        // [-]  - Lines written this session
-    double                          WorstMs       = 0.0;                                      // [ms] - Slowest frame this session
-    double                          LineGap       = 0.25;                                     // [s]  - Least time between two lines (a slow drag stays legible)
-    double                          LineSeconds   = -1.0e9;                                   // [s]  - When the last line was written
-    uint64_t                        Suppressed    = 0;                                        // [-]  - Slow frames since the last line (inside LineGap)
+    std::vector<SketcherRenderPhase>        Phases           = {};                             // [-]  - This frame's phases (entry order)
+    std::vector<SketcherPhaseRollingStat>   PhaseStats       = {};                             // [-]  - Rolling Avg/Peak per phase for F3 Profiler HUD
+    std::vector<SketcherOperationSummary>   OperationStats   = {};                             // [-]  - Aggregated per-operation timings (Bevel/Extrude/Boolean/etc.)
+    std::vector<SketcherOperationTimingRecord> RecentOperations = {};                          // [-]  - Ring buffer (newest last, capped at 64)
+    double                          InterfaceMs      = 0.0;                                    // [ms] - DrawSketcherInterface, whole
+    double                          UploadMs         = 0.0;                                    // [ms] - Host: scene / matcap / texture upload
+    double                          StateUploadMs    = 0.0;                                    // [ms] - Host: face/edge state buffer sync
+    double                          GpuRecordMs      = 0.0;                                    // [ms] - Host: Vulkan command buffer record + submit
+    double                          GpuWaitMs        = 0.0;                                    // [ms] - Host: GPU timeline fence wait
+    double                          ReadbackCopyMs   = 0.0;                                    // [ms] - Host: VRAM->CPU copy + ImGui pixel upload
+    double                          SmoothedFrameMs  = 0.0;                                    // [ms] - EMA smoothed total frame ms
+    uint64_t                        ViewportDraws    = 0ull;                                   // [-]  - Total Vulkan viewport raster submits
+    uint64_t                        ViewportCacheHits = 0ull;                                  // [-]  - Static viewport frames served from cached frame (0% GPU)
+    bool                            LastFrameCached  = false;                                  // [-]  - Whether the most recent frame hit the viewport cache
+    double                          SlowThreshold    = 50.0;                                   // [ms] - Frame time that writes a trace line
+    uint64_t                        SlowFrames       = 0;                                      // [-]  - Lines written this session
+    double                          WorstMs          = 0.0;                                    // [ms] - Slowest frame this session
+    double                          LineGap          = 0.25;                                   // [s]  - Least time between two lines (a slow drag stays legible)
+    double                          LineSeconds      = -1.0e9;                                 // [s]  - When the last line was written
+    uint64_t                        Suppressed       = 0;                                      // [-]  - Slow frames since the last line (inside LineGap)
 };
+
+// Records one modeling / engine operation timing sample into the always-on F3 Profiler HUD.
+void RecordSketcherOperationTiming(
+    SketcherRenderProfile& Profile,
+    uint64_t               FrameNumber,
+    const char*            Category,
+    const char*            Label,
+    double                 DurationMs,
+    const std::string&     Detail = {});
 
 // Adds the scope's duration to the named phase of Profile (one entry per name per frame).
 class SketcherPhaseClock
@@ -918,6 +1009,8 @@ struct SketcherWorkspaceStatus
 {
     bool SurfaceTraceEnabled = false;
     bool SurfaceConformEnabled = true;
+    bool SurfaceVertexSnapEnabled = false;
+    bool SurfaceEdgeSnapEnabled = false;
     bool DrawingCurveSnap = true;
     bool DrawingAutoSplit = true;
     bool DrawingAutoSurface = true;
@@ -946,6 +1039,7 @@ struct SketcherWorkspaceStatus
     SketcherViewportStyle                 Style          = {};                               // [-]   - Viewport appearance
     SketcherPickMode                      PickMode       = SketcherPickMode::Any;            // [-]   - 2 / 3 / 4 / 5 (Plasticity)
     SketcherBevelSession                  Bevel          = {};                               // [-]   - B (blend) / E (extrude) session
+    SketcherCommittedBevelControls        BevelControls  = {};                               // [-]   - Persistent post-commit blue + white variable-bevel controls
     SketcherDrawingSession                Drawing        = {};                               // [-]   - Line / rectangle / circle / arc / slot / curve
     SketcherSplineSpans                   SplineSpans = {};
     SketcherPoleDrag                      PoleDrag       = {};                               // [-]   - Mode 1 pole drag
@@ -998,6 +1092,7 @@ struct SketcherWorkspaceStatus
     bool                                  ConstructMenuAtPointer = false;                    // [-]   - Empty-space RMB anchors the catalogue at the pointer
     std::array<float, 2>                  ConstructMenuPointer = {};                         // [px]  - Requested viewport context-menu corner
     bool                                  TraceShown     = false;                            // [-]   - F12 operation trace panel (development builds)
+    bool                                  ProfilerShown  = false;                            // [-]   - F3 real-time per-operation & frame profiler HUD
     std::string                           TraceFilter    = {};                               // [-]   - Its substring filter
     SketcherOutlinerMode                 Outliner       = {};                               // [-]   - Scene search, filter chips, compact / folded
     bool                                  ViewportMaximizedEnabled = false;                  // [-]   - Scene panel spans the row (maximize button)

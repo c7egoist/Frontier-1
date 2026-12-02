@@ -46,7 +46,6 @@ float NativeGeometryInspector::Construct(
     Desc.TriangleCount  = Instance.TriangleCount;
     Desc.ClusterCount   = Instance.ClusterCount;
     Desc.LodLevels      = std::max(1u, Instance.LodTierCount);
-    Desc.HasLocalSdf    = Instance.LocalSdfEnabled;
     Desc.SurfaceBinding = &Instance.Surface;
     Desc.Scene          = &Scene;
 
@@ -55,13 +54,12 @@ float NativeGeometryInspector::Construct(
         const float PadX = 25.0f;
         const float BX   = WX + PadX;
         const float BW   = WW - PadX * 2.0f;
-        const Rectangle2D Card { WX, CY, WW, 246.0f };
+        const Rectangle2D Card { WX, CY, WW, 208.0f };
         GeometryUi::ConstructGeomCard(Srf, Card);
         WorkspaceAppearance::ConstructWeightedText(Srf, FontWeightClass::Regular, { BX, Card.Y + 24.0f }, 15.0f, InspectorMetrics::HeadingInk, "Native mesh settings");
         float Y = Card.Y + 58.0f;
         Y = InspectorPrimitives::ConstructScalarFieldRow(Srf, BX, Y, BW, 8850u, "LOD pixel error", "px",        "%.2f", 0.25f, 8.0f,  Instance.LodPixelError,      DragId, Inp, Mut);
         Y = InspectorPrimitives::ConstructScalarFieldRow(Srf, BX, Y, BW, 8851u, "Crease angle",    "\xC2\xB0",  "%.0f", 0.0f,  90.0f, Instance.CreaseAngleDegrees, DragId, Inp, Mut);
-        Y = InspectorPrimitives::ConstructToggleFieldRow(Srf, BX, Y, BW, "Local SDF occlusion", Instance.LocalSdfEnabled, Inp, Mut);
         (void)InspectorPrimitives::ConstructToggleFieldRow(Srf, BX, Y, BW, "Double-sided shading", Instance.DoubleSided, Inp, Mut);
         return Card.Bottom() + 14.0f;
     };

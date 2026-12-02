@@ -10,6 +10,7 @@
 #include "Engine/Editor/Inspectors/InspectorInstanceRegister.h"
 
 #include "Engine/GeometricRaster/Atmosphere/CelestialEphemerisSolver.h"
+#include "Engine/Constants/MathConstants.h"
 
 #include <algorithm>
 #include <cctype>
@@ -21,7 +22,6 @@ namespace Frontier
 
 namespace
 {
-constexpr float PiF = 3.14159265359f;
 } // namespace
 
 void InspectorInstanceRegister::Clear() noexcept
@@ -148,9 +148,75 @@ LunarInstanceData& InspectorInstanceRegister::AccessLunar(
     if (Inserted)
     {
         It->second.Moon = Scene.Atmosphere.Moons[std::min<uint32_t>(SeedSlot, 5u)];
-        It->second.Moon.Visible = true;
     }
     return It->second;
+}
+
+uint32_t InspectorInstanceRegister::PruneOrphanedEntries(const OutlinerPanel& Outliner) noexcept
+{
+    uint32_t Pruned = 0u;
+    const auto PruneMap = [&](auto& Map) noexcept
+    {
+        for (auto It = Map.begin(); It != Map.end(); )
+        {
+            const OutlinerSlotToken Tok{ static_cast<uint32_t>(It->first) };
+            if (Outliner.FindEntry(Tok) == nullptr)
+            {
+                It = Map.erase(It);
+                ++Pruned;
+            }
+            else
+            {
+                ++It;
+            }
+        }
+    };
+
+    PruneMap(Atmospheres);
+    PruneMap(Suns);
+    PruneMap(Clouds);
+    PruneMap(LocalClouds);
+    PruneMap(Moons);
+    PruneMap(Starfields);
+    PruneMap(Winds);
+    PruneMap(HeightFogs);
+    PruneMap(AtmosphericFogs);
+    PruneMap(LocalFogs);
+    PruneMap(GodRays);
+    PruneMap(Precipitations);
+    PruneMap(Rainbows);
+    PruneMap(Cameras);
+    PruneMap(CameraSettingsEntries);
+    PruneMap(LensFlares);
+    PruneMap(MotionBlurs);
+    PruneMap(Exposures);
+    PruneMap(PointLights);
+    PruneMap(SpotLights);
+    PruneMap(IesLights);
+    PruneMap(AreaLights);
+    PruneMap(TubeLights);
+    PruneMap(LedLights);
+    PruneMap(LedStrips);
+    PruneMap(EnvironmentLights);
+    PruneMap(PostProcesses);
+    PruneMap(AnalyticPrimitives);
+    PruneMap(NativeGeometries);
+    PruneMap(ImportedGeometries);
+    PruneMap(ProceduralGeometries);
+    return Pruned;
+}
+
+uint32_t InspectorInstanceRegister::QueryTrackedEntryCount() const noexcept
+{
+    return static_cast<uint32_t>(
+        Atmospheres.size() + Suns.size() + Clouds.size() + LocalClouds.size() + Moons.size() +
+        Starfields.size() + Winds.size() + HeightFogs.size() + AtmosphericFogs.size() +
+        LocalFogs.size() + GodRays.size() + Precipitations.size() + Rainbows.size() +
+        Cameras.size() + CameraSettingsEntries.size() + LensFlares.size() + MotionBlurs.size() +
+        Exposures.size() + PointLights.size() + SpotLights.size() + IesLights.size() +
+        AreaLights.size() + TubeLights.size() + LedLights.size() + LedStrips.size() +
+        EnvironmentLights.size() + PostProcesses.size() + AnalyticPrimitives.size() +
+        NativeGeometries.size() + ImportedGeometries.size() + ProceduralGeometries.size());
 }
 
 StarfieldInstanceData& InspectorInstanceRegister::AccessStarfield(
@@ -674,7 +740,7 @@ void InspectorInstanceRegister::CombineIntoScene(
                 if (const auto It = Winds.find(Key); It != Winds.end())
                 {
                     const auto& W = It->second.Wind;
-                    const float Rad = W.BearingDegrees * (PiF / 180.0f);
+                    const float Rad = W.BearingDegrees * Frontier::Constants::DegToRadFloat;
                     WindVelX     += W.SpeedMetersPerSecond * std::sin(Rad);
                     WindVelY     += W.SpeedMetersPerSecond * std::cos(Rad);
                     WindShearSum += W.ShearPerKilometer;
@@ -873,7 +939,7 @@ void InspectorInstanceRegister::CombineIntoScene(
                 GeometricRaster::DirectPointLightSpec Spec {};
                 Spec.PositionWorld = PosWorld; Spec.RangeMeters = I.RangeMeters;
                 Spec.Color = CombineTint(I.RadiantTint, I.KelvinTemperature);
-                Spec.Intensity = (I.LuminousFlux * I.ProfileMultiplier) / (4.0f * PiF); Spec.RadiusMeters = 0.08f;
+                Spec.Intensity = (I.LuminousFlux * I.ProfileMultiplier) / (4.0f * Frontier::Constants::PiFloat); Spec.RadiusMeters = 0.08f;
                 CombinedPointLights.push_back(Spec);
             }
             else if (const auto It = LedLights.find(Key); It != LedLights.end())
@@ -882,7 +948,7 @@ void InspectorInstanceRegister::CombineIntoScene(
                 GeometricRaster::DirectPointLightSpec Spec {};
                 Spec.PositionWorld = PosWorld; Spec.RangeMeters = 18.0f;
                 Spec.Color = CombineTint(L.RadiantTint, L.KelvinTemperature);
-                Spec.Intensity = (L.DriverWatts * L.EfficacyLmPerW * L.Dimmer) / (2.0f * PiF);
+                Spec.Intensity = (L.DriverWatts * L.EfficacyLmPerW * L.Dimmer) / (2.0f * Frontier::Constants::PiFloat);
                 Spec.RadiusMeters = L.PackageDiameterMm * 0.0005f;
                 CombinedPointLights.push_back(Spec);
             }
@@ -996,7 +1062,7 @@ void InspectorInstanceRegister::CombineIntoScene(
         if (ActiveWindCount > 0u)
         {
             const float CombinedSpeed = std::sqrt(WindVelX * WindVelX + WindVelY * WindVelY);
-            float BearingDeg = std::atan2(WindVelX, WindVelY) * (180.0f / PiF);
+            float BearingDeg = std::atan2(WindVelX, WindVelY) * Frontier::Constants::RadToDegFloat;
             if (BearingDeg < 0.0f) BearingDeg += 360.0f;
             Scene.Atmosphere.Wind.SpeedMetersPerSecond = CombinedSpeed;
             Scene.Atmosphere.Wind.BearingDegrees       = BearingDeg;
@@ -1056,7 +1122,7 @@ void InspectorInstanceRegister::CombineIntoScene(
             DisplaySettings->MotionBlurIntensity           = std::clamp(CombinedMotionBlur.VelocityScale, 0.0f, 2.5f);
             DisplaySettings->MotionBlurMaxRadiusPx         = std::clamp(CombinedMotionBlur.MaxSampleRadiusPx, 2.0f, 48.0f);
             DisplaySettings->MotionBlurSampleCount         = std::clamp(CombinedMotionBlur.SampleCount, 4u, 16u);
-            DisplaySettings->MotionBlurDirectionalAngleRad = CombinedMotionBlur.DirectionalAngleDeg * (PiF / 180.0f);
+            DisplaySettings->MotionBlurDirectionalAngleRad = CombinedMotionBlur.DirectionalAngleDeg * Frontier::Constants::DegToRadFloat;
         }
         else
         {
@@ -1094,8 +1160,8 @@ void InspectorInstanceRegister::SyncCameraSettingsToDisplay(
     switch (Data.RendererIndex)
     {
         case 0u: DisplaySettings->RenderEngineIndex = 1u; break; // WorldRenderEngine::OpenPbrDirect
-        case 1u: DisplaySettings->RenderEngineIndex = 2u; break; // WorldRenderEngine::RealTimeGiGtxLowEnd
-        case 2u: DisplaySettings->RenderEngineIndex = 3u + std::min<uint32_t>(Data.RayTracerIndex, 2u); break; // 3=BVH4, 4=PT Realtime, 5=PT Final
+        case 1u: DisplaySettings->RenderEngineIndex = 2u; break; // WorldRenderEngine::SurfelGi
+        case 2u: DisplaySettings->RenderEngineIndex = 3u + std::min<uint32_t>(Data.RayTracerIndex, 2u); break; // 3=CWBVH8 GI, 4=PT Realtime, 5=PT Final
         default: DisplaySettings->RenderEngineIndex = 0u; break; // WorldRenderEngine::MatCap
     }
 
@@ -1103,35 +1169,44 @@ void InspectorInstanceRegister::SyncCameraSettingsToDisplay(
     DisplaySettings->ShadowAlgorithmIndex    = (Data.RendererIndex == 2u) ? std::min<uint32_t>(Data.RayShadowIndex, 4u) : std::min<uint32_t>(Data.PbrShadowIndex, 4u);
     DisplaySettings->SmrtShadowRays          = static_cast<uint32_t>(std::clamp(std::lround(Data.SmrtShadowRays), 1l, 8l));
     DisplaySettings->SmrtMarchSteps          = static_cast<uint32_t>(std::clamp(std::lround(Data.SmrtMarchSteps), 4l, 16l));
-    DisplaySettings->SdfShadowPenumbraIndex  = std::min<uint32_t>(Data.SdfPenumbraIndex, 5u);
-    DisplaySettings->GiCandidateIndex        = std::min<uint32_t>(Data.GiCandidateIndex, 1u);
-    DisplaySettings->SdfConeSteps            = static_cast<uint32_t>(std::clamp(std::lround(Data.SdfConeSteps), 3l, 12l));
-    DisplaySettings->SdfGiIntensity          = std::clamp(Data.SdfGiIntensity, 0.0f, 2.5f);
-    DisplaySettings->SdfAoRadiusM            = std::clamp(Data.SdfAoRadiusM, 0.35f, 3.5f);
-    DisplaySettings->SdfAoContrast           = std::clamp(Data.SdfAoContrast, 0.40f, 3.5f);
+    DisplaySettings->SurfelGiTierIndex        = std::min<uint32_t>(Data.SurfelGiTierIndex, 2u);
+    DisplaySettings->GiCandidateIndex         = std::min<uint32_t>(Data.GiCandidateIndex, 1u);
+    DisplaySettings->SurfelGiRenderMode       = std::min<uint32_t>(Data.SurfelGiRenderMode, 8u);
+    DisplaySettings->SurfelFreezeRadiosity    = Data.SurfelFreezeRadiosity;
+    DisplaySettings->SurfelContactRayEnabled  = Data.SurfelContactRayEnabled;
+    DisplaySettings->SurfelContactRayRangeM   = std::clamp(Data.SurfelContactRayRangeM, 0.0f, 1.5f);
+    DisplaySettings->SurfelDynamicSceneMode   = Data.SurfelDynamicSceneMode;
+    DisplaySettings->SurfelReflectionStrength = std::clamp(Data.SurfelReflectionStrength, 0.0f, 2.0f);
+    DisplaySettings->SurfelShadowSoftness     = std::clamp(Data.SurfelShadowSoftness, 0.2f, 2.5f);
+    DisplaySettings->SurfelSplitRatio         = std::clamp(Data.SurfelSplitRatio, 0.05f, 0.95f);
+    DisplaySettings->SurfelLodDetail          = std::clamp(Data.SurfelLodDetail, 0.25f, 2.0f);
+    DisplaySettings->SurfelBaseSpacingM       = std::clamp(Data.SurfelBaseSpacingM, 0.10f, 0.60f);
+    DisplaySettings->SurfelGiIntensity        = std::clamp(Data.SurfelGiIntensity, 0.0f, 2.5f);
+    DisplaySettings->SurfelMaxTraceDistanceM  = std::clamp(Data.SurfelMaxTraceDistanceM, 4.0f, 64.0f);
+    DisplaySettings->EmissiveShadowRayBudget = static_cast<uint32_t>(std::clamp(std::lround(Data.EmissiveShadowRayBudget), 1l, 8l));
     DisplaySettings->MatcapChannelIndex      = std::min<uint32_t>(Data.MatcapChannelIndex, 3u);
     DisplaySettings->MatcapRimGain           = std::clamp(Data.MatcapRimGain, 0.0f, 1.0f);
     DisplaySettings->ReflectionsEnabled      = (Data.RendererIndex == 2u) ? Data.RayReflectionsEnabled : Data.PbrReflectionsEnabled;
     DisplaySettings->ReflectionSourceIndex   = std::min<uint32_t>(Data.ReflectionSourceIndex, 1u);
     DisplaySettings->RaytracingEnabled       = Data.RaytracingEnabled;
-    DisplaySettings->XeGtaoEnabled           = (Data.RendererIndex == 1u) ? false : Data.XeGtaoEnabled;
-    DisplaySettings->XeGtaoStrength          = std::clamp(Data.XeGtaoStrength, 0.0f, 2.0f);
-    DisplaySettings->XeGtaoSliceCount        = static_cast<uint32_t>(std::clamp(std::lround(Data.XeGtaoSliceCount), 2l, 8l));
-    DisplaySettings->XeGtaoStepsPerSide      = static_cast<uint32_t>(std::clamp(std::lround(Data.XeGtaoStepsPerSide), 2l, 8l));
-    DisplaySettings->XeGtaoSearchRadiusM     = std::clamp(Data.XeGtaoSearchRadiusM, 0.25f, 3.0f);
+    DisplaySettings->HiZGtaoEnabled          = Data.HiZGtaoEnabled;
+    DisplaySettings->HiZGtaoStrength         = std::clamp(Data.HiZGtaoStrength, 0.0f, 2.0f);
+    DisplaySettings->HiZGtaoSliceCount       = static_cast<uint32_t>(std::clamp(std::lround(Data.HiZGtaoSliceCount), 2l, 8l));
+    DisplaySettings->HiZGtaoStepsPerSide     = static_cast<uint32_t>(std::clamp(std::lround(Data.HiZGtaoStepsPerSide), 2l, 8l));
+    DisplaySettings->HiZGtaoSearchRadiusM    = std::clamp(Data.HiZGtaoSearchRadiusM, 0.25f, 3.0f);
     DisplaySettings->PathTraceBatchSpp       = static_cast<uint32_t>(std::clamp(std::lround(Data.PathTraceBatchSpp), 1l, 8l));
     DisplaySettings->PathTraceTargetSpp      = static_cast<uint32_t>(std::clamp(std::lround(Data.PathTraceTargetSpp), 0l, 2048l));
     DisplaySettings->PathTraceMaxBounces     = static_cast<uint32_t>(std::clamp(std::lround(Data.PathTraceMaxBounces), 1l, 8l));
     DisplaySettings->RenderScalePercent      = std::clamp(Data.RenderScalePercent, 50.0f, 200.0f);
     DisplaySettings->TraceResolutionIndex    = std::min<uint32_t>(Data.TraceResolutionIndex, 2u);
-    DisplaySettings->SkyFillGain             = std::clamp((Data.RendererIndex == 1u) ? Data.SdfFillGain : Data.PbrFillGain, 0.0f, 3.0f);
+    DisplaySettings->SkyFillGain             = std::clamp((Data.RendererIndex == 1u) ? Data.SurfelFillGain : Data.PbrFillGain, 0.0f, 3.0f);
     DisplaySettings->ExposureGain            = std::clamp(Data.ExposureGain, 0.1f, 4.0f);
     DisplaySettings->AntiAliasingEnabled     = Data.SpatialAntiAliasing;
     DisplaySettings->ClusterLodEnabled       = Data.ClusterLodEnabled;
     DisplaySettings->ClusterLodPixelError    = std::clamp(Data.ClusterLodPixelError, 0.25f, 8.0f);
     DisplaySettings->ClusterForcedLodLevel   = std::clamp(Data.ClusterForcedLodLevel, -1, 3);
     DisplaySettings->ClusterWireframeOverlay = Data.ClusterWireframeOverlay;
-    DisplaySettings->DebugChannelIndex       = std::min<uint32_t>(Data.DebugChannelIndex, 22u);
+    DisplaySettings->DebugChannelIndex       = std::min<uint32_t>(Data.DebugChannelIndex, 37u);
 }
 
 std::string InspectorInstanceRegister::ResolveEnclosingBreadcrumb(
