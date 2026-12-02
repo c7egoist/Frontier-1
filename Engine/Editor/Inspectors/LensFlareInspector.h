@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                           LENSFLAREINSPECTOR.H
 ============================================================================================================================================*/
-// 🧩 Brand-new 1:1 HTML parity port of Lens Flare Inspector (4 tabs: Overview, Optics, Halo, Baking)
+// 🧩 1:1 Project Zero UI parity Lens Flare Inspector (4 tabs: Overview, Optics, Halo, Baking + PageCarousel + 3-state Flare atlas bake)
 
 #pragma once
 
@@ -22,24 +22,22 @@ public:
         OutlinerRecordEntry& Entry, LensFlareInstanceData& Instance,
         const PaneInputReading& Input, bool& OutMutated, bool& OutPageSwitched);
 
-    void SetActivePage(uint32_t PageIndex) noexcept { ActivePage = PageIndex; }
+    void SetActivePage(uint32_t PageIndex) noexcept { Carousel.SelectPage(PageIndex, 4u, false); }
+    [[nodiscard]] InspectorPageCarouselState&       AccessCarousel() noexcept { return Carousel; }
+    [[nodiscard]] const InspectorPageCarouselState& QueryCarousel() const noexcept { return Carousel; }
+
+    [[nodiscard]] uint32_t QueryCompositeUploads() const noexcept { return FlareComposite.QueryUploadCount(); }
+    [[nodiscard]] uint32_t QueryAtlasUploads() const noexcept { return FlareAtlas.QueryUploadCount(); }
 
 private:
-    void UpdateFlareComposite(const GeometricRaster::LensFlareConfiguration& Flare);
-    void UpdateFlareAtlas(const GeometricRaster::LensFlareConfiguration& Flare);
+    void UpdateFlareComposite(const LensFlareInstanceData& Instance, bool MasterVisible);
+    void UpdateFlareAtlas(const LensFlareInstanceData& Instance);
 
-    uint32_t                ActivePage        = 0u;
-    uint32_t                ActiveDragId      = 0u;
-    bool                    AnamorphicEnabled = true;
-    bool                    StreaksEnabled    = true;
-    bool                    HalosEnabled      = true;
-    float                   RayPairs          = 6.0f;
-    float                   StreakGain        = 1.0f;
-    float                   HaloRadius        = 0.28f;
-    float                   HaloWidth         = 0.035f;
-    float                   ChromaticDisp     = 0.6f;
-    InspectorPreviewSurface FlareComposite    {};
-    InspectorPreviewSurface FlareAtlas        {};
+    InspectorPageCarouselState Carousel       {};
+    uint32_t                   ActiveDragId   = 0u;
+    bool                       DraggingSun    = false;
+    InspectorPreviewSurface    FlareComposite {};
+    InspectorPreviewSurface    FlareAtlas     {};
 };
 
 } // namespace Frontier

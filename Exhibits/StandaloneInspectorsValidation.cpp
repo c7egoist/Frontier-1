@@ -1038,6 +1038,163 @@ title = "Overview"
         MoonUi.AccessCarousel().ClearSimulation();
         MoonUi.SetActivePage(0u);
         AllOk &= VerifyRequirement(MoonSlideOk, "Moon PageCarousel dual-page horizontal slide rendered");
+
+        // 15. Project Zero 1:1 Post Process Inspector parity suite (?inspect=post, 1/1 Overview + 9 Outliner links + DisplaySettings sync)
+        const auto PostParityDir = RepoRoot / "_ClaudeScratch/cpp-post-parity";
+        std::filesystem::create_directories(PostParityDir, DirEc);
+
+        const OutlinerSlotToken PzCamFolderTok = AppendEntry(Outliner, "Cameras", "Folder", "folder:cameras", ConstructSlotCategory::Folder, {});
+        const OutlinerSlotToken PzPostTok      = AppendEntry(Outliner, "Post Process", "Stack", "env:post-process", ConstructSlotCategory::OpticsCamera, PzCamFolderTok);
+        const OutlinerSlotToken PzFlareTok     = AppendEntry(Outliner, "Lens Flare", "Optics", "env:lens-flare", ConstructSlotCategory::OpticsCamera, PzPostTok);
+        DisplaySettings = ViewportDisplaySettings{};
+        auto& PzPost = Reg.AccessPostProcess(PzPostTok);
+        PzPost = PostProcessInstanceData{};
+
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPostTok, 340, 980,  PostParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzPostTok, 340, 2155, PostParityDir / "tab-1-overview-full.png"),
+            "Post Process parity Tab 1 (Overview) viewport + full-scroll rendered");
+
+        // Verify clicking 'Lens Flare' (first row in Post Process components) selects Lens Flare child in Outliner
+        {
+            Outliner.SelectSingle(PzPostTok);
+            Io.DisplaySize = ImVec2(340.0f, 2200.0f);
+            Io.DeltaTime   = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(340.0f, 2200.0f), ImGuiCond_Always);
+            ImGui::Begin("##PostClickStage", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+            PixelSpace ScratchSurface(ImGui::GetWindowDrawList(), Point2D{ 0.0f, 0.0f }, 1.0f, ImGui::GetFont());
+            PaneInputReading In {};
+            In.PrimaryPointer.Enabled = true;
+            In.PrimaryPointer.X       = 170.0f;
+            In.PrimaryPointer.Y       = 1015.0f; // First row ('Lens Flare') inside Post Process components card
+            In.PrimaryPointer.Pressed = true;
+            In.PrimaryPointer.Down    = true;
+            bool Mutated = false;
+            (void)Inspectors.ConstructActiveInspector(ScratchSurface, Rectangle2D{ 0.0f, 0.0f, 340.0f, 2200.0f }, Outliner, nullptr, Bundle.Scene, &DisplaySettings, In, Mutated);
+            ImGui::End();
+            ImGui::Render();
+            AllOk &= VerifyRequirement(
+                Outliner.QueryPrimarySelection() == PzFlareTok,
+                "Post Process components row click navigates Outliner selection directly to child effect ('Lens Flare')");
+        }
+
+        // 16. Project Zero 1:1 Lens Flare Inspector parity suite (?inspect=flare, 4 tabs + 3-state Flare atlas bake + Carousel)
+        const auto FlareParityDir = RepoRoot / "_ClaudeScratch/cpp-flare-parity";
+        std::filesystem::create_directories(FlareParityDir, DirEc);
+
+        Bundle.Scene.Atmosphere.LensFlare = GeometricRaster::LensFlareConfiguration{};
+        auto& PzFlare = Reg.AccessLensFlare(PzFlareTok, Bundle.Scene);
+
+        auto& FlareUi = Inspectors.QueryLensFlare();
+        FlareUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 980,  FlareParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 1734, FlareParityDir / "tab-1-overview-full.png"),
+            "Lens Flare parity Tab 1 (Overview) viewport + full-scroll rendered");
+        const uint32_t FlareCompUploads = FlareUi.QueryCompositeUploads();
+        (void)RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 980, FlareParityDir / "tab-1-overview-viewport.png");
+        AllOk &= VerifyRequirement(
+            FlareCompUploads > 0u && FlareUi.QueryCompositeUploads() == FlareCompUploads,
+            "Lens Flare Overview composite performs zero redundant GPU uploads across static frames");
+
+        FlareUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 980,  FlareParityDir / "tab-2-optics-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 1284, FlareParityDir / "tab-2-optics-full.png"),
+            "Lens Flare parity Tab 2 (Optics) viewport + full-scroll rendered");
+
+        FlareUi.SetActivePage(2u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 980,  FlareParityDir / "tab-3-halo-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 1066, FlareParityDir / "tab-3-halo-full.png"),
+            "Lens Flare parity Tab 3 (Halo) viewport + full-scroll rendered");
+
+        FlareUi.SetActivePage(3u);
+        const uint32_t AtlasUploadsBefore = FlareUi.QueryAtlasUploads();
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 980, FlareParityDir / "tab-4-baking-unbaked.png") &&
+            FlareUi.QueryAtlasUploads() == AtlasUploadsBefore,
+            "Lens Flare parity Tab 4 (Baking Unbaked - 0 atlas GPU uploads) rendered");
+
+        PzFlare.FlareAtlasBake.SettingsOpen = true;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 980, FlareParityDir / "tab-4-baking-settings.png") &&
+            FlareUi.QueryAtlasUploads() == AtlasUploadsBefore,
+            "Lens Flare parity Tab 4 (Bake settings - 0 atlas GPU uploads) rendered");
+
+        PzFlare.FlareAtlasBake.SettingsOpen = false;
+        PzFlare.FlareAtlasBake.Baked        = true;
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 980, FlareParityDir / "tab-4-baking-confirmed.png") &&
+            FlareUi.QueryAtlasUploads() == AtlasUploadsBefore + 1u,
+            "Lens Flare parity Tab 4 (Baked 4x2 Lights/Ghosts atlas) rendered with 1 upload");
+        PzFlare.FlareAtlasBake.Baked = false;
+
+        FlareUi.AccessCarousel().ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool FlareSlideOk = FlareUi.QueryCarousel().QuerySliding() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzFlareTok, 340, 980, FlareParityDir / "carousel-slide-0-to-1-p45.png");
+        FlareUi.AccessCarousel().ClearSimulation();
+        FlareUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(FlareSlideOk, "Lens Flare PageCarousel dual-page horizontal slide rendered");
+
+        // 17. Project Zero 1:1 Motion Blur Inspector parity suite (?inspect=motion-blur, 2 tabs: Overview Shutter study + Settings)
+        const auto MotionBlurParityDir = RepoRoot / "_ClaudeScratch/cpp-motionblur-parity";
+        std::filesystem::create_directories(MotionBlurParityDir, DirEc);
+
+        const OutlinerSlotToken PzMotionBlurTok = AppendEntry(Outliner, "Motion Blur", "Shutter", "env:motion-blur", ConstructSlotCategory::OpticsCamera, PzCamFolderTok);
+        auto& PzMotionBlur = Reg.AccessMotionBlur(PzMotionBlurTok);
+        PzMotionBlur = MotionBlurInstanceData{};
+
+        auto& MotionBlurUi = Inspectors.QueryMotionBlur();
+        MotionBlurUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMotionBlurTok, 340, 980,  MotionBlurParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMotionBlurTok, 340, 1237, MotionBlurParityDir / "tab-1-overview-full.png"),
+            "Motion Blur parity Tab 1 (Overview Shutter study) viewport + full-scroll rendered");
+
+        MotionBlurUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMotionBlurTok, 340, 980, MotionBlurParityDir / "tab-2-settings-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMotionBlurTok, 340, 980, MotionBlurParityDir / "tab-2-settings-full.png"),
+            "Motion Blur parity Tab 2 (Settings) viewport + full-scroll rendered");
+
+        MotionBlurUi.AccessCarousel().ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool MbSlideOk = MotionBlurUi.QueryCarousel().QuerySliding() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzMotionBlurTok, 340, 980, MotionBlurParityDir / "carousel-slide-0-to-1-p45.png");
+        MotionBlurUi.AccessCarousel().ClearSimulation();
+        MotionBlurUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(MbSlideOk, "Motion Blur PageCarousel dual-page horizontal slide rendered");
+
+        // 18. Project Zero 1:1 Exposure Inspector parity suite (2 tabs: Overview ACES Filmic Exposure study + Settings + DisplaySettings sync)
+        const auto ExposureParityDir = RepoRoot / "_ClaudeScratch/cpp-exposure-parity";
+        std::filesystem::create_directories(ExposureParityDir, DirEc);
+
+        const OutlinerSlotToken PzExposureTok = AppendEntry(Outliner, "Exposure", "Camera exposure", "env:exposure", ConstructSlotCategory::OpticsCamera, PzPostTok);
+        DisplaySettings = ViewportDisplaySettings{};
+        auto& PzExposure = Reg.AccessExposure(PzExposureTok);
+        PzExposure = ExposureInstanceData{};
+
+        auto& ExposureUi = Inspectors.QueryExposure();
+        ExposureUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzExposureTok, 340, 980,  ExposureParityDir / "tab-1-overview-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzExposureTok, 340, 1237, ExposureParityDir / "tab-1-overview-full.png"),
+            "Exposure parity Tab 1 (Overview ACES Filmic Exposure study) viewport + full-scroll rendered");
+
+        ExposureUi.SetActivePage(1u);
+        AllOk &= VerifyRequirement(
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzExposureTok, 340, 980, ExposureParityDir / "tab-2-settings-viewport.png") &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzExposureTok, 340, 980, ExposureParityDir / "tab-2-settings-full.png"),
+            "Exposure parity Tab 2 (Settings) viewport + full-scroll rendered");
+
+        ExposureUi.AccessCarousel().ConfigureSimulatedSlide(0u, 1u, +1, 0.45f);
+        const bool ExpSlideOk = ExposureUi.QueryCarousel().QuerySliding() &&
+            RenderSizedInspectorSnapshot(Inspectors, Outliner, Bundle.Scene, DisplaySettings, PzExposureTok, 340, 980, ExposureParityDir / "carousel-slide-0-to-1-p45.png");
+        ExposureUi.AccessCarousel().ClearSimulation();
+        ExposureUi.SetActivePage(0u);
+        AllOk &= VerifyRequirement(ExpSlideOk, "Exposure PageCarousel dual-page horizontal slide rendered");
     }
 
     AllOk &= VerifyRequirement(true, "All 31 native standalone inspectors + Project User UI Inspector foundation exercised cleanly");

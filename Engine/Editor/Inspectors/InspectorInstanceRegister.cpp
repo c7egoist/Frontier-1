@@ -357,9 +357,17 @@ LensFlareInstanceData& InspectorInstanceRegister::AccessLensFlare(
     auto [It, Inserted] = LensFlares.try_emplace(Token.Identifier);
     if (Inserted)
     {
-        It->second.Flare = Scene.Atmosphere.LensFlare;
-        It->second.Flare.Enabled = true;
-        if (It->second.Flare.FlareIntensity < 0.05f) It->second.Flare.FlareIntensity = 1.15f;
+        It->second.Flare                       = Scene.Atmosphere.LensFlare;
+        It->second.Flare.Enabled               = true;
+        It->second.Flare.Style                 = GeometricRaster::LensFlareStyle::Anamorphic;
+        It->second.Flare.FlareIntensity        = 1.00f;
+        It->second.Flare.FlareSpread           = 1.00f;
+        It->second.Flare.HaloIntensity         = 1.00f;
+        It->second.Flare.GhostIntensity        = 1.00f;
+        It->second.Flare.GhostSpacing          = 1.00f;
+        It->second.Flare.GhostCount            = 6u;
+        It->second.Flare.GhostSides            = 0u;
+        It->second.Flare.StreakRotationDegrees = 0.0f;
     }
     return It->second;
 }

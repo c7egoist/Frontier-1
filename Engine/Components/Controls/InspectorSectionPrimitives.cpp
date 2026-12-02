@@ -631,6 +631,40 @@ void ConstructSwitchSymbol(
             Surface.StrokeCircle(Center, R * 0.72f, Ink, 1.45f);
             Surface.StrokeCircle(Center, R * 0.34f, Ink, 1.45f);
             break;
+        case InspectorSwitchSymbol::Starburst:
+            for (int32_t Ray = 0; Ray < 4; ++Ray)
+            {
+                const float A   = static_cast<float>(Ray) * Frontier::Constants::QuarterPiFloat;
+                const float Len = (Ray % 2 == 0) ? (R * 0.88f) : (R * 0.62f);
+                Surface.StrokeLine(
+                    { Center.X - std::cos(A) * Len, Center.Y - std::sin(A) * Len },
+                    { Center.X + std::cos(A) * Len, Center.Y + std::sin(A) * Len },
+                    Ink, (Ray % 2 == 0) ? 1.45f : 1.15f);
+            }
+            Surface.FillCircle(Center, R * 0.18f, Ink);
+            break;
+        case InspectorSwitchSymbol::Anamorphic:
+            Surface.StrokeLine({ Center.X - R * 0.88f, Center.Y }, { Center.X + R * 0.88f, Center.Y }, Ink, 1.45f);
+            Surface.FillRectangle({ Center.X - R * 0.20f, Center.Y - R * 0.42f, R * 0.40f, R * 0.84f }, Ink, R * 0.20f);
+            break;
+        case InspectorSwitchSymbol::Streaks:
+            Surface.StrokeLine({ Center.X - R * 0.76f, Center.Y - R * 0.44f }, { Center.X + R * 0.78f, Center.Y - R * 0.18f }, Ink, 1.45f);
+            Surface.StrokeLine({ Center.X - R * 0.78f, Center.Y },             { Center.X + R * 0.80f, Center.Y + R * 0.10f }, Ink, 1.45f);
+            Surface.StrokeLine({ Center.X - R * 0.76f, Center.Y + R * 0.44f }, { Center.X + R * 0.78f, Center.Y + R * 0.38f }, Ink, 1.45f);
+            break;
+        case InspectorSwitchSymbol::MotionTrack:
+        {
+            Surface.StrokeLine({ Center.X - R * 0.80f, Center.Y - R * 0.36f }, { Center.X - R * 0.22f, Center.Y - R * 0.36f }, Ink, 1.45f);
+            Surface.StrokeLine({ Center.X - R * 0.88f, Center.Y },             { Center.X - R * 0.22f, Center.Y },             Ink, 1.45f);
+            Surface.StrokeLine({ Center.X - R * 0.80f, Center.Y + R * 0.36f }, { Center.X - R * 0.22f, Center.Y + R * 0.36f }, Ink, 1.45f);
+            const std::array<Point2D, 3u> Tri = {{
+                { Center.X - R * 0.02f, Center.Y - R * 0.46f },
+                { Center.X + R * 0.72f, Center.Y },
+                { Center.X - R * 0.02f, Center.Y + R * 0.46f },
+            }};
+            Surface.FillPolygon(Tri, Ink);
+            break;
+        }
     }
 }
 
@@ -1255,20 +1289,18 @@ float ConstructQuickSwitchSection(
         }
     }
 
-    // Responsive wrapping grid (Android-narrow 1-col compact rows -> 2-col -> 3-col -> 4-col wide desktop)
-    const float    PadX      = std::clamp(InnerWidth * 0.065f, 14.0f, 22.0f);
+    // Exact Project Zero 3-column .quick-grid (gracefully collapsing on ultra-narrow mobile docks)
+    const float    PadX      = InspectorMetrics::SectionPadX;
     const float    PadTop    = InspectorMetrics::SectionPadTop;
     const float    PadBot    = InspectorMetrics::SectionPadBottom;
     const float    Gap       = 8.0f;
     const float    BodyW     = std::max(100.0f, InnerWidth - PadX * 2.0f);
-    constexpr float MinTileW = 94.0f;
-    const uint32_t MaxColsByWidth = std::max(1u, static_cast<uint32_t>(std::floor((BodyW + Gap) / (MinTileW + Gap))));
-    const uint32_t Cols      = std::clamp(MaxColsByWidth, 1u, std::min<uint32_t>(4u, static_cast<uint32_t>(Switches.size())));
+    const uint32_t Cols      = (BodyW >= 196.0f) ? 3u : ((BodyW >= 136.0f) ? 2u : 1u);
     const uint32_t Rows      = (static_cast<uint32_t>(Switches.size()) + Cols - 1u) / Cols;
     const float    TileW     = std::floor((BodyW - Gap * static_cast<float>(Cols - 1u)) / static_cast<float>(Cols));
     const bool     CompactRow = (Cols == 1u);
-    const float    TileH     = CompactRow ? 48.0f : std::clamp(TileW * 0.78f, 76.0f, InspectorMetrics::QuickTileHeight);
-    const float    HeaderH   = 30.0f;
+    const float    TileH     = CompactRow ? 48.0f : 80.0f;
+    const float    HeaderH   = 36.0f;
     const float    BoxH      = PadTop + HeaderH + static_cast<float>(Rows) * TileH + static_cast<float>(Rows > 0u ? Rows - 1u : 0u) * Gap + PadBot;
     RegisterInteractiveRect({ LeftX + PadX, TopY + PadTop + HeaderH, BodyW, BoxH - PadTop - HeaderH - PadBot });
 
@@ -1291,6 +1323,7 @@ float ConstructQuickSwitchSection(
 
     const Point2D Cursor { Input.PrimaryPointer.X, Input.PrimaryPointer.Y };
     const float   GridY = Bounds.Y + PadTop + HeaderH;
+    constexpr float TileRad = 14.0f;
 
     for (std::size_t Idx = 0u; Idx < Switches.size(); ++Idx)
     {
@@ -1304,56 +1337,62 @@ float ConstructQuickSwitchSection(
         };
         const bool Hovered = !Switches[Idx].Disabled && Tile.Contains(Cursor);
 
-        const ColorRgba TileBg = Hovered ? ColorRgba{ 46u, 46u, 49u, 255u } : ColorRgba{ 38u, 38u, 40u, 255u };
-        Surface.FillRectangle(Tile, TileBg, InspectorMetrics::QuickTileRadius);
+        const ColorRgba TileBg = Hovered ? ColorRgba{ 43u, 43u, 46u, 255u } : ColorRgba{ 36u, 36u, 38u, 255u };
+        Surface.FillRectangle(Tile, TileBg, TileRad);
         Surface.StrokeRectangle(
             Tile,
-            Hovered ? ColorRgba{ 255u, 255u, 255u, 32u } : ColorRgba{ 255u, 255u, 255u, 18u },
-            InspectorMetrics::QuickTileRadius,
+            Hovered ? ColorRgba{ 255u, 255u, 255u, 30u } : ColorRgba{ 255u, 255u, 255u, 15u },
+            TileRad,
             1.0f);
 
-        const ColorRgba WellFill = Switches[Idx].Active ? InspectorMetrics::QuickWellActiveFill : TileBg;
+        const ColorRgba WellFill = Switches[Idx].Active ? ColorRgba{ 24u, 56u, 38u, 255u } : ColorRgba{ 46u, 46u, 49u, 255u };
         const ColorRgba SymInk   = Switches[Idx].Active ? InspectorMetrics::QuickActiveGreen : ColorRgba{ 152u, 152u, 156u, 255u };
-        const ColorRgba LabelInk = Switches[Idx].Active ? ColorRgba{ 230u, 230u, 230u, 255u } : ColorRgba{ 165u, 165u, 165u, 255u };
+        const ColorRgba LabelInk = Switches[Idx].Active ? ColorRgba{ 232u, 232u, 234u, 255u } : ColorRgba{ 165u, 165u, 165u, 255u };
 
         if (CompactRow)
         {
-            // Android / narrow 1-column horizontal switch row: icon pill left + clean truncated label right
-            const Rectangle2D Well { Tile.X + 8.0f, Tile.Center().Y - 15.0f, 30.0f, 30.0f };
+            const Point2D WellC { Tile.X + 23.0f, Tile.Center().Y };
+            Surface.FillCircle(WellC, 15.0f, WellFill);
             if (Switches[Idx].Active)
             {
-                Surface.FillRectangle(Well, WellFill, 7.0f);
+                Surface.StrokeCircle(WellC, 15.0f, ColorRgba{ 58u, 128u, 86u, 120u }, 1.0f);
             }
-            ConstructSwitchSymbol(Surface, Switches[Idx].Symbol, Well.Center(), 16.0f, SymInk, WellFill);
+            ConstructSwitchSymbol(Surface, Switches[Idx].Symbol, WellC, 15.5f, SymInk, WellFill);
             WorkspaceAppearance::ConstructTruncatedText(
                 Surface,
                 FontWeightClass::Regular,
-                { Well.Right() + 10.0f, Tile.Center().Y - 5.5f },
-                std::max(24.0f, Tile.Right() - Well.Right() - 18.0f),
+                { WellC.X + 24.0f, Tile.Center().Y - 5.5f },
+                std::max(24.0f, Tile.Right() - (WellC.X + 24.0f) - 10.0f),
                 11.0f,
                 LabelInk,
                 Switches[Idx].Label);
         }
         else
         {
-            const float WellSize = std::min(34.0f, Tile.Height * 0.40f);
-            const Rectangle2D Well { Tile.Center().X - WellSize * 0.5f, Tile.Y + std::max(10.0f, (Tile.Height - WellSize - 24.0f) * 0.5f), WellSize, WellSize };
+            const Point2D WellC { Tile.Center().X, Tile.Y + 28.0f };
+            Surface.FillCircle(WellC, 17.5f, WellFill);
             if (Switches[Idx].Active)
             {
-                Surface.FillRectangle(Well, WellFill, 8.0f);
+                Surface.StrokeCircle(WellC, 17.5f, ColorRgba{ 58u, 128u, 86u, 120u }, 1.0f);
             }
-            ConstructSwitchSymbol(Surface, Switches[Idx].Symbol, Well.Center(), WellSize * 0.52f, SymInk, WellFill);
+            ConstructSwitchSymbol(Surface, Switches[Idx].Symbol, WellC, 17.5f, SymInk, WellFill);
 
-            const float MaxW = std::max(24.0f, Tile.Width - 12.0f);
-            const float LW   = std::min(MaxW, WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.5f, Switches[Idx].Label));
-            WorkspaceAppearance::ConstructTruncatedText(
-                Surface,
-                FontWeightClass::Regular,
-                { Tile.Center().X - LW * 0.5f, Tile.Bottom() - 21.0f },
-                MaxW,
-                10.5f,
-                LabelInk,
-                Switches[Idx].Label);
+            const float MaxW = std::max(20.0f, Tile.Width - 14.0f);
+            const float FullW = WorkspaceAppearance::MeasureWeightedTextWidth(Surface, FontWeightClass::Regular, 10.8f, Switches[Idx].Label);
+            if (FullW <= MaxW)
+            {
+                WorkspaceAppearance::ConstructWeightedText(
+                    Surface, FontWeightClass::Regular,
+                    { Tile.Center().X - FullW * 0.5f, Tile.Bottom() - 22.0f },
+                    10.8f, LabelInk, Switches[Idx].Label);
+            }
+            else
+            {
+                WorkspaceAppearance::ConstructTruncatedText(
+                    Surface, FontWeightClass::Regular,
+                    { Tile.X + 7.0f, Tile.Bottom() - 22.0f },
+                    MaxW, 10.8f, LabelInk, Switches[Idx].Label);
+            }
         }
 
         if (Hovered && Input.PrimaryPointer.Pressed)

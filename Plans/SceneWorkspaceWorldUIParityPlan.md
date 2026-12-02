@@ -76,8 +76,29 @@ Following the Scene Workspace `World` Outliner hierarchy (`00-scene-workspace-su
    - **Tab 3 — `Renderer`**: `Renderer scale` (`Brightness`, `Point Size`, `Loaded —`, `Sidereal Time —` with spec-note icon) and `Zodiacal light` (synced `Zodiacal light` toggle + conditional `Zodiacal radiance`).
    - **Tab 4 — `Baking`**: `BAKING` / `Browser bake · the 3D viewport uses this` + 3-state `Star field bake` (`Star map`: Unbaked `0` GPU uploads; `2×2` `512×256`..`4096×2048` Bake settings with vector arrows; Baked equirectangular RA `0h..24h` × Dec `+90°..-90°` celestial map).
 
-## Phase 4 — World Folder Weather, Wind, Clouds & Fog Inspectors
+---
+
+## Phase 4 — Post-Process & Camera Optical Effect Inspectors [COMPLETED & VERIFIED]
+- **Files**: `Engine/Components/Controls/InspectorSectionPrimitives.{h,cpp}`, `Engine/Editor/Inspectors/{PostProcessInspector,LensFlareInspector,MotionBlurInspector,ExposureInspector,InspectorInstanceRegister,InspectorRegistry}.{h,cpp}`
+- **Side-by-Side Comparison Artifacts**: `Exhibits/Images/{PostProcessInspectorParity,LensFlareInspectorParity,MotionBlurInspectorParity,ExposureInspectorParity}/`
+1. **`Post Process` (`PostProcessInspector.{h,cpp}`, `?inspect=post`)** — **[COMPLETED & VERIFIED]**:
+   - `.generic-inspector` `14px/16px` dock insets (`w = 312px`), `1/1 Overview` `PageCarousel`, `.post-intro` caption, `Exposure` (`EV Compensation` `-4..+4 EV`), `Tone mapping` (`Saturation`, `Contrast`), `Lens effects` (`Bloom Intensity`, `Vignette`), `Post Process components` (`9` interactive `.post-effect-link` rows with bespoke colored vector icons navigating Outliner selection directly to child effects), `Quick controls` (`1 / 1 on`), `Tags` (`post process`), and `Notes`.
+2. **`Lens Flare` (`LensFlareInspector.{h,cpp}`, `?inspect=flare`, 4 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - **Tab 1 — `Overview`**: `Flare composite` (`1.00 ×` metric + interactive `(PreviewX, PreviewY)` sun drag over black composite with aperture-blade diffraction starburst, fanned ray pairs, horizontal anamorphic smear, chromatic lateral+radial halo ring, and polygonal `0/6/8`-side coated ghosts), 3-column `Quick controls` (`4 / 4 on`: `Enabled`, `Anamorphic`, `Streaks`, `Starburst`), `Flare source` (`Intensity`, `Type` + spec-note glyph, `Style`), `Tags` (`camera`, `optics`), and `Notes`.
+   - **Tab 2 — `Optics`**: `Flare layers` (`Spread`, `Rotation`, `Ray pairs`, `Streak gain` — editing auto-selects `Custom layers`) and `Lens ghosts` (`6 elements`, `Ghosts`, `Ghost brightness`, `Ghost spacing`, `Ghost shape` `Round (0 sides) / Hexagon (6) / Octagon (8)`, `Aperture Blades`).
+   - **Tab 3 — `Halo`**: `Halo & optical response` (`Halo Radius`, `Halo brightness`, `Halo width`, `Chromatic`) and `Rotation` (`Streak rotation`, `Halo rotation`, `Follow light` toggle + note).
+   - **Tab 4 — `Baking`**: 3-state `Lens flare image` (`Flare atlas` `1024 × 512` `RGBA8 sRGB · 4 × 2 sprites`): `0` GPU uploads while Unbaked, single gold `default` preset + metadata table in `Bake settings`, and live `4 × 2` `Lights/Ghosts` sprite sheet + hover readout when Baked.
+3. **`Motion Blur` (`MotionBlurInspector.{h,cpp}`, `?inspect=motion-blur`, 2 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - **Tab 1 — `Overview`**: `.effect-study` `Shutter study` (`1/48 s exposure` metric, interactive horizontal drag updating `Shutter angle 0..360°`, rotary shutter disc `180° open`, `FRAMES · 24 FPS` 3-frame strip, `4× ZOOM` object/camera motion schematic with sample dots & coral `Max blur` clamp line, 3 KPI tiles `EXPOSURE`, `STREAK · CAPPED` / `STREAK WIDTH`, `SAMPLES`), `Quick controls` (`3 / 3 on`: `Enabled`, `Object motion`, `Camera motion`), `Tags` (`camera`, `effect`), and `Notes`.
+   - **Tab 2 — `Settings`**: `Shutter` (`Shutter angle`, `Reference rate` `24/30/60/120 fps`), `Quality` (`Max blur % width`, `Samples`), and `Preview` (`Preview speed`).
+4. **`Exposure` (`ExposureInspector.{h,cpp}`, 2 Tabs)** — **[COMPLETED & VERIFIED]**:
+   - **Tab 1 — `Overview`**: `.effect-study` `Exposure study` (`ACES Filmic`, `+0.00 EV` metric, interactive `-4..+4 EV` S-curve response plot + 9-stop meter + 7-zone tonal strip with crisp vector arrows, 3 KPI tiles `LINEAR GAIN`, `CONTRAST`, `SATURATION`), `Quick controls` (`Enabled`, `Reset 0 EV`), `Tags` (`post process`, `exposure`), and `Notes`.
+   - **Tab 2 — `Settings`**: `Exposure` (`EV Compensation`, `Exposure Bias`) and `Tone & Lens` (`Saturation`, `Contrast`, `Vignette`), synced live to `ViewportDisplaySettings`.
+
+---
+
+## Phase 5 — World Folder Weather, Wind, Clouds & Fog Inspectors
 5. **`Wind` (`WindInspector.{h,cpp}`)** — compass vector gizmo, gust envelope plot, and multi-source vector sum.
 6. **`Height Fog`, `Atmospheric Fog`, `Local Fog` (`HeightFogInspector`, `AtmosphericFogInspector`, `LocalFogInspector`)** — density falloff plots, inscattering tint, and `.world-quick-presence` toggles.
 7. **`Clouds`, `Precipitation`, `Local Cloud` (`CloudInspector`, `PrecipitationInspector`, `LocalCloudInspector`)** — cloud deck altitude/coverage diagram, rain/snow rate & streak optics, and bounded volume controls.
-8. **`World` Collection Folder (`FolderInspector.{h,cpp}`)** — collection summary, `Visible` / `Hidden` tiles, composition bar,tags, and notes.
+8. **`World` Collection Folder (`FolderInspector.{h,cpp}`)** — collection summary, `Visible` / `Hidden` tiles, composition bar, tags, and notes.

@@ -231,30 +231,53 @@ struct CameraSettingsData
 struct LensFlareInstanceData
 {
     GeometricRaster::LensFlareConfiguration Flare {};
+    uint32_t                                TypeIndex           = 0u;     // [idx] - 0=Cinematic, 1=Anamorphic, 2=Starburst, 3=Halo, 4=Custom layers
+    float                                   PreviewX            = 0.28f;  // [0-1] - Interactive sun preview X pose [0.06..0.94]
+    float                                   PreviewY            = 0.43f;  // [0-1] - Interactive sun preview Y pose [0.08..0.92]
+    bool                                    AnamorphicEnabled   = true;   // [-]   - Anamorphic horizontal smear layer switch
+    bool                                    StreaksEnabled      = true;   // [-]   - Radial streak pairs layer switch
+    bool                                    StarburstEnabled    = true;   // [-]   - Aperture blade diffraction starburst switch
+    float                                   LayerRotationDeg    = 0.0f;   // [deg] - Overall layer rotation [0..180]
+    uint32_t                                RayPairs            = 6u;     // [cnt] - Streak ray pair count [2..12]
+    float                                   StreakGain          = 1.0f;   // [x]   - Streak brightness multiplier [0..3]
+    uint32_t                                ApertureBlades      = 6u;     // [cnt] - Aperture blade count shaping starburst [3..12]
+    float                                   HaloRadius          = 0.28f;  // [-]   - Halo ring radius [0.1..1.2]
+    float                                   HaloWidth           = 0.035f; // [-]   - Halo radial thickness [0.005..0.2]
+    float                                   Chromatic           = 0.60f;  // [0-1] - Lateral + radial RGB dispersion [0..1]
+    float                                   HaloRotationDegrees = 0.0f;   // [deg] - Halo colour fringe rotation [0..360]
+    bool                                    FollowLight         = false;  // [-]   - Rotate streaks & halo towards light angle from frame centre
+    SunBakeSlotState                        FlareAtlasBake      {};
+    std::vector<std::string>                Tags                { "camera", "optics" };
+    std::vector<InspectorNoteCardItem>      NoteCards           { InspectorNoteCardItem{} };
 };
 
 struct MotionBlurInstanceData
 {
-    bool     Enabled              = true;
-    uint32_t StyleIndex           = 0u;     // [idx] - 0=CameraVelocity, 1=DirectionalShutter, 2=RadialZoom
-    float    ShutterAngleDegrees  = 180.0f; // [deg] - Rotary shutter open angle [1..360]
-    float    VelocityScale        = 1.0f;   // [x]   - Blur velocity intensity [0..2.5]
-    float    MaxSampleRadiusPx    = 24.0f;  // [px]  - Maximum blur radius [2..48]
-    uint32_t SampleCount          = 12u;    // [cnt] - Blur gather samples [4..16]
-    float    DirectionalAngleDeg  = 0.0f;   // [deg] - Directional shutter angle [-180..180]
-    bool     ObjectMotionEnabled  = true;   // [-]   - Object motion blur toggle
-    bool     CameraMotionEnabled  = true;   // [-]   - Camera motion blur toggle
-    uint32_t FrameRateIndex       = 0u;     // [idx] - 0=24fps, 1=30fps, 2=60fps
+    bool                               Enabled              = true;
+    uint32_t                           StyleIndex           = 0u;     // [idx] - 0=CameraVelocity, 1=DirectionalShutter, 2=RadialZoom
+    float                              ShutterAngleDegrees  = 180.0f; // [deg] - Rotary shutter open angle [0..360]
+    float                              VelocityScale        = 1.0f;   // [x]   - Preview speed / blur velocity intensity [0..2.0]
+    float                              MaxBlurPercentWidth  = 6.0f;   // [%]   - Max blur cap in % of frame width [0..15]
+    float                              MaxSampleRadiusPx    = 24.0f;  // [px]  - Derived / native max sample radius [2..48]
+    uint32_t                           SampleCount          = 12u;    // [cnt] - Blur gather samples [2..32]
+    float                              DirectionalAngleDeg  = 0.0f;   // [deg] - Directional shutter angle [-180..180]
+    bool                               ObjectMotionEnabled  = true;   // [-]   - Object motion blur toggle
+    bool                               CameraMotionEnabled  = true;   // [-]   - Camera motion blur toggle
+    uint32_t                           FrameRateIndex       = 0u;     // [idx] - 0=24fps, 1=30fps, 2=60fps, 3=120fps
+    std::vector<std::string>           Tags                 { "camera", "effect" };
+    std::vector<InspectorNoteCardItem> NoteCards            { InspectorNoteCardItem{} };
 };
 
 struct ExposureInstanceData
 {
-    bool  Enabled          = true;
-    float ExposureEv       = 0.0f;  // [EV]  - Photographic stop compensation [-4..+4]
-    float BiasMultiplier   = 1.0f;  // [x]   - Direct linear gain multiplier [0.25..4.0]
-    float SaturationGain   = 1.0f;  // [x]   - Colour saturation [0..2.0]
-    float ContrastGain     = 1.0f;  // [x]   - Tonal contrast [0.5..2.0]
-    float VignetteStrength = 0.0f;  // [0-1] - Optical vignette falloff [0..1.0]
+    bool                               Enabled          = true;
+    float                              ExposureEv       = 0.0f;  // [EV]  - Photographic stop compensation [-4..+4]
+    float                              BiasMultiplier   = 1.0f;  // [x]   - Direct linear gain multiplier [0.25..4.0]
+    float                              SaturationGain   = 1.0f;  // [x]   - Colour saturation [0..2.0]
+    float                              ContrastGain     = 1.0f;  // [x]   - Tonal contrast [0.5..2.0]
+    float                              VignetteStrength = 0.0f;  // [0-1] - Optical vignette falloff [0..1.0]
+    std::vector<std::string>           Tags             { "post process", "exposure" };
+    std::vector<InspectorNoteCardItem> NoteCards        { InspectorNoteCardItem{} };
 };
 
 // Luminaire 1: Omnidirectional Point Light
@@ -365,12 +388,15 @@ struct EnvironmentLightInstanceData
 
 struct PostProcessInstanceData
 {
-    bool  Enabled          = true;
-    float ExposureEv       = 0.0f;
-    float ContrastGain     = 1.0f;
-    float VignetteStrength = 0.18f;
-    float SaturationGain   = 1.0f;
-    float ChromaticShift   = 0.0f;
+    bool                               Enabled          = true;
+    float                              ExposureEv       = 0.0f;
+    float                              ContrastGain     = 1.0f;
+    float                              BloomIntensity   = 0.05f;
+    float                              VignetteStrength = 0.15f;
+    float                              SaturationGain   = 1.0f;
+    float                              ChromaticShift   = 0.0f;
+    std::vector<std::string>           Tags             { "post process" };
+    std::vector<InspectorNoteCardItem> NoteCards        { InspectorNoteCardItem{} };
 };
 
 // Category 1: Analytical Primitive (Sphere, Box, Cylinder, Cone, Torus, Capsule, Plane)

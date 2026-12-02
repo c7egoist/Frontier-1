@@ -51,6 +51,10 @@ enum class InspectorSwitchSymbol : uint8_t
     Shadow       = 17u,// [-] - Cast-shadow projection symbol
     Physics      = 18u,// [-] - Dynamic physics motion symbol
     PostFx       = 19u,// [-] - Optical post-effect aperture symbol
+    Starburst    = 20u,// [-] - 8-point diffraction starburst symbol
+    Anamorphic   = 21u,// [-] - Horizontal anamorphic streak + central oval symbol
+    Streaks      = 22u,// [-] - Fanned horizontal flare rays symbol
+    MotionTrack  = 23u,// [-] - Motion-blur speed lines + forward play triangle symbol
 };
 
 enum class InspectorCardMark : uint8_t

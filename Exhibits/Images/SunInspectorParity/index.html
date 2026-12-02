@@ -384,7 +384,11 @@
     </div>
     <div class="top-actions">
       <div class="inspector-switch" aria-label="Inspector Switcher">
-        <button class="active" data-insp="stars">Stars · 4 Tabs</button>
+        <button class="active" data-insp="lensflare">Lens Flare · 4 Tabs</button>
+        <button data-insp="post">Post Process · 1 Tab</button>
+        <button data-insp="motionblur">Motion Blur · 2 Tabs</button>
+        <button data-insp="exposure">Exposure · 2 Tabs</button>
+        <button data-insp="stars">Stars · 4 Tabs</button>
         <button data-insp="moon">Moon · 3 Tabs</button>
         <button data-insp="atmosphere">Atmosphere · 6 Tabs</button>
         <button data-insp="rainbow">Rainbow · 3 Tabs</button>
@@ -497,6 +501,80 @@
 
   <script>
     const INSPECTORS = {
+      lensflare: {
+        title: "Frontier UI Parity Studio — Lens Flare Inspector (4 Tabs)",
+        cppLabel: "Native C++ · LensFlareInspector.cpp",
+        outlinerLabel: "Lens Flare",
+        shots: [
+          { id: "lf1",  idx: "1",  label: "Overview (Full)",    html: "/Exhibits/Images/LensFlareInspectorParity/html-tab-1-overview.png", cpp: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-1-overview.png" },
+          { id: "lf2",  idx: "2",  label: "Optics (Full)",      html: "/Exhibits/Images/LensFlareInspectorParity/html-tab-2-optics.png",   cpp: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-2-optics.png" },
+          { id: "lf3",  idx: "3",  label: "Halo (Full)",        html: "/Exhibits/Images/LensFlareInspectorParity/html-tab-3-halo.png",     cpp: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-3-halo.png" },
+          { id: "lf4a", idx: "4a", label: "Baking · Unbaked",   html: "/Exhibits/Images/LensFlareInspectorParity/html-tab-4-unbaked.png",  cpp: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-4-unbaked.png" },
+          { id: "lf4b", idx: "4b", label: "Baking · Settings",  html: "/Exhibits/Images/LensFlareInspectorParity/html-tab-4-settings.png", cpp: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-4-settings.png" },
+          { id: "lf4c", idx: "4c", label: "Baking · Baked 4×2", html: "/Exhibits/Images/LensFlareInspectorParity/html-tab-4-baked.png",    cpp: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-4-baked.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-1-overview.png" },
+          { label: "Optics",   img: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-2-optics.png" },
+          { label: "Halo",     img: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-3-halo.png" },
+          { label: "Baking",   img: "/Exhibits/Images/LensFlareInspectorParity/cpp-tab-4-baked.png" },
+        ],
+        boards: [
+          { h: "1. Tab 1 — Overview (HTML Reference vs Native C++)", p: "Interactive Flare composite (sun drag, aperture-blade starburst, ray pairs, anamorphic smear, chromatic halo, coated ghosts), 4/4 Quick controls, Flare source, Tags, and Notes.", src: "/Exhibits/Images/LensFlareInspectorParity/side-by-side-tab-1-overview.png" },
+          { h: "2. Tab 2 — Optics (HTML Reference vs Native C++)", p: "Flare layers (auto-selects Custom layers on edit) and Lens ghosts (0/6/8 polygonal ghost shapes + Aperture Blades).", src: "/Exhibits/Images/LensFlareInspectorParity/side-by-side-tab-2-optics.png" },
+          { h: "3. Tab 3 — Halo (HTML Reference vs Native C++)", p: "Halo & optical response + Streak/Halo rotation & Follow light.", src: "/Exhibits/Images/LensFlareInspectorParity/side-by-side-tab-3-halo.png" },
+          { h: "4. Tab 4 — Baking: Unbaked (0 GPU Uploads)", p: "Zero-upload unbaked card until explicitly baked.", src: "/Exhibits/Images/LensFlareInspectorParity/side-by-side-tab-4-unbaked.png" },
+          { h: "5. Tab 4 — Baking: Bake Settings (1024×512 Default)", p: "RGBA8 sRGB 4×2 sprite sheet metadata table + vector arrows.", src: "/Exhibits/Images/LensFlareInspectorParity/side-by-side-tab-4-settings.png" },
+          { h: "6. Tab 4 — Baking: Confirmed 4×2 Lights/Ghosts Sprite Sheet", p: "Glow, Starburst, Chromatic Halo, Anamorphic Streak, and 4 polygonal Ghost discs.", src: "/Exhibits/Images/LensFlareInspectorParity/side-by-side-tab-4-baked.png" },
+        ],
+      },
+      post: {
+        title: "Frontier UI Parity Studio — Post Process Inspector (Overview)",
+        cppLabel: "Native C++ · PostProcessInspector.cpp",
+        outlinerLabel: "Post Process",
+        shots: [
+          { id: "pp1", idx: "1", label: "Overview (Full)", html: "/Exhibits/Images/PostProcessInspectorParity/html-tab-1-overview-full.png", cpp: "/Exhibits/Images/PostProcessInspectorParity/cpp-tab-1-overview-full.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/PostProcessInspectorParity/cpp-tab-1-overview-full.png" },
+        ],
+        boards: [
+          { h: "1. Tab 1 — Overview (HTML Reference vs Native C++)", p: "Exposure, Tone mapping, Lens effects, 9 colored vector Post Process component links (navigating live to child Outliner effects), Quick controls, Tags, and Notes.", src: "/Exhibits/Images/PostProcessInspectorParity/side-by-side-tab-1-overview.png" },
+        ],
+      },
+      motionblur: {
+        title: "Frontier UI Parity Studio — Motion Blur Inspector (2 Tabs)",
+        cppLabel: "Native C++ · MotionBlurInspector.cpp",
+        outlinerLabel: "Motion Blur",
+        shots: [
+          { id: "mb1", idx: "1", label: "Overview (Shutter study)", html: "/Exhibits/Images/MotionBlurInspectorParity/html-tab-1-overview.png", cpp: "/Exhibits/Images/MotionBlurInspectorParity/cpp-tab-1-overview.png" },
+          { id: "mb2", idx: "2", label: "Settings",                 html: "/Exhibits/Images/MotionBlurInspectorParity/html-tab-2-settings.png", cpp: "/Exhibits/Images/MotionBlurInspectorParity/cpp-tab-2-settings.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/MotionBlurInspectorParity/cpp-tab-1-overview.png" },
+          { label: "Settings", img: "/Exhibits/Images/MotionBlurInspectorParity/cpp-tab-2-settings.png" },
+        ],
+        boards: [
+          { h: "1. Tab 1 — Overview Shutter Study (HTML Reference vs Native C++)", p: "Interactive 180° rotary shutter disc, 24 FPS 3-frame strip, 4× ZOOM object/camera motion schematic + coral Max blur clamp line, 3 KPI tiles, 3/3 Quick controls, Tags, and Notes.", src: "/Exhibits/Images/MotionBlurInspectorParity/side-by-side-tab-1-overview.png" },
+          { h: "2. Tab 2 — Settings (HTML Reference vs Native C++)", p: "Shutter angle & Reference rate (24/30/60/120 fps), Max blur (% width) & Samples, and Preview speed.", src: "/Exhibits/Images/MotionBlurInspectorParity/side-by-side-tab-2-settings.png" },
+        ],
+      },
+      exposure: {
+        title: "Frontier UI Parity Studio — Exposure Inspector (2 Tabs)",
+        cppLabel: "Native C++ · ExposureInspector.cpp",
+        outlinerLabel: "Exposure",
+        shots: [
+          { id: "ex1", idx: "1", label: "Overview (Exposure study)", html: "/Exhibits/Images/ExposureInspectorParity/cpp-tab-1-overview.png", cpp: "/Exhibits/Images/ExposureInspectorParity/cpp-tab-1-overview.png" },
+          { id: "ex2", idx: "2", label: "Settings",                  html: "/Exhibits/Images/ExposureInspectorParity/cpp-tab-2-settings.png", cpp: "/Exhibits/Images/ExposureInspectorParity/cpp-tab-2-settings.png" },
+        ],
+        carousel: [
+          { label: "Overview", img: "/Exhibits/Images/ExposureInspectorParity/cpp-tab-1-overview.png" },
+          { label: "Settings", img: "/Exhibits/Images/ExposureInspectorParity/cpp-tab-2-settings.png" },
+        ],
+        boards: [
+          { h: "1. Exposure Inspector Suite (Overview | Settings | PageCarousel Slide)", p: "Interactive ACES Filmic S-curve response plot, -4..+4 EV stop meter, 7-zone tonal strip, 3 KPI tiles, Quick controls, Tags, Notes, and live ViewportDisplaySettings sync.", src: "/Exhibits/Images/ExposureInspectorParity/side-by-side-exposure-suite.png" },
+        ],
+      },
       stars: {
         title: "Frontier UI Parity Studio — Stars Inspector (4 Tabs)",
         cppLabel: "Native C++ · StarfieldInspector.cpp",
@@ -834,7 +912,7 @@
       .then((txt) => { document.getElementById("plan-content").textContent = txt; })
       .catch(() => {});
 
-    renderInspector("stars");
+    renderInspector("lensflare");
   </script>
 </body>
 </html>

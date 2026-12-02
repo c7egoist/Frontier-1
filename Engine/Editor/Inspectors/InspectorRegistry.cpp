@@ -316,14 +316,22 @@ bool InspectorRegistry::ConstructActiveInspector(
         ScrollView.Advance(ScrollClip, -1.0f, Input.PrimaryPointer, Input.WheelDeltaY, 42.0f);
     const float ScrollOffsetY = ScrollRes.DisplayOffsetY;
 
-    const float PadX       = (PaneBounds.Width >= 336.0f)
-        ? InspectorMetrics::PaneInsetX
-        : std::clamp(PaneBounds.Width * 0.088f, 10.0f, InspectorMetrics::PaneInsetX);
-    const float InnerLeft  = PaneBounds.X + PadX;
-    const float InnerWidth = std::max(140.0f, PaneBounds.Width - PadX * 2.0f);
+    const bool IsGenericPostLayout =
+        !UseProjectBlueprint &&
+        (Target == ResolvedInspectorTarget::PostProcess ||
+         Target == ResolvedInspectorTarget::MotionBlur  ||
+         Target == ResolvedInspectorTarget::Exposure);
+
+    const float TargetInsetX = IsGenericPostLayout ? 14.0f : InspectorMetrics::PaneInsetX;
+    const float TopInsetY    = IsGenericPostLayout ? 16.0f : 32.0f;
+    const float PadX         = (PaneBounds.Width >= 336.0f)
+        ? TargetInsetX
+        : std::clamp(PaneBounds.Width * (IsGenericPostLayout ? 0.042f : 0.088f), 10.0f, TargetInsetX);
+    const float InnerLeft    = PaneBounds.X + PadX;
+    const float InnerWidth   = std::max(140.0f, PaneBounds.Width - PadX * 2.0f);
 
     Surface.PushClip(ScrollClip);
-    float CursorY = PaneBounds.Y + 32.0f - ScrollOffsetY;
+    float CursorY = PaneBounds.Y + TopInsetY - ScrollOffsetY;
 
     // Dynamic breadcrumb from actual enclosing Outliner hierarchy (zero hardcoded folder names!)
     const std::string Breadcrumb = InspectorInstanceRegister::ResolveEnclosingBreadcrumb(Outliner, Entry->Token);
@@ -425,7 +433,7 @@ bool InspectorRegistry::ConstructActiveInspector(
             CursorY = EnvironmentLight.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessEnvironmentLight(Entry->Token, Scene), DisplaySettings, Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::PostProcess:
-            CursorY = PostProcess.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessPostProcess(Entry->Token), DisplaySettings, Input, LocalMutated, PageSwitched);
+            CursorY = PostProcess.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessPostProcess(Entry->Token), Outliner, DisplaySettings, Input, LocalMutated, PageSwitched);
             break;
         case ResolvedInspectorTarget::Exposure:
             CursorY = Exposure.Construct(Surface, InnerLeft, CursorY, InnerWidth, *Entry, Instances.AccessExposure(Entry->Token), DisplaySettings, Input, LocalMutated, PageSwitched);
