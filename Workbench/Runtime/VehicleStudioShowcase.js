@@ -1296,84 +1296,83 @@ export class VehicleStudioShowcase
             floorMode      = 1; // Transparent dark OLED ambient slow-orbit silhouette
             goalYaw        = ((reading.elapsedSeconds ?? 0.0) * 0.14) % (Math.PI * 2.0);
             goalPitch      = 1.24;
-            goalDist       = 8.85;
+            goalDist       = 8.65;
             goalTarget     = [0.0, 0.0, 0.55];
             fovDeg         = 24.0;
-            viewportAspect = 1280.0 / 640.0;
+            viewportAspect = 1180.0 / 520.0;
         }
         else if (page === HmiPageId.AppLauncherHome)
         {
-            floorMode      = 1; // Transparent alpha-composited Android Home centerpiece
+            floorMode      = 1; // Full-bleed transparent alpha-composited Android Home centerpiece
             const hp       = config.homePageIndex ?? 0;
-            goalYaw        = (hp === 2 ? 0.76 : 0.58) + userYaw;
-            goalPitch      = Math.max(0.05, Math.min(0.68, (hp === 2 ? 0.22 : 0.18) + userPitch));
-            goalDist       = (hp === 2) ? 8.35 : 8.65;
-            goalTarget     = [0.06, 0.0, 0.74];
-            fovDeg         = 25.0;
-            viewportAspect = (hp === 2) ? (620.0 / 340.0) : (1060.0 / 424.0);
+            goalYaw        = (hp === 2 ? 0.72 : 0.58) + userYaw;
+            goalPitch      = Math.max(0.05, Math.min(0.68, (hp === 2 ? 0.24 : 0.20) + userPitch));
+            goalDist       = (hp === 2) ? 8.95 : 8.15;
+            goalTarget     = [0.02, 0.0, 0.62];
+            fovDeg         = 24.0;
+            viewportAspect = 1260.0 / 620.0;
         }
         else if (page === HmiPageId.VehicleCustomizerApp)
         {
             const sec      = config.customizerSection ?? 0;
-            viewportAspect = 952.0 / 304.0;
+            viewportAspect = 1260.0 / 620.0;
             if (sec === 0)
             {
-                floorMode  = 2; // Lighting studio
+                floorMode  = 2; // Lighting studio (car shifted slightly right & up above compact bottom deck)
                 goalYaw    = 0.56 + userYaw;
-                goalPitch  = Math.max(0.08, Math.min(0.82, 0.34 + userPitch));
-                goalDist   = 9.60;
-                goalTarget = [0.95, 0.0, 0.62];
+                goalPitch  = Math.max(0.08, Math.min(0.82, 0.30 + userPitch));
+                goalDist   = 9.85;
+                goalTarget = [0.60, -0.35, 0.34];
                 fovDeg     = 22.0;
             }
             else if (sec === 1)
             {
-                floorMode  = 3; // Air Suspension low side-quarter profile showing wheel-arch travel & 3D air struts!
+                floorMode  = 3; // Air Suspension low side-quarter profile
                 goalYaw    = 1.38 + userYaw;
                 goalPitch  = Math.max(0.03, Math.min(0.58, 0.09 + userPitch));
-                goalDist   = 7.95;
-                goalTarget = [0.04, 0.0, 0.78];
-                fovDeg     = 21.0;
+                goalDist   = 8.45;
+                goalTarget = [-0.28, -0.32, 0.42];
+                fovDeg     = 21.5;
             }
             else if (sec === 2)
             {
                 floorMode  = 6; // Cabin Seating X-Ray Cutaway
                 xrayCabin  = true;
                 goalYaw    = 1.18 + userYaw;
-                goalPitch  = Math.max(0.10, Math.min(0.85, 0.31 + userPitch));
-                goalDist   = 7.45;
-                goalTarget = [-0.08, 0.0, 0.82];
+                goalPitch  = Math.max(0.10, Math.min(0.85, 0.29 + userPitch));
+                goalDist   = 8.15;
+                goalTarget = [-0.30, -0.28, 0.46];
                 fovDeg     = 22.5;
             }
             else
             {
-                floorMode      = 2; // Paint & Material Drag-and-Drop Studio
-                viewportAspect = 952.0 / 336.0;
-                goalYaw        = 0.62 + userYaw;
-                goalPitch      = Math.max(0.06, Math.min(0.82, 0.25 + userPitch));
-                goalDist       = 8.20;
-                goalTarget     = [0.08, 0.0, 0.76];
-                fovDeg         = 22.0;
+                floorMode  = 2; // Paint & Material Drag-and-Drop Studio
+                goalYaw    = 0.62 + userYaw;
+                goalPitch  = Math.max(0.06, Math.min(0.82, 0.24 + userPitch));
+                goalDist   = 8.55;
+                goalTarget = [-0.24, -0.34, 0.40];
+                fovDeg     = 22.0;
             }
         }
         else if (page === HmiPageId.VehicleSensorsApp)
         {
             floorMode      = 9; // Sensors, Doors, Parktronic & X-Ray Scanline Cutaway
             goalYaw        = (config.sensorXrayActive ? 0.85 : 0.72) + userYaw;
-            goalPitch      = Math.max(0.12, Math.min(1.42, (config.sensorOverheadMode ? 1.32 : 0.42) + userPitch));
-            goalDist       = 8.35;
-            goalTarget     = [0.0, 0.0, 0.68];
-            fovDeg         = 24.0;
-            viewportAspect = 836.0 / 436.0;
+            goalPitch      = Math.max(0.12, Math.min(1.42, (config.sensorOverheadMode ? 1.32 : 0.38) + userPitch));
+            goalDist       = 8.65;
+            goalTarget     = [-0.28, -0.36, 0.56];
+            fovDeg         = 23.5;
+            viewportAspect = 1260.0 / 620.0;
         }
         else if (page === HmiPageId.TyreDiagnosticsApp)
         {
             floorMode      = 10; // Top-down / elevated TPMS 4-Wheel Diagnostic Stage
             goalYaw        = Math.PI * 0.5 + userYaw;
             goalPitch      = Math.max(0.25, Math.min(1.46, 1.38 + userPitch));
-            goalDist       = 8.10;
-            goalTarget     = [0.0, 0.0, 0.60];
-            fovDeg         = 25.0;
-            viewportAspect = 640.0 / 440.0;
+            goalDist       = 8.45;
+            goalTarget     = [0.0, 0.0, 0.56];
+            fovDeg         = 24.0;
+            viewportAspect = 1248.0 / 608.0;
         }
         else if (page === HmiPageId.VehicleDynamics)
         {
@@ -1384,18 +1383,18 @@ export class VehicleStudioShowcase
             goalDist       = 8.35;
             goalTarget     = [0.02, 0.0, 0.68];
             fovDeg         = 24.0;
-            viewportAspect = 820.0 / 430.0;
+            viewportAspect = 740.0 / 388.0;
         }
         else if (page === HmiPageId.CabinClimate)
         {
             floorMode      = 6;
             xrayCabin      = true;
             goalYaw        = 1.32 + userYaw;
-            goalPitch      = 0.42;
-            goalDist       = 7.40;
-            goalTarget     = [-0.02, 0.0, 0.88];
-            fovDeg         = 22.5;
-            viewportAspect = 600.0 / 332.0;
+            goalPitch      = 0.38;
+            goalDist       = 7.85;
+            goalTarget     = [0.0, 0.0, 0.76];
+            fovDeg         = 23.0;
+            viewportAspect = 1248.0 / 592.0;
         }
         else if (page === HmiPageId.CameraTelemetry)
         {

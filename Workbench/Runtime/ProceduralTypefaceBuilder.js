@@ -337,13 +337,15 @@ function buildCharacterStrokes(rawChar)
 }
 
 export const CockpitFontPresets = [
-    { id: "procedural",      label: "Frontier Geometric (SDF)",   family: null,           weight: "400", url: null },
-    { id: "michroma",        label: "Michroma (Motorsport)",      family: "Michroma",     weight: "400", url: "./Workbench/Fonts/Michroma-Regular.ttf" },
-    { id: "poppins-medium",  label: "Poppins Medium (Clean UI)",  family: "Poppins",      weight: "500", url: "./Workbench/Fonts/Poppins-Medium.ttf" },
+    { id: "dm-sans-regular", label: "DM Sans Regular (Minimal)",  family: "DM Sans",      weight: "400", url: "./Workbench/Fonts/dm-sans-latin-400-normal.woff2" },
+    { id: "dm-sans-light",   label: "DM Sans Light (Airy UI)",    family: "DM Sans",      weight: "300", url: "./Workbench/Fonts/dm-sans-latin-300-normal.woff2" },
+    { id: "dm-sans",         label: "DM Sans Medium (Grotesque)", family: "DM Sans",      weight: "500", url: "./Workbench/Fonts/dm-sans-latin-500-normal.woff2" },
     { id: "poppins-regular", label: "Poppins Regular (Modern)",   family: "Poppins",      weight: "400", url: "./Workbench/Fonts/Poppins-Regular.ttf" },
+    { id: "poppins-medium",  label: "Poppins Medium (Clean UI)",  family: "Poppins",      weight: "500", url: "./Workbench/Fonts/Poppins-Medium.ttf" },
+    { id: "michroma",        label: "Michroma (Motorsport)",      family: "Michroma",     weight: "400", url: "./Workbench/Fonts/Michroma-Regular.ttf" },
     { id: "rajdhani",        label: "Rajdhani SemiBold (Tech)",   family: "Rajdhani",     weight: "600", url: "./Workbench/Fonts/Rajdhani-SemiBold.ttf" },
     { id: "chakra-petch",    label: "Chakra Petch (Chamfered)",   family: "Chakra Petch", weight: "600", url: "./Workbench/Fonts/ChakraPetch-SemiBold.ttf" },
-    { id: "dm-sans",         label: "DM Sans Medium (Grotesque)", family: "DM Sans",      weight: "500", url: "./Workbench/Fonts/dm-sans-latin-500-normal.woff2" },
+    { id: "procedural",      label: "Frontier Geometric (SDF)",   family: null,           weight: "400", url: null },
 ];
 
 function edt1d(f, d, v, z, n)
@@ -732,7 +734,8 @@ export class ProceduralTypefaceSheet
 
     async activatePreset(presetId)
     {
-        const preset = CockpitFontPresets.find((p) => p.id === presetId) || CockpitFontPresets[0];
+        const resolvedId = (presetId === "poppins") ? "poppins-regular" : presetId;
+        const preset = CockpitFontPresets.find((p) => p.id === resolvedId) || CockpitFontPresets[0];
         if (!preset.family)
         {
             this.initialize();

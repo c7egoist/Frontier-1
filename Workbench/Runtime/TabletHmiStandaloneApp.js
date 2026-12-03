@@ -43,7 +43,7 @@ class TabletHmiStandaloneApp
         this.hmiBuffer     = new InstrumentPrimitiveBuffer(8192);
         this.hmiBuffer.configureSurface(1280, 720);
         this.simulator     = new VehicleDynamicsSimulator();
-        this.vehicleStudio = new VehicleStudioShowcase(this.gl, 1024, 576);
+        this.vehicleStudio = new VehicleStudioShowcase(this.gl, 1280, 720);
         this.orbitDrag     = null;
         this.gestureDrag   = null;
         this.paintDrag     = null;
@@ -181,7 +181,7 @@ class TabletHmiStandaloneApp
         gl.bindVertexArray(null);
 
         await Promise.all([
-            this.typeface.activatePreset("poppins"),
+            this.typeface.activatePreset("dm-sans-regular"),
             this.vehicleStudio.initialize(),
         ]);
         this.syncFontTexture();
@@ -258,28 +258,28 @@ class TabletHmiStandaloneApp
             if (this.config.activePage === HmiPageId.AppLauncherHome)
             {
                 const hp = this.config.launcherAllAppsOpen ? 1 : (this.config.homePageIndex ?? 0);
-                if (hp === 0) return py > 54.0 && py < 476.0;
-                if (hp === 2) return px > 48.0 && px < 636.0 && py > 84.0 && py < 414.0;
+                if (hp === 0) return py > 34.0 && py < 538.0;
+                if (hp === 2) return px > 304.0 && px < 976.0 && py > 40.0 && py < 610.0;
             }
             if (this.config.activePage === HmiPageId.VehicleCustomizerApp)
-                return px > 304.0 && px < 1256.0 && py > 46.0 && py < 382.0;
+                return px > 274.0 && px < 1266.0 && py > 40.0 && py < 496.0;
             if (this.config.activePage === HmiPageId.CabinClimate)
-                return px > 28.0 && px < 1252.0 && py > 110.0 && py < 458.0;
+                return px > 224.0 && px < 1056.0 && py > 44.0 && py < 584.0;
             if (this.config.activePage === HmiPageId.VehicleSensorsApp)
-                return px > 416.0 && px < 1252.0 && py > 104.0 && py < 540.0;
+                return px > 312.0 && px < 1266.0 && py > 44.0 && py < 584.0;
             if (this.config.activePage === HmiPageId.TyreDiagnosticsApp)
-                return px > 360.0 && px < 920.0 && py > 116.0 && py < 556.0;
+                return px > 260.0 && px < 1020.0 && py > 54.0 && py < 584.0;
             if (this.config.activePage === HmiPageId.CameraTelemetry)
-                return px > 240.0 && px < 1040.0 && py > 110.0 && py < 580.0;
+                return px > 240.0 && px < 1040.0 && py > 90.0 && py < 580.0;
             if (this.config.activePage === HmiPageId.VehicleDynamics)
-                return px > 250.0 && px < 1030.0 && py > 120.0 && py < 520.0;
+                return px > 250.0 && px < 1030.0 && py > 100.0 && py < 520.0;
             return false;
         };
 
         const isInsidePaintViewport = (px, py) => {
             return (this.config.activePage === HmiPageId.VehicleCustomizerApp &&
                     this.config.customizerSection === 3 &&
-                    px >= 304.0 && px <= 1256.0 && py >= 46.0 && py <= 382.0);
+                    px >= 274.0 && px <= 1266.0 && py >= 40.0 && py <= 496.0);
         };
 
         this.canvas.addEventListener("pointermove", e => {
@@ -468,8 +468,8 @@ class TabletHmiStandaloneApp
 
                 if (pDrag.moved && isInsidePaintViewport(px, py))
                 {
-                    const vpU = (px - 304.0) / 952.0;
-                    const vpV = (py - 46.0) / 336.0;
+                    const vpU = (px - 10.0) / 1260.0;
+                    const vpV = (py - 40.0) / 620.0;
                     const hit3D = this.vehicleStudio.projectViewportDropToVehicle3D(vpU, vpV);
                     CenterConsoleHmiEncoder.triggerPaintWave(this.config, pDrag.presetIndex, hit3D);
                 }

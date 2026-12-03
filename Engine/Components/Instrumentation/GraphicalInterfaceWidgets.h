@@ -56,10 +56,10 @@ struct SurfaceContainerDescriptor
     float     CenterY            = 0.0f;
     float     WidthPx            = 240.0f;
     float     HeightPx           = 120.0f;
-    float     CornerRadiusPx     = 24.0f;
-    RgbaColor PrimaryTint        { 0.098f, 0.118f, 0.160f, 0.96f };
-    RgbaColor SecondaryTint      { 0.078f, 0.094f, 0.132f, 0.98f };
-    float     OutlineThicknessPx = 0.0f;
+    float     CornerRadiusPx     = 18.0f;
+    RgbaColor PrimaryTint        { 0.075f, 0.080f, 0.094f, 0.88f };
+    RgbaColor SecondaryTint      { 0.200f, 0.220f, 0.260f, 0.62f };
+    float     OutlineThicknessPx = 0.9f;
     bool      ElevatedShadow     = true;
 };
 
@@ -68,13 +68,13 @@ struct CommandCapsuleDescriptor
     float            CenterX        = 0.0f;
     float            CenterY        = 0.0f;
     float            WidthPx        = 128.0f;
-    float            HeightPx       = 38.0f;
+    float            HeightPx       = 30.0f;
     std::string_view LabelText      {};
     bool             FilledPrimary  = false;
     bool             SelectedActive = false;
     bool             HoveredFocus   = false;
-    RgbaColor        AccentTint     { 0.42f, 0.68f, 0.98f, 1.0f };
-    float            TextScalePx    = 13.5f;
+    RgbaColor        AccentTint     { 0.72f, 0.76f, 0.84f, 1.0f };
+    float            TextScalePx    = 10.8f;
 };
 
 struct ToggleSwitchDescriptor
@@ -123,9 +123,9 @@ struct TopStatusBarDescriptor
 struct BottomNavigationBarDescriptor
 {
     float     OriginX                 = 0.0f;
-    float     OriginY                 = 664.0f;
+    float     OriginY                 = 674.0f;
     float     WidthPx                 = 1280.0f;
-    float     HeightPx                = 56.0f;
+    float     HeightPx                = 46.0f;
     float     DriverTempCelsius       = 20.5f;
     float     PassengerTempCelsius    = 21.5f;
     uint32_t  CabinFanLevel           = 3u;

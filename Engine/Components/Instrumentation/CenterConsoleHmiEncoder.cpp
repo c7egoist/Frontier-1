@@ -122,31 +122,32 @@ void AppendRowSettingContainer(
     std::string_view                   SubtitleText)
 {
     SurfaceContainerDescriptor Row {};
-    Row.CenterX        = CenterX;
-    Row.CenterY        = CenterY;
-    Row.WidthPx        = WidthPx;
-    Row.HeightPx       = HeightPx;
-    Row.CornerRadiusPx = 20.0f;
-    Row.PrimaryTint    = { 0.102f, 0.122f, 0.168f, 0.96f };
-    Row.SecondaryTint  = { 0.088f, 0.106f, 0.148f, 0.98f };
-    Row.ElevatedShadow = false;
+    Row.CenterX            = CenterX;
+    Row.CenterY            = CenterY;
+    Row.WidthPx            = WidthPx;
+    Row.HeightPx           = HeightPx;
+    Row.CornerRadiusPx     = 14.0f;
+    Row.OutlineThicknessPx = 0.9f;
+    Row.PrimaryTint        = { 0.075f, 0.080f, 0.094f, 0.88f };
+    Row.SecondaryTint      = { 0.200f, 0.220f, 0.260f, 0.58f };
+    Row.ElevatedShadow     = false;
     GraphicalInterfaceWidgets::AppendSurfaceContainer(OutBuffer, Row);
 
-    const float LeftTextX = CenterX - 0.5f * WidthPx + 22.0f;
+    const float LeftTextX = CenterX - 0.5f * WidthPx + 18.0f;
     if (SubtitleText.empty())
     {
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, TitleText,
-            LeftTextX, CenterY, 14.5f, { 0.94f, 0.96f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.2f);
+            LeftTextX, CenterY, 11.8f, { 0.94f, 0.96f, 0.99f, 0.98f }, TextHorizontalAlign::Left, 0.15f);
     }
     else
     {
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, TitleText,
-            LeftTextX, CenterY - 9.0f, 14.5f, { 0.94f, 0.96f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.2f);
+            LeftTextX, CenterY - 8.0f, 11.8f, { 0.94f, 0.96f, 0.99f, 0.98f }, TextHorizontalAlign::Left, 0.15f);
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, SubtitleText,
-            LeftTextX, CenterY + 11.0f, 12.0f, { 0.62f, 0.69f, 0.80f, 0.92f }, TextHorizontalAlign::Left, 0.2f);
+            LeftTextX, CenterY + 10.0f, 9.5f, { 0.58f, 0.62f, 0.70f, 0.86f }, TextHorizontalAlign::Left, 0.10f);
     }
 }
 
@@ -621,12 +622,12 @@ void CenterConsoleHmiEncoder::EncodeSurface(
     StatusBar.CellularBars      = 4u;
     GraphicalInterfaceWidgets::AppendTopStatusHeaderBar(OutBuffer, Typeface, StatusBar);
 
-    // Bottom Android 14 System Navigation & Climate Taskbar (y = 664..720)
+    // Bottom Android 14 System Navigation & Climate Taskbar (y = 674..720)
     BottomNavigationBarDescriptor NavBar {};
     NavBar.OriginX              = 0.0f;
-    NavBar.OriginY              = HeightF - 56.0f;
+    NavBar.OriginY              = HeightF - 46.0f;
     NavBar.WidthPx              = WidthF;
-    NavBar.HeightPx             = 56.0f;
+    NavBar.HeightPx             = 46.0f;
     NavBar.DriverTempCelsius    = Configuration.DriverTempCelsius;
     NavBar.PassengerTempCelsius = Configuration.PassengerTempCelsius;
     NavBar.CabinFanLevel        = Configuration.CabinFanLevel;
@@ -693,39 +694,35 @@ void CenterConsoleHmiEncoder::EncodeAppLauncherPage(
 
     if (!Configuration.LauncherAllAppsOpen)
     {
-        // --- SCREEN A: CLEAN, UNCLUTTERED ANDROID HOME SCREEN WITH 3D CONTROLVEHICLE CENTERPIECE ---
-        // Seamless alpha-composited 3D ControlVehicle mesh showcase floating directly on the Android Home wallpaper
+        // --- SCREEN A: FULL-BLEED 3D CONTROLVEHICLE HERO WITH ULTRA-MINIMAL FLOATING CHROME ---
         ModularGaugeComponents::AppendStudioMeshViewport(
-            OutBuffer, 640.0f, 294.0f, 1060.0f, 424.0f, 0.0f, true, 0.0f);
+            OutBuffer, 640.0f, 344.0f, 1260.0f, 620.0f, 0.0f, true, 0.0f);
 
-        // Minimal floating Android 14 "At a Glance" typography (upper-left, zero card clutter)
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, "10:24",
-            56.0f, 84.0f, 52.0f, { 0.98f, 0.99f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.4f);
+            36.0f, 60.0f, 30.0f, { 0.95f, 0.96f, 0.99f, 0.96f }, TextHorizontalAlign::Left, 0.25f);
         ModularGaugeComponents::AppendCharacterRun(
-            OutBuffer, Typeface, "Monday, Nov 30  |  22.0 deg Clear sky",
-            58.0f, 130.0f, 14.0f, { 0.76f, 0.84f, 0.95f, 0.92f }, TextHorizontalAlign::Left, 0.2f);
+            OutBuffer, Typeface, "Mon, Nov 30  |  22 deg Clear",
+            38.0f, 86.0f, 10.2f, { 0.64f, 0.68f, 0.76f, 0.86f }, TextHorizontalAlign::Left, 0.15f);
 
-        // Minimal floating Google Search capsule (upper-right)
         GraphicalInterfaceWidgets::AppendSearchFieldCapsule(
             OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::OpenAllAppsDrawer,
-            1068.0f, 82.0f, 316.0f, 42.0f, "Search apps & vehicle",
+            1138.0f, 56.0f, 224.0f, 30.0f, "Search apps & vehicle",
             Configuration.HoveredCommand == HmiTouchCommand::OpenAllAppsDrawer);
 
-        // Unobtrusive single-line quick pills + live 3D vehicle status below the 3D ControlVehicle stage
         static constexpr std::array<const char*, 4u> kBeamShort {{
             "Lights: Off", "Lights: Low", "Lights: Matrix", "Lights: Laser"
         }};
         CommandCapsuleDescriptor LightPill {};
-        LightPill.CenterX        = 248.0f;
-        LightPill.CenterY        = 496.0f;
-        LightPill.WidthPx        = 168.0f;
-        LightPill.HeightPx       = 36.0f;
+        LightPill.CenterX        = 120.0f;
+        LightPill.CenterY        = 554.0f;
+        LightPill.WidthPx        = 128.0f;
+        LightPill.HeightPx       = 28.0f;
         LightPill.LabelText      = kBeamShort[static_cast<size_t>(Configuration.HeadlampMode) % 4u];
         LightPill.SelectedActive = (Configuration.HeadlampMode != ExteriorHeadlampMode::Off);
         LightPill.HoveredFocus   = (Configuration.HoveredCommand == HmiTouchCommand::CycleHeadlampMode);
         LightPill.AccentTint     = Accent;
-        LightPill.TextScalePx    = 12.5f;
+        LightPill.TextScalePx    = 10.0f;
         GraphicalInterfaceWidgets::AppendCommandCapsule(
             OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::CycleHeadlampMode, LightPill);
 
@@ -743,7 +740,7 @@ void CenterConsoleHmiEncoder::EncodeAppLauncherPage(
         }
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, StageCaption,
-            640.0f, 496.0f, 13.0f, { 0.74f, 0.82f, 0.94f, 0.90f }, TextHorizontalAlign::Center, 0.2f);
+            640.0f, 554.0f, 10.5f, { 0.64f, 0.68f, 0.76f, 0.86f }, TextHorizontalAlign::Center, 0.15f);
 
         static constexpr std::array<const char*, 3u> kMiniTracks {{
             "Midnight City", "Solaris Horizon", "Nightcall"
@@ -755,53 +752,53 @@ void CenterConsoleHmiEncoder::EncodeAppLauncherPage(
             kMiniTracks[Configuration.MediaTrackIndex % 3u]);
 
         CommandCapsuleDescriptor MediaPill {};
-        MediaPill.CenterX        = 1030.0f;
-        MediaPill.CenterY        = 496.0f;
-        MediaPill.WidthPx        = 244.0f;
-        MediaPill.HeightPx       = 36.0f;
+        MediaPill.CenterX        = 1142.0f;
+        MediaPill.CenterY        = 554.0f;
+        MediaPill.WidthPx        = 196.0f;
+        MediaPill.HeightPx       = 28.0f;
         MediaPill.LabelText      = MediaMiniLabel;
         MediaPill.SelectedActive = Configuration.MediaPlaying;
         MediaPill.HoveredFocus   = (Configuration.HoveredCommand == HmiTouchCommand::ToggleMediaPlayback);
-        MediaPill.AccentTint     = { 0.76f, 0.62f, 1.00f, 1.0f };
-        MediaPill.TextScalePx    = 12.0f;
+        MediaPill.AccentTint     = Accent;
+        MediaPill.TextScalePx    = 9.8f;
         GraphicalInterfaceWidgets::AppendCommandCapsule(
             OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::ToggleMediaPlayback, MediaPill);
 
-        // Interactive Home / All-Apps page indicator dots (y = 538)
+        // Interactive Home / All-Apps page indicator dots (y = 582)
         GraphicalInterfaceWidgets::RegisterInteractiveZone(
-            &HitRegions_, HmiTouchCommand::OpenAndroidHomeScreen, 624.0f, 538.0f, 32.0f, 24.0f);
+            &HitRegions_, HmiTouchCommand::OpenAndroidHomeScreen, 624.0f, 582.0f, 32.0f, 24.0f);
         GraphicalInterfaceWidgets::RegisterInteractiveZone(
-            &HitRegions_, HmiTouchCommand::OpenAllAppsDrawer, 656.0f, 538.0f, 32.0f, 24.0f);
+            &HitRegions_, HmiTouchCommand::OpenAllAppsDrawer, 656.0f, 582.0f, 32.0f, 24.0f);
 
         PanelBoxParameters HomeDot {};
         HomeDot.CenterX        = 628.0f;
-        HomeDot.CenterY        = 538.0f;
-        HomeDot.WidthPx        = 22.0f;
-        HomeDot.HeightPx       = 6.0f;
-        HomeDot.CornerRadiusPx = 3.0f;
+        HomeDot.CenterY        = 582.0f;
+        HomeDot.WidthPx        = 18.0f;
+        HomeDot.HeightPx       = 5.0f;
+        HomeDot.CornerRadiusPx = 2.5f;
         HomeDot.PrimaryColor   = { 0.94f, 0.97f, 1.00f, 0.96f };
         HomeDot.SecondaryColor = HomeDot.PrimaryColor;
         ModularGaugeComponents::AppendRoundedPanel(OutBuffer, HomeDot);
 
         PanelBoxParameters DrawerDot = HomeDot;
         DrawerDot.CenterX        = 652.0f;
-        DrawerDot.WidthPx        = 7.0f;
-        DrawerDot.HeightPx       = 7.0f;
-        DrawerDot.CornerRadiusPx = 3.5f;
+        DrawerDot.WidthPx        = 6.0f;
+        DrawerDot.HeightPx       = 6.0f;
+        DrawerDot.CornerRadiusPx = 3.0f;
         DrawerDot.PrimaryColor   = { 0.52f, 0.62f, 0.78f, 0.72f };
         DrawerDot.SecondaryColor = DrawerDot.PrimaryColor;
         ModularGaugeComponents::AppendRoundedPanel(OutBuffer, DrawerDot);
 
-        // Floating Frosted Android Favorites Dock (5 favorite apps + 9-dot All Apps launcher button)
+        // Minimal Frosted Android Favorites Dock
         SurfaceContainerDescriptor DockTray {};
         DockTray.CenterX            = 640.0f;
-        DockTray.CenterY            = 602.0f;
+        DockTray.CenterY            = 622.0f;
         DockTray.WidthPx            = 616.0f;
-        DockTray.HeightPx           = 84.0f;
-        DockTray.CornerRadiusPx     = 30.0f;
-        DockTray.PrimaryTint        = { 0.092f, 0.114f, 0.168f, 0.78f };
-        DockTray.SecondaryTint      = { 0.064f, 0.080f, 0.124f, 0.86f };
-        DockTray.OutlineThicknessPx = 1.0f;
+        DockTray.HeightPx           = 58.0f;
+        DockTray.CornerRadiusPx     = 20.0f;
+        DockTray.PrimaryTint        = { 0.075f, 0.080f, 0.094f, 0.84f };
+        DockTray.SecondaryTint      = { 0.200f, 0.220f, 0.260f, 0.58f };
+        DockTray.OutlineThicknessPx = 0.9f;
         GraphicalInterfaceWidgets::AppendSurfaceContainer(OutBuffer, DockTray);
 
         struct DockEntry
@@ -820,16 +817,15 @@ void CenterConsoleHmiEncoder::EncodeAppLauncherPage(
             { ApplicationIconMotif::AppDrawerDots,   HmiTouchCommand::OpenAllAppsDrawer,       876.0f, false },
         }};
 
-        // Subtle dock divider before All-Apps drawer button
         ModularGaugeComponents::AppendOrientedBar(
-            OutBuffer, 816.0f, 578.0f, 816.0f, 626.0f, 1.0f, { 0.42f, 0.52f, 0.68f, 0.36f }, 0.0f);
+            OutBuffer, 816.0f, 604.0f, 816.0f, 640.0f, 0.8f, { 0.28f, 0.30f, 0.36f, 0.45f }, 0.0f);
 
         for (const auto& Item : kDockItems)
         {
             SquircleIconDescriptor DockIcon {};
             DockIcon.CenterX         = Item.CenterX;
-            DockIcon.CenterY         = 602.0f;
-            DockIcon.DimensionPx     = 58.0f;
+            DockIcon.CenterY         = 622.0f;
+            DockIcon.DimensionPx     = 42.0f;
             DockIcon.Motif           = Item.Motif;
             DockIcon.CaptionText     = "";
             DockIcon.HoveredFocus    = (Configuration.HoveredCommand == Item.Command);
@@ -843,7 +839,7 @@ void CenterConsoleHmiEncoder::EncodeAppLauncherPage(
     // --- SCREEN B: UNCLUTTERED FULL-SCREEN ANDROID ALL-APPS DRAWER GRID ---
     GraphicalInterfaceWidgets::AppendSearchFieldCapsule(
         OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::LaunchApplicationMarket,
-        640.0f, 84.0f, 440.0f, 44.0f, "Search applications",
+        640.0f, 72.0f, 360.0f, 32.0f, "Search applications",
         Configuration.HoveredCommand == HmiTouchCommand::LaunchApplicationMarket);
 
     for (size_t Idx = 0u; Idx < kHomeApps.size(); ++Idx)
@@ -853,7 +849,7 @@ void CenterConsoleHmiEncoder::EncodeAppLauncherPage(
         SquircleIconDescriptor Icon {};
         Icon.CenterX         = 140.0f + static_cast<float>(Col) * 200.0f;
         Icon.CenterY         = 186.0f + static_cast<float>(Row) * 150.0f;
-        Icon.DimensionPx     = 76.0f;
+        Icon.DimensionPx     = 56.0f;
         Icon.Motif           = kHomeApps[Idx].Motif;
         Icon.CaptionText     = kHomeApps[Idx].Caption;
         Icon.HoveredFocus    = (Configuration.HoveredCommand == kHomeApps[Idx].Command);
@@ -4049,43 +4045,45 @@ void CenterConsoleHmiEncoder::EncodeVehicleSensorsPage(
     const HmiInteractiveConfiguration& Configuration)
 {
     const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
+    ModularGaugeComponents::AppendStudioMeshViewport(
+        OutBuffer, 640.0f, 350.0f, 1260.0f, 620.0f, 0.0f, false, 0.0f);
+
     GraphicalInterfaceWidgets::AppendApplicationTopBar(
-        OutBuffer, HitRegions_, Typeface, 28.0f, 48.0f, 1224.0f,
+        OutBuffer, HitRegions_, Typeface, 24.0f, 42.0f, 1232.0f,
         "Vehicle Sensors & X-Ray", "LiDAR sweep, Parktronic cones, doors/trunk & 4-wheel steer",
         Configuration.HoveredCommand == HmiTouchCommand::AndroidNavigateBack, Accent);
 
     SurfaceContainerDescriptor LeftPane {};
-    LeftPane.CenterX        = 214.0f;
-    LeftPane.CenterY        = 378.0f;
-    LeftPane.WidthPx        = 372.0f;
-    LeftPane.HeightPx       = 532.0f;
-    LeftPane.CornerRadiusPx = 26.0f;
-    LeftPane.PrimaryTint    = { 0.086f, 0.102f, 0.142f, 0.98f };
-    LeftPane.SecondaryTint  = { 0.070f, 0.084f, 0.118f, 0.98f };
+    LeftPane.CenterX            = 162.0f;
+    LeftPane.CenterY            = 366.0f;
+    LeftPane.WidthPx            = 276.0f;
+    LeftPane.HeightPx           = 556.0f;
+    LeftPane.CornerRadiusPx     = 18.0f;
+    LeftPane.OutlineThicknessPx = 0.9f;
+    LeftPane.PrimaryTint        = { 0.075f, 0.080f, 0.094f, 0.88f };
+    LeftPane.SecondaryTint      = { 0.200f, 0.220f, 0.260f, 0.58f };
     GraphicalInterfaceWidgets::AppendSurfaceContainer(OutBuffer, LeftPane);
-
-    ModularGaugeComponents::AppendStudioMeshViewport(
-        OutBuffer, 834.0f, 326.0f, 836.0f, 428.0f, 26.0f, false, 0.14f);
 
     struct ToggleRow { const char* Label; bool On; HmiTouchCommand Cmd; float Y; };
     const std::array<ToggleRow, 5u> Rows {{
-        { "X-Ray LiDAR Sweep",  Configuration.SensorXrayActive,     HmiTouchCommand::SensorsToggleXrayScan,     158.0f },
-        { "Overhead Top View",  Configuration.SensorOverheadActive, HmiTouchCommand::SensorsToggleOverheadView, 224.0f },
-        { "Central Door Lock",  Configuration.DoorsLocked,          HmiTouchCommand::SensorsToggleDoorsLock,    290.0f },
-        { "Front Trunk Latch",  Configuration.FrunkOpen,            HmiTouchCommand::SensorsToggleFrunkLatch,   356.0f },
-        { "Rear Tailgate",      Configuration.TailgateOpen,         HmiTouchCommand::SensorsToggleTailgateLatch,422.0f },
+        { "X-Ray LiDAR Sweep",  Configuration.SensorXrayActive,     HmiTouchCommand::SensorsToggleXrayScan,     138.0f },
+        { "Overhead Top View",  Configuration.SensorOverheadActive, HmiTouchCommand::SensorsToggleOverheadView, 184.0f },
+        { "Central Door Lock",  Configuration.DoorsLocked,          HmiTouchCommand::SensorsToggleDoorsLock,    230.0f },
+        { "Front Trunk Latch",  Configuration.FrunkOpen,            HmiTouchCommand::SensorsToggleFrunkLatch,   276.0f },
+        { "Rear Tailgate",      Configuration.TailgateOpen,         HmiTouchCommand::SensorsToggleTailgateLatch,322.0f },
     }};
     for (const auto& Row : Rows)
     {
         CommandCapsuleDescriptor Btn {};
-        Btn.CenterX        = 214.0f;
+        Btn.CenterX        = 162.0f;
         Btn.CenterY        = Row.Y;
-        Btn.WidthPx        = 324.0f;
-        Btn.HeightPx       = 50.0f;
+        Btn.WidthPx        = 238.0f;
+        Btn.HeightPx       = 32.0f;
         Btn.LabelText      = Row.Label;
         Btn.SelectedActive = Row.On;
         Btn.HoveredFocus   = (Configuration.HoveredCommand == Row.Cmd);
         Btn.AccentTint     = Accent;
+        Btn.TextScalePx    = 10.5f;
         GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, Row.Cmd, Btn);
     }
 
@@ -4093,8 +4091,8 @@ void CenterConsoleHmiEncoder::EncodeVehicleSensorsPage(
     std::snprintf(SteerInfo, sizeof(SteerInfo), "Front %+.1f deg  |  Rear %+.1f deg  |  Heading %.0f deg",
         Configuration.FrontAxleSteerDegrees, Configuration.RearAxleSteerDegrees, Reading.HeadingDegrees);
     ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, SteerInfo, 834.0f, 588.0f, 13.5f,
-        { 0.86f, 0.92f, 1.00f, 0.95f }, TextHorizontalAlign::Center, 0.2f);
+        OutBuffer, Typeface, SteerInfo, 788.0f, 622.0f, 10.8f,
+        { 0.78f, 0.84f, 0.92f, 0.90f }, TextHorizontalAlign::Center, 0.15f);
 }
 
 void CenterConsoleHmiEncoder::EncodeTyreDiagnosticsPage(
@@ -4104,64 +4102,65 @@ void CenterConsoleHmiEncoder::EncodeTyreDiagnosticsPage(
     const HmiInteractiveConfiguration& Configuration)
 {
     const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
+    ModularGaugeComponents::AppendStudioMeshViewport(
+        OutBuffer, 640.0f, 344.0f, 1248.0f, 608.0f, 0.0f, false, 0.0f);
+
     GraphicalInterfaceWidgets::AppendApplicationTopBar(
-        OutBuffer, HitRegions_, Typeface, 28.0f, 48.0f, 1224.0f,
+        OutBuffer, HitRegions_, Typeface, 24.0f, 42.0f, 1232.0f,
         "Tyre & TPMS Diagnostics", "4-corner pressure, tread thermal telemetry & target calibration",
         Configuration.HoveredCommand == HmiTouchCommand::AndroidNavigateBack, Accent);
-
-    ModularGaugeComponents::AppendStudioMeshViewport(
-        OutBuffer, 640.0f, 342.0f, 540.0f, 420.0f, 28.0f, false, 0.14f);
 
     static constexpr std::array<const char*, 4u> kCornerNames {{
         "Front Left", "Front Right", "Rear Left", "Rear Right"
     }};
-    static constexpr std::array<float, 4u> kCardX {{ 186.0f, 1094.0f, 186.0f, 1094.0f }};
-    static constexpr std::array<float, 4u> kCardY {{ 224.0f, 224.0f, 456.0f, 456.0f }};
+    static constexpr std::array<float, 4u> kCardX {{ 136.0f, 1144.0f, 136.0f, 1144.0f }};
+    static constexpr std::array<float, 4u> kCardY {{ 214.0f, 214.0f, 420.0f, 420.0f }};
 
     for (size_t i = 0u; i < 4u; ++i)
     {
         const bool Sel = (Configuration.SelectedTyreCorner % 4u) == i;
         const HmiTouchCommand Cmd = static_cast<HmiTouchCommand>(
             static_cast<uint8_t>(HmiTouchCommand::TyreSelectCorner0) + static_cast<uint8_t>(i));
-        GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, Cmd, kCardX[i], kCardY[i], 304.0f, 198.0f);
+        GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, Cmd, kCardX[i], kCardY[i], 220.0f, 136.0f);
 
         SurfaceContainerDescriptor Card {};
         Card.CenterX            = kCardX[i];
         Card.CenterY            = kCardY[i];
-        Card.WidthPx            = 304.0f;
-        Card.HeightPx           = 198.0f;
-        Card.CornerRadiusPx     = 24.0f;
-        Card.OutlineThicknessPx = Sel ? 2.0f : 0.0f;
-        Card.PrimaryTint        = Sel ? RgbaColor { 0.13f, 0.17f, 0.24f, 0.98f } : RgbaColor { 0.088f, 0.104f, 0.145f, 0.96f };
-        Card.SecondaryTint      = { 0.070f, 0.084f, 0.118f, 0.98f };
+        Card.WidthPx            = 220.0f;
+        Card.HeightPx           = 136.0f;
+        Card.CornerRadiusPx     = 16.0f;
+        Card.OutlineThicknessPx = Sel ? 1.5f : 0.9f;
+        Card.PrimaryTint        = Sel ? RgbaColor { 0.135f, 0.145f, 0.175f, 0.94f } : RgbaColor { 0.075f, 0.080f, 0.094f, 0.88f };
+        Card.SecondaryTint      = Sel ? Accent : RgbaColor { 0.200f, 0.220f, 0.260f, 0.58f };
         GraphicalInterfaceWidgets::AppendSurfaceContainer(OutBuffer, Card);
 
         ModularGaugeComponents::AppendCharacterRun(
-            OutBuffer, Typeface, kCornerNames[i], kCardX[i] - 124.0f, kCardY[i] - 66.0f, 15.0f,
-            Sel ? Accent : RgbaColor { 0.94f, 0.96f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.2f);
+            OutBuffer, Typeface, kCornerNames[i], kCardX[i] - 90.0f, kCardY[i] - 44.0f, 11.2f,
+            Sel ? Accent : RgbaColor { 0.94f, 0.96f, 1.00f, 0.98f }, TextHorizontalAlign::Left, 0.15f);
 
         char PsiText[32] {};
         std::snprintf(PsiText, sizeof(PsiText), "%.2f bar  (tgt %.1f)",
             Reading.Corners[i].PressureBar, Configuration.TyreTargetPressuresBar[i]);
         ModularGaugeComponents::AppendCharacterRun(
-            OutBuffer, Typeface, PsiText, kCardX[i] - 124.0f, kCardY[i] - 20.0f, 16.0f,
-            { 0.96f, 0.98f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.2f);
+            OutBuffer, Typeface, PsiText, kCardX[i] - 90.0f, kCardY[i] - 12.0f, 13.5f,
+            { 0.96f, 0.98f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.15f);
 
         char ThermalText[40] {};
         std::snprintf(ThermalText, sizeof(ThermalText), "Tread %.0f C  |  Rotor %.0f C",
             Reading.Corners[i].TreadTemperatureCelsius, Reading.Corners[i].BrakeTemperatureCelsius);
         ModularGaugeComponents::AppendCharacterRun(
-            OutBuffer, Typeface, ThermalText, kCardX[i] - 124.0f, kCardY[i] + 24.0f, 12.5f,
-            { 0.72f, 0.80f, 0.92f, 0.92f }, TextHorizontalAlign::Left, 0.2f);
+            OutBuffer, Typeface, ThermalText, kCardX[i] - 90.0f, kCardY[i] + 22.0f, 10.0f,
+            { 0.68f, 0.74f, 0.82f, 0.90f }, TextHorizontalAlign::Left, 0.12f);
     }
 
     CommandCapsuleDescriptor DecBtn {};
-    DecBtn.CenterX      = 500.0f;
-    DecBtn.CenterY      = 606.0f;
-    DecBtn.WidthPx      = 128.0f;
-    DecBtn.HeightPx     = 42.0f;
+    DecBtn.CenterX      = 516.0f;
+    DecBtn.CenterY      = 622.0f;
+    DecBtn.WidthPx      = 112.0f;
+    DecBtn.HeightPx     = 30.0f;
     DecBtn.LabelText    = "- 0.1 bar";
     DecBtn.AccentTint   = Accent;
+    DecBtn.TextScalePx  = 10.2f;
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::TyrePressureDecrease, DecBtn);
 
     CommandCapsuleDescriptor ResetBtn = DecBtn;
@@ -4170,7 +4169,7 @@ void CenterConsoleHmiEncoder::EncodeTyreDiagnosticsPage(
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::TyreResetCalibration, ResetBtn);
 
     CommandCapsuleDescriptor IncBtn = DecBtn;
-    IncBtn.CenterX   = 780.0f;
+    IncBtn.CenterX   = 764.0f;
     IncBtn.LabelText = "+ 0.1 bar";
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::TyrePressureIncrease, IncBtn);
 }
@@ -4183,7 +4182,7 @@ void CenterConsoleHmiEncoder::EncodeOsSettingsPage(
 {
     const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
     GraphicalInterfaceWidgets::AppendApplicationTopBar(
-        OutBuffer, HitRegions_, Typeface, 28.0f, 48.0f, 1224.0f,
+        OutBuffer, HitRegions_, Typeface, 24.0f, 42.0f, 1232.0f,
         "Android 14 OS Settings", "Display wallpaper, motion cadence, ambient lock & security",
         Configuration.HoveredCommand == HmiTouchCommand::AndroidNavigateBack, Accent);
 
@@ -4195,39 +4194,40 @@ void CenterConsoleHmiEncoder::EncodeOsSettingsPage(
     }};
 
     AppendRowSettingContainer(
-        OutBuffer, Typeface, 640.0f, 180.0f, 1200.0f, 92.0f,
+        OutBuffer, Typeface, 640.0f, 136.0f, 1232.0f, 58.0f,
         "Aurora Silk Wallpaper", kWallpaperNames[Configuration.OsWallpaperIndex % 4u]);
     CommandCapsuleDescriptor WpBtn {};
-    WpBtn.CenterX       = 1120.0f;
-    WpBtn.CenterY       = 180.0f;
-    WpBtn.WidthPx       = 184.0f;
-    WpBtn.HeightPx      = 42.0f;
+    WpBtn.CenterX       = 1146.0f;
+    WpBtn.CenterY       = 136.0f;
+    WpBtn.WidthPx       = 164.0f;
+    WpBtn.HeightPx      = 32.0f;
     WpBtn.LabelText     = "Cycle wallpaper";
     WpBtn.FilledPrimary = true;
     WpBtn.AccentTint    = Accent;
+    WpBtn.TextScalePx   = 10.5f;
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemCycleWallpaper, WpBtn);
 
     AppendRowSettingContainer(
-        OutBuffer, Typeface, 640.0f, 294.0f, 1200.0f, 92.0f,
+        OutBuffer, Typeface, 640.0f, 208.0f, 1232.0f, 58.0f,
         "System Motion Scale", kSpeedNames[Configuration.OsAnimSpeedIndex % 3u]);
     CommandCapsuleDescriptor SpBtn = WpBtn;
-    SpBtn.CenterY       = 294.0f;
+    SpBtn.CenterY       = 208.0f;
     SpBtn.FilledPrimary = false;
     SpBtn.LabelText     = "Cycle speed";
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemCycleAnimSpeed, SpBtn);
 
     AppendRowSettingContainer(
-        OutBuffer, Typeface, 640.0f, 408.0f, 1200.0f, 92.0f,
+        OutBuffer, Typeface, 640.0f, 280.0f, 1232.0f, 58.0f,
         "Lock & Screensaver Security", "Test boot animation, lock screen or OLED screensaver");
     CommandCapsuleDescriptor LockBtn = SpBtn;
-    LockBtn.CenterX   = 920.0f;
-    LockBtn.CenterY   = 408.0f;
+    LockBtn.CenterX   = 964.0f;
+    LockBtn.CenterY   = 280.0f;
     LockBtn.LabelText = "Lock screen";
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemLockScreenNow, LockBtn);
 
     CommandCapsuleDescriptor BootBtn = SpBtn;
-    BootBtn.CenterX   = 1120.0f;
-    BootBtn.CenterY   = 408.0f;
+    BootBtn.CenterX   = 1146.0f;
+    BootBtn.CenterY   = 280.0f;
     BootBtn.LabelText = "Replay boot";
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemReplayBoot, BootBtn);
 }

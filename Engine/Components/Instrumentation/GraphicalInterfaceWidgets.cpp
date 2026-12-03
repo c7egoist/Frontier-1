@@ -259,12 +259,12 @@ void GraphicalInterfaceWidgets::AppendSurfaceContainer(
     {
         PanelBoxParameters Shadow {};
         Shadow.CenterX        = Descriptor.CenterX;
-        Shadow.CenterY        = Descriptor.CenterY + 4.0f;
-        Shadow.WidthPx        = Descriptor.WidthPx + 4.0f;
-        Shadow.HeightPx       = Descriptor.HeightPx + 4.0f;
-        Shadow.CornerRadiusPx = Descriptor.CornerRadiusPx + 2.0f;
-        Shadow.PrimaryColor   = { 0.0f, 0.0f, 0.0f, 0.28f };
-        Shadow.SecondaryColor = { 0.0f, 0.0f, 0.0f, 0.28f };
+        Shadow.CenterY        = Descriptor.CenterY + 3.0f;
+        Shadow.WidthPx        = Descriptor.WidthPx + 2.0f;
+        Shadow.HeightPx       = Descriptor.HeightPx + 2.0f;
+        Shadow.CornerRadiusPx = Descriptor.CornerRadiusPx + 1.0f;
+        Shadow.PrimaryColor   = { 0.0f, 0.0f, 0.0f, 0.24f };
+        Shadow.SecondaryColor = { 0.0f, 0.0f, 0.0f, 0.24f };
         ModularGaugeComponents::AppendRoundedPanel(OutBuffer, Shadow);
     }
 
@@ -293,51 +293,42 @@ void GraphicalInterfaceWidgets::AppendCommandCapsule(
         Descriptor.CenterX, Descriptor.CenterY,
         Descriptor.WidthPx, Descriptor.HeightPx);
 
-    const float HoverLift = Descriptor.HoveredFocus ? 0.06f : 0.0f;
-    RgbaColor FillTop {};
-    RgbaColor FillBot {};
+    const float HoverLift = Descriptor.HoveredFocus ? 0.035f : 0.0f;
+    RgbaColor FillCol {};
+    RgbaColor BorderCol {};
     RgbaColor TextCol {};
+    float BorderPx = 0.8f;
 
     if (Descriptor.FilledPrimary)
     {
-        FillTop = {
-            std::min(1.0f, Descriptor.AccentTint.Red + HoverLift),
-            std::min(1.0f, Descriptor.AccentTint.Green + HoverLift),
-            std::min(1.0f, Descriptor.AccentTint.Blue + HoverLift),
-            1.0f
-        };
-        FillBot = {
-            Descriptor.AccentTint.Red * 0.86f,
-            Descriptor.AccentTint.Green * 0.86f,
-            Descriptor.AccentTint.Blue * 0.86f,
-            1.0f
-        };
-        const float Luma = 0.299f * FillTop.Red + 0.587f * FillTop.Green + 0.114f * FillTop.Blue;
-        TextCol = (Luma > 0.56f)
-            ? RgbaColor{ 0.04f, 0.09f, 0.18f, 1.0f }
-            : RgbaColor{ 0.98f, 0.99f, 1.00f, 1.0f };
+        FillCol   = { 0.145f + HoverLift, 0.155f + HoverLift, 0.180f + HoverLift, 0.96f };
+        BorderCol = { 0.34f, 0.37f, 0.44f, 0.88f };
+        BorderPx  = 1.0f;
+        TextCol   = { 0.96f, 0.97f, 0.99f, 1.00f };
     }
     else if (Descriptor.SelectedActive)
     {
-        FillTop = {
-            0.12f + Descriptor.AccentTint.Red * 0.24f + HoverLift,
-            0.15f + Descriptor.AccentTint.Green * 0.24f + HoverLift,
-            0.22f + Descriptor.AccentTint.Blue * 0.26f + HoverLift,
-            0.98f
+        FillCol = {
+            0.125f + Descriptor.AccentTint.Red * 0.10f + HoverLift,
+            0.135f + Descriptor.AccentTint.Green * 0.10f + HoverLift,
+            0.165f + Descriptor.AccentTint.Blue * 0.10f + HoverLift,
+            0.95f
         };
-        FillBot = FillTop;
-        TextCol = {
-            std::min(1.0f, 0.55f + Descriptor.AccentTint.Red * 0.45f),
-            std::min(1.0f, 0.62f + Descriptor.AccentTint.Green * 0.38f),
-            std::min(1.0f, 0.72f + Descriptor.AccentTint.Blue * 0.32f),
-            1.0f
+        BorderCol = {
+            0.28f + Descriptor.AccentTint.Red * 0.22f,
+            0.30f + Descriptor.AccentTint.Green * 0.22f,
+            0.36f + Descriptor.AccentTint.Blue * 0.22f,
+            0.82f
         };
+        BorderPx  = 0.95f;
+        TextCol   = { 0.94f, 0.96f, 0.99f, 1.0f };
     }
     else
     {
-        FillTop = { 0.145f + HoverLift, 0.172f + HoverLift, 0.232f + HoverLift, 0.96f };
-        FillBot = { 0.125f + HoverLift, 0.150f + HoverLift, 0.205f + HoverLift, 0.96f };
-        TextCol = { 0.86f, 0.90f, 0.96f, 0.96f };
+        FillCol   = { 0.082f + HoverLift, 0.088f + HoverLift, 0.104f + HoverLift, 0.88f };
+        BorderCol = { 0.20f, 0.22f, 0.26f, 0.58f };
+        BorderPx  = Descriptor.HoveredFocus ? 1.0f : 0.8f;
+        TextCol   = { 0.72f, 0.76f, 0.82f, 0.92f };
     }
 
     PanelBoxParameters Capsule {};
@@ -346,10 +337,9 @@ void GraphicalInterfaceWidgets::AppendCommandCapsule(
     Capsule.WidthPx           = Descriptor.WidthPx;
     Capsule.HeightPx          = Descriptor.HeightPx;
     Capsule.CornerRadiusPx    = 0.5f * Descriptor.HeightPx;
-    Capsule.BorderThicknessPx = Descriptor.HoveredFocus ? 1.2f : 0.0f;
-    Capsule.Gradient          = BoxGradientDirection::VerticalLinear;
-    Capsule.PrimaryColor      = FillTop;
-    Capsule.SecondaryColor    = FillBot;
+    Capsule.BorderThicknessPx = BorderPx;
+    Capsule.PrimaryColor      = FillCol;
+    Capsule.SecondaryColor    = BorderCol;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, Capsule);
 
     if (!Descriptor.LabelText.empty())
@@ -357,7 +347,7 @@ void GraphicalInterfaceWidgets::AppendCommandCapsule(
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, Descriptor.LabelText,
             Descriptor.CenterX, Descriptor.CenterY,
-            Descriptor.TextScalePx, TextCol, TextHorizontalAlign::Center, 0.3f);
+            Descriptor.TextScalePx, TextCol, TextHorizontalAlign::Center, 0.15f);
     }
 }
 
@@ -377,36 +367,38 @@ void GraphicalInterfaceWidgets::AppendFilterChip(
 {
     RegisterInteractiveZone(OutHitRegions, Command, CenterX, CenterY, WidthPx, HeightPx);
 
-    const float HoverAdd = HoveredFocus ? 0.05f : 0.0f;
+    const float HoverAdd = HoveredFocus ? 0.03f : 0.0f;
     PanelBoxParameters Chip {};
     Chip.CenterX           = CenterX;
     Chip.CenterY           = CenterY;
     Chip.WidthPx           = WidthPx;
     Chip.HeightPx          = HeightPx;
     Chip.CornerRadiusPx    = 0.5f * HeightPx;
-    Chip.BorderThicknessPx = SelectedActive ? 0.0f : 1.1f;
+    Chip.BorderThicknessPx = SelectedActive ? 1.0f : 0.8f;
     Chip.PrimaryColor      = SelectedActive
-        ? RgbaColor{ 0.14f + AccentTint.Red * 0.24f + HoverAdd, 0.18f + AccentTint.Green * 0.24f + HoverAdd, 0.26f + AccentTint.Blue * 0.26f + HoverAdd, 0.98f }
-        : RgbaColor{ 0.12f + HoverAdd, 0.14f + HoverAdd, 0.19f + HoverAdd, 0.92f };
-    Chip.SecondaryColor    = SelectedActive ? Chip.PrimaryColor : RgbaColor{ 0.28f, 0.33f, 0.42f, 0.70f };
+        ? RgbaColor{ 0.145f + HoverAdd, 0.155f + HoverAdd, 0.180f + HoverAdd, 0.96f }
+        : RgbaColor{ 0.082f + HoverAdd, 0.088f + HoverAdd, 0.104f + HoverAdd, 0.82f };
+    Chip.SecondaryColor    = SelectedActive
+        ? RgbaColor{ 0.32f + AccentTint.Red * 0.18f, 0.34f + AccentTint.Green * 0.18f, 0.40f + AccentTint.Blue * 0.18f, 0.85f }
+        : RgbaColor{ 0.20f, 0.22f, 0.26f, 0.52f };
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, Chip);
 
     const RgbaColor TextTint = SelectedActive
-        ? RgbaColor{ 0.84f + AccentTint.Red * 0.16f, 0.90f + AccentTint.Green * 0.10f, 1.00f, 1.0f }
-        : RgbaColor{ 0.76f, 0.81f, 0.90f, 0.94f };
+        ? RgbaColor{ 0.96f, 0.97f, 0.99f, 1.0f }
+        : RgbaColor{ 0.68f, 0.72f, 0.78f, 0.90f };
 
     if (SelectedActive)
     {
-        AppendCheckmarkSymbol(OutBuffer, CenterX - 0.5f * WidthPx + 17.0f, CenterY, 0.86f, TextTint);
+        AppendCheckmarkSymbol(OutBuffer, CenterX - 0.5f * WidthPx + 14.0f, CenterY, 0.68f, AccentTint);
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, LabelText,
-            CenterX + 7.0f, CenterY, 13.0f, TextTint, TextHorizontalAlign::Center, 0.2f);
+            CenterX + 5.0f, CenterY, 10.5f, TextTint, TextHorizontalAlign::Center, 0.12f);
     }
     else
     {
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, LabelText,
-            CenterX, CenterY, 13.0f, TextTint, TextHorizontalAlign::Center, 0.2f);
+            CenterX, CenterY, 10.5f, TextTint, TextHorizontalAlign::Center, 0.12f);
     }
 }
 
@@ -416,43 +408,36 @@ void GraphicalInterfaceWidgets::AppendToggleSwitch(
     HmiTouchCommand                    Command,
     const ToggleSwitchDescriptor&      Descriptor)
 {
-    RegisterInteractiveZone(OutHitRegions, Command, Descriptor.CenterX, Descriptor.CenterY, 60.0f, 36.0f);
+    RegisterInteractiveZone(OutHitRegions, Command, Descriptor.CenterX, Descriptor.CenterY, 48.0f, 30.0f);
 
     PanelBoxParameters Track {};
     Track.CenterX           = Descriptor.CenterX;
     Track.CenterY           = Descriptor.CenterY;
-    Track.WidthPx           = 52.0f;
-    Track.HeightPx          = 28.0f;
-    Track.CornerRadiusPx    = 14.0f;
-    Track.BorderThicknessPx = Descriptor.EngagedActive ? 0.0f : 1.8f;
+    Track.WidthPx           = 40.0f;
+    Track.HeightPx          = 22.0f;
+    Track.CornerRadiusPx    = 11.0f;
+    Track.BorderThicknessPx = Descriptor.EngagedActive ? 0.0f : 1.2f;
     Track.PrimaryColor      = Descriptor.EngagedActive
         ? Descriptor.ActiveTrackTint
-        : RgbaColor{ 0.17f, 0.20f, 0.26f, 1.0f };
+        : RgbaColor{ 0.12f, 0.13f, 0.16f, 1.0f };
     Track.SecondaryColor    = Descriptor.EngagedActive
         ? Track.PrimaryColor
-        : RgbaColor{ 0.48f, 0.54f, 0.65f, 0.95f };
+        : RgbaColor{ 0.32f, 0.35f, 0.42f, 0.92f };
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, Track);
 
-    const float ThumbOffset = Descriptor.EngagedActive ? 12.0f : -12.0f;
-    const float ThumbRadius = Descriptor.EngagedActive ? 10.5f : 8.0f;
+    const float ThumbOffset = Descriptor.EngagedActive ? 9.0f : -9.0f;
+    const float ThumbRadius = Descriptor.EngagedActive ? 8.2f : 6.5f;
     if (Descriptor.HoveredFocus)
     {
         AppendFilledDisc(
-            OutBuffer, Descriptor.CenterX + ThumbOffset, Descriptor.CenterY, 16.0f,
-            { Descriptor.ActiveTrackTint.Red, Descriptor.ActiveTrackTint.Green, Descriptor.ActiveTrackTint.Blue, 0.18f });
+            OutBuffer, Descriptor.CenterX + ThumbOffset, Descriptor.CenterY, 13.0f,
+            { Descriptor.ActiveTrackTint.Red, Descriptor.ActiveTrackTint.Green, Descriptor.ActiveTrackTint.Blue, 0.16f });
     }
     AppendFilledDisc(
         OutBuffer, Descriptor.CenterX + ThumbOffset, Descriptor.CenterY, ThumbRadius,
         Descriptor.EngagedActive
-            ? RgbaColor{ 0.04f, 0.12f, 0.24f, 1.0f }
-            : RgbaColor{ 0.64f, 0.70f, 0.80f, 1.0f });
-
-    if (Descriptor.EngagedActive)
-    {
-        AppendCheckmarkSymbol(
-            OutBuffer, Descriptor.CenterX + ThumbOffset, Descriptor.CenterY, 0.72f,
-            Descriptor.ActiveTrackTint);
-    }
+            ? RgbaColor{ 0.06f, 0.08f, 0.12f, 1.0f }
+            : RgbaColor{ 0.64f, 0.68f, 0.76f, 1.0f });
 }
 
 void GraphicalInterfaceWidgets::AppendContinuousSlider(
@@ -466,23 +451,22 @@ void GraphicalInterfaceWidgets::AppendContinuousSlider(
 
     ModularGaugeComponents::AppendOrientedBar(
         OutBuffer, LeftX, Descriptor.CenterY, RightX, Descriptor.CenterY,
-        3.2f, { 0.20f, 0.24f, 0.32f, 1.0f }, 3.2f);
+        2.2f, { 0.20f, 0.22f, 0.28f, 1.0f }, 2.2f);
 
     if (Clamped01 > 0.01f)
     {
         ModularGaugeComponents::AppendOrientedBar(
             OutBuffer, LeftX, Descriptor.CenterY, KnobX, Descriptor.CenterY,
-            4.2f, Descriptor.ActiveTrackTint, 4.2f);
+            2.8f, Descriptor.ActiveTrackTint, 2.8f);
     }
 
     if (Descriptor.HoveredFocus)
     {
         AppendFilledDisc(
-            OutBuffer, KnobX, Descriptor.CenterY, 15.0f,
-            { Descriptor.ActiveTrackTint.Red, Descriptor.ActiveTrackTint.Green, Descriptor.ActiveTrackTint.Blue, 0.22f });
+            OutBuffer, KnobX, Descriptor.CenterY, 11.0f,
+            { Descriptor.ActiveTrackTint.Red, Descriptor.ActiveTrackTint.Green, Descriptor.ActiveTrackTint.Blue, 0.20f });
     }
-    AppendFilledDisc(OutBuffer, KnobX, Descriptor.CenterY, 9.5f, Descriptor.ActiveTrackTint);
-    AppendFilledDisc(OutBuffer, KnobX, Descriptor.CenterY, 4.0f, { 0.98f, 0.99f, 1.0f, 1.0f });
+    AppendFilledDisc(OutBuffer, KnobX, Descriptor.CenterY, 6.5f, { 0.95f, 0.96f, 0.99f, 1.0f });
 }
 
 void GraphicalInterfaceWidgets::AppendSearchFieldCapsule(
@@ -505,35 +489,34 @@ void GraphicalInterfaceWidgets::AppendSearchFieldCapsule(
     SearchBox.WidthPx           = WidthPx;
     SearchBox.HeightPx          = HeightPx;
     SearchBox.CornerRadiusPx    = 0.5f * HeightPx;
-    SearchBox.BorderThicknessPx = HoveredFocus ? 1.2f : 0.0f;
+    SearchBox.BorderThicknessPx = 0.9f;
     SearchBox.PrimaryColor      = HoveredFocus
-        ? RgbaColor{ 0.18f, 0.22f, 0.30f, 0.98f }
-        : RgbaColor{ 0.14f, 0.17f, 0.24f, 0.96f };
-    SearchBox.SecondaryColor    = { 0.42f, 0.64f, 0.96f, 0.85f };
+        ? RgbaColor{ 0.14f, 0.15f, 0.18f, 0.95f }
+        : RgbaColor{ 0.085f, 0.092f, 0.108f, 0.90f };
+    SearchBox.SecondaryColor    = { 0.24f, 0.27f, 0.33f, 0.72f };
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, SearchBox);
 
-    // Magnifying glass vector icon
-    const float IconCx = CenterX - 0.5f * WidthPx + 22.0f;
-    const float IconCy = CenterY - 1.0f;
+    const float IconCx = CenterX - 0.5f * WidthPx + 18.0f;
+    const float IconCy = CenterY - 0.5f;
     RadialArcParameters Lens {};
     Lens.CenterX          = IconCx;
     Lens.CenterY          = IconCy;
-    Lens.InnerRadiusPx    = 5.2f;
-    Lens.OuterRadiusPx    = 7.0f;
+    Lens.InnerRadiusPx    = 4.0f;
+    Lens.OuterRadiusPx    = 5.4f;
     Lens.StartAngleRad    = 0.0f;
     Lens.SweepAngleRad    = 2.0f * PiConst;
     Lens.RoundCapsEnabled = false;
-    Lens.StartColor       = { 0.72f, 0.78f, 0.88f, 0.95f };
+    Lens.StartColor       = { 0.68f, 0.72f, 0.78f, 0.92f };
     Lens.EndColor         = Lens.StartColor;
     ModularGaugeComponents::AppendRadialArc(OutBuffer, Lens);
     ModularGaugeComponents::AppendOrientedBar(
-        OutBuffer, IconCx + 4.8f, IconCy + 4.8f, IconCx + 9.2f, IconCy + 9.2f,
-        1.7f, { 0.72f, 0.78f, 0.88f, 0.95f }, 0.8f);
+        OutBuffer, IconCx + 3.8f, IconCy + 3.8f, IconCx + 7.2f, IconCy + 7.2f,
+        1.4f, { 0.68f, 0.72f, 0.78f, 0.92f }, 0.7f);
 
     ModularGaugeComponents::AppendCharacterRun(
         OutBuffer, Typeface, PlaceholderText,
-        CenterX - 0.5f * WidthPx + 42.0f, CenterY, 13.5f,
-        { 0.66f, 0.72f, 0.82f, 0.92f }, TextHorizontalAlign::Left, 0.2f);
+        CenterX - 0.5f * WidthPx + 34.0f, CenterY, 10.8f,
+        { 0.62f, 0.66f, 0.74f, 0.90f }, TextHorizontalAlign::Left, 0.15f);
 }
 
 void GraphicalInterfaceWidgets::AppendDegreeTemperatureText(
@@ -590,9 +573,9 @@ void GraphicalInterfaceWidgets::AppendTopStatusHeaderBar(
     const ProceduralTypefaceSheet& Typeface,
     const TopStatusBarDescriptor&  Descriptor)
 {
-    const float BarHeight = 34.0f;
+    const float BarHeight = 28.0f;
     const float MidY      = Descriptor.OriginY + 0.5f * BarHeight;
-    const RgbaColor IconTint { 0.88f, 0.92f, 0.98f, 0.95f };
+    const RgbaColor IconTint { 0.84f, 0.87f, 0.92f, 0.92f };
 
     PanelBoxParameters TopScrim {};
     TopScrim.CenterX        = Descriptor.OriginX + 0.5f * Descriptor.WidthPx;
@@ -600,94 +583,91 @@ void GraphicalInterfaceWidgets::AppendTopStatusHeaderBar(
     TopScrim.WidthPx        = Descriptor.WidthPx;
     TopScrim.HeightPx       = BarHeight;
     TopScrim.CornerRadiusPx = 0.0f;
-    TopScrim.PrimaryColor   = { 0.035f, 0.045f, 0.070f, 0.72f };
+    TopScrim.PrimaryColor   = { 0.032f, 0.036f, 0.044f, 0.74f };
     TopScrim.SecondaryColor = TopScrim.PrimaryColor;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, TopScrim);
 
-    // Left: Clock + Date
     ModularGaugeComponents::AppendCharacterRun(
         OutBuffer, Typeface, Descriptor.ClockText,
-        Descriptor.OriginX + 24.0f, MidY, 14.0f, IconTint, TextHorizontalAlign::Left, 0.3f);
+        Descriptor.OriginX + 20.0f, MidY, 10.8f, IconTint, TextHorizontalAlign::Left, 0.2f);
     ModularGaugeComponents::AppendCharacterRun(
         OutBuffer, Typeface, Descriptor.DateText,
-        Descriptor.OriginX + 88.0f, MidY, 12.5f,
-        { 0.66f, 0.73f, 0.84f, 0.90f }, TextHorizontalAlign::Left, 0.2f);
+        Descriptor.OriginX + 68.0f, MidY, 9.8f,
+        { 0.58f, 0.63f, 0.72f, 0.86f }, TextHorizontalAlign::Left, 0.15f);
 
-    // Center subtle vehicle summary capsule
     if (!Descriptor.CenterStatusText.empty())
     {
         PanelBoxParameters StatusCapsule {};
-        StatusCapsule.CenterX        = Descriptor.OriginX + 0.5f * Descriptor.WidthPx;
-        StatusCapsule.CenterY        = MidY;
-        StatusCapsule.WidthPx        = 196.0f;
-        StatusCapsule.HeightPx       = 22.0f;
-        StatusCapsule.CornerRadiusPx = 11.0f;
-        StatusCapsule.PrimaryColor   = { 0.11f, 0.14f, 0.20f, 0.82f };
-        StatusCapsule.SecondaryColor = StatusCapsule.PrimaryColor;
+        StatusCapsule.CenterX           = Descriptor.OriginX + 0.5f * Descriptor.WidthPx;
+        StatusCapsule.CenterY           = MidY;
+        StatusCapsule.WidthPx           = 148.0f;
+        StatusCapsule.HeightPx          = 18.0f;
+        StatusCapsule.CornerRadiusPx    = 9.0f;
+        StatusCapsule.BorderThicknessPx = 0.7f;
+        StatusCapsule.PrimaryColor      = { 0.085f, 0.092f, 0.108f, 0.84f };
+        StatusCapsule.SecondaryColor    = { 0.22f, 0.24f, 0.28f, 0.65f };
         ModularGaugeComponents::AppendRoundedPanel(OutBuffer, StatusCapsule);
 
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, Descriptor.CenterStatusText,
-            Descriptor.OriginX + 0.5f * Descriptor.WidthPx, MidY, 11.5f,
-            { 0.78f, 0.86f, 0.98f, 0.94f }, TextHorizontalAlign::Center, 0.2f);
+            Descriptor.OriginX + 0.5f * Descriptor.WidthPx, MidY, 9.5f,
+            { 0.76f, 0.80f, 0.88f, 0.92f }, TextHorizontalAlign::Center, 0.15f);
     }
 
-    const float RightEdge = Descriptor.OriginX + Descriptor.WidthPx - 22.0f;
+    const float RightEdge = Descriptor.OriginX + Descriptor.WidthPx - 18.0f;
 
-    // Right 1: Battery capsule + percentage
     char BatBuf[12] {};
     std::snprintf(BatBuf, sizeof(BatBuf), "%u%%", std::min(100u, Descriptor.BatteryPercent));
     ModularGaugeComponents::AppendCharacterRun(
         OutBuffer, Typeface, BatBuf,
-        RightEdge - 34.0f, MidY, 12.5f, IconTint, TextHorizontalAlign::Right, 0.2f);
+        RightEdge - 28.0f, MidY, 9.8f, IconTint, TextHorizontalAlign::Right, 0.15f);
 
-    const float BatCx = RightEdge - 14.0f;
+    const float BatCx = RightEdge - 11.0f;
     PanelBoxParameters BatShell {};
     BatShell.CenterX           = BatCx;
     BatShell.CenterY           = MidY;
-    BatShell.WidthPx           = 23.0f;
-    BatShell.HeightPx          = 12.0f;
-    BatShell.CornerRadiusPx    = 3.2f;
-    BatShell.BorderThicknessPx = 1.3f;
-    BatShell.PrimaryColor      = { 0.10f, 0.14f, 0.20f, 0.9f };
+    BatShell.WidthPx           = 19.0f;
+    BatShell.HeightPx          = 10.0f;
+    BatShell.CornerRadiusPx    = 2.8f;
+    BatShell.BorderThicknessPx = 1.0f;
+    BatShell.PrimaryColor      = { 0.08f, 0.10f, 0.14f, 0.9f };
     BatShell.SecondaryColor    = IconTint;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, BatShell);
 
     PanelBoxParameters BatCap {};
-    BatCap.CenterX        = BatCx + 12.8f;
+    BatCap.CenterX        = BatCx + 10.5f;
     BatCap.CenterY        = MidY;
-    BatCap.WidthPx        = 2.4f;
-    BatCap.HeightPx       = 5.5f;
-    BatCap.CornerRadiusPx = 1.0f;
+    BatCap.WidthPx        = 2.0f;
+    BatCap.HeightPx       = 4.5f;
+    BatCap.CornerRadiusPx = 0.8f;
     BatCap.PrimaryColor   = IconTint;
     BatCap.SecondaryColor = IconTint;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, BatCap);
 
     const float FillFrac = std::clamp(static_cast<float>(Descriptor.BatteryPercent) / 100.0f, 0.08f, 1.0f);
-    const float FillW    = 18.0f * FillFrac;
+    const float FillW    = 14.5f * FillFrac;
     PanelBoxParameters BatFill {};
-    BatFill.CenterX        = BatCx - 9.0f + 0.5f * FillW;
+    BatFill.CenterX        = BatCx - 7.2f + 0.5f * FillW;
     BatFill.CenterY        = MidY;
     BatFill.WidthPx        = FillW;
-    BatFill.HeightPx       = 7.6f;
-    BatFill.CornerRadiusPx = 1.8f;
-    BatFill.PrimaryColor   = { 0.42f, 0.92f, 0.66f, 1.0f };
+    BatFill.HeightPx       = 6.2f;
+    BatFill.CornerRadiusPx = 1.4f;
+    BatFill.PrimaryColor   = { 0.36f, 0.82f, 0.56f, 1.0f };
     BatFill.SecondaryColor = BatFill.PrimaryColor;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, BatFill);
 
-    // Right 2: Wi-Fi 3-arc fan
     if (Descriptor.WirelessConnected)
     {
-        const float WifiCx = RightEdge - 86.0f;
-        const float WifiCy = MidY + 5.0f;
-        AppendFilledDisc(OutBuffer, WifiCx, WifiCy, 1.8f, IconTint);
+        const float WifiCx = RightEdge - 70.0f;
+        const float WifiCy = MidY + 4.0f;
+        AppendFilledDisc(OutBuffer, WifiCx, WifiCy, 1.4f, IconTint);
         for (int Ring = 1; Ring <= 2; ++Ring)
         {
             RadialArcParameters WifiArc {};
             WifiArc.CenterX          = WifiCx;
             WifiArc.CenterY          = WifiCy;
-            WifiArc.InnerRadiusPx    = static_cast<float>(Ring) * 4.2f;
-            WifiArc.OuterRadiusPx    = static_cast<float>(Ring) * 4.2f + 1.6f;
+            WifiArc.InnerRadiusPx    = static_cast<float>(Ring) * 3.4f;
+            WifiArc.OuterRadiusPx    = static_cast<float>(Ring) * 3.4f + 1.3f;
             WifiArc.StartAngleRad    = -132.0f * DegToRad;
             WifiArc.SweepAngleRad    = 84.0f * DegToRad;
             WifiArc.RoundCapsEnabled = true;
@@ -697,21 +677,20 @@ void GraphicalInterfaceWidgets::AppendTopStatusHeaderBar(
         }
     }
 
-    // Right 3: 5G + 4 ascending cellular bars
-    const float CellBaseX = RightEdge - 122.0f;
+    const float CellBaseX = RightEdge - 102.0f;
     for (uint32_t Bar = 0u; Bar < 4u; ++Bar)
     {
-        const float BarH = 4.0f + static_cast<float>(Bar) * 2.6f;
-        const float Bx   = CellBaseX + static_cast<float>(Bar) * 4.5f;
+        const float BarH = 3.2f + static_cast<float>(Bar) * 2.1f;
+        const float Bx   = CellBaseX + static_cast<float>(Bar) * 3.8f;
         const bool  Lit  = (Bar < Descriptor.CellularBars);
         ModularGaugeComponents::AppendOrientedBar(
-            OutBuffer, Bx, MidY + 5.5f, Bx, MidY + 5.5f - BarH,
-            1.4f, Lit ? IconTint : RgbaColor{ 0.36f, 0.42f, 0.52f, 0.75f }, 0.8f);
+            OutBuffer, Bx, MidY + 4.5f, Bx, MidY + 4.5f - BarH,
+            1.2f, Lit ? IconTint : RgbaColor{ 0.34f, 0.38f, 0.46f, 0.72f }, 0.6f);
     }
     ModularGaugeComponents::AppendCharacterRun(
         OutBuffer, Typeface, "5G",
-        CellBaseX - 8.0f, MidY, 11.5f,
-        { 0.72f, 0.82f, 0.96f, 0.92f }, TextHorizontalAlign::Right, 0.1f);
+        CellBaseX - 6.0f, MidY, 9.5f,
+        { 0.68f, 0.74f, 0.84f, 0.88f }, TextHorizontalAlign::Right, 0.1f);
 }
 
 void GraphicalInterfaceWidgets::AppendBottomNavigationDockBar(
@@ -728,8 +707,8 @@ void GraphicalInterfaceWidgets::AppendBottomNavigationDockBar(
     BarSurface.WidthPx        = Descriptor.WidthPx;
     BarSurface.HeightPx       = Descriptor.HeightPx;
     BarSurface.CornerRadiusPx = 0.0f;
-    BarSurface.PrimaryColor   = { 0.048f, 0.060f, 0.088f, 0.94f };
-    BarSurface.SecondaryColor = { 0.036f, 0.044f, 0.066f, 0.98f };
+    BarSurface.PrimaryColor   = { 0.042f, 0.046f, 0.056f, 0.92f };
+    BarSurface.SecondaryColor = { 0.030f, 0.033f, 0.040f, 0.96f };
     BarSurface.Gradient       = BoxGradientDirection::VerticalLinear;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, BarSurface);
 
@@ -737,48 +716,47 @@ void GraphicalInterfaceWidgets::AppendBottomNavigationDockBar(
         OutBuffer,
         Descriptor.OriginX, Descriptor.OriginY + 0.5f,
         Descriptor.OriginX + Descriptor.WidthPx, Descriptor.OriginY + 0.5f,
-        0.7f, { 0.30f, 0.38f, 0.52f, 0.25f }, 0.0f);
+        0.6f, { 0.22f, 0.24f, 0.28f, 0.45f }, 0.0f);
 
-    // Left: Driver Climate Capsule (- 20.5° +)
     PanelBoxParameters LeftClimateCapsule {};
-    LeftClimateCapsule.CenterX        = Descriptor.OriginX + 136.0f;
-    LeftClimateCapsule.CenterY        = MidY;
-    LeftClimateCapsule.WidthPx        = 196.0f;
-    LeftClimateCapsule.HeightPx       = 38.0f;
-    LeftClimateCapsule.CornerRadiusPx = 19.0f;
-    LeftClimateCapsule.PrimaryColor   = { 0.10f, 0.13f, 0.19f, 0.95f };
-    LeftClimateCapsule.SecondaryColor = LeftClimateCapsule.PrimaryColor;
+    LeftClimateCapsule.CenterX           = Descriptor.OriginX + 104.0f;
+    LeftClimateCapsule.CenterY           = MidY;
+    LeftClimateCapsule.WidthPx           = 148.0f;
+    LeftClimateCapsule.HeightPx          = 30.0f;
+    LeftClimateCapsule.CornerRadiusPx    = 15.0f;
+    LeftClimateCapsule.BorderThicknessPx = 0.8f;
+    LeftClimateCapsule.PrimaryColor      = { 0.082f, 0.088f, 0.104f, 0.92f };
+    LeftClimateCapsule.SecondaryColor    = { 0.20f, 0.22f, 0.26f, 0.65f };
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, LeftClimateCapsule);
 
-    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::DriverTempDown, Descriptor.OriginX + 64.0f, MidY, 46.0f, 38.0f);
-    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::DriverTempUp, Descriptor.OriginX + 208.0f, MidY, 46.0f, 38.0f);
+    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::DriverTempDown, Descriptor.OriginX + 52.0f, MidY, 38.0f, 32.0f);
+    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::DriverTempUp, Descriptor.OriginX + 156.0f, MidY, 38.0f, 32.0f);
     if (Descriptor.DriverDownHovered)
     {
-        AppendFilledDisc(OutBuffer, Descriptor.OriginX + 64.0f, MidY, 15.0f, { 0.22f, 0.32f, 0.48f, 0.85f });
+        AppendFilledDisc(OutBuffer, Descriptor.OriginX + 52.0f, MidY, 12.0f, { 0.18f, 0.22f, 0.28f, 0.85f });
     }
     if (Descriptor.DriverUpHovered)
     {
-        AppendFilledDisc(OutBuffer, Descriptor.OriginX + 208.0f, MidY, 15.0f, { 0.22f, 0.32f, 0.48f, 0.85f });
+        AppendFilledDisc(OutBuffer, Descriptor.OriginX + 156.0f, MidY, 12.0f, { 0.18f, 0.22f, 0.28f, 0.85f });
     }
     ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "-", Descriptor.OriginX + 64.0f, MidY, 18.0f,
-        { 0.56f, 0.80f, 1.00f, 0.96f }, TextHorizontalAlign::Center);
+        OutBuffer, Typeface, "-", Descriptor.OriginX + 52.0f, MidY, 13.5f,
+        { 0.64f, 0.78f, 0.94f, 0.94f }, TextHorizontalAlign::Center);
     AppendDegreeTemperatureText(
         OutBuffer, Typeface, Descriptor.DriverTempCelsius,
-        Descriptor.OriginX + 136.0f, MidY, 15.5f, { 0.95f, 0.97f, 1.00f, 1.0f });
+        Descriptor.OriginX + 104.0f, MidY, 11.8f, { 0.92f, 0.94f, 0.98f, 0.98f });
     ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "+", Descriptor.OriginX + 208.0f, MidY, 17.0f,
-        { 1.00f, 0.58f, 0.46f, 0.96f }, TextHorizontalAlign::Center);
+        OutBuffer, Typeface, "+", Descriptor.OriginX + 156.0f, MidY, 13.0f,
+        { 0.94f, 0.58f, 0.46f, 0.94f }, TextHorizontalAlign::Center);
 
-    // Center: Authentic Android 3-Button System Navigation (Back ◁, Home ○, Recents ▢)
     const float CenterX  = Descriptor.OriginX + 0.5f * Descriptor.WidthPx;
-    const float BackX    = CenterX - 108.0f;
+    const float BackX    = CenterX - 82.0f;
     const float HomeX    = CenterX;
-    const float RecentsX = CenterX + 108.0f;
+    const float RecentsX = CenterX + 82.0f;
 
-    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::AndroidNavigateBack, BackX, MidY, 84.0f, 44.0f);
-    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::OpenAppLauncherGrid, HomeX, MidY, 84.0f, 44.0f);
-    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::OpenRecentAppsOverview, RecentsX, MidY, 84.0f, 44.0f);
+    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::AndroidNavigateBack, BackX, MidY, 64.0f, 36.0f);
+    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::OpenAppLauncherGrid, HomeX, MidY, 64.0f, 36.0f);
+    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::OpenRecentAppsOverview, RecentsX, MidY, 64.0f, 36.0f);
 
     auto AppendNavHighlight = [&](float BtnX, bool Active, bool Hovered)
     {
@@ -789,12 +767,12 @@ void GraphicalInterfaceWidgets::AppendBottomNavigationDockBar(
         PanelBoxParameters CapsuleHighlight {};
         CapsuleHighlight.CenterX        = BtnX;
         CapsuleHighlight.CenterY        = MidY;
-        CapsuleHighlight.WidthPx        = 68.0f;
-        CapsuleHighlight.HeightPx       = 36.0f;
-        CapsuleHighlight.CornerRadiusPx = 18.0f;
+        CapsuleHighlight.WidthPx        = 48.0f;
+        CapsuleHighlight.HeightPx       = 28.0f;
+        CapsuleHighlight.CornerRadiusPx = 14.0f;
         CapsuleHighlight.PrimaryColor   = Active
-            ? RgbaColor{ Descriptor.AccentTint.Red * 0.24f + 0.10f, Descriptor.AccentTint.Green * 0.24f + 0.13f, Descriptor.AccentTint.Blue * 0.28f + 0.20f, 0.95f }
-            : RgbaColor{ 0.16f, 0.20f, 0.28f, 0.85f };
+            ? RgbaColor{ 0.145f, 0.155f, 0.185f, 0.94f }
+            : RgbaColor{ 0.11f, 0.12f, 0.15f, 0.82f };
         CapsuleHighlight.SecondaryColor = CapsuleHighlight.PrimaryColor;
         ModularGaugeComponents::AppendRoundedPanel(OutBuffer, CapsuleHighlight);
     };
@@ -803,81 +781,76 @@ void GraphicalInterfaceWidgets::AppendBottomNavigationDockBar(
     AppendNavHighlight(HomeX, Descriptor.HomeActive, Descriptor.HomeHovered);
     AppendNavHighlight(RecentsX, Descriptor.RecentsActive, Descriptor.RecentsHovered);
 
-    const RgbaColor NavIconCol { 0.90f, 0.94f, 1.00f, 0.96f };
-    // 1. Android Back Triangle (◁)
+    const RgbaColor NavIconCol { 0.82f, 0.85f, 0.90f, 0.92f };
     ModularGaugeComponents::AppendOrientedBar(
-        OutBuffer, BackX - 6.5f, MidY, BackX + 5.5f, MidY - 7.5f, 1.7f, NavIconCol, 0.9f);
+        OutBuffer, BackX - 4.5f, MidY, BackX + 4.0f, MidY - 5.2f, 1.3f, NavIconCol, 0.7f);
     ModularGaugeComponents::AppendOrientedBar(
-        OutBuffer, BackX - 6.5f, MidY, BackX + 5.5f, MidY + 7.5f, 1.7f, NavIconCol, 0.9f);
+        OutBuffer, BackX - 4.5f, MidY, BackX + 4.0f, MidY + 5.2f, 1.3f, NavIconCol, 0.7f);
     ModularGaugeComponents::AppendOrientedBar(
-        OutBuffer, BackX + 5.5f, MidY - 7.5f, BackX + 5.5f, MidY + 7.5f, 1.7f, NavIconCol, 0.9f);
+        OutBuffer, BackX + 4.0f, MidY - 5.2f, BackX + 4.0f, MidY + 5.2f, 1.3f, NavIconCol, 0.7f);
 
-    // 2. Android Home Concentric Circle (○)
+    const RgbaColor HomeTint = Descriptor.HomeActive ? RgbaColor{ 0.96f, 0.97f, 1.0f, 1.0f } : NavIconCol;
     RadialArcParameters HomeRing {};
     HomeRing.CenterX          = HomeX;
     HomeRing.CenterY          = MidY;
-    HomeRing.InnerRadiusPx    = 7.8f;
-    HomeRing.OuterRadiusPx    = 9.8f;
+    HomeRing.InnerRadiusPx    = 5.5f;
+    HomeRing.OuterRadiusPx    = 7.0f;
     HomeRing.StartAngleRad    = 0.0f;
     HomeRing.SweepAngleRad    = 2.0f * PiConst;
     HomeRing.RoundCapsEnabled = false;
-    HomeRing.StartColor       = Descriptor.HomeActive ? Descriptor.AccentTint : NavIconCol;
-    HomeRing.EndColor         = HomeRing.StartColor;
+    HomeRing.StartColor       = HomeTint;
+    HomeRing.EndColor         = HomeTint;
     ModularGaugeComponents::AppendRadialArc(OutBuffer, HomeRing);
-    AppendFilledDisc(
-        OutBuffer, HomeX, MidY, 4.6f,
-        Descriptor.HomeActive ? Descriptor.AccentTint : NavIconCol);
+    AppendFilledDisc(OutBuffer, HomeX, MidY, 3.2f, HomeTint);
 
-    // 3. Android Recents Rounded Square (▢)
     PanelBoxParameters RecentsSq {};
     RecentsSq.CenterX           = RecentsX;
     RecentsSq.CenterY           = MidY;
-    RecentsSq.WidthPx           = 16.5f;
-    RecentsSq.HeightPx          = 16.5f;
-    RecentsSq.CornerRadiusPx    = 4.2f;
-    RecentsSq.BorderThicknessPx = 2.0f;
+    RecentsSq.WidthPx           = 12.0f;
+    RecentsSq.HeightPx          = 12.0f;
+    RecentsSq.CornerRadiusPx    = 3.0f;
+    RecentsSq.BorderThicknessPx = 1.5f;
     RecentsSq.PrimaryColor      = { 0.06f, 0.08f, 0.12f, 0.0f };
-    RecentsSq.SecondaryColor    = Descriptor.RecentsActive ? Descriptor.AccentTint : NavIconCol;
+    RecentsSq.SecondaryColor    = Descriptor.RecentsActive ? RgbaColor{ 0.96f, 0.97f, 1.0f, 1.0f } : NavIconCol;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, RecentsSq);
 
-    // Right: Fan speed capsule + Passenger Climate Pill
     char FanBuf[16] {};
     std::snprintf(FanBuf, sizeof(FanBuf), "Fan %u", Descriptor.CabinFanLevel);
     CommandCapsuleDescriptor FanCapsule {};
-    FanCapsule.CenterX      = Descriptor.OriginX + Descriptor.WidthPx - 294.0f;
+    FanCapsule.CenterX      = Descriptor.OriginX + Descriptor.WidthPx - 224.0f;
     FanCapsule.CenterY      = MidY;
-    FanCapsule.WidthPx      = 84.0f;
-    FanCapsule.HeightPx     = 36.0f;
+    FanCapsule.WidthPx      = 66.0f;
+    FanCapsule.HeightPx     = 28.0f;
     FanCapsule.LabelText    = FanBuf;
     FanCapsule.HoveredFocus = Descriptor.FanHovered;
     FanCapsule.AccentTint   = Descriptor.AccentTint;
-    FanCapsule.TextScalePx  = 12.5f;
+    FanCapsule.TextScalePx  = 10.2f;
     AppendCommandCapsule(OutBuffer, &OutHitRegions, Typeface, HmiTouchCommand::FanSpeedStep, FanCapsule);
 
-    const float RightClimCx = Descriptor.OriginX + Descriptor.WidthPx - 136.0f;
+    const float RightClimCx = Descriptor.OriginX + Descriptor.WidthPx - 104.0f;
     PanelBoxParameters RightClimateCapsule = LeftClimateCapsule;
     RightClimateCapsule.CenterX = RightClimCx;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, RightClimateCapsule);
 
-    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::PassengerTempDown, RightClimCx - 72.0f, MidY, 46.0f, 38.0f);
-    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::PassengerTempUp, RightClimCx + 72.0f, MidY, 46.0f, 38.0f);
+    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::PassengerTempDown, RightClimCx - 52.0f, MidY, 38.0f, 32.0f);
+    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::PassengerTempUp, RightClimCx + 52.0f, MidY, 38.0f, 32.0f);
     if (Descriptor.PassengerDownHovered)
     {
-        AppendFilledDisc(OutBuffer, RightClimCx - 72.0f, MidY, 15.0f, { 0.22f, 0.32f, 0.48f, 0.85f });
+        AppendFilledDisc(OutBuffer, RightClimCx - 52.0f, MidY, 12.0f, { 0.18f, 0.22f, 0.28f, 0.85f });
     }
     if (Descriptor.PassengerUpHovered)
     {
-        AppendFilledDisc(OutBuffer, RightClimCx + 72.0f, MidY, 15.0f, { 0.22f, 0.32f, 0.48f, 0.85f });
+        AppendFilledDisc(OutBuffer, RightClimCx + 52.0f, MidY, 12.0f, { 0.18f, 0.22f, 0.28f, 0.85f });
     }
     ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "-", RightClimCx - 72.0f, MidY, 18.0f,
-        { 0.56f, 0.80f, 1.00f, 0.96f }, TextHorizontalAlign::Center);
+        OutBuffer, Typeface, "-", RightClimCx - 52.0f, MidY, 13.5f,
+        { 0.64f, 0.78f, 0.94f, 0.94f }, TextHorizontalAlign::Center);
     AppendDegreeTemperatureText(
         OutBuffer, Typeface, Descriptor.PassengerTempCelsius,
-        RightClimCx, MidY, 15.5f, { 0.95f, 0.97f, 1.00f, 1.0f });
+        RightClimCx, MidY, 11.8f, { 0.92f, 0.94f, 0.98f, 0.98f });
     ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "+", RightClimCx + 72.0f, MidY, 17.0f,
-        { 1.00f, 0.58f, 0.46f, 0.96f }, TextHorizontalAlign::Center);
+        OutBuffer, Typeface, "+", RightClimCx + 52.0f, MidY, 13.0f,
+        { 0.94f, 0.58f, 0.46f, 0.94f }, TextHorizontalAlign::Center);
 }
 
 void GraphicalInterfaceWidgets::AppendApplicationTopBar(
@@ -892,28 +865,28 @@ void GraphicalInterfaceWidgets::AppendApplicationTopBar(
     bool                               BackHovered,
     RgbaColor                          AccentTint)
 {
-    const float MidY   = OriginY + 24.0f;
-    const float BackCx = OriginX + 26.0f;
+    const float MidY   = OriginY + 14.0f;
+    const float BackCx = OriginX + 18.0f;
 
-    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::AndroidNavigateBack, BackCx, MidY, 44.0f, 40.0f);
+    RegisterInteractiveZone(&OutHitRegions, HmiTouchCommand::AndroidNavigateBack, BackCx, MidY, 36.0f, 32.0f);
     AppendFilledDisc(
-        OutBuffer, BackCx, MidY, 19.0f,
-        BackHovered ? RgbaColor{ 0.20f, 0.26f, 0.38f, 0.98f } : RgbaColor{ 0.13f, 0.16f, 0.22f, 0.94f });
+        OutBuffer, BackCx, MidY, 14.0f,
+        BackHovered ? RgbaColor{ 0.18f, 0.20f, 0.24f, 0.96f } : RgbaColor{ 0.095f, 0.102f, 0.120f, 0.92f });
     ModularGaugeComponents::AppendChevronSignal(
-        OutBuffer, BackCx + 2.0f, MidY, 6.5f, 2.2f, 4.5f, PiConst, 0.0f,
-        { 0.92f, 0.95f, 1.00f, 1.0f });
+        OutBuffer, BackCx + 1.5f, MidY, 5.0f, 1.6f, 3.4f, PiConst, 0.0f,
+        { 0.88f, 0.91f, 0.96f, 0.95f });
 
     ModularGaugeComponents::AppendCharacterRun(
         OutBuffer, Typeface, TitleText,
-        OriginX + 58.0f, MidY, 20.5f, { 0.96f, 0.98f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.2f);
+        OriginX + 42.0f, MidY, 14.2f, { 0.95f, 0.96f, 0.98f, 0.98f }, TextHorizontalAlign::Left, 0.15f);
 
     if (!SubtitleText.empty())
     {
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, SubtitleText,
-            OriginX + WidthPx - 8.0f, MidY, 12.5f,
-            { AccentTint.Red * 0.65f + 0.35f, AccentTint.Green * 0.65f + 0.35f, AccentTint.Blue * 0.65f + 0.35f, 0.92f },
-            TextHorizontalAlign::Right, 0.2f);
+            OriginX + WidthPx - 8.0f, MidY, 10.0f,
+            { AccentTint.Red * 0.35f + 0.52f, AccentTint.Green * 0.35f + 0.54f, AccentTint.Blue * 0.35f + 0.58f, 0.86f },
+            TextHorizontalAlign::Right, 0.12f);
     }
 }
 
@@ -924,15 +897,18 @@ void GraphicalInterfaceWidgets::AppendSquircleApplicationIcon(
     HmiTouchCommand                    Command,
     const SquircleIconDescriptor&      Descriptor)
 {
+    const float HitWidth = Descriptor.CaptionText.empty()
+        ? std::max(Descriptor.DimensionPx + 24.0f, 68.0f)
+        : std::max(Descriptor.DimensionPx + 44.0f, 102.0f);
     const float HitHeight = Descriptor.CaptionText.empty()
-        ? Descriptor.DimensionPx + 8.0f
-        : Descriptor.DimensionPx + 38.0f;
+        ? std::max(Descriptor.DimensionPx + 24.0f, 68.0f)
+        : std::max(Descriptor.DimensionPx + 42.0f, 102.0f);
     const float HitCy = Descriptor.CaptionText.empty()
         ? Descriptor.CenterY
         : Descriptor.CenterY + 12.0f;
     RegisterInteractiveZone(
         OutHitRegions, Command,
-        Descriptor.CenterX, HitCy, Descriptor.DimensionPx + 24.0f, HitHeight);
+        Descriptor.CenterX, HitCy, HitWidth, HitHeight);
 
     const float Dim = Descriptor.HoveredFocus ? (Descriptor.DimensionPx * 1.05f) : Descriptor.DimensionPx;
     const float S   = Dim / 76.0f;
@@ -1345,7 +1321,7 @@ void GraphicalInterfaceWidgets::AppendSquircleApplicationIcon(
     if (Descriptor.NotificationDot)
     {
         AppendFilledDisc(
-            OutBuffer, Cx + 0.38f * Dim, Cy - 0.38f * Dim, 6.0f * S,
+            OutBuffer, Cx + 0.38f * Dim, Cy - 0.38f * Dim, 4.8f * S,
             { 0.98f, 0.32f, 0.36f, 1.0f });
     }
 
@@ -1353,8 +1329,8 @@ void GraphicalInterfaceWidgets::AppendSquircleApplicationIcon(
     {
         ModularGaugeComponents::AppendCharacterRun(
             OutBuffer, Typeface, Descriptor.CaptionText,
-            Cx, Cy + 0.5f * Descriptor.DimensionPx + 18.0f,
-            13.0f, { 0.92f, 0.95f, 1.00f, 0.96f }, TextHorizontalAlign::Center, 0.2f);
+            Cx, Cy + 0.5f * Descriptor.DimensionPx + 14.0f,
+            10.5f, { 0.88f, 0.90f, 0.95f, 0.92f }, TextHorizontalAlign::Center, 0.15f);
     }
 }
 
