@@ -16,6 +16,7 @@ export class Level1BridgeApplication
         this.meshStatsEl = document.getElementById("MeshStatsBadge");
         this.actionBtnEl = document.getElementById("ContextualActionBtn");
         this.deckToggleBtnEl = document.getElementById("DeckToggleBtn");
+        this.takeRampBtnEl = document.getElementById("TakeRampBtn");
         this.rerollWorkBtnEl = document.getElementById("RerollWorkBtn");
 
         this.sim = new Level1BridgeSimulation();
@@ -27,6 +28,8 @@ export class Level1BridgeApplication
         this.lastTimeMs = performance.now();
         this.dragState = null;
         this.keysDown = new Set();
+        this._lastHudDeck = this.sim.playerDeck;
+        this._lastHudRamp = false;
     }
 
     async start()
@@ -44,6 +47,13 @@ export class Level1BridgeApplication
             this.lastTimeMs = nowMs;
             this._applyDrivingKeys();
             this.sim.step(dt);
+            const onRamp = Boolean(this.sim.playerCar.activeRamp);
+            if (this.sim.playerDeck !== this._lastHudDeck || onRamp !== this._lastHudRamp)
+            {
+                this._lastHudDeck = this.sim.playerDeck;
+                this._lastHudRamp = onRamp;
+                this._syncHud();
+            }
             this.renderer.render(this.sim);
             requestAnimationFrame(loop);
         };
@@ -107,6 +117,15 @@ export class Level1BridgeApplication
             this.deckToggleBtnEl.classList.toggle("active", isBot);
         }
 
+        if (this.takeRampBtnEl)
+        {
+            const onRamp = Boolean(this.sim.playerCar.activeRamp);
+            const targetLabel = this.sim.playerDeck === "bottom" ? "Ramp ↑ Top (R)" : "Ramp ↓ Bot (R)";
+            this.takeRampBtnEl.textContent = onRamp ? "On Ramp..." : targetLabel;
+            this.takeRampBtnEl.classList.toggle("active", onRamp);
+            this.takeRampBtnEl.hidden = this.sim.mode === "abandoned";
+        }
+
         if (this.rerollWorkBtnEl)
         {
             this.rerollWorkBtnEl.hidden = this.sim.mode === "abandoned";
@@ -148,6 +167,12 @@ export class Level1BridgeApplication
 
         this.deckToggleBtnEl?.addEventListener("click", () => {
             this.sim.togglePlayerDeck();
+            this.sim.setCameraPreset("driver");
+            this._syncHud();
+        });
+
+        this.takeRampBtnEl?.addEventListener("click", () => {
+            this.sim.guidePlayerToNextRamp();
             this.sim.setCameraPreset("driver");
             this._syncHud();
         });
@@ -213,6 +238,12 @@ export class Level1BridgeApplication
             if (e.code === "KeyB")
             {
                 this.sim.togglePlayerDeck();
+                this.sim.setCameraPreset("driver");
+                this._syncHud();
+            }
+            else if (e.code === "KeyR")
+            {
+                this.sim.guidePlayerToNextRamp();
                 this.sim.setCameraPreset("driver");
                 this._syncHud();
             }

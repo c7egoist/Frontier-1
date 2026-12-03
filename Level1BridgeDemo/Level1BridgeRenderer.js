@@ -206,6 +206,15 @@ fn evalHighwayMarkings(sM : f32, latM : f32, halfW : f32, fwU : f32, fwS : f32, 
     // 6-Lane Divided Highway: 3 lanes per side (lane width ~3.35m), center median +/- 0.55m
     let dashOn = select(0.0, 1.0, fract(sM * 0.085) < 0.36);
 
+    // Transfer slip ramp markings (narrow single lane)
+    if (halfW < 4.5) {
+        let rampEdge = max(aaMask(latM - (halfW - 0.22), 0.06, fwU), aaMask(latM + (halfW - 0.22), 0.06, fwU));
+        let rampDash = aaMask(latM, 0.05, fwU) * dashOn;
+        if (rampEdge > alpha) { col = vec3<f32>(0.22, 0.88, 0.98); alpha = rampEdge; }
+        if (rampDash > alpha) { col = whiteP; alpha = rampDash; }
+        return vec4<f32>(col, alpha);
+    }
+
     // Double yellow median edge lines
     let medY = max(aaMask(latM - 0.58, 0.06, fwU), aaMask(latM + 0.58, 0.06, fwU));
     if (medY > alpha) { col = yellowP; alpha = medY; }
@@ -494,6 +503,14 @@ vec4 evalHighwayMarkings(float sM, float latM, float halfW, float fwU, float fwS
     vec3 whiteP = vec3(0.92, 0.92, 0.90);
     vec3 yellowP = vec3(0.96, 0.74, 0.14);
     float dashOn = fract(sM * 0.085) < 0.36 ? 1.0 : 0.0;
+
+    if (halfW < 4.5) {
+        float rampEdge = max(aaMask(latM - (halfW - 0.22), 0.06, fwU), aaMask(latM + (halfW - 0.22), 0.06, fwU));
+        float rampDash = aaMask(latM, 0.05, fwU) * dashOn;
+        if (rampEdge > alpha) { col = vec3(0.22, 0.88, 0.98); alpha = rampEdge; }
+        if (rampDash > alpha) { col = whiteP; alpha = rampDash; }
+        return vec4(col, alpha);
+    }
 
     float medY = max(aaMask(latM - 0.58, 0.06, fwU), aaMask(latM + 0.58, 0.06, fwU));
     if (medY > alpha) { col = yellowP; alpha = medY; }

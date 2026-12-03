@@ -99,6 +99,50 @@ export function evalBayIndexAtX(x)
     return Math.max(1, Math.min(BridgeSpec.bayCount, idx + 1)); // slots 1..32
 }
 
+// Physical Inter-Deck Transfer Slip Ramps connecting Bottom Deck <-> Top Deck
+export const BridgeTransferRamps = [
+    { id: "west-eb-up",   xStart: -206.0, xEnd: -108.0, dir:  1, ySign: -1, fromDeck: "bottom", toDeck: "top",    baySlots: [9, 10, 11, 12] },
+    { id: "east-eb-down", xStart:  108.0, xEnd:  206.0, dir:  1, ySign: -1, fromDeck: "top",    toDeck: "bottom", baySlots: [21, 22, 23, 24] },
+    { id: "east-wb-up",   xStart:  206.0, xEnd:  108.0, dir: -1, ySign:  1, fromDeck: "bottom", toDeck: "top",    baySlots: [24, 23, 22, 21] },
+    { id: "west-wb-down", xStart: -108.0, xEnd: -206.0, dir: -1, ySign:  1, fromDeck: "top",    toDeck: "bottom", baySlots: [12, 11, 10, 9] },
+];
+
+function smoothstep01(t)
+{
+    const c = Math.max(0.0, Math.min(1.0, t));
+    return c * c * (3.0 - 2.0 * c);
+}
+
+export function evalTransferRampPoint(ramp, u)
+{
+    const cu = Math.max(0.0, Math.min(1.0, u));
+    const x = ramp.xStart + (ramp.xEnd - ramp.xStart) * cu;
+    const yIn = ramp.ySign * (ramp.fromDeck === "bottom" ? 8.2 : 10.2);
+    const yOut = ramp.ySign * (ramp.toDeck === "bottom" ? 8.2 : 10.2);
+    const yOuter = ramp.ySign * 16.5;
+
+    let y = yOuter;
+    if (cu < 0.24)
+    {
+        const s = smoothstep01(cu / 0.24);
+        y = yIn + (yOuter - yIn) * s;
+    }
+    else if (cu > 0.76)
+    {
+        const s = smoothstep01((cu - 0.76) / 0.24);
+        y = yOuter + (yOut - yOuter) * s;
+    }
+
+    const zFrom = ramp.fromDeck === "bottom" ? evalBottomDeckElevationZ(x) : evalDeckElevationZ(x);
+    const zTo = ramp.toDeck === "bottom" ? evalBottomDeckElevationZ(x) : evalDeckElevationZ(x);
+    let tElev = 0.0;
+    if (cu >= 0.80) tElev = 1.0;
+    else if (cu > 0.20) tElev = smoothstep01((cu - 0.20) / 0.60);
+
+    const z = zFrom * (1.0 - tElev) + zTo * tElev;
+    return { x, y, z };
+}
+
 // Vector math helpers
 function vAdd(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
 function vSub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
@@ -588,6 +632,9 @@ function buildArticulatedDeckBays(mb, faultedBaySet)
         const extraTop = [hw, b * 1.37, isFaulted];
         const extraBot = [bhw, b * 1.37 + 0.5, isFaulted];
 
+        const isBotPortalBay = (b === 8 || b === 23);
+        const isTopPortalBay = (b === 11 || b === 20);
+
         // 4 longitudinal sub-segments per 26.25m bay for smooth camber & crisp Warren truss joints
         const subN = 4;
         const subLen = BridgeSpec.bayLength / subN;
@@ -640,39 +687,58 @@ function buildArticulatedDeckBays(mb, faultedBaySet)
                 const ty = ySgn * tY;
                 const yIn = ySgn * hw;
                 const yOut = ySgn * wOut;
+                const openBotPortal = isBotPortalBay && (s === 1 || s === 2);
+                const openTopPortal = isTopPortalBay && (s === 1 || s === 2);
 
                 // Top & bottom stiffening truss chords
                 mb.addPrismTube([x0, ty, z0 + 0.15], [x1, ty, z1 + 0.15], 0.28, 0.28, 4, MatTrussSteel, baySlot, trussCol);
                 mb.addPrismTube([x0, ty, z0 - tDepth], [x1, ty, z1 - tDepth], 0.28, 0.28, 4, MatTrussSteel, baySlot, trussDark);
-                // Vertical post + Warren diagonal web strut
-                mb.addPrismTube([x0, ty, z0 - tDepth], [x0, ty, z0 + 0.15], 0.18, 0.18, 4, MatTrussSteel, baySlot, trussCol);
-                if (s % 2 === 0)
+                // Vertical post + Warren diagonal web strut (open throat at transfer ramp portals!)
+                if (!isBotPortalBay || s === 0)
                 {
-                    mb.addPrismTube([x0, ty, z0 - tDepth], [x1, ty, z1 + 0.15], 0.19, 0.19, 4, MatTrussSteel, baySlot, trussCol);
+                    mb.addPrismTube([x0, ty, z0 - tDepth], [x0, ty, z0 + 0.15], 0.18, 0.18, 4, MatTrussSteel, baySlot, trussCol);
                 }
-                else
+                if (!isBotPortalBay)
                 {
-                    mb.addPrismTube([x0, ty, z0 + 0.15], [x1, ty, z1 - tDepth], 0.19, 0.19, 4, MatTrussSteel, baySlot, trussCol);
+                    if (s % 2 === 0)
+                    {
+                        mb.addPrismTube([x0, ty, z0 - tDepth], [x1, ty, z1 + 0.15], 0.19, 0.19, 4, MatTrussSteel, baySlot, trussCol);
+                    }
+                    else
+                    {
+                        mb.addPrismTube([x0, ty, z0 + 0.15], [x1, ty, z1 - tDepth], 0.19, 0.19, 4, MatTrussSteel, baySlot, trussCol);
+                    }
                 }
 
-                // Bottom deck inner steel crash guardrail + walkway lip
-                mb.addBox([xMid, ySgn * (bhw + 0.25), bzMid + 0.48], subLen * 0.5, 0.22, 0.48, MatTrussSteel, baySlot, steelUnder);
+                // Bottom deck inner steel crash guardrail + walkway lip (opened at Bottom-Deck ramp portals)
+                if (!openBotPortal)
+                {
+                    mb.addBox([xMid, ySgn * (bhw + 0.25), bzMid + 0.48], subLen * 0.5, 0.22, 0.48, MatTrussSteel, baySlot, steelUnder);
+                }
                 mb.addBox([xMid, ySgn * (bhw + 1.10), bzMid - 0.18], subLen * 0.5, 1.05, 0.18, MatTrussSteel, baySlot, trussDark);
 
-                // Top deck curb + Cantilevered outer pedestrian walkway
-                mb.addBox([xMid, yIn + ySgn * 0.22, zMid + 0.42], subLen * 0.5, 0.22, 0.42, MatConcrete, baySlot, concCol);
+                // Top deck curb (opened at Top-Deck ramp portals) + Pedestrian Walkway (elevated Skybridge over Top-Deck portals!)
+                if (!openTopPortal)
+                {
+                    mb.addBox([xMid, yIn + ySgn * 0.22, zMid + 0.42], subLen * 0.5, 0.22, 0.42, MatConcrete, baySlot, concCol);
+                }
+                const walkLift0 = isTopPortalBay ? (s === 0 ? 0.0 : 2.95) : 0.0;
+                const walkLift1 = isTopPortalBay ? (s === 3 ? 0.0 : 2.95) : 0.0;
+                const wz0 = z0 + 0.12 + walkLift0;
+                const wz1 = z1 + 0.12 + walkLift1;
+
                 if (ySgn < 0)
                 {
-                    mb.addQuad([x0, yOut, z0 + 0.12], [x1, yOut, z1 + 0.12], [x1, ty - 0.25, z1 + 0.12], [x0, ty - 0.25, z0 + 0.12], [0, 0], [1, 0], [1, 1], [0, 1], MatConcrete, baySlot, [0.56, 0.57, 0.59], extraTop);
+                    mb.addQuad([x0, yOut, wz0], [x1, yOut, wz1], [x1, ty - 0.25, wz1], [x0, ty - 0.25, wz0], [0, 0], [1, 0], [1, 1], [0, 1], MatConcrete, baySlot, [0.56, 0.57, 0.59], extraTop);
                 }
                 else
                 {
-                    mb.addQuad([x0, ty + 0.25, z0 + 0.12], [x1, ty + 0.25, z1 + 0.12], [x1, yOut, z1 + 0.12], [x0, yOut, z0 + 0.12], [0, 0], [1, 0], [1, 1], [0, 1], MatConcrete, baySlot, [0.56, 0.57, 0.59], extraTop);
+                    mb.addQuad([x0, ty + 0.25, wz0], [x1, ty + 0.25, wz1], [x1, yOut, wz1], [x0, yOut, wz0], [0, 0], [1, 0], [1, 1], [0, 1], MatConcrete, baySlot, [0.56, 0.57, 0.59], extraTop);
                 }
-                mb.addPrismTube([x0, ty, z0 - 1.4], [x0, yOut - ySgn * 0.15, z0 + 0.08], 0.11, 0.09, 4, MatTrussSteel, baySlot, steelUnder);
-                mb.addPrismTube([x0, yOut, z0 + 1.25], [x1, yOut, z1 + 1.25], 0.07, 0.07, 4, MatTrussSteel, baySlot, trussCol);
-                mb.addPrismTube([x0, yOut, z0 + 0.65], [x1, yOut, z1 + 0.65], 0.045, 0.045, 4, MatTrussSteel, baySlot, trussDark);
-                mb.addPrismTube([x0, yOut, z0 + 0.12], [x0, yOut, z0 + 1.28], 0.055, 0.055, 4, MatTrussSteel, baySlot, trussCol);
+                mb.addPrismTube([x0, ty, z0 - 1.4], [x0, yOut - ySgn * 0.15, wz0 - 0.04], 0.11, 0.09, 4, MatTrussSteel, baySlot, steelUnder);
+                mb.addPrismTube([x0, yOut, wz0 + 1.13], [x1, yOut, wz1 + 1.13], 0.07, 0.07, 4, MatTrussSteel, baySlot, trussCol);
+                mb.addPrismTube([x0, yOut, wz0 + 0.53], [x1, yOut, wz1 + 0.53], 0.045, 0.045, 4, MatTrussSteel, baySlot, trussDark);
+                mb.addPrismTube([x0, yOut, wz0], [x0, yOut, wz0 + 1.16], 0.055, 0.055, 4, MatTrussSteel, baySlot, trussCol);
             }
         }
 
@@ -694,6 +760,97 @@ function buildArticulatedDeckBays(mb, faultedBaySet)
         if (b === 3 || b === 15 || b === 28)
         {
             buildHighwayGantrySign(mb, xStart + 13.0, baySlot, b);
+        }
+    }
+}
+
+function buildTransferRamps(mb)
+{
+    const trussCol = [0.72, 0.24, 0.17];
+    const steelCol = [0.30, 0.33, 0.37];
+    const concCol  = [0.62, 0.64, 0.66];
+    const cyanGlow = [0.18, 0.90, 1.00];
+    const rampHalfW = 2.05;
+    const segs = 20;
+
+    for (const ramp of BridgeTransferRamps)
+    {
+        for (let i = 0; i < segs; i++)
+        {
+            const u0 = i / segs;
+            const u1 = (i + 1) / segs;
+            const p0 = evalTransferRampPoint(ramp, u0);
+            const p1 = evalTransferRampPoint(ramp, u1);
+            const baySlot = evalBayIndexAtX(0.5 * (p0.x + p1.x));
+
+            const tx = p1.x - p0.x;
+            const ty = p1.y - p0.y;
+            const lenXY = Math.max(0.001, Math.hypot(tx, ty));
+            // Lateral unit normal in XY plane
+            const nx = -ty / lenXY;
+            const ny =  tx / lenXY;
+
+            const l0 = [p0.x - nx * rampHalfW, p0.y - ny * rampHalfW, p0.z + 0.08];
+            const r0 = [p0.x + nx * rampHalfW, p0.y + ny * rampHalfW, p0.z + 0.08];
+            const l1 = [p1.x - nx * rampHalfW, p1.y - ny * rampHalfW, p1.z + 0.08];
+            const r1 = [p1.x + nx * rampHalfW, p1.y + ny * rampHalfW, p1.z + 0.08];
+
+            // Ensure upward normal regardless of ramp direction (+X vs -X)
+            if (ramp.dir > 0)
+            {
+                mb.addQuad(l0, l1, r1, r0, [p0.x, -rampHalfW], [p1.x, -rampHalfW], [p1.x, rampHalfW], [p0.x, rampHalfW], MatAsphalt, baySlot, [0.13, 0.14, 0.16], [rampHalfW, 0, 0]);
+            }
+            else
+            {
+                mb.addQuad(r0, r1, l1, l0, [p0.x, -rampHalfW], [p1.x, -rampHalfW], [p1.x, rampHalfW], [p0.x, rampHalfW], MatAsphalt, baySlot, [0.13, 0.14, 0.16], [rampHalfW, 0, 0]);
+            }
+
+            // Steel soffit box girder under ramp
+            const cx = 0.5 * (p0.x + p1.x), cy = 0.5 * (p0.y + p1.y), cz = 0.5 * (p0.z + p1.z);
+            const dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
+            const segLen = Math.hypot(dx, dy, dz);
+            const fwd = vNorm([dx, dy, dz]);
+            const right = vNorm(vCross(fwd, [0, 0, 1]));
+            const up = vCross(right, fwd);
+            mb.addBox([cx, cy, cz - 0.26], segLen * 0.52, rampHalfW + 0.18, 0.28, MatTrussSteel, baySlot, steelCol, fwd, right, up);
+
+            // Outer & inner side safety crash walls along ramp
+            for (const sgn of [-1, 1])
+            {
+                const wx = cx + nx * sgn * (rampHalfW + 0.12);
+                const wy = cy + ny * sgn * (rampHalfW + 0.12);
+                mb.addBox([wx, wy, cz + 0.45], segLen * 0.52, 0.14, 0.42, MatConcrete, baySlot, concCol, fwd, right, up);
+                mb.addPrismTube(
+                    [p0.x + nx * sgn * (rampHalfW + 0.12), p0.y + ny * sgn * (rampHalfW + 0.12), p0.z + 0.96],
+                    [p1.x + nx * sgn * (rampHalfW + 0.12), p1.y + ny * sgn * (rampHalfW + 0.12), p1.z + 0.96],
+                    0.06, 0.06, 4, MatTrussSteel, baySlot, trussCol
+                );
+            }
+
+            // Cantilever outrigger struts tying outer ramp corridor back into the main truss every 2 segments
+            if (i % 2 === 0 && u0 >= 0.20 && u0 <= 0.80)
+            {
+                const tY = ramp.ySign * BridgeSpec.trussY;
+                const dZ = evalDeckElevationZ(p0.x);
+                mb.addPrismTube([p0.x, tY, dZ - 3.6], [p0.x, p0.y, p0.z - 0.35], 0.16, 0.14, 4, MatTrussSteel, baySlot, trussCol);
+                mb.addPrismTube([p0.x, tY, dZ - 0.2], [p0.x, p0.y + ramp.ySign * 1.6, p0.z - 0.35], 0.12, 0.10, 4, MatTrussSteel, baySlot, steelCol);
+            }
+        }
+
+        // Glowing Cyan Entry & Exit Portal Arches so players clearly see transfer ramp mouths
+        for (const uArch of [0.06, 0.94])
+        {
+            const pa = evalTransferRampPoint(ramp, uArch);
+            const pb = evalTransferRampPoint(ramp, uArch + 0.02);
+            const baySlot = evalBayIndexAtX(pa.x);
+            const len = Math.max(0.001, Math.hypot(pb.x - pa.x, pb.y - pa.y));
+            const nx = -(pb.y - pa.y) / len;
+            const ny =  (pb.x - pa.x) / len;
+            const lx = pa.x - nx * (rampHalfW + 0.15), ly = pa.y - ny * (rampHalfW + 0.15);
+            const rx = pa.x + nx * (rampHalfW + 0.15), ry = pa.y + ny * (rampHalfW + 0.15);
+            mb.addPrismTube([lx, ly, pa.z], [lx, ly, pa.z + 3.6], 0.13, 0.13, 4, MatTrussSteel, baySlot, steelCol);
+            mb.addPrismTube([rx, ry, pa.z], [rx, ry, pa.z + 3.6], 0.13, 0.13, 4, MatTrussSteel, baySlot, steelCol);
+            mb.addPrismTube([lx, ly, pa.z + 3.6], [rx, ry, pa.z + 3.6], 0.15, 0.15, 4, MatLampGlow, baySlot, cyanGlow);
         }
     }
 }
@@ -1145,8 +1302,9 @@ export function buildLevel1BridgeScene(options = {})
     // 3) Catenary Main Cables, Cable Bands & Twin Vertical Suspender Hangers
     buildMainCablesSuspenders(mb, rng);
 
-    // 4) 32 Articulated Double-Deck Warren-Truss & Roadway Bays
+    // 4) 32 Articulated Double-Deck Warren-Truss & Roadway Bays + Cantilevered Inter-Deck Transfer Ramps
     buildArticulatedDeckBays(mb, FaultedBaySlotSet);
+    buildTransferRamps(mb);
 
     // 5) Coastal Strait Cliffs, Ocean Water & Underground Emergency Tunnel
     buildCoastalTerrainTunnel(mb);

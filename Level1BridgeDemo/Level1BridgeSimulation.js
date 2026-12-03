@@ -5,11 +5,13 @@
 
 import {
     BridgeSpec,
+    BridgeTransferRamps,
     FaultedBaySlotSet,
     evalDeckElevationZ,
     evalBottomDeckElevationZ,
     evalDeckSlopeDx,
     evalBayIndexAtX,
+    evalTransferRampPoint,
 } from "./Level1BridgeGeometry.js";
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -119,6 +121,10 @@ export class Level1BridgeSimulation
             speed: 34.0,
             yawOffset: 0.0,
             zBlend: 0.0, // smooth visual transition when toggling Top <-> Bottom deck
+            activeRamp: null,
+            rampU: 0.0,
+            rampZ: evalDeckElevationZ(-320.0),
+            rampPitch: 0.0,
         };
 
         // Random Construction Work Zones (both Top & Bottom Decks)
@@ -301,7 +307,9 @@ export class Level1BridgeSimulation
     setPlayerDeck(deck)
     {
         if (deck !== "top" && deck !== "bottom") return;
-        if (this.playerDeck === deck) return;
+        if (this.playerDeck === deck && !this.playerCar.activeRamp) return;
+        this.playerCar.activeRamp = null;
+        this.playerCar.rampU = 0.0;
         this.playerDeck = deck;
         this.playerCar.zBlend = deck === "bottom" ? BridgeSpec.bottomDeckDrop : -BridgeSpec.bottomDeckDrop;
         const limitY = (deck === "top" ? BridgeSpec.deckHalfWidth : BridgeSpec.bottomHalfWidth) - 1.4;
@@ -312,6 +320,18 @@ export class Level1BridgeSimulation
     {
         this.setPlayerDeck(this.playerDeck === "top" ? "bottom" : "top");
         return this.playerDeck;
+    }
+
+    guidePlayerToNextRamp()
+    {
+        // Teleports just upstream of the matching Eastbound transfer ramp mouth and steers onto it smoothly
+        const ramp = BridgeTransferRamps.find(r => r.dir === 1 && r.fromDeck === this.playerDeck);
+        if (!ramp) return null;
+        this.playerCar.activeRamp = null;
+        this.playerCar.x = ramp.xStart - 16.0;
+        this.playerCar.y = this.playerDeck === "bottom" ? -7.4 : -9.4;
+        this.playerCar.zBlend = 0.0;
+        return ramp;
     }
 
     setMode(newMode)
@@ -555,28 +575,59 @@ export class Level1BridgeSimulation
             writePivotTransform(this.bayTransforms, idx, tx, 0.0, 12.0, 0, 0, 0, swayY, swayX, 0);
         }
 
-        // 2) Player Test-Drive Car (runs on selected Top or Bottom Deck with A/D steering & W/S throttle!)
+        // 2) Player Test-Drive Car (runs on selected Top or Bottom Deck + Physical Transfer Slip Ramps!)
         const pc = this.playerCar;
         pc.zBlend = lerp(pc.zBlend, 0.0, dt * 8.0);
         if (this.mode !== "abandoned")
         {
             const targetSpd = this.playerInput.throttle > 0 ? 48.0 : (this.playerInput.brake > 0 ? 12.0 : 32.0);
             pc.speed = lerp(pc.speed, targetSpd, dt * 3.0);
-            pc.x += pc.speed * dt;
-            if (pc.x > 615.0) pc.x = -615.0;
 
-            const halfLimit = (this.playerDeck === "top" ? BridgeSpec.deckHalfWidth : BridgeSpec.bottomHalfWidth) - 1.25;
-            if (Math.abs(this.playerInput.steer) > 0.01)
+            if (pc.activeRamp)
             {
-                pc.y = clamp(pc.y + this.playerInput.steer * 10.5 * dt, -halfLimit, -1.4);
-                pc.yawOffset = lerp(pc.yawOffset, this.playerInput.steer * 0.22, dt * 8.0);
+                const ramp = pc.activeRamp;
+                const rampSpan = Math.abs(ramp.xEnd - ramp.xStart);
+                pc.rampU += (pc.speed / rampSpan) * dt;
+                if (pc.rampU >= 1.0)
+                {
+                    const pEnd = evalTransferRampPoint(ramp, 1.0);
+                    this.playerDeck = ramp.toDeck;
+                    pc.x = pEnd.x;
+                    pc.y = pEnd.y;
+                    pc.rampZ = pEnd.z;
+                    pc.rampPitch = 0.0;
+                    pc.yawOffset = 0.0;
+                    pc.activeRamp = null;
+                    pc.rampU = 0.0;
+                }
+                else
+                {
+                    const p0 = evalTransferRampPoint(ramp, pc.rampU);
+                    const p1 = evalTransferRampPoint(ramp, Math.min(1.0, pc.rampU + 0.02));
+                    pc.x = p0.x;
+                    pc.y = p0.y;
+                    pc.rampZ = p0.z;
+                    const dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
+                    pc.yawOffset = Math.atan2(dy, Math.max(0.001, dx));
+                    pc.rampPitch = -Math.atan2(dz, Math.max(0.001, Math.hypot(dx, dy)));
+                }
             }
             else
             {
-                // Gentle autopilot weave around construction zones when hands-off!
-                let desiredY = pc.y;
-                if (this.mode !== "abandoned")
+                const prevX = pc.x;
+                pc.x += pc.speed * dt;
+                if (pc.x > 615.0) pc.x = -615.0;
+
+                const halfLimit = (this.playerDeck === "top" ? BridgeSpec.deckHalfWidth : BridgeSpec.bottomHalfWidth) - 1.25;
+                if (Math.abs(this.playerInput.steer) > 0.01)
                 {
+                    pc.y = clamp(pc.y + this.playerInput.steer * 10.5 * dt, -halfLimit, -1.4);
+                    pc.yawOffset = lerp(pc.yawOffset, this.playerInput.steer * 0.22, dt * 8.0);
+                }
+                else
+                {
+                    // Gentle autopilot weave around construction zones when hands-off!
+                    let desiredY = pc.y;
                     for (const cz of this.constructionZones)
                     {
                         if (cz.deck !== this.playerDeck) continue;
@@ -585,16 +636,65 @@ export class Level1BridgeSimulation
                             desiredY = cz.escapeY;
                         }
                     }
+                    pc.y = lerp(pc.y, desiredY, dt * 3.5);
+                    pc.yawOffset = lerp(pc.yawOffset, (desiredY - pc.y) * 0.08, dt * 6.0);
                 }
-                pc.y = lerp(pc.y, desiredY, dt * 3.5);
-                pc.yawOffset = lerp(pc.yawOffset, (desiredY - pc.y) * 0.08, dt * 6.0);
+
+                // Enter physical transfer slip ramp if driving in outer lane past a matching portal mouth!
+                for (const ramp of BridgeTransferRamps)
+                {
+                    if (ramp.dir !== 1 || ramp.fromDeck !== this.playerDeck) continue;
+                    const outerTriggerY = this.playerDeck === "bottom" ? -6.3 : -8.5;
+                    if (prevX <= ramp.xStart && pc.x >= ramp.xStart && pc.y <= outerTriggerY)
+                    {
+                        pc.activeRamp = ramp;
+                        pc.rampU = 0.0;
+                        const p0 = evalTransferRampPoint(ramp, 0.0);
+                        pc.rampZ = p0.z;
+                        pc.rampPitch = 0.0;
+                        break;
+                    }
+                }
             }
         }
 
-        // 3) Update All Multi-Deck Traffic Vehicles (with Construction Zone Lane-Merge Avoidance!)
+        // 3) Update All Multi-Deck Traffic Vehicles (with Construction Zone Lane-Merge Avoidance & Physical Ramp Transfers!)
         for (const v of this.vehicles)
         {
             if (this.mode === "abandoned") continue;
+
+            if (v.activeRamp)
+            {
+                const ramp = v.activeRamp;
+                const rampSpan = Math.abs(ramp.xEnd - ramp.xStart);
+                v.rampU += (v.baseSpeed / rampSpan) * dt;
+                if (v.rampU >= 1.0)
+                {
+                    const pEnd = evalTransferRampPoint(ramp, 1.0);
+                    v.deck = ramp.toDeck;
+                    v.x = pEnd.x;
+                    v.baseY = ramp.ySign * (v.deck === "top" ? 8.8 : 6.8);
+                    v.y = pEnd.y;
+                    v.activeRamp = null;
+                    v.rampU = 0.0;
+                    v.yawOffset = 0.0;
+                    v.rampPitch = 0.0;
+                }
+                else
+                {
+                    const p0 = evalTransferRampPoint(ramp, v.rampU);
+                    const p1 = evalTransferRampPoint(ramp, Math.min(1.0, v.rampU + 0.02));
+                    v.x = p0.x;
+                    v.y = p0.y;
+                    v.rampZ = p0.z;
+                    const dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
+                    const hDist = Math.max(0.001, Math.hypot(dx, dy));
+                    const targetYaw = Math.atan2(dy, dx);
+                    v.yawOffset = targetYaw - (v.dir > 0 ? 0.0 : Math.PI);
+                    v.rampPitch = -Math.atan2(dz, hDist);
+                }
+                continue;
+            }
 
             let blockedByGap = false;
             if (this.bridgeSnapped)
@@ -626,9 +726,28 @@ export class Level1BridgeSimulation
             v.avoidOffset = lerp(v.avoidOffset, targetAvoid, dt * 3.2);
 
             const speedMult = blockedByGap ? 0.0 : (this.mode === "seismic" ? 0.72 : (Math.abs(targetAvoid) > 0.2 ? 0.78 : 1.0));
+            const prevVX = v.x;
             v.x += v.dir * v.baseSpeed * speedMult * dt;
             if (v.x > 625.0) v.x = -625.0;
             if (v.x < -625.0) v.x = 625.0;
+
+            // Every 4th outer-lane car merges onto a transfer slip ramp to climb/descend decks!
+            if (v.id % 4 === 0 && !blockedByGap && Math.abs(targetAvoid) < 0.2)
+            {
+                for (const ramp of BridgeTransferRamps)
+                {
+                    if (ramp.dir !== v.dir || ramp.fromDeck !== v.deck || Math.sign(v.y) !== ramp.ySign) continue;
+                    const crossed = v.dir > 0 ? (prevVX <= ramp.xStart && v.x >= ramp.xStart) : (prevVX >= ramp.xStart && v.x <= ramp.xStart);
+                    if (crossed)
+                    {
+                        v.activeRamp = ramp;
+                        v.rampU = 0.0;
+                        v.rampZ = evalTransferRampPoint(ramp, 0.0).z;
+                        v.rampPitch = 0.0;
+                        break;
+                    }
+                }
+            }
 
             const halfW = v.deck === "top" ? BridgeSpec.deckHalfWidth : BridgeSpec.bottomHalfWidth;
             if (this.mode === "seismic" && !blockedByGap)
@@ -677,15 +796,16 @@ export class Level1BridgeSimulation
         this.shipY += 6.5 * dt;
         if (this.shipY > 380.0) this.shipY = -380.0;
 
-        // 6) Driver Camera (follows Player Car seamlessly across Top Deck & Bottom Deck!)
+        // 6) Driver Camera (follows Player Car seamlessly across Top Deck, Bottom Deck & Transfer Slip Ramps!)
         if (this.camPreset === "driver")
         {
             const baySlot = evalBayIndexAtX(pc.x);
             const st = baySlot > 0 ? this.bayStates[baySlot] : null;
-            const zDeck = this._evalVehicleDeckZ(this.playerDeck, pc.x) + pc.zBlend + (st ? st.dz : 0.0);
+            const zBase = pc.activeRamp ? pc.rampZ : this._evalVehicleDeckZ(this.playerDeck, pc.x);
+            const zDeck = zBase + pc.zBlend + (st ? st.dz : 0.0);
             const yDeck = pc.y + (st ? st.dy : 0.0);
-            this.camTarget = [pc.x + 28.0, yDeck, zDeck + 2.3];
-            this.camPos = [pc.x - 10.5, yDeck * 0.96, zDeck + 3.5];
+            this.camTarget = [pc.x + 28.0, yDeck + Math.sin(pc.yawOffset) * 14.0, zDeck + 2.2 - Math.sin(pc.rampPitch) * 12.0];
+            this.camPos = [pc.x - 10.5 * Math.cos(pc.yawOffset), yDeck - 10.5 * Math.sin(pc.yawOffset), zDeck + 3.5];
         }
         else
         {
@@ -734,18 +854,54 @@ export class Level1BridgeSimulation
         // 1) Player Test Car
         {
             const pc = this.playerCar;
-            const p = placeOnDeck(this.playerDeck, pc.x, pc.y, pc.yawOffset);
-            byMesh.sedanPlayer.push(buildEntityMatrix(p.x, p.y, p.z + pc.zBlend, p.yawOffset, -p.slope + p.bayRy, p.bayRx, 1.0));
+            if (pc.activeRamp)
+            {
+                const baySlot = evalBayIndexAtX(pc.x);
+                const st = baySlot > 0 ? this.bayStates[baySlot] : null;
+                byMesh.sedanPlayer.push(buildEntityMatrix(
+                    pc.x,
+                    pc.y + (st ? st.dy : 0.0),
+                    pc.rampZ + (st ? st.dz : 0.0),
+                    pc.yawOffset,
+                    pc.rampPitch + (st ? st.bayRy || st.ry : 0.0),
+                    st ? st.rx : 0.0,
+                    1.0
+                ));
+            }
+            else
+            {
+                const p = placeOnDeck(this.playerDeck, pc.x, pc.y, pc.yawOffset);
+                byMesh.sedanPlayer.push(buildEntityMatrix(p.x, p.y, p.z + pc.zBlend, p.yawOffset, -p.slope + p.bayRy, p.bayRx, 1.0));
+            }
         }
 
         // 2) Multi-Deck Traffic Vehicles
         for (const v of this.vehicles)
         {
-            const p = placeOnDeck(v.deck, v.x, v.y, v.yawOffset);
-            const yaw = (v.dir > 0 ? 0.0 : Math.PI) + p.yawOffset;
-            const pitch = (v.dir > 0 ? -p.slope : p.slope) + p.bayRy * v.dir;
-            const roll = p.bayRx * v.dir;
-            byMesh[v.meshKey].push(buildEntityMatrix(p.x, p.y, p.z, yaw, pitch, roll, 1.0));
+            if (v.activeRamp)
+            {
+                const baySlot = evalBayIndexAtX(v.x);
+                const st = baySlot > 0 ? this.bayStates[baySlot] : null;
+                const yaw = (v.dir > 0 ? 0.0 : Math.PI) + v.yawOffset;
+                const pitch = (v.dir > 0 ? v.rampPitch : -v.rampPitch) + (st ? st.ry * v.dir : 0.0);
+                byMesh[v.meshKey].push(buildEntityMatrix(
+                    v.x,
+                    v.y + (st ? st.dy : 0.0),
+                    v.rampZ + (st ? st.dz : 0.0),
+                    yaw,
+                    pitch,
+                    st ? st.rx * v.dir : 0.0,
+                    1.0
+                ));
+            }
+            else
+            {
+                const p = placeOnDeck(v.deck, v.x, v.y, v.yawOffset);
+                const yaw = (v.dir > 0 ? 0.0 : Math.PI) + p.yawOffset;
+                const pitch = (v.dir > 0 ? -p.slope : p.slope) + p.bayRy * v.dir;
+                const roll = p.bayRx * v.dir;
+                byMesh[v.meshKey].push(buildEntityMatrix(p.x, p.y, p.z, yaw, pitch, roll, 1.0));
+            }
         }
 
         // 3) Procedural Construction Dome Zones (Active, Seismic & Kamikaze modes)
