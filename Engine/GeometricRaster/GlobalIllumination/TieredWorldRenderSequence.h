@@ -223,9 +223,10 @@ struct WorldSceneSpecification
     WorldAtmosphereConfiguration                                Atmosphere          {};
 
     // Live dynamic cockpit & HUD display atlas: [0]=In-Car HMI, [1]=Dashboard Cluster, [2]=Windshield Glass HUD, [3]=On-Screen Overlay HUD
-    std::array<CockpitDisplaySurfaceSpec, 4u>                   CockpitDisplays               {};
-    std::vector<uint32_t>                                       CockpitDisplayAtlasRgba8      {};
-    uint64_t                                                    CockpitDisplayAtlasGeneration = 0ull;
+    std::array<CockpitDisplaySurfaceSpec, 4u>                   CockpitDisplays                 {};
+    std::vector<uint32_t>                                       CockpitDisplayAtlasRgba8        {};
+    uint64_t                                                    CockpitDisplayAtlasGeneration   = 0ull;
+    uint32_t                                                    CockpitDisplayGpuOwnedSlotsMask = 0u; // Bitmask of slots written directly on GPU (e.g. bit 0=HMI, bit 1=Cluster)
 
     // Exact multi-world 2D planar portals (Rectangle / Circle / Hexagon / RegularPolygon / CustomCutout)
     std::vector<World::PortalPairSpecification>                 Portals                       {};

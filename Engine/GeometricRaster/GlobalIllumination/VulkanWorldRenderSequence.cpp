@@ -9,6 +9,7 @@
 
 #include "Engine/GeometricRaster/GlobalIllumination/VulkanWorldRenderSequence.h"
 #include "Engine/Configuration/SystemHardwareProfile.h"
+#include "Engine/GeometricRaster/Instrumentation/VulkanInstrumentSurfaceRasterizer.h"
 #include "Engine/SpatialAcceleration/SharedAccelerationBakeCache.h"
 #include "Engine/GeometricRaster/SurfelGi/SurfelGiRenderPass.h"
 #include "Engine/Lifecycle/ThoughtLog.h"
@@ -782,7 +783,11 @@ bool VulkanWorldRenderSequence::InitializeSequence(
         const GpuPhotometricLamp64 ZeroLamp {};
         UploadToDeviceBuffer(PhotometricLampEntryBuffer, &ZeroLamp, sizeof(ZeroLamp), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         const uint32_t ZeroAtlasTexel = 0u;
-        UploadHostVisibleBuffer(CockpitDisplayAtlasBuffer, &ZeroAtlasTexel, sizeof(ZeroAtlasTexel), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        UploadHostVisibleBuffer(
+            CockpitDisplayAtlasBuffer,
+            &ZeroAtlasTexel,
+            sizeof(ZeroAtlasTexel),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
         CachedCockpitDisplayAtlasGen = 0ull;
         const GpuEmissiveTriangle80 ZeroEmTri {};
         UploadHostVisibleBuffer(EmissiveTriangleBuffer, &ZeroEmTri, sizeof(ZeroEmTri), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -1125,6 +1130,12 @@ void VulkanWorldRenderSequence::TeardownSequence() noexcept
         BoundDevice->ReleaseBuffer(AtmosphericSkyViewLutBuffer);
         BoundDevice->ReleaseBuffer(LunarSurfaceAtlasBuffer);
         BoundDevice->ReleaseBuffer(BakedLensFlareAtlasBuffer);
+        if (InstrumentSurfaceRasterizer != nullptr)
+        {
+            InstrumentSurfaceRasterizer->Teardown();
+            InstrumentSurfaceRasterizer.reset();
+        }
+        InstrumentRasterizerInitAttempted = false;
         BoundDevice->ReleaseBuffer(CockpitDisplayAtlasBuffer);
         BoundDevice->ReleaseBuffer(EmissiveTriangleBuffer);
         BoundDevice->ReleaseBuffer(EmissiveClusterBuffer);
@@ -9717,11 +9728,43 @@ bool VulkanWorldRenderSequence::ExecuteWorldRenderDispatch(
         Scene.CockpitDisplayAtlasGeneration != CachedCockpitDisplayAtlasGen)
     {
         const uint64_t AtlasBytes = static_cast<uint64_t>(Scene.CockpitDisplayAtlasRgba8.size()) * sizeof(uint32_t);
-        UploadHostVisibleBuffer(
-            CockpitDisplayAtlasBuffer,
-            Scene.CockpitDisplayAtlasRgba8.data(),
-            AtlasBytes,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        constexpr VkBufferUsageFlags kAtlasUsage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (Scene.CockpitDisplayGpuOwnedSlotsMask == 0u)
+        {
+            UploadHostVisibleBuffer(
+                CockpitDisplayAtlasBuffer,
+                Scene.CockpitDisplayAtlasRgba8.data(),
+                AtlasBytes,
+                kAtlasUsage);
+        }
+        else
+        {
+            EnsureBufferCapacity(CockpitDisplayAtlasBuffer, AtlasBytes, kAtlasUsage);
+            if (CockpitDisplayAtlasBuffer.HostAddress != nullptr)
+            {
+                uint32_t* DstWords = static_cast<uint32_t*>(CockpitDisplayAtlasBuffer.HostAddress);
+                for (uint32_t DispIdx = 0u; DispIdx < 4u; ++DispIdx)
+                {
+                    if ((Scene.CockpitDisplayGpuOwnedSlotsMask & (1u << DispIdx)) != 0u)
+                    {
+                        continue; // GPU-rasterized slot (Tablet HMI / Instrument Cluster) is written directly via vkCmdCopyImageToBuffer
+                    }
+                    const auto& SrcDisp = Scene.CockpitDisplays[DispIdx];
+                    const uint64_t PixelCount = static_cast<uint64_t>(SrcDisp.WidthPx) * SrcDisp.HeightPx;
+                    if (PixelCount == 0ull ||
+                        (static_cast<uint64_t>(SrcDisp.TexelOffset) + PixelCount) >
+                            static_cast<uint64_t>(Scene.CockpitDisplayAtlasRgba8.size()))
+                    {
+                        continue;
+                    }
+                    std::memcpy(
+                        DstWords + SrcDisp.TexelOffset,
+                        Scene.CockpitDisplayAtlasRgba8.data() + SrcDisp.TexelOffset,
+                        static_cast<std::size_t>(PixelCount * sizeof(uint32_t)));
+                }
+            }
+        }
         CachedCockpitDisplayAtlasGen = Scene.CockpitDisplayAtlasGeneration;
     }
     for (uint32_t DispIdx = 0u; DispIdx < 4u; ++DispIdx)
@@ -11557,6 +11600,65 @@ bool VulkanWorldRenderSequence::PickObjectAtPixel(
     OutResult.ReadbackMs = static_cast<float>(
         std::chrono::duration<double, std::milli>(EndClock - StartClock).count());
     return true;
+}
+
+bool VulkanWorldRenderSequence::RasterizeCockpitInstrumentSlotToAtlas(
+    uint32_t                                                      SlotIndex,
+    const Components::Instrumentation::InstrumentPrimitiveBuffer& PrimitiveBuffer,
+    const Components::Instrumentation::ProceduralTypefaceSheet&   TypefaceSheet,
+    std::span<const uint8_t>                                      WaveformRgba8,
+    uint32_t                                                      WaveformWidthPx,
+    uint32_t                                                      WaveformHeightPx,
+    std::span<const uint8_t>                                      AuxCameraRgba8,
+    uint32_t                                                      AuxCameraWidthPx,
+    uint32_t                                                      AuxCameraHeightPx,
+    const Components::Instrumentation::RgbaColor&                 ClearColor,
+    float                                                         ElapsedSeconds,
+    uint32_t                                                      AtlasTexelOffset,
+    uint32_t                                                      TotalAtlasTexels)
+{
+    if (BoundDevice == nullptr || !BoundDevice->Ready() || TotalAtlasTexels == 0u)
+    {
+        return false;
+    }
+
+    if (!InstrumentRasterizerInitAttempted)
+    {
+        InstrumentRasterizerInitAttempted = true;
+        auto Candidate = std::make_unique<Instrumentation::VulkanInstrumentSurfaceRasterizer>();
+        if (Candidate->Initialize(BoundDevice, CachedCompiledShaderDir))
+        {
+            InstrumentSurfaceRasterizer = std::move(Candidate);
+        }
+    }
+    if (InstrumentSurfaceRasterizer == nullptr || !InstrumentSurfaceRasterizer->QueryReady())
+    {
+        return false;
+    }
+
+    const uint64_t AtlasBytes = static_cast<uint64_t>(TotalAtlasTexels) * sizeof(uint32_t);
+    constexpr VkBufferUsageFlags kAtlasUsage =
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    EnsureBufferCapacity(CockpitDisplayAtlasBuffer, AtlasBytes, kAtlasUsage);
+    if (CockpitDisplayAtlasBuffer.BufferHandle == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    return InstrumentSurfaceRasterizer->RasterizeSlotToAtlasBuffer(
+        SlotIndex,
+        PrimitiveBuffer,
+        TypefaceSheet,
+        WaveformRgba8,
+        WaveformWidthPx,
+        WaveformHeightPx,
+        AuxCameraRgba8,
+        AuxCameraWidthPx,
+        AuxCameraHeightPx,
+        ClearColor,
+        ElapsedSeconds,
+        CockpitDisplayAtlasBuffer.BufferHandle,
+        AtlasTexelOffset);
 }
 
 } // namespace Frontier::GeometricRaster

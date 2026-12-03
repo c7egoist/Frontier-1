@@ -10,6 +10,7 @@
 //------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/Components/Diagnostics/ViewportTimingTelemetry.h"
+#include "Engine/Components/Instrumentation/InstrumentPrimitiveBuffer.h"
 #include "Engine/GeometricRaster/Compute/ComputeDispatchEncoder.h"
 #include "Engine/GeometricRaster/DirectLighting/UnifiedLightHierarchy.h"
 #include "Engine/GeometricRaster/GlobalIllumination/TieredWorldRenderSequence.h"
@@ -34,6 +35,11 @@ namespace Frontier::GeometricRaster
 {
 
 class SurfelGiRenderPass;
+
+namespace Instrumentation
+{
+class VulkanInstrumentSurfaceRasterizer;
+}
 
 //------------------------------------------------------------------------------------------------------------------------
 //                                           VULKAN WORLD RENDER SEQUENCE
@@ -168,6 +174,23 @@ public:
         uint32_t                             PixelY,
         GpuViewportPickResult&               OutResult,
         const std::function<bool(uint32_t)>& IsSelectableInstance = {});
+
+    // Executes InstrumentPrimitiveRasterization.slang on Vulkan GPU for Slot 0 (Tablet HMI) or Slot 1 (Instrument Cluster)
+    // and copies the rendered RGBA8 target GPU-to-GPU straight into CockpitDisplayAtlasBuffer (zero CPU pixel loop).
+    [[nodiscard]] bool RasterizeCockpitInstrumentSlotToAtlas(
+        uint32_t                                                      SlotIndex,
+        const Components::Instrumentation::InstrumentPrimitiveBuffer& PrimitiveBuffer,
+        const Components::Instrumentation::ProceduralTypefaceSheet&   TypefaceSheet,
+        std::span<const uint8_t>                                      WaveformRgba8,
+        uint32_t                                                      WaveformWidthPx,
+        uint32_t                                                      WaveformHeightPx,
+        std::span<const uint8_t>                                      AuxCameraRgba8,
+        uint32_t                                                      AuxCameraWidthPx,
+        uint32_t                                                      AuxCameraHeightPx,
+        const Components::Instrumentation::RgbaColor&                 ClearColor,
+        float                                                         ElapsedSeconds,
+        uint32_t                                                      AtlasTexelOffset,
+        uint32_t                                                      TotalAtlasTexels);
 
 private:
     enum PrecomputeUpdateBits : uint32_t
@@ -441,6 +464,8 @@ private:
     DeviceBufferResource   PongDirectDiffuseBuffer         {};
     DeviceBufferResource   ActiveClusterMaskBuffer         {};
     DeviceBufferResource   CockpitDisplayAtlasBuffer       {};
+    std::unique_ptr<Instrumentation::VulkanInstrumentSurfaceRasterizer> InstrumentSurfaceRasterizer {};
+    bool                   InstrumentRasterizerInitAttempted = false;
     DeviceBufferResource   EmissiveTriangleBuffer          {};
     DeviceBufferResource   EmissiveClusterBuffer           {};
     DeviceBufferResource   SurfelRadiosityBuffer           {};

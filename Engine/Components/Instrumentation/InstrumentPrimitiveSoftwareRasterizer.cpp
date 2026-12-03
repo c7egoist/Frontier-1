@@ -1,26 +1,35 @@
 /*============================================================================================================================================
-                                           INSTRUMENTPRIMITIVESOFTWARERASTERIZER.CPP
+                                          INSTRUMENTPRIMITIVESOFTWARERASTERIZER.CPP
 ============================================================================================================================================*/
-// 🧩 Deterministic C++20 SDF/MSDF primitive stream rasterizer matching InstrumentPrimitiveRasterization.slang
+// 🧩 Exact .slang-parity C++20 SDF/MSDF primitive software rasterizer & 3D ControlVehicle Studio / Arcade RGBA8 renderer
 
 #include "Engine/Components/Instrumentation/InstrumentPrimitiveSoftwareRasterizer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <vector>
 
 namespace Frontier::Components::Instrumentation
 {
+
 namespace
 {
+//------------------------------------------------------------------------------------------------------------------------
+//                              CPU REFERENCE EVALUATOR MATCHING INSTRUMENTPRIMITIVERASTERIZATION.SLANG
+//------------------------------------------------------------------------------------------------------------------------
 
-float WrapAngleRad(float Rad) noexcept
+float WrapAngle(float Rad) noexcept
 {
     constexpr float TwoPi = 6.28318530718f;
     constexpr float Pi    = 3.14159265359f;
     return Rad - TwoPi * std::floor((Rad + Pi) / TwoPi);
 }
 
-float EvaluateRoundedBoxSdf(float Lx, float Ly, float Hx, float Hy, float Radius) noexcept
+float RoundedBoxSdf(float Lx, float Ly, float Hx, float Hy, float Radius) noexcept
 {
     const float R  = std::min(Radius, std::min(Hx, Hy));
     const float Qx = std::fabs(Lx) - (Hx - R);
@@ -30,7 +39,7 @@ float EvaluateRoundedBoxSdf(float Lx, float Ly, float Hx, float Hy, float Radius
     return std::sqrt(Ox * Ox + Oy * Oy) + std::min(std::max(Qx, Qy), 0.0f) - R;
 }
 
-float EvaluateSegmentDist(float Px, float Py, float Ax, float Ay, float Bx, float By) noexcept
+float SegmentDist(float Px, float Py, float Ax, float Ay, float Bx, float By) noexcept
 {
     const float Dx = Bx - Ax;
     const float Dy = By - Ay;
@@ -38,7 +47,7 @@ float EvaluateSegmentDist(float Px, float Py, float Ax, float Ay, float Bx, floa
     return std::hypot((Px - Ax) - Dx * T, (Py - Ay) - Dy * T);
 }
 
-float EvaluateRegularOctagonSdf(float PosX, float PosY, float ApothemR) noexcept
+float RegularOctagonSdf(float PosX, float PosY, float ApothemR) noexcept
 {
     constexpr float Kx = -0.9238795325f;
     constexpr float Ky =  0.3826834323f;
@@ -46,17 +55,15 @@ float EvaluateRegularOctagonSdf(float PosX, float PosY, float ApothemR) noexcept
     float Px = std::fabs(PosX);
     float Py = std::fabs(PosY);
     const float D1 = 2.0f * std::min(Kx * Px + Ky * Py, 0.0f);
-    Px -= D1 * Kx;
-    Py -= D1 * Ky;
+    Px -= D1 * Kx; Py -= D1 * Ky;
     const float D2 = 2.0f * std::min(-Kx * Px + Ky * Py, 0.0f);
-    Px -= D2 * (-Kx);
-    Py -= D2 * Ky;
+    Px -= D2 * (-Kx); Py -= D2 * Ky;
     Px -= std::clamp(Px, -Kz * ApothemR, Kz * ApothemR);
     Py -= ApothemR;
     return std::hypot(Px, Py) * (Py < 0.0f ? -1.0f : 1.0f);
 }
 
-float EvaluateEqTriangleUpSdf(float PosX, float PosY, float Rad) noexcept
+float EqTriangleUpSdf(float PosX, float PosY, float Rad) noexcept
 {
     constexpr float K = 1.7320508f;
     float Px = std::fabs(PosX) - Rad;
@@ -65,14 +72,13 @@ float EvaluateEqTriangleUpSdf(float PosX, float PosY, float Rad) noexcept
     {
         const float Nx = (Px - K * Py) * 0.5f;
         const float Ny = (-K * Px - Py) * 0.5f;
-        Px = Nx;
-        Py = Ny;
+        Px = Nx; Py = Ny;
     }
     Px -= std::clamp(Px, -2.0f * Rad, 0.0f);
     return -std::hypot(Px, Py) * (Py < 0.0f ? -1.0f : 1.0f);
 }
 
-float EvaluateUnevenDropSdf(float PosX, float PosY, float R1, float R2, float SpanH) noexcept
+float UnevenDropSdf(float PosX, float PosY, float R1, float R2, float SpanH) noexcept
 {
     const float Px = std::fabs(PosX);
     const float Py = -PosY;
@@ -84,7 +90,7 @@ float EvaluateUnevenDropSdf(float PosX, float PosY, float R1, float R2, float Sp
     return A * Px + B * Py - R1;
 }
 
-float EvaluateLightningPolygonSdf(float PosX, float PosY) noexcept
+float LightningPolygonSdf(float PosX, float PosY) noexcept
 {
     constexpr float Vx[6] {  0.16f, -0.54f, -0.04f, -0.18f,  0.54f,  0.06f };
     constexpr float Vy[6] { -0.84f,  0.08f,  0.08f,  0.86f, -0.06f, -0.06f };
@@ -106,7 +112,7 @@ float EvaluateLightningPolygonSdf(float PosX, float PosY) noexcept
     return Sgn * std::sqrt(MinD2);
 }
 
-float EvaluateCroppedLightningBoltSdf(float Px, float Py, float Hx, float Hy) noexcept
+float CroppedLightningBoltSdf(float Px, float Py, float Hx, float Hy) noexcept
 {
     constexpr float Nvx[7] {  0.52f,  1.28f,  0.62f,  1.26f, -0.06f,  0.28f, -0.16f };
     constexpr float Nvy[7] { -1.08f, -1.08f, -0.10f, -0.10f,  1.12f,  0.16f,  0.16f };
@@ -131,9 +137,9 @@ float EvaluateCroppedLightningBoltSdf(float Px, float Py, float Hx, float Hy) no
     return Sgn * std::sqrt(MinD2) - std::min(Hx, Hy) * 0.032f;
 }
 
-float EvaluateArcStrokeSdf(float Px, float Py, float ArcRad, float MidAngle, float HalfSpan, float HalfWidth) noexcept
+float ArcStrokeSdf(float Px, float Py, float ArcRad, float MidAngle, float HalfSpan, float HalfWidth) noexcept
 {
-    const float RelA = std::fabs(WrapAngleRad(std::atan2(Py, Px) - MidAngle));
+    const float RelA = std::fabs(WrapAngle(std::atan2(Py, Px) - MidAngle));
     if (RelA <= HalfSpan)
     {
         return std::fabs(std::hypot(Px, Py) - ArcRad) - HalfWidth;
@@ -145,7 +151,7 @@ float EvaluateArcStrokeSdf(float Px, float Py, float ArcRad, float MidAngle, flo
     return std::min(std::hypot(Px - CapAx, Py - CapAy), std::hypot(Px - CapBx, Py - CapBy)) - HalfWidth;
 }
 
-float EvaluateFiveVertexPolySdf(
+float FiveVertexPolySdf(
     float Px, float Py,
     float X0, float Y0,
     float X1, float Y1,
@@ -173,167 +179,167 @@ float EvaluateFiveVertexPolySdf(
     return Sgn * std::sqrt(MinD2);
 }
 
-float EvaluateTelltalePictogramSdf(uint32_t CategoryIdx, float Px, float Py, float SubOption) noexcept
+float TelltalePictogramSdf(uint32_t Kind, float Px, float Py, float SubMode) noexcept
 {
     constexpr float PiF = 3.14159265359f;
     constexpr float W   = 0.070f;
-    if (CategoryIdx == 0u)
+    if (Kind == 0u)
     {
         float D = std::min({
             std::fabs(std::hypot(Px, Py) - 0.56f) - W,
-            EvaluateArcStrokeSdf(Px, Py, 0.78f, 0.0f, 0.66f, W),
-            EvaluateArcStrokeSdf(Px, Py, 0.78f, PiF,  0.66f, W) });
-        if (SubOption > 1.5f && SubOption < 2.5f)
+            ArcStrokeSdf(Px, Py, 0.78f, 0.0f, 0.66f, W),
+            ArcStrokeSdf(Px, Py, 0.78f, PiF,  0.66f, W) });
+        if (SubMode > 1.5f && SubMode < 2.5f)
         {
             D = std::min({ D,
-                EvaluateSegmentDist(Px, Py, 0.0f, -0.26f, 0.0f, 0.06f) - W * 1.15f,
+                SegmentDist(Px, Py, 0.0f, -0.26f, 0.0f, 0.06f) - W * 1.15f,
                 std::hypot(Px, Py - 0.25f) - W * 1.25f });
         }
-        else if (SubOption >= 2.5f)
+        else if (SubMode >= 2.5f)
         {
             D = std::min({ D,
-                EvaluateSegmentDist(Px, Py, -0.28f,  0.06f, -0.10f,  0.28f) - W * 0.95f,
-                EvaluateSegmentDist(Px, Py, -0.14f,  0.14f,  0.28f, -0.16f) - W * 1.25f,
-                EvaluateSegmentDist(Px, Py,  0.18f, -0.10f,  0.26f, -0.32f) - W * 1.15f });
+                SegmentDist(Px, Py, -0.28f,  0.06f, -0.10f,  0.28f) - W * 0.95f,
+                SegmentDist(Px, Py, -0.14f,  0.14f,  0.28f, -0.16f) - W * 1.25f,
+                SegmentDist(Px, Py,  0.18f, -0.10f,  0.26f, -0.32f) - W * 1.15f });
         }
         return D;
     }
-    if (CategoryIdx == 1u)
+    if (Kind == 1u)
     {
         float D = std::fabs(std::hypot(Px, Py) - 0.54f) - W;
         for (int K = -1; K <= 1; ++K)
         {
             const float Off = static_cast<float>(K) * 0.50f;
-            D = std::min(D, EvaluateArcStrokeSdf(Px, Py, 0.78f, Off,       0.14f, W));
-            D = std::min(D, EvaluateArcStrokeSdf(Px, Py, 0.78f, PiF + Off, 0.14f, W));
+            D = std::min(D, ArcStrokeSdf(Px, Py, 0.78f, Off,       0.14f, W));
+            D = std::min(D, ArcStrokeSdf(Px, Py, 0.78f, PiF + Off, 0.14f, W));
         }
         return D;
     }
-    if (CategoryIdx == 2u)
+    if (Kind == 2u)
     {
         const float Head    = std::hypot(Px, Py + 0.60f) - 0.18f;
-        const float Shld    = EvaluateRoundedBoxSdf(Px, Py + 0.10f, 0.32f, 0.24f, 0.12f);
-        const float Legs    = EvaluateRoundedBoxSdf(Px, Py - 0.46f, 0.22f, 0.22f, 0.06f);
-        const float BeltGap = EvaluateSegmentDist(Px, Py, -0.56f, -0.44f, 0.54f, 0.26f) - 0.125f;
+        const float Shld    = RoundedBoxSdf(Px, Py + 0.10f, 0.32f, 0.24f, 0.12f);
+        const float Legs    = RoundedBoxSdf(Px, Py - 0.46f, 0.22f, 0.22f, 0.06f);
+        const float BeltGap = SegmentDist(Px, Py, -0.56f, -0.44f, 0.54f, 0.26f) - 0.125f;
         const float LapGap  = std::fabs(Py - 0.20f) - 0.095f;
         const float Body    = std::max(std::min({ Head, Shld, Legs }), -std::min(BeltGap, LapGap));
-        const float StrapA  = EvaluateSegmentDist(Px, Py, -0.54f, -0.42f, 0.52f, 0.24f) - 0.052f;
-        const float LapB    = EvaluateSegmentDist(Px, Py, -0.46f,  0.20f, 0.46f, 0.20f) - 0.050f;
+        const float StrapA  = SegmentDist(Px, Py, -0.54f, -0.42f, 0.52f, 0.24f) - 0.052f;
+        const float LapB    = SegmentDist(Px, Py, -0.46f,  0.20f, 0.46f, 0.20f) - 0.050f;
         return std::min({ Body, StrapA, LapB });
     }
-    if (CategoryIdx == 3u)
+    if (Kind == 3u)
     {
         return std::min({
-            std::fabs(EvaluateRoundedBoxSdf(Px, Py - 0.10f, 0.76f, 0.46f, 0.05f)) - W * 0.92f,
-            EvaluateRoundedBoxSdf(Px + 0.42f, Py + 0.44f, 0.13f, 0.08f, 0.02f),
-            EvaluateRoundedBoxSdf(Px - 0.42f, Py + 0.44f, 0.13f, 0.08f, 0.02f),
-            EvaluateSegmentDist(Px, Py, -0.52f,  0.08f, -0.24f, 0.08f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py,  0.24f,  0.08f,  0.52f, 0.08f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py,  0.38f, -0.06f,  0.38f, 0.22f) - W * 0.85f });
+            std::fabs(RoundedBoxSdf(Px, Py - 0.10f, 0.76f, 0.46f, 0.05f)) - W * 0.92f,
+            RoundedBoxSdf(Px + 0.42f, Py + 0.44f, 0.13f, 0.08f, 0.02f),
+            RoundedBoxSdf(Px - 0.42f, Py + 0.44f, 0.13f, 0.08f, 0.02f),
+            SegmentDist(Px, Py, -0.52f,  0.08f, -0.24f, 0.08f) - W * 0.85f,
+            SegmentDist(Px, Py,  0.24f,  0.08f,  0.52f, 0.08f) - W * 0.85f,
+            SegmentDist(Px, Py,  0.38f, -0.06f,  0.38f, 0.22f) - W * 0.85f });
     }
-    if (CategoryIdx == 4u)
+    if (Kind == 4u)
     {
         return std::min({
-            std::fabs(EvaluateRoundedBoxSdf(Px, Py, 0.38f, 0.72f, 0.16f)) - W * 0.92f,
-            std::fabs(EvaluateRoundedBoxSdf(Px, Py - 0.04f, 0.25f, 0.34f, 0.08f)) - W * 0.72f,
-            EvaluateSegmentDist(Px, Py, -0.38f, -0.22f, -0.78f, 0.18f) - W * 0.95f,
-            EvaluateSegmentDist(Px, Py,  0.38f, -0.22f,  0.78f, 0.18f) - W * 0.95f });
+            std::fabs(RoundedBoxSdf(Px, Py, 0.38f, 0.72f, 0.16f)) - W * 0.92f,
+            std::fabs(RoundedBoxSdf(Px, Py - 0.04f, 0.25f, 0.34f, 0.08f)) - W * 0.72f,
+            SegmentDist(Px, Py, -0.38f, -0.22f, -0.78f, 0.18f) - W * 0.95f,
+            SegmentDist(Px, Py,  0.38f, -0.22f,  0.78f, 0.18f) - W * 0.95f });
     }
-    if (CategoryIdx == 5u)
+    if (Kind == 5u)
     {
-        const float CanPoly = EvaluateFiveVertexPolySdf(Px, Py, -0.46f, -0.06f, 0.06f, -0.06f, 0.82f, -0.20f, 0.24f, 0.34f, -0.46f, 0.34f);
-        const float CanBody = (SubOption >= 0.5f) ? CanPoly : (std::fabs(CanPoly) - W * 0.88f);
+        const float CanPoly = FiveVertexPolySdf(Px, Py, -0.46f, -0.06f, 0.06f, -0.06f, 0.82f, -0.20f, 0.24f, 0.34f, -0.46f, 0.34f);
+        const float CanBody = (SubMode >= 0.5f) ? CanPoly : (std::fabs(CanPoly) - W * 0.88f);
         return std::min({
             CanBody,
-            EvaluateUnevenDropSdf(Px - 0.80f, Py - 0.20f, 0.105f, 0.020f, 0.20f),
-            EvaluateSegmentDist(Px, Py, -0.18f, -0.06f, -0.18f, -0.22f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.33f, -0.22f, -0.03f, -0.22f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.46f, -0.04f, -0.76f, -0.14f) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py, -0.76f, -0.14f, -0.70f,  0.16f) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py, -0.70f,  0.16f, -0.46f,  0.16f) - W * 0.82f });
+            UnevenDropSdf(Px - 0.80f, Py - 0.20f, 0.105f, 0.020f, 0.20f),
+            SegmentDist(Px, Py, -0.18f, -0.06f, -0.18f, -0.22f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.33f, -0.22f, -0.03f, -0.22f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.46f, -0.04f, -0.76f, -0.14f) - W * 0.82f,
+            SegmentDist(Px, Py, -0.76f, -0.14f, -0.70f,  0.16f) - W * 0.82f,
+            SegmentDist(Px, Py, -0.70f,  0.16f, -0.46f,  0.16f) - W * 0.82f });
     }
-    if (CategoryIdx == 6u)
+    if (Kind == 6u)
     {
         const float Wave1 = (std::fabs(Px) <= 0.74f) ? (std::fabs(Py - (0.52f + 0.065f * std::sin(Px * 8.5f))) - W * 0.82f) : 1.0f;
         const float Wave2 = (std::fabs(Px) >= 0.25f && std::fabs(Px) <= 0.74f) ? (std::fabs(Py - (0.24f + 0.065f * std::sin(Px * 8.5f))) - W * 0.82f) : 1.0f;
         return std::min({
-            EvaluateSegmentDist(Px, Py, 0.0f, -0.74f, 0.0f, 0.16f) - W * 0.92f,
+            SegmentDist(Px, Py, 0.0f, -0.74f, 0.0f, 0.16f) - W * 0.92f,
             std::hypot(Px, Py - 0.18f) - 0.15f,
-            EvaluateSegmentDist(Px, Py, 0.0f, -0.62f, 0.28f, -0.62f) - W * 0.78f,
-            EvaluateSegmentDist(Px, Py, 0.0f, -0.42f, 0.28f, -0.42f) - W * 0.78f,
-            EvaluateSegmentDist(Px, Py, 0.0f, -0.22f, 0.28f, -0.22f) - W * 0.78f,
+            SegmentDist(Px, Py, 0.0f, -0.62f, 0.28f, -0.62f) - W * 0.78f,
+            SegmentDist(Px, Py, 0.0f, -0.42f, 0.28f, -0.42f) - W * 0.78f,
+            SegmentDist(Px, Py, 0.0f, -0.22f, 0.28f, -0.22f) - W * 0.78f,
             Wave1, Wave2 });
     }
-    if (CategoryIdx == 7u)
+    if (Kind == 7u)
     {
         const float Ang   = std::atan2(Py, Px);
         const float Tooth = std::clamp(std::cos(Ang * 12.0f) * 2.4f, -1.0f, 1.0f);
         return std::min({
             std::fabs(std::hypot(Px, Py) - (0.68f + 0.075f * Tooth)) - W * 0.90f,
-            EvaluateSegmentDist(Px, Py, 0.0f, -0.30f, 0.0f, 0.06f) - W * 1.15f,
+            SegmentDist(Px, Py, 0.0f, -0.30f, 0.0f, 0.06f) - W * 1.15f,
             std::hypot(Px, Py - 0.26f) - W * 1.25f });
     }
-    if (CategoryIdx == 8u)
+    if (Kind == 8u)
     {
         const float Cx = -0.18f, Cy = 0.02f;
         return std::min({
             std::fabs(std::hypot(Px - Cx, Py - Cy) - 0.58f) - W * 0.92f,
             std::fabs(std::hypot(Px - Cx, Py - Cy) - 0.18f) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py, Cx - 0.58f, Cy, Cx - 0.18f, Cy) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py, Cx + 0.18f, Cy, Cx + 0.58f, Cy) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py, Cx, Cy + 0.18f, Cx, Cy + 0.58f) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py, 0.64f, -0.38f, 0.64f, 0.10f) - W * 1.15f,
+            SegmentDist(Px, Py, Cx - 0.58f, Cy, Cx - 0.18f, Cy) - W * 0.82f,
+            SegmentDist(Px, Py, Cx + 0.18f, Cy, Cx + 0.58f, Cy) - W * 0.82f,
+            SegmentDist(Px, Py, Cx, Cy + 0.18f, Cx, Cy + 0.58f) - W * 0.82f,
+            SegmentDist(Px, Py, 0.64f, -0.38f, 0.64f, 0.10f) - W * 1.15f,
             std::hypot(Px - 0.64f, Py - 0.34f) - W * 1.25f });
     }
-    if (CategoryIdx == 9u)
+    if (Kind == 9u)
     {
         return std::min({
-            std::fabs(EvaluateRoundedBoxSdf(Px, Py + 0.10f, 0.66f, 0.32f, 0.18f)) - W * 0.92f,
-            EvaluateSegmentDist(Px, Py, -0.44f, -0.38f, -0.44f, 0.18f) - W * 0.75f,
-            EvaluateSegmentDist(Px, Py, -0.22f,  0.28f,  0.18f, 0.66f) - W * 1.05f });
+            std::fabs(RoundedBoxSdf(Px, Py + 0.10f, 0.66f, 0.32f, 0.18f)) - W * 0.92f,
+            SegmentDist(Px, Py, -0.44f, -0.38f, -0.44f, 0.18f) - W * 0.75f,
+            SegmentDist(Px, Py, -0.22f,  0.28f,  0.18f, 0.66f) - W * 1.05f });
     }
-    if (CategoryIdx == 10u)
+    if (Kind == 10u)
     {
-        const float Hood  = (SubOption < 0.5f)
-            ? (EvaluateSegmentDist(Px, Py, -0.32f, 0.02f, -0.72f, -0.28f) - W * 0.95f)
-            : (EvaluateSegmentDist(Px, Py, -0.74f, 0.04f, -0.32f,  0.02f) - W * 0.85f);
-        const float Trunk = (SubOption >= 0.5f)
-            ? (EvaluateSegmentDist(Px, Py,  0.40f, 0.02f,  0.72f, -0.28f) - W * 0.95f)
-            : (EvaluateSegmentDist(Px, Py,  0.40f, 0.02f,  0.74f,  0.04f) - W * 0.85f);
+        const float Hood  = (SubMode < 0.5f)
+            ? (SegmentDist(Px, Py, -0.32f, 0.02f, -0.72f, -0.28f) - W * 0.95f)
+            : (SegmentDist(Px, Py, -0.74f, 0.04f, -0.32f,  0.02f) - W * 0.85f);
+        const float Trunk = (SubMode >= 0.5f)
+            ? (SegmentDist(Px, Py,  0.40f, 0.02f,  0.72f, -0.28f) - W * 0.95f)
+            : (SegmentDist(Px, Py,  0.40f, 0.02f,  0.74f,  0.04f) - W * 0.85f);
         return std::min({
             std::fabs(std::hypot(Px + 0.44f, Py - 0.26f) - 0.16f) - W * 0.85f,
             std::fabs(std::hypot(Px - 0.44f, Py - 0.26f) - 0.16f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.26f,  0.26f,  0.26f,  0.26f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.76f,  0.24f, -0.62f,  0.24f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.76f,  0.24f, -0.74f,  0.04f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py,  0.62f,  0.24f,  0.76f,  0.24f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py,  0.76f,  0.24f,  0.74f,  0.04f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.32f,  0.02f, -0.14f, -0.24f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.14f, -0.24f,  0.22f, -0.24f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py,  0.22f, -0.24f,  0.40f,  0.02f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.26f,  0.26f,  0.26f,  0.26f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.76f,  0.24f, -0.62f,  0.24f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.76f,  0.24f, -0.74f,  0.04f) - W * 0.85f,
+            SegmentDist(Px, Py,  0.62f,  0.24f,  0.76f,  0.24f) - W * 0.85f,
+            SegmentDist(Px, Py,  0.76f,  0.24f,  0.74f,  0.04f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.32f,  0.02f, -0.14f, -0.24f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.14f, -0.24f,  0.22f, -0.24f) - W * 0.85f,
+            SegmentDist(Px, Py,  0.22f, -0.24f,  0.40f,  0.02f) - W * 0.85f,
             Hood, Trunk });
     }
-    if (CategoryIdx == 11u || CategoryIdx == 12u)
+    if (Kind == 11u || Kind == 12u)
     {
         const float Qx   = Px;
-        const float Qy   = (CategoryIdx == 11u && SubOption >= 0.5f) ? (Py + 0.24f) : Py;
-        const float K    = (CategoryIdx == 11u && SubOption >= 0.5f) ? 0.74f : 0.92f;
+        const float Qy   = (Kind == 11u && SubMode >= 0.5f) ? (Py + 0.24f) : Py;
+        const float K    = (Kind == 11u && SubMode >= 0.5f) ? 0.74f : 0.92f;
         const float Cx   = Qx / K, Cy = Qy / K;
-        const float Body = EvaluateRoundedBoxSdf(Cx, Cy - 0.10f, 0.68f, 0.22f, 0.10f);
+        const float Body = RoundedBoxSdf(Cx, Cy - 0.10f, 0.68f, 0.22f, 0.10f);
         const float CabW = std::clamp(0.46f - (Cy + 0.22f) * 0.30f, 0.28f, 0.56f);
-        const float Cab  = EvaluateRoundedBoxSdf(Cx, Cy + 0.22f, CabW, 0.20f, 0.08f);
-        const float Tire = EvaluateRoundedBoxSdf(std::fabs(Cx) - 0.52f, Cy - 0.36f, 0.13f, 0.14f, 0.04f);
+        const float Cab  = RoundedBoxSdf(Cx, Cy + 0.22f, CabW, 0.20f, 0.08f);
+        const float Tire = RoundedBoxSdf(std::fabs(Cx) - 0.52f, Cy - 0.36f, 0.13f, 0.14f, 0.04f);
         const float Hull = std::min({ Body, Cab, Tire });
-        if (CategoryIdx == 12u)
+        if (Kind == 12u)
         {
-            const float Bolt = EvaluateLightningPolygonSdf(Cx / 0.46f, (Cy + 0.02f) / 0.46f) * 0.46f;
+            const float Bolt = LightningPolygonSdf(Cx / 0.46f, (Cy + 0.02f) / 0.46f) * 0.46f;
             return std::max(Hull, -Bolt) * K;
         }
         const float WinW = std::clamp(0.35f - (Cy + 0.22f) * 0.22f, 0.20f, 0.44f);
-        const float Win  = EvaluateRoundedBoxSdf(Cx, Cy + 0.22f, WinW, 0.11f, 0.04f);
+        const float Win  = RoundedBoxSdf(Cx, Cy + 0.22f, WinW, 0.11f, 0.04f);
         const float Lamp = std::hypot(std::fabs(Cx) - 0.44f, Cy + 0.08f) - 0.085f;
         const float CarD = std::max(Hull, -std::min(Win, Lamp)) * K;
-        if (SubOption >= 0.5f)
+        if (SubMode >= 0.5f)
         {
             const float Sx   = 0.13f * std::sin((Py - 0.16f) * 9.5f);
             const float Skid = (Py >= 0.16f && Py <= 0.74f)
@@ -343,40 +349,40 @@ float EvaluateTelltalePictogramSdf(uint32_t CategoryIdx, float Px, float Py, flo
         }
         return CarD;
     }
-    if (CategoryIdx == 13u)
+    if (Kind == 13u)
     {
         float D = std::min({
-            EvaluateArcStrokeSdf(Px, Py, 0.68f, 0.0f, 0.72f, W * 0.92f),
-            EvaluateArcStrokeSdf(Px, Py, 0.68f, PiF,  0.72f, W * 0.92f),
-            EvaluateSegmentDist(Px, Py, -0.46f,  0.52f,  0.46f,  0.52f) - W * 0.92f,
-            EvaluateSegmentDist(Px, Py, -0.50f, -0.46f, -0.32f, -0.46f) - W * 0.92f,
-            EvaluateSegmentDist(Px, Py,  0.32f, -0.46f,  0.50f, -0.46f) - W * 0.92f });
+            ArcStrokeSdf(Px, Py, 0.68f, 0.0f, 0.72f, W * 0.92f),
+            ArcStrokeSdf(Px, Py, 0.68f, PiF,  0.72f, W * 0.92f),
+            SegmentDist(Px, Py, -0.46f,  0.52f,  0.46f,  0.52f) - W * 0.92f,
+            SegmentDist(Px, Py, -0.50f, -0.46f, -0.32f, -0.46f) - W * 0.92f,
+            SegmentDist(Px, Py,  0.32f, -0.46f,  0.50f, -0.46f) - W * 0.92f });
         for (int K = -2; K <= 2; ++K)
         {
             const float Cx = static_cast<float>(K) * 0.19f;
-            D = std::min(D, EvaluateSegmentDist(Px, Py, Cx, 0.52f, Cx, 0.64f) - W * 0.75f);
+            D = std::min(D, SegmentDist(Px, Py, Cx, 0.52f, Cx, 0.64f) - W * 0.75f);
         }
-        if (SubOption >= 0.5f)
+        if (SubMode >= 0.5f)
         {
             D = std::min({ D,
-                EvaluateSegmentDist(Px, Py, 0.0f, -0.30f, 0.0f, 0.08f) - W * 1.15f,
+                SegmentDist(Px, Py, 0.0f, -0.30f, 0.0f, 0.08f) - W * 1.15f,
                 std::hypot(Px, Py - 0.30f) - W * 1.25f });
         }
         return D;
     }
-    if (CategoryIdx == 14u)
+    if (Kind == 14u)
     {
-        const float Qx   = (SubOption >= 1.5f) ? -Px : Px;
+        const float Qx   = (SubMode >= 1.5f) ? -Px : Px;
         const float Qy   = Py;
-        const float Lens = EvaluateSegmentDist(Qx, Qy, 0.06f, -0.46f, 0.06f, 0.46f) - W * 0.90f;
-        const float Dome = EvaluateArcStrokeSdf((Qx - 0.06f) * 0.76f, Qy, 0.46f, 0.0f, 1.5708f, W * 0.85f) / 0.88f;
+        const float Lens = SegmentDist(Qx, Qy, 0.06f, -0.46f, 0.06f, 0.46f) - W * 0.90f;
+        const float Dome = ArcStrokeSdf((Qx - 0.06f) * 0.76f, Qy, 0.46f, 0.0f, 1.5708f, W * 0.85f) / 0.88f;
         float D = std::min(Lens, Dome);
-        if (SubOption < 0.5f)
+        if (SubMode < 0.5f)
         {
             for (int K = -2; K <= 2; ++K)
             {
                 const float Ry = static_cast<float>(K) * 0.19f;
-                D = std::min(D, EvaluateSegmentDist(Qx, Qy, -0.74f, Ry, -0.12f, Ry) - W * 0.80f);
+                D = std::min(D, SegmentDist(Qx, Qy, -0.74f, Ry, -0.12f, Ry) - W * 0.80f);
             }
         }
         else
@@ -384,56 +390,56 @@ float EvaluateTelltalePictogramSdf(uint32_t CategoryIdx, float Px, float Py, flo
             for (int K = -1; K <= 1; ++K)
             {
                 const float Ry = static_cast<float>(K) * 0.27f;
-                D = std::min(D, EvaluateSegmentDist(Qx, Qy, -0.74f, Ry + 0.16f, -0.12f, Ry) - W * 0.82f);
+                D = std::min(D, SegmentDist(Qx, Qy, -0.74f, Ry + 0.16f, -0.12f, Ry) - W * 0.82f);
             }
             const float FogW = (std::fabs(Qy) <= 0.54f) ? (std::fabs(Qx - (-0.42f + 0.075f * std::sin(Qy * 8.5f))) - W * 0.82f) : 1.0f;
             D = std::min(D, FogW);
         }
         return D;
     }
-    if (CategoryIdx == 15u)
+    if (Kind == 15u)
     {
         float D = std::min({
             std::fabs(std::hypot(Px, Py - 0.04f) - 0.38f) - W * 0.88f,
-            std::fabs(EvaluateRoundedBoxSdf(Px, Py + 0.44f, 0.18f, 0.12f, 0.03f)) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py, 0.0f, -0.14f, 0.0f, 0.08f) - W * 1.05f,
+            std::fabs(RoundedBoxSdf(Px, Py + 0.44f, 0.18f, 0.12f, 0.03f)) - W * 0.82f,
+            SegmentDist(Px, Py, 0.0f, -0.14f, 0.0f, 0.08f) - W * 1.05f,
             std::hypot(Px, Py - 0.24f) - W * 1.15f });
         for (int K = 0; K < 7; ++K)
         {
             const float A  = -0.52f + static_cast<float>(K) * 0.698f;
             const float Ux = std::cos(A), Uy = std::sin(A);
-            D = std::min(D, EvaluateSegmentDist(Px, Py - 0.04f, Ux * 0.50f, Uy * 0.50f, Ux * 0.68f, Uy * 0.68f) - W * 0.75f);
+            D = std::min(D, SegmentDist(Px, Py - 0.04f, Ux * 0.50f, Uy * 0.50f, Ux * 0.68f, Uy * 0.68f) - W * 0.75f);
         }
         return D;
     }
-    if (CategoryIdx == 16u)
+    if (Kind == 16u)
     {
         return std::min({
-            std::fabs(EvaluateRoundedBoxSdf(Px - 0.02f, Py - 0.08f, 0.40f, 0.28f, 0.06f)) - W * 0.88f,
-            EvaluateSegmentDist(Px, Py, -0.18f,  0.46f,  0.28f,  0.46f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.18f,  0.36f, -0.18f,  0.46f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py,  0.28f,  0.36f,  0.28f,  0.46f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py,  0.0f,  -0.20f,  0.0f,  -0.38f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.24f, -0.38f,  0.24f, -0.38f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.38f,  0.06f, -0.58f,  0.06f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.58f, -0.20f, -0.58f,  0.32f) - W * 0.85f,
-            std::fabs(EvaluateRoundedBoxSdf(Px - 0.54f, Py - 0.10f, 0.12f, 0.18f, 0.03f)) - W * 0.85f });
+            std::fabs(RoundedBoxSdf(Px - 0.02f, Py - 0.08f, 0.40f, 0.28f, 0.06f)) - W * 0.88f,
+            SegmentDist(Px, Py, -0.18f,  0.46f,  0.28f,  0.46f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.18f,  0.36f, -0.18f,  0.46f) - W * 0.85f,
+            SegmentDist(Px, Py,  0.28f,  0.36f,  0.28f,  0.46f) - W * 0.85f,
+            SegmentDist(Px, Py,  0.0f,  -0.20f,  0.0f,  -0.38f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.24f, -0.38f,  0.24f, -0.38f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.38f,  0.06f, -0.58f,  0.06f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.58f, -0.20f, -0.58f,  0.32f) - W * 0.85f,
+            std::fabs(RoundedBoxSdf(Px - 0.54f, Py - 0.10f, 0.12f, 0.18f, 0.03f)) - W * 0.85f });
     }
-    if (CategoryIdx == 17u)
+    if (Kind == 17u)
     {
         return std::min({
             std::fabs(std::hypot(Px + 0.18f, Py - 0.10f) - 0.21f) - W * 0.88f,
             std::fabs(std::hypot(Px - 0.18f, Py - 0.10f) - 0.21f) - W * 0.88f,
-            EvaluateSegmentDist(Px, Py, -0.46f, -0.11f, 0.46f, -0.11f) - W * 0.88f,
-            EvaluateArcStrokeSdf(Px + 0.46f, Py - 0.14f, 0.25f, -2.30f, 0.78f, W * 0.88f),
-            EvaluateArcStrokeSdf(Px - 0.46f, Py - 0.14f, 0.25f, -0.84f, 0.78f, W * 0.88f) });
+            SegmentDist(Px, Py, -0.46f, -0.11f, 0.46f, -0.11f) - W * 0.88f,
+            ArcStrokeSdf(Px + 0.46f, Py - 0.14f, 0.25f, -2.30f, 0.78f, W * 0.88f),
+            ArcStrokeSdf(Px - 0.46f, Py - 0.14f, 0.25f, -0.84f, 0.78f, W * 0.88f) });
     }
-    if (CategoryIdx == 18u)
+    if (Kind == 18u)
     {
         float D = std::min({
-            std::fabs(EvaluateRoundedBoxSdf(Px, Py, 0.46f, 0.34f, 0.08f)) - W * 0.88f,
-            EvaluateSegmentDist(Px, Py, -0.78f, -0.12f, -0.46f, -0.12f) - W * 0.88f,
-            EvaluateSegmentDist(Px, Py,  0.46f,  0.12f,  0.76f,  0.12f) - W * 0.88f });
+            std::fabs(RoundedBoxSdf(Px, Py, 0.46f, 0.34f, 0.08f)) - W * 0.88f,
+            SegmentDist(Px, Py, -0.78f, -0.12f, -0.46f, -0.12f) - W * 0.88f,
+            SegmentDist(Px, Py,  0.46f,  0.12f,  0.76f,  0.12f) - W * 0.88f });
         for (int Ix = -1; Ix <= 1; ++Ix)
         {
             for (int Iy = -1; Iy <= 1; ++Iy)
@@ -443,87 +449,86 @@ float EvaluateTelltalePictogramSdf(uint32_t CategoryIdx, float Px, float Py, flo
         }
         return D;
     }
-    if (CategoryIdx == 19u)
+    if (Kind == 19u)
     {
         return std::min({
             std::hypot(Px + 0.24f, Py + 0.30f) - 0.26f,
             std::hypot(Px - 0.24f, Py + 0.44f) - 0.14f,
-            EvaluateSegmentDist(Px, Py,  0.22f, -0.22f,  0.06f,  0.16f) - W * 1.35f,
-            EvaluateSegmentDist(Px, Py,  0.06f,  0.16f, -0.32f,  0.16f) - W * 1.25f,
-            EvaluateSegmentDist(Px, Py, -0.32f,  0.16f, -0.52f,  0.54f) - W * 1.20f,
-            EvaluateSegmentDist(Px, Py,  0.42f, -0.26f,  0.22f,  0.38f) - W * 0.90f });
+            SegmentDist(Px, Py,  0.22f, -0.22f,  0.06f,  0.16f) - W * 1.35f,
+            SegmentDist(Px, Py,  0.06f,  0.16f, -0.32f,  0.16f) - W * 1.25f,
+            SegmentDist(Px, Py, -0.32f,  0.16f, -0.52f,  0.54f) - W * 1.20f,
+            SegmentDist(Px, Py,  0.42f, -0.26f,  0.22f,  0.38f) - W * 0.90f });
     }
-    if (CategoryIdx == 20u)
+    if (Kind == 20u)
     {
         return std::min({
-            EvaluateArcStrokeSdf(Px, Py - 0.48f, 0.92f, -1.5708f, 0.66f, W * 0.82f),
-            EvaluateArcStrokeSdf(Px, Py - 0.48f, 0.40f, -1.5708f, 0.66f, W * 0.82f),
-            EvaluateSegmentDist(Px, Py - 0.48f, -0.25f, -0.31f, -0.56f, -0.73f) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py - 0.48f,  0.25f, -0.31f,  0.56f, -0.73f) - W * 0.82f,
-            EvaluateSegmentDist(Px, Py, 0.0f, 0.42f, 0.0f, -0.58f) - W * 0.78f,
-            EvaluateArcStrokeSdf(Px + 0.28f, Py + 0.36f, 0.28f, -0.95f, 1.05f, W * 0.78f),
-            EvaluateArcStrokeSdf(Px - 0.28f, Py + 0.36f, 0.28f, -2.19f, 1.05f, W * 0.78f) });
+            ArcStrokeSdf(Px, Py - 0.48f, 0.92f, -1.5708f, 0.66f, W * 0.82f),
+            ArcStrokeSdf(Px, Py - 0.48f, 0.40f, -1.5708f, 0.66f, W * 0.82f),
+            SegmentDist(Px, Py - 0.48f, -0.25f, -0.31f, -0.56f, -0.73f) - W * 0.82f,
+            SegmentDist(Px, Py - 0.48f,  0.25f, -0.31f,  0.56f, -0.73f) - W * 0.82f,
+            SegmentDist(Px, Py, 0.0f, 0.42f, 0.0f, -0.58f) - W * 0.78f,
+            ArcStrokeSdf(Px + 0.28f, Py + 0.36f, 0.28f, -0.95f, 1.05f, W * 0.78f),
+            ArcStrokeSdf(Px - 0.28f, Py + 0.36f, 0.28f, -2.19f, 1.05f, W * 0.78f) });
     }
-    if (CategoryIdx == 21u)
+    if (Kind == 21u)
     {
-        const float Cx   = (SubOption >= 0.5f) ? (Px - 0.10f) : Px;
+        const float Cx   = (SubMode >= 0.5f) ? (Px - 0.10f) : Px;
         const float Cy   = Py;
-        const float BoxR = EvaluateRoundedBoxSdf(Cx + 0.10f, Cy - 0.02f, 0.28f, 0.52f, 0.06f);
-        const float WinR = EvaluateRoundedBoxSdf(Cx + 0.10f, Cy + 0.24f, 0.17f, 0.15f, 0.03f);
-        const float Base = EvaluateRoundedBoxSdf(Cx + 0.10f, Cy - 0.56f, 0.36f, 0.05f, 0.02f);
-        const float CabD = (SubOption >= 0.5f)
+        const float BoxR = RoundedBoxSdf(Cx + 0.10f, Cy - 0.02f, 0.28f, 0.52f, 0.06f);
+        const float WinR = RoundedBoxSdf(Cx + 0.10f, Cy + 0.24f, 0.17f, 0.15f, 0.03f);
+        const float Base = RoundedBoxSdf(Cx + 0.10f, Cy - 0.56f, 0.36f, 0.05f, 0.02f);
+        const float CabD = (SubMode >= 0.5f)
             ? std::min(std::max(BoxR, -WinR), Base)
             : std::min({ std::fabs(BoxR) - W * 0.85f, std::fabs(WinR) - W * 0.75f, Base });
         float D = std::min({
             CabD,
-            EvaluateSegmentDist(Cx, Cy, 0.18f, -0.02f, 0.42f,  0.08f) - W * 0.82f,
-            EvaluateSegmentDist(Cx, Cy, 0.42f,  0.08f, 0.42f,  0.42f) - W * 0.82f,
-            EvaluateSegmentDist(Cx, Cy, 0.42f,  0.42f, 0.26f,  0.42f) - W * 0.82f,
-            EvaluateSegmentDist(Cx, Cy, 0.24f, -0.34f, 0.42f, -0.18f) - W * 0.85f });
-        if (SubOption >= 0.5f)
+            SegmentDist(Cx, Cy, 0.18f, -0.02f, 0.42f,  0.08f) - W * 0.82f,
+            SegmentDist(Cx, Cy, 0.42f,  0.08f, 0.42f,  0.42f) - W * 0.82f,
+            SegmentDist(Cx, Cy, 0.42f,  0.42f, 0.26f,  0.42f) - W * 0.82f,
+            SegmentDist(Cx, Cy, 0.24f, -0.34f, 0.42f, -0.18f) - W * 0.85f });
+        if (SubMode >= 0.5f)
         {
-            D = std::min(D, EvaluateFiveVertexPolySdf(Px + 0.56f, Py - 0.04f, -0.20f, 0.0f, 0.06f, -0.18f, 0.06f, 0.18f, 0.06f, 0.18f, -0.20f, 0.0f));
+            D = std::min(D, FiveVertexPolySdf(Px + 0.56f, Py - 0.04f, -0.20f, 0.0f, 0.06f, -0.18f, 0.06f, 0.18f, 0.06f, 0.18f, -0.20f, 0.0f));
         }
         return D;
     }
-    if (CategoryIdx == 22u)
+    if (Kind == 22u)
     {
         return std::min({
-            EvaluateSegmentDist(Px, Py, -0.68f, 0.54f, -0.30f, -0.52f) - W * 1.05f,
-            EvaluateSegmentDist(Px, Py,  0.68f, 0.54f,  0.30f, -0.52f) - W * 1.05f,
-            EvaluateSegmentDist(Px, Py,  0.0f, -0.50f,  0.0f,  -0.28f) - W * 0.90f,
-            EvaluateSegmentDist(Px, Py,  0.0f, -0.10f,  0.0f,   0.14f) - W * 0.90f,
-            EvaluateSegmentDist(Px, Py,  0.0f,  0.32f,  0.0f,   0.56f) - W * 0.90f });
+            SegmentDist(Px, Py, -0.68f, 0.54f, -0.30f, -0.52f) - W * 1.05f,
+            SegmentDist(Px, Py,  0.68f, 0.54f,  0.30f, -0.52f) - W * 1.05f,
+            SegmentDist(Px, Py,  0.0f, -0.50f,  0.0f,  -0.28f) - W * 0.90f,
+            SegmentDist(Px, Py,  0.0f, -0.10f,  0.0f,   0.14f) - W * 0.90f,
+            SegmentDist(Px, Py,  0.0f,  0.32f,  0.0f,   0.56f) - W * 0.90f });
     }
-    if (CategoryIdx == 23u)
+    if (Kind == 23u)
     {
         const float Qx    = std::fabs(Px) - 0.46f;
-        const float Shaft = EvaluateRoundedBoxSdf(Qx + 0.13f, Py, 0.16f, 0.14f, 0.01f);
-        const float Head  = EvaluateFiveVertexPolySdf(Qx, Py, 0.0f, -0.32f, 0.34f, 0.0f, 0.0f, 0.32f, 0.0f, 0.14f, 0.0f, -0.14f);
+        const float Shaft = RoundedBoxSdf(Qx + 0.13f, Py, 0.16f, 0.14f, 0.01f);
+        const float Head  = FiveVertexPolySdf(Qx, Py, 0.0f, -0.32f, 0.34f, 0.0f, 0.0f, 0.32f, 0.0f, 0.14f, 0.0f, -0.14f);
         return std::fabs(std::min(Shaft, Head)) - W * 0.78f;
     }
-    if (SubOption < 0.5f)
+    if (SubMode < 0.5f)
     {
         return std::min({
-            EvaluateArcStrokeSdf(Px - 0.06f, Py - 0.08f, 0.58f, -1.5708f, 2.25f, W * 0.90f),
-            EvaluateSegmentDist(Px, Py,  0.06f,  0.08f, -0.26f, -0.24f) - W * 0.95f,
-            EvaluateSegmentDist(Px, Py, -0.72f, -0.72f, -0.42f, -0.42f) - W * 0.95f,
-            EvaluateSegmentDist(Px, Py, -0.42f, -0.42f, -0.62f, -0.42f) - W * 0.85f,
-            EvaluateSegmentDist(Px, Py, -0.42f, -0.42f, -0.42f, -0.62f) - W * 0.85f });
+            ArcStrokeSdf(Px - 0.06f, Py - 0.08f, 0.58f, -1.5708f, 2.25f, W * 0.90f),
+            SegmentDist(Px, Py,  0.06f,  0.08f, -0.26f, -0.24f) - W * 0.95f,
+            SegmentDist(Px, Py, -0.72f, -0.72f, -0.42f, -0.42f) - W * 0.95f,
+            SegmentDist(Px, Py, -0.42f, -0.42f, -0.62f, -0.42f) - W * 0.85f,
+            SegmentDist(Px, Py, -0.42f, -0.42f, -0.42f, -0.62f) - W * 0.85f });
     }
-    const float Rx  = Px - 0.02f, Ry = Py - 0.14f;
-    const float Crx = Rx * 0.94f + Ry * 0.34f;
-    const float Cry = -Rx * 0.34f + Ry * 0.94f;
+    const float Rx   = Px - 0.02f, Ry = Py - 0.14f;
+    const float Crx  = Rx * 0.94f + Ry * 0.34f;
+    const float Cry  = -Rx * 0.34f + Ry * 0.94f;
     return std::min({
-        EvaluateSegmentDist(Px, Py, -0.74f, 0.18f, 0.68f, 0.68f) - W * 0.90f,
-        EvaluateArcStrokeSdf(Px + 0.46f, Py + 0.44f, 0.24f, -1.5708f, 2.10f, W * 0.75f),
-        std::fabs(EvaluateRoundedBoxSdf(Crx, Cry, 0.38f, 0.13f, 0.06f)) - W * 0.80f,
-        std::fabs(EvaluateRoundedBoxSdf(Crx, Cry + 0.16f, 0.22f, 0.10f, 0.05f)) - W * 0.75f });
+        SegmentDist(Px, Py, -0.74f, 0.18f, 0.68f, 0.68f) - W * 0.90f,
+        ArcStrokeSdf(Px + 0.46f, Py + 0.44f, 0.24f, -1.5708f, 2.10f, W * 0.75f),
+        std::fabs(RoundedBoxSdf(Crx, Cry, 0.38f, 0.13f, 0.06f)) - W * 0.80f,
+        std::fabs(RoundedBoxSdf(Crx, Cry + 0.16f, 0.22f, 0.10f, 0.05f)) - W * 0.75f });
 }
 
-float SampleBilinearRedChannel(std::span<const uint8_t> Texels, uint32_t W, uint32_t H, float U, float V) noexcept
+float SampleBilinearRed01(std::span<const uint8_t> Texels, uint32_t W, uint32_t H, float U, float V) noexcept
 {
-    if (Texels.empty() || W == 0u || H == 0u) return 0.0f;
     const float Fx = std::clamp(U, 0.0f, 1.0f) * static_cast<float>(W - 1u);
     const float Fy = std::clamp(V, 0.0f, 1.0f) * static_cast<float>(H - 1u);
     const uint32_t X0 = static_cast<uint32_t>(Fx);
@@ -541,7 +546,7 @@ float SampleBilinearRedChannel(std::span<const uint8_t> Texels, uint32_t W, uint
     return Top * (1.0f - Ty) + Bot * Ty;
 }
 
-void SampleBilinearRgbaChannels(
+void SampleBilinearRgba01(
     std::span<const uint8_t> Texels,
     uint32_t                 W,
     uint32_t                 H,
@@ -576,27 +581,1018 @@ void SampleBilinearRgbaChannels(
     OutA = SampleChan(3u);
 }
 
-void RasterizeAccumFloatBuffer(
-    const InstrumentRasterTargetSpec& Spec,
-    std::vector<float>&               Accum)
+//------------------------------------------------------------------------------------------------------------------------
+//                          3D CONTROLVEHICLE (.FACE) BINARY LOADER & 2X2 SSAA STUDIO RASTERIZER
+//------------------------------------------------------------------------------------------------------------------------
+
+using Vec3f = StudioVec3f;
+
+inline Vec3f Add3(Vec3f A, Vec3f B) noexcept { return { A.X + B.X, A.Y + B.Y, A.Z + B.Z }; }
+inline Vec3f Sub3(Vec3f A, Vec3f B) noexcept { return { A.X - B.X, A.Y - B.Y, A.Z - B.Z }; }
+inline Vec3f Scale3(Vec3f A, float S) noexcept { return { A.X * S, A.Y * S, A.Z * S }; }
+inline float Dot3(Vec3f A, Vec3f B) noexcept { return A.X * B.X + A.Y * B.Y + A.Z * B.Z; }
+inline Vec3f Cross3(Vec3f A, Vec3f B) noexcept
 {
-    const uint32_t W = Spec.Buffer->QueryWidthPx();
-    const uint32_t H = Spec.Buffer->QueryHeightPx();
-    const std::size_t PixelCount = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
-    Accum.resize(PixelCount * 4u);
-    for (std::size_t P = 0u; P < PixelCount; ++P)
+    return {
+        A.Y * B.Z - A.Z * B.Y,
+        A.Z * B.X - A.X * B.Z,
+        A.X * B.Y - A.Y * B.X
+    };
+}
+inline Vec3f Normalize3(Vec3f V) noexcept
+{
+    const float L = std::sqrt(Dot3(V, V));
+    return (L > 1.0e-7f) ? Scale3(V, 1.0f / L) : Vec3f { 0.0f, 0.0f, 1.0f };
+}
+
+using StudioTriangle   = StudioFacetTriangle;
+using DecodedFacetMesh = DecodedStudioFacetMesh;
+
+bool LoadFacetBinaryMesh(const std::filesystem::path& FilePath, Vec3f PositionOffset, float UniformScale, DecodedFacetMesh& OutMesh)
+{
+    std::ifstream In(FilePath, std::ios::binary | std::ios::ate);
+    if (!In) return false;
+    const std::streamsize TotalBytes = In.tellg();
+    if (TotalBytes < 48) return false;
+    In.seekg(0, std::ios::beg);
+    std::vector<uint8_t> Bytes(static_cast<std::size_t>(TotalBytes));
+    if (!In.read(reinterpret_cast<char*>(Bytes.data()), TotalBytes)) return false;
+
+    if (Bytes[0] != 'F' || Bytes[1] != 'C' || Bytes[2] != 'T' || Bytes[3] != '1') return false;
+
+    auto ReadU32 = [&](std::size_t Off) -> uint32_t
     {
-        Accum[P * 4u + 0u] = Spec.BackdropClear.Red;
-        Accum[P * 4u + 1u] = Spec.BackdropClear.Green;
-        Accum[P * 4u + 2u] = Spec.BackdropClear.Blue;
-        Accum[P * 4u + 3u] = Spec.BackdropClear.Alpha;
+        uint32_t V = 0u;
+        std::memcpy(&V, Bytes.data() + Off, sizeof(uint32_t));
+        return V;
+    };
+    auto ReadF32 = [&](std::size_t Off) -> float
+    {
+        float V = 0.0f;
+        std::memcpy(&V, Bytes.data() + Off, sizeof(float));
+        return V;
+    };
+
+    const uint32_t VertexCount = ReadU32(4u);
+    const uint32_t FaceCount   = ReadU32(8u);
+    const uint32_t Flags       = ReadU32(12u);
+
+    std::size_t Cursor = 48u;
+    const std::size_t PosBytes = static_cast<std::size_t>(VertexCount) * 12u;
+    const std::size_t IdxBytes = static_cast<std::size_t>(FaceCount) * 12u;
+    const std::size_t FamBytes = static_cast<std::size_t>(FaceCount) * 4u;
+    if (Cursor + PosBytes + IdxBytes + FamBytes > Bytes.size()) return false;
+
+    std::vector<Vec3f> Positions(VertexCount);
+    for (uint32_t V = 0u; V < VertexCount; ++V)
+    {
+        Positions[V] = {
+            ReadF32(Cursor + V * 12u + 0u) * UniformScale + PositionOffset.X,
+            ReadF32(Cursor + V * 12u + 4u) * UniformScale + PositionOffset.Y,
+            ReadF32(Cursor + V * 12u + 8u) * UniformScale + PositionOffset.Z
+        };
+    }
+    Cursor += PosBytes;
+
+    std::vector<std::array<uint32_t, 3>> Faces(FaceCount);
+    for (uint32_t F = 0u; F < FaceCount; ++F)
+    {
+        Faces[F][0] = ReadU32(Cursor + F * 12u + 0u);
+        Faces[F][1] = ReadU32(Cursor + F * 12u + 4u);
+        Faces[F][2] = ReadU32(Cursor + F * 12u + 8u);
+    }
+    Cursor += IdxBytes;
+
+    std::vector<uint32_t> Families(FaceCount);
+    for (uint32_t F = 0u; F < FaceCount; ++F)
+    {
+        Families[F] = ReadU32(Cursor + F * 4u);
+    }
+    Cursor += FamBytes;
+
+    const bool HasCornerNormals = ((Flags & 1u) != 0u) && (Cursor + static_cast<std::size_t>(FaceCount) * 36u <= Bytes.size());
+
+    std::vector<Vec3f> FaceNormals(FaceCount);
+    std::vector<std::vector<uint32_t>> VertexAdj(VertexCount);
+    if (!HasCornerNormals)
+    {
+        for (uint32_t F = 0u; F < FaceCount; ++F)
+        {
+            const Vec3f A = Positions[Faces[F][0]];
+            const Vec3f B = Positions[Faces[F][1]];
+            const Vec3f C = Positions[Faces[F][2]];
+            FaceNormals[F] = Normalize3(Cross3(Sub3(B, A), Sub3(C, A)));
+            VertexAdj[Faces[F][0]].push_back(F);
+            VertexAdj[Faces[F][1]].push_back(F);
+            VertexAdj[Faces[F][2]].push_back(F);
+        }
     }
 
-    const std::span<const uint8_t> SheetTexels = Spec.Typeface ? Spec.Typeface->InspectRgba8Texels() : std::span<const uint8_t>{};
-    const uint32_t SheetW = Spec.Typeface ? Spec.Typeface->QueryActiveSheetWidthPx() : 0u;
-    const uint32_t SheetH = Spec.Typeface ? Spec.Typeface->QueryActiveSheetHeightPx() : 0u;
+    const float CosCrease = std::cos(38.0f * 3.14159265f / 180.0f);
+    OutMesh.Triangles.resize(FaceCount);
+    for (uint32_t F = 0u; F < FaceCount; ++F)
+    {
+        StudioTriangle Tri {};
+        Tri.Family = Families[F];
+        for (int C = 0; C < 3; ++C)
+        {
+            const uint32_t Vi = Faces[F][static_cast<std::size_t>(C)];
+            Tri.P[C] = Positions[Vi];
+            if (HasCornerNormals)
+            {
+                const std::size_t Noff = Cursor + (static_cast<std::size_t>(F) * 3u + static_cast<std::size_t>(C)) * 12u;
+                Tri.N[C] = Normalize3({ ReadF32(Noff + 0u), ReadF32(Noff + 4u), ReadF32(Noff + 8u) });
+            }
+            else
+            {
+                const Vec3f RefN = FaceNormals[F];
+                Vec3f Sum {};
+                for (uint32_t Other : VertexAdj[Vi])
+                {
+                    if (Families[Other] == Tri.Family && Dot3(RefN, FaceNormals[Other]) >= CosCrease)
+                    {
+                        Sum = Add3(Sum, FaceNormals[Other]);
+                    }
+                }
+                Tri.N[C] = Normalize3((Dot3(Sum, Sum) > 1.0e-6f) ? Sum : RefN);
+            }
+        }
+        OutMesh.Triangles[F] = Tri;
+    }
+    return true;
+}
 
-    for (const InstrumentPrimitiveEntry& E : Spec.Buffer->InspectEntries())
+void AppendRoundedBoxTriangles(
+    std::vector<StudioTriangle>& Out,
+    float Cx, float Cy, float Cz,
+    float Hx, float Hy, float Hz,
+    float TiltPitchRad,
+    uint32_t Family)
+{
+    const float Cp = std::cos(TiltPitchRad);
+    const float Sp = std::sin(TiltPitchRad);
+    auto Xform = [&](float X, float Y, float Z) -> Vec3f
+    {
+        return { Cx + (X * Cp - Z * Sp), Cy + Y, Cz + (X * Sp + Z * Cp) };
+    };
+    auto Nform = [&](float Nx, float Ny, float Nz) -> Vec3f
+    {
+        return Normalize3({ Nx * Cp - Nz * Sp, Ny, Nx * Sp + Nz * Cp });
+    };
+    struct FaceDef { float N[3]; float C[4][3]; };
+    const FaceDef BoxFaces[6] = {
+        { {  0,  0,  1 }, { { -Hx, -Hy,  Hz }, {  Hx, -Hy,  Hz }, {  Hx,  Hy,  Hz }, { -Hx,  Hy,  Hz } } },
+        { {  0,  0, -1 }, { { -Hx,  Hy, -Hz }, {  Hx,  Hy, -Hz }, {  Hx, -Hy, -Hz }, { -Hx, -Hy, -Hz } } },
+        { {  1,  0,  0 }, { {  Hx, -Hy, -Hz }, {  Hx,  Hy, -Hz }, {  Hx,  Hy,  Hz }, {  Hx, -Hy,  Hz } } },
+        { { -1,  0,  0 }, { { -Hx,  Hy, -Hz }, { -Hx, -Hy, -Hz }, { -Hx, -Hy,  Hz }, { -Hx,  Hy,  Hz } } },
+        { {  0,  1,  0 }, { { -Hx,  Hy, -Hz }, { -Hx,  Hy,  Hz }, {  Hx,  Hy,  Hz }, {  Hx,  Hy, -Hz } } },
+        { {  0, -1,  0 }, { { -Hx, -Hy,  Hz }, { -Hx, -Hy, -Hz }, {  Hx, -Hy, -Hz }, {  Hx, -Hy,  Hz } } },
+    };
+    for (const auto& F : BoxFaces)
+    {
+        const Vec3f N = Nform(F.N[0], F.N[1], F.N[2]);
+        const Vec3f P0 = Xform(F.C[0][0], F.C[0][1], F.C[0][2]);
+        const Vec3f P1 = Xform(F.C[1][0], F.C[1][1], F.C[1][2]);
+        const Vec3f P2 = Xform(F.C[2][0], F.C[2][1], F.C[2][2]);
+        const Vec3f P3 = Xform(F.C[3][0], F.C[3][1], F.C[3][2]);
+        Out.push_back({ { P0, P1, P2 }, { N, N, N }, Family });
+        Out.push_back({ { P0, P2, P3 }, { N, N, N }, Family });
+    }
+}
+
+
+} // namespace
+
+namespace
+{
+
+std::filesystem::path ResolveVehicleFaceFilePath(
+    const std::filesystem::path& RepositoryRoot,
+    const char*                  FileName)
+{
+    std::vector<std::filesystem::path> Candidates {};
+    if (!RepositoryRoot.empty())
+    {
+        Candidates.push_back(RepositoryRoot / "Content/Geometry/Vehicles" / FileName);
+        Candidates.push_back(RepositoryRoot / "EngineContent/EnvironmentArchives/ControlVehicle" / FileName);
+    }
+    Candidates.push_back(std::filesystem::path("Content/Geometry/Vehicles") / FileName);
+    Candidates.push_back(std::filesystem::path("EngineContent/EnvironmentArchives/ControlVehicle") / FileName);
+    Candidates.push_back(std::filesystem::path("../Content/Geometry/Vehicles") / FileName);
+    Candidates.push_back(std::filesystem::path("../../Content/Geometry/Vehicles") / FileName);
+    Candidates.push_back(std::filesystem::path("../../../Content/Geometry/Vehicles") / FileName);
+
+    for (const auto& Candidate : Candidates)
+    {
+        std::error_code Ec {};
+        if (std::filesystem::exists(Candidate, Ec) && !Ec)
+        {
+            return Candidate;
+        }
+    }
+    return std::filesystem::path("Content/Geometry/Vehicles") / FileName;
+}
+
+} // namespace
+
+bool VehicleStudioAssets::LoadFromDisk(const std::filesystem::path& RepositoryRoot)
+{
+    Body.Triangles.clear();
+    Rim.Triangles.clear();
+    Tyre.Triangles.clear();
+    SeatCushion.Triangles.clear();
+    SeatBackrest.Triangles.clear();
+    CabinTub.Triangles.clear();
+    UnitBoxMetal.Triangles.clear();
+    UnitBoxEmber.Triangles.clear();
+
+    constexpr float BodyZOffset   = 0.41715f;
+    constexpr float RimToHubScale = 0.34460f / 0.344818f;
+    if (!LoadFacetBinaryMesh(ResolveVehicleFaceFilePath(RepositoryRoot, "ControlVehicleBody.face"), { 0.0f, 0.0f, BodyZOffset }, 1.0f, Body)) return false;
+    if (!LoadFacetBinaryMesh(ResolveVehicleFaceFilePath(RepositoryRoot, "ControlVehicleRim.face"),  { 0.0f, 0.0f, 0.0f }, RimToHubScale, Rim)) return false;
+    if (!LoadFacetBinaryMesh(ResolveVehicleFaceFilePath(RepositoryRoot, "ControlVehicleTyre.face"), { 0.0f, 0.0f, 0.0f }, 1.0f, Tyre)) return false;
+
+    AppendRoundedBoxTriangles(SeatCushion.Triangles,  0.0f,  0.0f,   0.07f, 0.27f, 0.25f, 0.065f, -0.06f, 20u);
+    AppendRoundedBoxTriangles(SeatCushion.Triangles,  0.02f,  0.235f, 0.12f, 0.24f, 0.045f, 0.055f, -0.06f, 21u);
+    AppendRoundedBoxTriangles(SeatCushion.Triangles,  0.02f, -0.235f, 0.12f, 0.24f, 0.045f, 0.055f, -0.06f, 21u);
+
+    AppendRoundedBoxTriangles(SeatBackrest.Triangles, 0.0f,  0.0f,   0.31f, 0.062f, 0.235f, 0.29f, 0.0f, 20u);
+    AppendRoundedBoxTriangles(SeatBackrest.Triangles, 0.03f,  0.225f, 0.27f, 0.065f, 0.048f, 0.21f, 0.0f, 21u);
+    AppendRoundedBoxTriangles(SeatBackrest.Triangles, 0.03f, -0.225f, 0.27f, 0.065f, 0.048f, 0.21f, 0.0f, 21u);
+    AppendRoundedBoxTriangles(SeatBackrest.Triangles, 0.01f,  0.0f,   0.69f, 0.050f, 0.125f, 0.095f, 0.08f, 21u);
+
+    AppendRoundedBoxTriangles(CabinTub.Triangles, -0.15f, 0.0f, 0.45f, 1.32f, 0.90f, 0.035f, 0.0f, 22u);
+    AppendRoundedBoxTriangles(CabinTub.Triangles, -0.05f, 0.0f, 0.59f, 0.84f, 0.12f, 0.115f, 0.0f, 22u);
+    AppendRoundedBoxTriangles(CabinTub.Triangles,  0.76f, 0.0f, 0.92f, 0.22f, 0.86f, 0.15f, -0.16f, 22u);
+
+    AppendRoundedBoxTriangles(UnitBoxMetal.Triangles, 0.0f, 0.0f, 0.0f, 0.08f, 0.08f, 0.14f, 0.0f, 10u);
+    AppendRoundedBoxTriangles(UnitBoxEmber.Triangles, 0.0f, 0.0f, 0.0f, 0.10f, 0.10f, 0.14f, 0.0f, 23u);
+    return true;
+}
+
+void RenderControlVehicleStudioRgba8(
+    const VehicleStudioAssets&         Assets,
+    const VehicleInstrumentReading&    Reading,
+    const HmiInteractiveConfiguration& Config,
+    uint32_t                           OutW,
+    uint32_t                           OutH,
+    std::vector<uint8_t>&              OutRgba8,
+    bool                               Supersample2x)
+{
+    const uint32_t SsFactor = Supersample2x ? 2u : 1u;
+    const uint32_t SsW      = OutW * SsFactor;
+    const uint32_t SsH      = OutH * SsFactor;
+    const std::size_t TotalSs = static_cast<std::size_t>(SsW) * SsH;
+    std::vector<float> ColorSs(TotalSs * 4u, 0.0f);
+    std::vector<float> DepthSs(TotalSs, 1.0e9f);
+
+    static constexpr float AmbientPalette[6][3] = {
+        { 0.95f, 0.35f, 0.16f }, // 0: Obsidian Ember
+        { 0.40f, 0.80f, 1.00f }, // 1: Ice Cyan
+        { 0.98f, 0.80f, 0.40f }, // 2: Champagne Gold
+        { 0.30f, 0.90f, 0.68f }, // 3: Emerald Mint
+        { 0.74f, 0.52f, 1.00f }, // 4: Ultraviolet
+        { 0.68f, 0.46f, 1.00f },
+    };
+    const uint32_t AmbIdx = std::min<uint32_t>(Config.CabinAmbientColorIndex, 5u);
+    const Vec3f AmbientCol { AmbientPalette[AmbIdx][0], AmbientPalette[AmbIdx][1], AmbientPalette[AmbIdx][2] };
+
+    float RideHeightM = Config.SuspensionHeaveMeters;
+    if (std::fabs(RideHeightM) < 1.0e-4f && std::fabs(Config.RideHeightMillimeters) > 0.5f)
+    {
+        RideHeightM = (Config.RideHeightMillimeters / 45.0f) * 0.21f;
+    }
+
+    float HeadPower = 0.72f;
+    if (Config.HeadlampMode == ExteriorHeadlampMode::Off)             HeadPower = 0.0f;
+    else if (Config.HeadlampMode == ExteriorHeadlampMode::LowBeam)    HeadPower = 0.42f;
+    else if (Config.HeadlampMode == ExteriorHeadlampMode::MatrixAuto) HeadPower = 0.78f;
+    else if (Config.HeadlampMode == ExteriorHeadlampMode::LaserHigh)  HeadPower = 1.18f;
+
+    int   FloorMode  = 2;
+    bool  XrayCabin  = false;
+    float Yaw        = 0.58f + Config.VehicleStudioYawRad;
+    float Pitch      = 0.22f + Config.VehicleStudioPitchRad;
+    float Dist       = 8.65f;
+    Vec3f Target     { 0.06f, 0.0f, 0.74f };
+    float FovDeg     = 25.0f;
+    float ViewAspect = static_cast<float>(OutW) / static_cast<float>(OutH);
+
+    if (Config.ActivePage == HmiPageCategory::AppLauncherHome)
+    {
+        FloorMode  = 1; // Transparent alpha-composited stage over Android wallpaper!
+        Yaw        = 0.58f + Config.VehicleStudioYawRad;
+        Pitch      = std::clamp(0.18f + Config.VehicleStudioPitchRad, 0.05f, 0.68f);
+        Dist       = 8.65f;
+        Target     = { 0.06f, 0.0f, 0.74f };
+        FovDeg     = 25.0f;
+        ViewAspect = 1060.0f / 424.0f;
+    }
+    else if (Config.ActivePage == HmiPageCategory::VehicleCustomizerApp)
+    {
+        ViewAspect = 952.0f / 304.0f;
+        if (Config.CustomizerSection == VehicleCustomizerSection::ExteriorCabinLighting)
+        {
+            FloorMode = 2;
+            Yaw       = 0.56f + Config.VehicleStudioYawRad;
+            Pitch     = std::clamp(0.34f + Config.VehicleStudioPitchRad, 0.08f, 0.82f);
+            Dist      = 9.60f;
+            Target    = { 0.95f, 0.0f, 0.62f };
+            FovDeg    = 22.0f;
+        }
+        else if (Config.CustomizerSection == VehicleCustomizerSection::AdaptiveAirSuspension)
+        {
+            FloorMode = 3;
+            Yaw       = 1.38f + Config.VehicleStudioYawRad;
+            Pitch     = std::clamp(0.09f + Config.VehicleStudioPitchRad, 0.03f, 0.58f);
+            Dist      = 7.95f;
+            Target    = { 0.04f, 0.0f, 0.78f };
+            FovDeg    = 21.0f;
+        }
+        else
+        {
+            FloorMode = 6;
+            XrayCabin = true;
+            Yaw       = 1.18f + Config.VehicleStudioYawRad;
+            Pitch     = std::clamp(0.31f + Config.VehicleStudioPitchRad, 0.10f, 0.85f);
+            Dist      = 7.45f;
+            Target    = { -0.08f, 0.0f, 0.82f };
+            FovDeg    = 22.5f;
+        }
+    }
+    else if (Config.ActivePage == HmiPageCategory::CabinClimate)
+    {
+        FloorMode  = 6;
+        XrayCabin  = true;
+        Yaw        = 1.32f + Config.VehicleStudioYawRad;
+        Pitch      = 0.42f;
+        Dist       = 7.40f;
+        Target     = { -0.02f, 0.0f, 0.88f };
+        FovDeg     = 22.5f;
+        ViewAspect = 600.0f / 332.0f;
+    }
+    else if (Config.ActivePage == HmiPageCategory::CameraTelemetry)
+    {
+        FloorMode  = 4;
+        Yaw        = 3.14159265f - 0.42f;
+        Pitch      = 0.24f;
+        Dist       = 8.20f;
+        Target     = { -0.40f, 0.0f, 0.72f };
+        FovDeg     = 28.0f;
+        ViewAspect = 836.0f / 456.0f;
+    }
+    else if (Config.ActivePage == HmiPageCategory::ArcadeRacerApp)
+    {
+        if (Config.ArcadeSelectedGame == ArcadeGameSelection::TougeDriftArena)       FloorMode = 7;
+        else if (Config.ArcadeSelectedGame == ArcadeGameSelection::ParktronicSlalom) FloorMode = 8;
+        else                                                                         FloorMode = 5;
+        FovDeg     = (FloorMode == 5) ? 38.0f : 34.0f;
+        ViewAspect = 1232.0f / 608.0f;
+    }
+
+    Vec3f Eye {};
+    if (FloorMode == 5)
+    {
+        const float PlayerY = Config.ArcadeLateralMeters;
+        Eye    = { -9.40f, PlayerY * 0.55f, 3.35f };
+        Target = { 10.50f, PlayerY * 0.28f, 0.75f };
+    }
+    else if (FloorMode == 7)
+    {
+        const float VelAng = std::atan2(Config.ArcadeDriftVelY, Config.ArcadeDriftVelX);
+        Eye    = { Config.ArcadeDriftPosX - std::cos(VelAng - 0.32f) * 11.8f, Config.ArcadeDriftPosY - std::sin(VelAng - 0.32f) * 11.8f, 5.40f };
+        Target = { Config.ArcadeDriftPosX + std::cos(VelAng) * 3.2f,          Config.ArcadeDriftPosY + std::sin(VelAng) * 3.2f,          0.75f };
+    }
+    else if (FloorMode == 8)
+    {
+        Eye    = { Config.ArcadeSlalomPosX - 10.6f, Config.ArcadeSlalomPosY * 0.55f - 4.2f, 6.80f };
+        Target = { Config.ArcadeSlalomPosX +  4.8f, Config.ArcadeSlalomPosY * 0.35f,        0.65f };
+    }
+    else
+    {
+        Eye = {
+            Target.X + Dist * std::cos(Pitch) * std::cos(Yaw),
+            Target.Y + Dist * std::cos(Pitch) * std::sin(Yaw),
+            Target.Z + Dist * std::sin(Pitch)
+        };
+    }
+
+    const Vec3f CamFwd   = Normalize3(Sub3(Target, Eye));
+    const Vec3f CamRight = Normalize3(Cross3(CamFwd, { 0.0f, 0.0f, 1.0f }));
+    const Vec3f CamUp    = Cross3(CamRight, CamFwd);
+    const float TanHalfFovY = std::tan(0.5f * FovDeg * 3.14159265f / 180.0f);
+    const float TanHalfFovX = TanHalfFovY * ViewAspect;
+
+    // 1. Analytic ray-traced studio backdrop + floor ground plane (Z = 0.0) in 2x2 SSAA!
+    for (uint32_t Py = 0u; Py < SsH; ++Py)
+    {
+        // OpenGL bottom-up convention (row 0 = bottom, row SsH-1 = top) to match InstrumentPrimitiveShaders!
+        const float NdcY = ((static_cast<float>(Py) + 0.5f) / static_cast<float>(SsH)) * 2.0f - 1.0f;
+        for (uint32_t Px = 0u; Px < SsW; ++Px)
+        {
+            const float NdcX = ((static_cast<float>(Px) + 0.5f) / static_cast<float>(SsW)) * 2.0f - 1.0f;
+            const std::size_t Idx = static_cast<std::size_t>(Py) * SsW + Px;
+
+            const Vec3f RayDir = Normalize3(Add3(CamFwd, Add3(Scale3(CamRight, NdcX * TanHalfFovX), Scale3(CamUp, NdcY * TanHalfFovY))));
+
+            float BgR = 0.0f, BgG = 0.0f, BgB = 0.0f, BgA = 0.0f;
+            if (FloorMode != 1)
+            {
+                const float SkyT = std::clamp(NdcY * 0.5f + 0.5f, 0.0f, 1.0f);
+                if (FloorMode == 5)
+                {
+                    BgR = 0.020f + 0.035f * (1.0f - SkyT);
+                    BgG = 0.042f + 0.095f * (1.0f - SkyT);
+                    BgB = 0.095f + 0.165f * (1.0f - SkyT);
+                }
+                else
+                {
+                    BgR = 0.024f + 0.032f * SkyT;
+                    BgG = 0.034f + 0.048f * SkyT;
+                    BgB = 0.052f + 0.074f * SkyT;
+                }
+                BgA = 1.0f;
+            }
+
+            // Intersect Z = 0 studio floor / highway asphalt
+            if (RayDir.Z < -1.0e-4f && Eye.Z > 0.0f)
+            {
+                const float HitT = -Eye.Z / RayDir.Z;
+                if (HitT > 0.1f && HitT < 90.0f)
+                {
+                    const float Wx = Eye.X + RayDir.X * HitT;
+                    const float Wy = Eye.Y + RayDir.Y * HitT;
+                    const float R  = std::hypot(Wx, Wy);
+
+                    if (FloorMode == 1)
+                    {
+                        // Transparent Android Home plinth + soft ambient contact shadow + welcome carpet!
+                        const float Shadow = std::exp(-std::pow(Wx / 2.75f, 2.0f) - std::pow(Wy / 1.18f, 2.0f));
+                        const float Ring1  = std::clamp(1.0f - std::fabs(R - 3.38f) / 0.055f, 0.0f, 1.0f);
+                        const float Ring2  = std::clamp(1.0f - std::fabs(R - 2.68f) / 0.035f, 0.0f, 1.0f);
+                        const float Disc   = std::clamp(1.0f - (R - 2.8f) / 1.4f, 0.0f, 1.0f) * 0.24f;
+                        float Carpet = 0.0f;
+                        if (Config.WelcomeLightCarpetActive)
+                        {
+                            const float SdX = std::fabs(Wx + 0.10f) - 1.55f;
+                            const float SdY = std::fabs(std::fabs(Wy) - 1.55f) - 0.34f;
+                            if (SdX < 0.0f && SdY < 0.0f)
+                            {
+                                const float Chev = 0.55f + 0.45f * std::sin(Wx * 9.0f - std::fabs(Wy) * 4.0f);
+                                Carpet = Chev * 0.46f;
+                            }
+                        }
+                        float HeadPool = 0.0f;
+                        if (HeadPower > 0.05f && Wx > 2.6f)
+                        {
+                            const float Dx = Wx - 2.95f;
+                            const float Spread = 0.45f + Dx * 0.32f;
+                            HeadPool = (std::exp(-std::pow((Wy - 0.84f) / Spread, 2.0f)) + std::exp(-std::pow((Wy + 0.84f) / Spread, 2.0f)))
+                                     * std::exp(-Dx * 0.30f) * HeadPower * 0.40f;
+                        }
+                        const float Alpha = std::clamp(Shadow * 0.68f + Disc + Ring1 * 0.55f + Ring2 * 0.32f + Carpet + HeadPool * 0.72f, 0.0f, 0.90f);
+                        if (Alpha > 1.0e-3f)
+                        {
+                            const float GlowW = Ring1 * 0.62f + Ring2 * 0.34f + Carpet;
+                            const float Pr = 0.015f * Shadow + AmbientCol.X * GlowW + 0.90f * HeadPool;
+                            const float Pg = 0.022f * Shadow + AmbientCol.Y * GlowW + 0.96f * HeadPool;
+                            const float Pb = 0.036f * Shadow + AmbientCol.Z * GlowW + 1.00f * HeadPool;
+                            BgR = Pr;
+                            BgG = Pg;
+                            BgB = Pb;
+                            BgA = Alpha; // Premultiplied RGB!
+                        }
+                    }
+                    else if (FloorMode == 5 && std::fabs(Wy) < 8.4f && Wx > -14.0f && Wx < 72.0f)
+                    {
+                        DepthSs[Idx] = HitT;
+                        const float RoadMask = std::clamp((6.6f - std::fabs(Wy)) * 3.0f, 0.0f, 1.0f);
+                        float Fr = 0.055f * RoadMask + 0.022f * (1.0f - RoadMask);
+                        float Fg = 0.068f * RoadMask + 0.032f * (1.0f - RoadMask);
+                        float Fb = 0.092f * RoadMask + 0.048f * (1.0f - RoadMask);
+                        const float EdgeLine = std::clamp(1.0f - std::fabs(std::fabs(Wy) - 6.30f) / 0.10f, 0.0f, 1.0f);
+                        Fr += 0.22f * EdgeLine; Fg += 0.74f * EdgeLine; Fb += 0.96f * EdgeLine;
+                        const float ScrollX = Wx + Config.ArcadeRoadScroll01 * 5.0f;
+                        const float DashOn = (std::fmod(std::fabs(ScrollX), 5.0f) < 2.2f) ? 1.0f : 0.0f;
+                        for (float Ly : { -1.68f, 1.68f })
+                        {
+                            const float Lm = std::clamp(1.0f - std::fabs(Wy - Ly) / 0.075f, 0.0f, 1.0f) * DashOn;
+                            Fr += 0.62f * Lm; Fg += 0.72f * Lm; Fb += 0.86f * Lm;
+                        }
+                        const float Fog = std::clamp((HitT - 24.0f) / 54.0f, 0.0f, 1.0f);
+                        BgR = Fr * (1.0f - Fog) + BgR * Fog;
+                        BgG = Fg * (1.0f - Fog) + BgG * Fog;
+                        BgB = Fb * (1.0f - Fog) + BgB * Fog;
+                        BgA = 1.0f;
+                    }
+                    else if (FloorMode == 7 && R < 28.0f)
+                    {
+                        DepthSs[Idx] = HitT;
+                        float Fr = 0.038f, Fg = 0.040f, Fb = 0.048f;
+                        if (R > 6.0f && R < 15.2f)
+                        {
+                            Fr = 0.062f; Fg = 0.065f; Fb = 0.076f;
+                            const float Groove = std::exp(-std::pow((R - 9.85f) * 3.0f, 2.0f)) * 0.35f
+                                               + std::exp(-std::pow((R - 11.25f) * 3.0f, 2.0f)) * 0.35f;
+                            Fr *= (1.0f - Groove); Fg *= (1.0f - Groove); Fb *= (1.0f - Groove);
+                            const float Kerb = std::max(std::clamp(1.0f - std::fabs(R - 6.2f) / 0.24f, 0.0f, 1.0f),
+                                                        std::clamp(1.0f - std::fabs(R - 14.8f) / 0.24f, 0.0f, 1.0f));
+                            Fr += AmbientCol.X * Kerb * 0.85f; Fg += AmbientCol.Y * Kerb * 0.85f; Fb += AmbientCol.Z * Kerb * 0.85f;
+                        }
+                        for (int Z = 0; Z < 4; ++Z)
+                        {
+                            const float Za = static_cast<float>(Z) * 1.5707963f;
+                            const float Zd = std::hypot(Wx - std::cos(Za) * 10.6f, Wy - std::sin(Za) * 10.6f);
+                            const float Ring = std::clamp(1.0f - std::fabs(Zd - 2.35f) / 0.16f, 0.0f, 1.0f);
+                            const bool Act = (static_cast<int>(Config.ArcadeDriftTargetZone % 4u) == Z);
+                            const float Fill = Act ? (std::clamp(1.0f - Zd / 2.35f, 0.0f, 1.0f) * 0.36f) : 0.0f;
+                            Fr += (Act ? AmbientCol.X : 0.42f) * (Ring + Fill);
+                            Fg += (Act ? AmbientCol.Y : 0.45f) * (Ring + Fill);
+                            Fb += (Act ? AmbientCol.Z : 0.52f) * (Ring + Fill);
+                        }
+                        BgR = std::min(1.0f, Fr); BgG = std::min(1.0f, Fg); BgB = std::min(1.0f, Fb); BgA = 1.0f;
+                    }
+                    else if (FloorMode == 8 && std::fabs(Wy) < 12.0f && Wx > -22.0f && Wx < 24.0f)
+                    {
+                        DepthSs[Idx] = HitT;
+                        float Fr = 0.056f, Fg = 0.060f, Fb = 0.070f;
+                        const float Gx = std::fabs(Wx * 0.5f - std::round(Wx * 0.5f));
+                        const float Gy = std::fabs(Wy * 0.5f - std::round(Wy * 0.5f));
+                        const float Grid = std::max(std::clamp(1.0f - Gx / 0.02f, 0.0f, 1.0f), std::clamp(1.0f - Gy / 0.02f, 0.0f, 1.0f)) * 0.14f;
+                        Fr += Grid; Fg += Grid; Fb += Grid * 1.2f;
+                        const float Wall = std::clamp(1.0f - std::fabs(std::fabs(Wy) - 6.5f) / 0.16f, 0.0f, 1.0f);
+                        Fr += AmbientCol.X * Wall * 0.8f; Fg += AmbientCol.Y * Wall * 0.8f; Fb += AmbientCol.Z * Wall * 0.8f;
+                        const float BayBox = std::max(std::fabs(Wx - 12.8f) - 3.3f, std::fabs(Wy) - 1.75f);
+                        const float BayEdge = std::clamp(1.0f - std::fabs(BayBox) / 0.16f, 0.0f, 1.0f);
+                        const float BayFill = (BayBox < 0.0f) ? 0.24f : 0.0f;
+                        Fr += 0.24f * (BayEdge + BayFill); Fg += 0.94f * (BayEdge + BayFill); Fb += 0.64f * (BayEdge + BayFill);
+                        BgR = std::min(1.0f, Fr); BgG = std::min(1.0f, Fg); BgB = std::min(1.0f, Fb); BgA = 1.0f;
+                    }
+                    else if (FloorMode != 5 && R < 16.0f)
+                    {
+                        DepthSs[Idx] = HitT;
+                        const float Falloff = std::clamp(1.0f - (R - 3.5f) / 11.5f, 0.0f, 1.0f);
+                        const float Shadow  = std::exp(-std::pow(Wx / 2.75f, 2.0f) - std::pow(Wy / 1.18f, 2.0f));
+                        float Fr = (0.046f + 0.022f * Falloff) * (1.0f - 0.68f * Shadow);
+                        float Fg = (0.058f + 0.030f * Falloff) * (1.0f - 0.68f * Shadow);
+                        float Fb = (0.080f + 0.044f * Falloff) * (1.0f - 0.68f * Shadow);
+
+                        const float Gx = std::fabs(Wx - std::round(Wx));
+                        const float Gy = std::fabs(Wy - std::round(Wy));
+                        const float Grid = std::max(std::clamp(1.0f - Gx / 0.018f, 0.0f, 1.0f), std::clamp(1.0f - Gy / 0.018f, 0.0f, 1.0f)) * Falloff * 0.22f;
+                        Fr += AmbientCol.X * Grid; Fg += AmbientCol.Y * Grid; Fb += AmbientCol.Z * Grid;
+
+                        if (FloorMode == 3)
+                        {
+                            // Ride height ground laser datum line
+                            const float Laser = std::clamp(1.0f - std::fabs(Wy + 1.30f) / 0.032f, 0.0f, 1.0f) * std::clamp(1.0f - std::fabs(Wx) / 3.4f, 0.0f, 1.0f);
+                            Fr += 0.20f * Laser; Fg += 0.88f * Laser; Fb += 1.00f * Laser;
+                        }
+                        if (HeadPower > 0.05f && Wx > 2.7f)
+                        {
+                            const float Dx = Wx - 2.95f;
+                            const float Spread = 0.42f + Dx * (Config.HeadlampMode == ExteriorHeadlampMode::LaserHigh ? 0.24f : 0.36f);
+                            const float Pool = (std::exp(-std::pow((Wy - 0.84f) / Spread, 2.0f)) + std::exp(-std::pow((Wy + 0.84f) / Spread, 2.0f)))
+                                             * std::exp(-Dx * (Config.HeadlampMode == ExteriorHeadlampMode::LaserHigh ? 0.15f : 0.28f)) * HeadPower;
+                            Fr += 0.78f * Pool; Fg += 0.91f * Pool; Fb += 1.00f * Pool;
+                        }
+                        if (Wx < -2.75f)
+                        {
+                            const float Dx = -2.95f - Wx;
+                            const float Tail = std::exp(-std::pow(Wy / (0.85f + Dx * 0.35f), 2.0f)) * std::exp(-Dx * 0.55f) * 0.42f;
+                            Fr += 0.95f * Tail; Fg += 0.12f * Tail; Fb += 0.16f * Tail;
+                        }
+                        if (Config.WelcomeLightCarpetActive && FloorMode == 2)
+                        {
+                            const float SdX = std::fabs(Wx + 0.10f) - 1.55f;
+                            const float SdY = std::fabs(std::fabs(Wy) - 1.55f) - 0.34f;
+                            if (SdX < 0.0f && SdY < 0.0f)
+                            {
+                                const float Chev = (0.55f + 0.45f * std::sin(Wx * 9.5f - std::fabs(Wy) * 4.0f)) * 0.55f;
+                                Fr += AmbientCol.X * Chev; Fg += AmbientCol.Y * Chev; Fb += AmbientCol.Z * Chev;
+                            }
+                        }
+                        BgR = std::min(1.0f, Fr);
+                        BgG = std::min(1.0f, Fg);
+                        BgB = std::min(1.0f, Fb);
+                        BgA = 1.0f;
+                    }
+                }
+            }
+
+            ColorSs[Idx * 4u + 0u] = BgR;
+            ColorSs[Idx * 4u + 1u] = BgG;
+            ColorSs[Idx * 4u + 2u] = BgB;
+            ColorSs[Idx * 4u + 3u] = BgA;
+        }
+    }
+
+    // 2. Rasterize 3D triangles with perspective-correct depth + PBR clearcoat studio shading!
+    const Vec3f KeyDir  = Normalize3({ 0.48f, 0.52f, 0.71f });
+    const Vec3f FillDir = Normalize3({ -0.62f, -0.44f, 0.65f });
+
+    auto RasterizeMeshInstance = [&](
+        const DecodedFacetMesh& Mesh,
+        Vec3f Translate,
+        float YawInst,
+        float RollSpin,
+        float MirrorY,
+        float PitchInst,
+        Vec3f BodyPaintOverride,
+        bool  UseBodyOverride,
+        bool  ApplyXrayCutaway)
+    {
+        const float Cy = std::cos(YawInst), Sy = std::sin(YawInst);
+        const float Cr = std::cos(RollSpin), Sr = std::sin(RollSpin);
+        const float Cp = std::cos(PitchInst), Sp = std::sin(PitchInst);
+
+        auto TransformPos = [&](Vec3f P) -> Vec3f
+        {
+            P.Y *= MirrorY;
+            // Pitch around Y (for seat recline or wheel spin!)
+            const float X1 = P.X * Cp + P.Z * Sp;
+            const float Z1 = -P.X * Sp + P.Z * Cp;
+            // Wheel spin around Y if RollSpin != 0
+            const float X2 = X1 * Cr - Z1 * Sr;
+            const float Z2 = X1 * Sr + Z1 * Cr;
+            // Yaw around Z
+            const float X3 = X2 * Cy - P.Y * Sy;
+            const float Y3 = X2 * Sy + P.Y * Cy;
+            return { X3 + Translate.X, Y3 + Translate.Y, Z2 + Translate.Z };
+        };
+        auto TransformNrm = [&](Vec3f N) -> Vec3f
+        {
+            N.Y *= MirrorY;
+            const float X1 = N.X * Cp + N.Z * Sp;
+            const float Z1 = -N.X * Sp + N.Z * Cp;
+            const float X2 = X1 * Cr - Z1 * Sr;
+            const float Z2 = X1 * Sr + Z1 * Cr;
+            const float X3 = X2 * Cy - N.Y * Sy;
+            const float Y3 = X2 * Sy + N.Y * Cy;
+            return Normalize3({ X3, Y3, Z2 });
+        };
+
+        for (const StudioTriangle& SrcTri : Mesh.Triangles)
+        {
+            const uint32_t Fam = SrcTri.Family;
+            if (ApplyXrayCutaway && (Fam == 6u || Fam == 7u || Fam == 9u))
+            {
+                const float AvgZ = (SrcTri.P[0].Z + SrcTri.P[1].Z + SrcTri.P[2].Z) / 3.0f;
+                const float AvgX = (SrcTri.P[0].X + SrcTri.P[1].X + SrcTri.P[2].X) / 3.0f;
+                const float AvgY = (SrcTri.P[0].Y + SrcTri.P[1].Y + SrcTri.P[2].Y) / 3.0f;
+                if (AvgZ > 1.06f && AvgX > -1.30f && AvgX < 1.15f) continue;
+                if (AvgY > 0.36f && AvgZ > 0.56f && AvgX > -1.10f && AvgX < 0.98f) continue;
+            }
+
+            Vec3f Wp[3];
+            Vec3f Wn[3];
+            float CamZ[3];
+            float Sx[3], SyPx[3];
+            bool Behind = false;
+            for (int K = 0; K < 3; ++K)
+            {
+                const int Idx = (MirrorY < 0.0f) ? (K == 1 ? 2 : (K == 2 ? 1 : 0)) : K;
+                Wp[K] = TransformPos(SrcTri.P[Idx]);
+                Wn[K] = TransformNrm(SrcTri.N[Idx]);
+                const Vec3f Rel = Sub3(Wp[K], Eye);
+                const float Cz  = Dot3(Rel, CamFwd);
+                if (Cz <= 0.18f) { Behind = true; break; }
+                CamZ[K] = Cz;
+                const float NdcX = Dot3(Rel, CamRight) / (Cz * TanHalfFovX);
+                const float NdcY = Dot3(Rel, CamUp)    / (Cz * TanHalfFovY);
+                Sx[K]   = (NdcX * 0.5f + 0.5f) * static_cast<float>(SsW);
+                SyPx[K] = (NdcY * 0.5f + 0.5f) * static_cast<float>(SsH);
+            }
+            if (Behind) continue;
+
+            const float Area2 = (Sx[1] - Sx[0]) * (SyPx[2] - SyPx[0]) - (SyPx[1] - SyPx[0]) * (Sx[2] - Sx[0]);
+            if (std::fabs(Area2) < 1.0e-4f) continue;
+            // Allow double-sided rendering in X-ray cutaway so inner B-pillar/door shell shades cleanly; cull backfaces otherwise
+            if (!ApplyXrayCutaway && Area2 < 0.0f) continue;
+            const float InvArea2 = 1.0f / Area2;
+
+            const int MinX = std::max(0, static_cast<int>(std::floor(std::min({ Sx[0], Sx[1], Sx[2] }))));
+            const int MaxX = std::min(static_cast<int>(SsW) - 1, static_cast<int>(std::ceil(std::max({ Sx[0], Sx[1], Sx[2] }))));
+            const int MinY = std::max(0, static_cast<int>(std::floor(std::min({ SyPx[0], SyPx[1], SyPx[2] }))));
+            const int MaxY = std::min(static_cast<int>(SsH) - 1, static_cast<int>(std::ceil(std::max({ SyPx[0], SyPx[1], SyPx[2] }))));
+            if (MinX > MaxX || MinY > MaxY) continue;
+
+            for (int Py = MinY; Py <= MaxY; ++Py)
+            {
+                const float Fy = static_cast<float>(Py) + 0.5f;
+                for (int Px = MinX; Px <= MaxX; ++Px)
+                {
+                    const float Fx = static_cast<float>(Px) + 0.5f;
+                    const float W0 = ((Sx[1] - Fx) * (SyPx[2] - Fy) - (SyPx[1] - Fy) * (Sx[2] - Fx)) * InvArea2;
+                    const float W1 = ((Sx[2] - Fx) * (SyPx[0] - Fy) - (SyPx[2] - Fy) * (Sx[0] - Fx)) * InvArea2;
+                    const float W2 = 1.0f - W0 - W1;
+                    if (W0 < 0.0f || W1 < 0.0f || W2 < 0.0f) continue;
+
+                    const float InvZ = W0 / CamZ[0] + W1 / CamZ[1] + W2 / CamZ[2];
+                    const float HitDist = 1.0f / InvZ;
+                    const std::size_t PIdx = static_cast<std::size_t>(Py) * SsW + static_cast<std::size_t>(Px);
+                    if (HitDist >= DepthSs[PIdx]) continue;
+                    DepthSs[PIdx] = HitDist;
+
+                    const float B0 = (W0 / CamZ[0]) * HitDist;
+                    const float B1 = (W1 / CamZ[1]) * HitDist;
+                    const float B2 = (W2 / CamZ[2]) * HitDist;
+
+                    const Vec3f WorldP = Add3(Scale3(Wp[0], B0), Add3(Scale3(Wp[1], B1), Scale3(Wp[2], B2)));
+                    Vec3f N = Normalize3(Add3(Scale3(Wn[0], B0), Add3(Scale3(Wn[1], B1), Scale3(Wn[2], B2))));
+                    const Vec3f V = Normalize3(Sub3(Eye, WorldP));
+                    if (Dot3(N, V) < 0.0f) N = Scale3(N, -1.0f);
+
+                    Vec3f Albedo { 0.18f, 0.24f, 0.34f };
+                    float Rough = 0.28f;
+                    float Metal = 0.65f;
+                    float Coat  = 0.85f;
+                    Vec3f Emiss {};
+
+                    if (Fam == 6u) // Liquid Titanium-Sapphire Body Coat
+                    {
+                        Albedo = UseBodyOverride ? BodyPaintOverride : Vec3f { 0.16f, 0.29f, 0.48f };
+                        Rough  = 0.16f; Metal = 0.78f; Coat = 1.0f;
+                    }
+                    else if (Fam == 7u) // Smoked Acoustic Glass Canopy
+                    {
+                        Albedo = { 0.03f, 0.06f, 0.10f };
+                        Rough  = 0.06f; Metal = 0.10f; Coat = 1.0f;
+                        Emiss  = Scale3(AmbientCol, 0.08f);
+                    }
+                    else if (Fam == 8u || Fam == 15u) // Carbon Aero Splitters & Diffuser
+                    {
+                        Albedo = { 0.048f, 0.055f, 0.068f };
+                        Rough  = 0.36f; Metal = 0.35f; Coat = 0.38f;
+                    }
+                    else if (Fam == 9u) // Satin Graphite / Tyre Sidewall
+                    {
+                        const bool IsTyre = (&Mesh == &Assets.Tyre);
+                        Albedo = IsTyre ? Vec3f { 0.032f, 0.035f, 0.040f } : Vec3f { 0.085f, 0.100f, 0.125f };
+                        Rough  = IsTyre ? 0.72f : 0.32f;
+                        Metal  = IsTyre ? 0.08f : 0.65f;
+                        Coat   = IsTyre ? 0.05f : 0.35f;
+                    }
+                    else if (Fam == 10u || Fam == 12u) // Machined Forged Alloy Rims & Grille Trim
+                    {
+                        Albedo = { 0.66f, 0.71f, 0.79f };
+                        Rough  = 0.18f; Metal = 0.92f; Coat = 0.65f;
+                    }
+                    else if (Fam == 13u) // Matrix / Laser Headlight LEDs
+                    {
+                        Albedo = { 0.12f, 0.16f, 0.22f };
+                        Rough  = 0.08f; Coat = 1.0f;
+                        Emiss  = Scale3({ 0.84f, 0.95f, 1.00f }, HeadPower * 1.45f);
+                    }
+                    else if (Fam == 14u) // Full-Width Crimson Taillight Bar
+                    {
+                        Albedo = { 0.22f, 0.03f, 0.04f };
+                        Rough  = 0.10f; Coat = 1.0f;
+                        Emiss  = { 1.00f, 0.14f, 0.18f };
+                    }
+                    else if (Fam == 20u) // Perforated Nappa Leather Seat Center + Massage/Thermal Glow
+                    {
+                        Albedo = { 0.15f, 0.18f, 0.24f };
+                        Rough  = 0.44f; Metal = 0.08f; Coat = 0.16f;
+                        if (Config.SeatMassageMode > 0u)
+                        {
+                            const float Wave = 0.5f + 0.5f * std::sin(WorldP.Z * 22.0f - static_cast<float>(Reading.ElapsedSeconds) * 4.0f);
+                            Emiss = Scale3(AmbientCol, 0.18f * Wave * (static_cast<float>(Config.SeatMassageMode) / 2.0f));
+                        }
+                        if (Config.LeftSeatHeatLevel > 0u)
+                        {
+                            Emiss = Add3(Emiss, Scale3({ 0.96f, 0.42f, 0.22f }, 0.06f * static_cast<float>(Config.LeftSeatHeatLevel)));
+                        }
+                    }
+                    else if (Fam == 21u) // Seat Bolster + Ambient Piping
+                    {
+                        Albedo = { 0.22f, 0.26f, 0.34f };
+                        Rough  = 0.38f; Metal = 0.12f; Coat = 0.22f;
+                        Emiss  = Scale3(AmbientCol, 0.09f);
+                    }
+                    else if (Fam == 22u) // Cabin Tub & Ambient Footwell Wash
+                    {
+                        Albedo = { 0.048f, 0.056f, 0.072f };
+                        Rough  = 0.55f; Metal = 0.18f; Coat = 0.12f;
+                        const float Wash = std::clamp(1.0f - std::fabs(WorldP.Z - 0.54f) * 2.6f, 0.0f, 1.0f);
+                        Emiss  = Scale3(AmbientCol, 0.24f * Wash);
+                    }
+                    else if (Fam == 23u) // Glowing Pneumatic Air-Spring Sleeve & Pylon Beacon
+                    {
+                        Albedo = AmbientCol;
+                        Rough  = 0.12f; Metal = 0.25f; Coat = 1.0f;
+                        Emiss  = Scale3(AmbientCol, 1.15f);
+                    }
+
+                    const float NdL1  = std::max(Dot3(N, KeyDir), 0.0f);
+                    const float NdL2  = std::max(Dot3(N, FillDir), 0.0f);
+                    const float NdV   = std::max(Dot3(N, V), 0.02f);
+                    const float Fres  = std::pow(1.0f - NdV, 4.0f);
+                    const Vec3f H1    = Normalize3(Add3(KeyDir, V));
+                    const Vec3f H2    = Normalize3(Add3(FillDir, V));
+                    const float SpecP = 18.0f + (1.0f - Rough) * 140.0f;
+                    const float Spec1 = std::pow(std::max(Dot3(N, H1), 0.0f), SpecP) * (0.35f + 0.95f * Coat);
+                    const float Spec2 = std::pow(std::max(Dot3(N, H2), 0.0f), SpecP * 0.55f) * 0.38f;
+
+                    // Overhead softbox reflection strip on clearcoat!
+                    const Vec3f Refl  = Sub3(Scale3(N, 2.0f * Dot3(N, V)), V);
+                    const float Strip1 = std::clamp((Refl.Z - 0.36f) / 0.42f, 0.0f, 1.0f)
+                                       * std::clamp(1.0f - std::fabs(Refl.Y) / 0.68f, 0.0f, 1.0f) * Coat;
+                    const float Strip2 = std::clamp(1.0f - std::fabs(Refl.Z - 0.16f) / 0.11f, 0.0f, 1.0f) * Coat * 0.52f;
+
+                    const float Hemi = 0.5f + 0.5f * N.Z;
+                    const Vec3f SkyAmb = {
+                        0.06f + (0.20f - 0.06f) * Hemi,
+                        0.08f + (0.28f - 0.08f) * Hemi,
+                        0.12f + (0.42f - 0.12f) * Hemi
+                    };
+                    const Vec3f Diff = Scale3(Albedo, 1.0f - 0.55f * Metal);
+                    Vec3f Col {};
+                    Col.X = Diff.X * (SkyAmb.X + 0.95f * NdL1 + 0.34f * NdL2) + (Albedo.X * Metal + 0.38f) * (Spec1 + Spec2) + (0.78f * Strip1 + 0.55f * Strip2) + AmbientCol.X * Fres * 0.42f + Emiss.X;
+                    Col.Y = Diff.Y * (SkyAmb.Y + 0.97f * NdL1 + 0.38f * NdL2) + (Albedo.Y * Metal + 0.40f) * (Spec1 + Spec2) + (0.88f * Strip1 + 0.72f * Strip2) + AmbientCol.Y * Fres * 0.42f + Emiss.Y;
+                    Col.Z = Diff.Z * (SkyAmb.Z + 1.00f * NdL1 + 0.46f * NdL2) + (Albedo.Z * Metal + 0.44f) * (Spec1 + Spec2) + (1.00f * Strip1 + 0.95f * Strip2) + AmbientCol.Z * Fres * 0.42f + Emiss.Z;
+
+                    // Soft Filmic ACES-like tone map so highlights stay crisp without clipping
+                    auto Tone = [](float X) -> float { return std::clamp((X * (2.51f * X + 0.03f)) / (X * (2.43f * X + 0.59f) + 0.14f), 0.0f, 1.0f); };
+                    ColorSs[PIdx * 4u + 0u] = Tone(Col.X);
+                    ColorSs[PIdx * 4u + 1u] = Tone(Col.Y);
+                    ColorSs[PIdx * 4u + 2u] = Tone(Col.Z);
+                    ColorSs[PIdx * 4u + 3u] = 1.0f;
+                }
+            }
+        }
+    };
+
+    auto DrawCompleteVehicle = [&](Vec3f Pos, float CarYaw, float RideZ, float WheelSpin, Vec3f PaintCol, bool UseOverride, bool Cutaway, float BodyPitch = 0.0f, bool ShowStruts = false)
+    {
+        RasterizeMeshInstance(Assets.Body, { Pos.X, Pos.Y, Pos.Z + RideZ }, CarYaw, 0.0f, 1.0f, BodyPitch, PaintCol, UseOverride, Cutaway);
+
+        static constexpr struct { float X; float Y; float Z; float MirrorY; } Hubs[4] = {
+            {  1.7274f,  1.0475f, 0.50855f,  1.0f },
+            {  1.7274f, -1.0475f, 0.50855f, -1.0f },
+            { -1.6686f,  1.0475f, 0.50855f,  1.0f },
+            { -1.6686f, -1.0475f, 0.50855f, -1.0f },
+        };
+        const float Cy = std::cos(CarYaw), Sy = std::sin(CarYaw);
+        for (const auto& H : Hubs)
+        {
+            const Vec3f HubWorld {
+                Pos.X + (H.X * Cy - H.Y * Sy),
+                Pos.Y + (H.X * Sy + H.Y * Cy),
+                Pos.Z + H.Z
+            };
+            RasterizeMeshInstance(Assets.Tyre, HubWorld, CarYaw, WheelSpin, H.MirrorY, 0.0f, PaintCol, false, false);
+            RasterizeMeshInstance(Assets.Rim,  HubWorld, CarYaw, WheelSpin, H.MirrorY, 0.0f, PaintCol, false, false);
+
+            if (ShowStruts)
+            {
+                const float StrutY = H.Y - H.MirrorY * 0.18f;
+                const Vec3f StrutBase {
+                    Pos.X + (H.X * Cy - StrutY * Sy),
+                    Pos.Y + (H.X * Sy + StrutY * Cy),
+                    Pos.Z + H.Z + 0.14f
+                };
+                const Vec3f StrutTop {
+                    StrutBase.X,
+                    StrutBase.Y,
+                    std::max(Pos.Z + H.Z + 0.22f, Pos.Z + 0.82f + RideZ)
+                };
+                RasterizeMeshInstance(Assets.UnitBoxMetal, StrutBase, CarYaw, 0.0f, 1.0f, 0.0f, PaintCol, false, false);
+                RasterizeMeshInstance(Assets.UnitBoxEmber, StrutTop,  CarYaw, 0.0f, 1.0f, 0.0f, PaintCol, false, false);
+            }
+        }
+
+        if (Cutaway)
+        {
+            RasterizeMeshInstance(Assets.CabinTub, { Pos.X, Pos.Y, Pos.Z + RideZ }, CarYaw, 0.0f, 1.0f, 0.0f, PaintCol, false, false);
+            const float SlideM     = (Config.SeatSlideNormalized - 0.5f) * 0.22f;
+            const float ReclineRad = -(Config.SeatReclineDegrees * 3.14159265f / 180.0f);
+            const float FrontX     = 0.08f - SlideM;
+            for (float SideY : { 0.43f, -0.43f })
+            {
+                RasterizeMeshInstance(Assets.SeatCushion,  { Pos.X + FrontX,        Pos.Y + SideY, Pos.Z + RideZ + 0.50f }, CarYaw, 0.0f, 1.0f, 0.0f,       PaintCol, false, false);
+                RasterizeMeshInstance(Assets.SeatBackrest, { Pos.X + FrontX - 0.21f, Pos.Y + SideY, Pos.Z + RideZ + 0.55f }, CarYaw, 0.0f, 1.0f, ReclineRad, PaintCol, false, false);
+            }
+            const float RearRec = -0.30f;
+            for (float SideY : { 0.42f, -0.42f })
+            {
+                RasterizeMeshInstance(Assets.SeatCushion,  { Pos.X - 0.84f, Pos.Y + SideY, Pos.Z + RideZ + 0.53f }, CarYaw, 0.0f, 1.0f, 0.0f,    PaintCol, false, false);
+                RasterizeMeshInstance(Assets.SeatBackrest, { Pos.X - 1.05f, Pos.Y + SideY, Pos.Z + RideZ + 0.58f }, CarYaw, 0.0f, 1.0f, RearRec, PaintCol, false, false);
+            }
+        }
+    };
+
+    if (FloorMode == 5)
+    {
+        const float PlayerY   = Config.ArcadeLateralMeters;
+        const float SpinAngle = Config.ArcadeRoadScroll01 * 6.2831853f;
+        DrawCompleteVehicle({ 0.0f, PlayerY, 0.0f }, 0.0f, -0.04f, SpinAngle, { 0.82f, 0.84f, 0.88f }, true, false);
+
+        static constexpr Vec3f RivalPaints[3] = {
+            { 0.92f, 0.24f, 0.18f },
+            { 0.24f, 0.62f, 0.94f },
+            { 0.92f, 0.72f, 0.22f },
+        };
+        for (std::size_t R = 0u; R < 3u; ++R)
+        {
+            const float Prog = Config.ArcadeTrafficProgress01[R];
+            if (Prog < 0.0f || Prog > 1.08f) continue;
+            const float RivalX = 54.0f * (0.90f - Prog);
+            const float RivalY = -(static_cast<float>(Config.ArcadeTrafficLane[R]) - 1.0f) * 3.35f;
+            DrawCompleteVehicle({ RivalX, RivalY, 0.0f }, 0.0f, 0.0f, SpinAngle * 0.8f, RivalPaints[R], true, false);
+        }
+    }
+    else if (FloorMode == 7)
+    {
+        const float SpinAngle = Config.ArcadeRoadScroll01 * 6.2831853f;
+        DrawCompleteVehicle(
+            { Config.ArcadeDriftPosX, Config.ArcadeDriftPosY, 0.0f },
+            Config.ArcadeDriftHeadingRad, -0.05f, SpinAngle,
+            { 0.95f, 0.35f, 0.16f }, true, false, -0.015f, false);
+    }
+    else if (FloorMode == 8)
+    {
+        const float StageShift = static_cast<float>(Config.ArcadeSlalomStageIndex % 3u) * 0.85f;
+        const std::array<std::pair<float, float>, 3u> Pylons {{
+            { -5.0f,  2.1f - StageShift },
+            {  1.2f, -2.2f + StageShift },
+            {  7.2f,  1.9f - StageShift * 0.5f },
+        }};
+        for (const auto& Pyl : Pylons)
+        {
+            for (int Stack = 0; Stack < 4; ++Stack)
+            {
+                RasterizeMeshInstance(
+                    (Stack == 3) ? Assets.UnitBoxEmber : Assets.UnitBoxMetal,
+                    { Pyl.first, Pyl.second, 0.20f + static_cast<float>(Stack) * 0.30f },
+                    0.0f, 0.0f, 1.0f, 0.0f, {}, false, false);
+            }
+        }
+        const float SpinAngle = Config.ArcadeRoadScroll01 * 6.2831853f;
+        DrawCompleteVehicle(
+            { Config.ArcadeSlalomPosX, Config.ArcadeSlalomPosY, 0.0f },
+            Config.ArcadeSlalomHeadingRad, 0.0f, SpinAngle,
+            { 0.78f, 0.82f, 0.88f }, true, false);
+    }
+    else
+    {
+        DrawCompleteVehicle(
+            { 0.0f, 0.0f, 0.0f }, 0.0f, RideHeightM, 0.0f,
+            {}, false, XrayCabin, Config.SuspensionPitchRad, (FloorMode == 3));
+    }
+
+    // 3. SSAA Box Downsample into OutRgba8 (OpenGL bottom-up row order)
+    OutRgba8.resize(static_cast<std::size_t>(OutW) * OutH * 4u);
+    const float InvSamples = 1.0f / static_cast<float>(SsFactor * SsFactor);
+    for (uint32_t Y = 0u; Y < OutH; ++Y)
+    {
+        for (uint32_t X = 0u; X < OutW; ++X)
+        {
+            float Sum[4] { 0.0f, 0.0f, 0.0f, 0.0f };
+            for (uint32_t Dy = 0u; Dy < SsFactor; ++Dy)
+            {
+                for (uint32_t Dx = 0u; Dx < SsFactor; ++Dx)
+                {
+                    const std::size_t SIdx = (static_cast<std::size_t>(Y * SsFactor + Dy) * SsW + (X * SsFactor + Dx)) * 4u;
+                    Sum[0] += ColorSs[SIdx + 0u];
+                    Sum[1] += ColorSs[SIdx + 1u];
+                    Sum[2] += ColorSs[SIdx + 2u];
+                    Sum[3] += ColorSs[SIdx + 3u];
+                }
+            }
+            const std::size_t DIdx = (static_cast<std::size_t>(Y) * OutW + X) * 4u;
+            for (int C = 0; C < 4; ++C)
+            {
+                OutRgba8[DIdx + static_cast<std::size_t>(C)] = static_cast<uint8_t>(std::lround(std::clamp(Sum[C] * InvSamples, 0.0f, 1.0f) * 255.0f));
+            }
+        }
+    }
+}
+
+void RasterizePrimitiveStreamReference(
+    const InstrumentPrimitiveBuffer& Buffer,
+    const ProceduralTypefaceSheet&   Typeface,
+    std::span<const uint8_t>         WaveformTexels,
+    const RgbaColor&                 BackdropClear,
+    std::vector<uint8_t>&            OutRgba8,
+    std::span<const uint8_t>         StudioTexels,
+    uint32_t                         StudioWidth,
+    uint32_t                         StudioHeight)
+{
+    const uint32_t W = Buffer.QueryWidthPx();
+    const uint32_t H = Buffer.QueryHeightPx();
+    std::vector<float> Accum(static_cast<std::size_t>(W) * H * 4u, 0.0f);
+    for (std::size_t P = 0u; P < static_cast<std::size_t>(W) * H; ++P)
+    {
+        Accum[P * 4u + 0u] = BackdropClear.Red;
+        Accum[P * 4u + 1u] = BackdropClear.Green;
+        Accum[P * 4u + 2u] = BackdropClear.Blue;
+        Accum[P * 4u + 3u] = BackdropClear.Alpha;
+    }
+
+    const auto SheetTexels = Typeface.InspectRgba8Texels();
+
+    for (const InstrumentPrimitiveEntry& E : Buffer.InspectEntries())
     {
         const uint32_t Cat = static_cast<uint32_t>(E.ShapeParameters0[0] + 0.5f);
         const float HaloPad = (Cat == 0u || Cat == 1u) ? std::max(0.0f, E.ShapeParameters1[1]) : 6.0f;
@@ -613,7 +1609,6 @@ void RasterizeAccumFloatBuffer(
         const int MaxX = std::min(static_cast<int>(W) - 1, static_cast<int>(std::ceil(std::min(E.ClipScissorRect[2], Cx + (MaxSpan > 0.0f ? MaxSpan : (Hx + Dilate))))));
         const int MinY = std::max(0, static_cast<int>(std::floor(std::max(E.ClipScissorRect[1], Cy - (MaxSpan > 0.0f ? MaxSpan : (Hy + Dilate))))));
         const int MaxY = std::min(static_cast<int>(H) - 1, static_cast<int>(std::ceil(std::min(E.ClipScissorRect[3], Cy + (MaxSpan > 0.0f ? MaxSpan : (Hy + Dilate))))));
-        if (MinX > MaxX || MinY > MaxY) continue;
 
         const float RotAngle = (Cat != 5u && Cat != 1u && Cat != 2u && Cat != 3u) ? E.ShapeParameters0[1] : 0.0f;
         const float CosR     = std::cos(-RotAngle);
@@ -652,7 +1647,7 @@ void RasterizeAccumFloatBuffer(
                     }
                     else
                     {
-                        Sd = EvaluateRoundedBoxSdf(Lx, Ly, Hx, Hy, E.ShapeParameters0[2]);
+                        Sd = RoundedBoxSdf(Lx, Ly, Hx, Hy, E.ShapeParameters0[2]);
                     }
                     const float OuterOp = std::clamp(0.5f - Sd, 0.0f, 1.0f);
                     float GradT = 0.0f;
@@ -698,7 +1693,7 @@ void RasterizeAccumFloatBuffer(
                 }
                 else if (Cat == 1u)
                 {
-                    const float FiligreeOption = E.ShapeParameters0[1];
+                    const float FiligreeMode = E.ShapeParameters0[1];
                     const float InR   = E.ShapeParameters0[2];
                     const float OutRad= E.ShapeParameters0[3];
                     const float MeanR = 0.5f * (InR + OutRad);
@@ -706,7 +1701,7 @@ void RasterizeAccumFloatBuffer(
                     const float SAng  = E.ShapeParameters1[0];
                     const float Swp   = E.ShapeParameters1[1];
                     const float AbsSw = std::clamp(std::fabs(Swp), 1.0e-4f, 6.2830f);
-                    const float RelM  = WrapAngleRad(std::atan2(Ly, Lx) - (SAng + 0.5f * Swp));
+                    const float RelM  = WrapAngle(std::atan2(Ly, Lx) - (SAng + 0.5f * Swp));
                     const float Prog  = std::clamp((Swp >= 0.0f ? (RelM + 0.5f * AbsSw) : (0.5f * AbsSw - RelM)) / AbsSw, 0.0f, 1.0f);
                     float Sd = 0.0f;
                     if (std::fabs(RelM) <= 0.5f * AbsSw)
@@ -725,12 +1720,12 @@ void RasterizeAccumFloatBuffer(
                         else
                         {
                             Sd = std::min(
-                                EvaluateSegmentDist(Lx, Ly, std::cos(Ea) * InR, std::sin(Ea) * InR, std::cos(Ea) * OutRad, std::sin(Ea) * OutRad),
-                                EvaluateSegmentDist(Lx, Ly, std::cos(Eb) * InR, std::sin(Eb) * InR, std::cos(Eb) * OutRad, std::sin(Eb) * OutRad)) - 0.5f;
+                                SegmentDist(Lx, Ly, std::cos(Ea) * InR, std::sin(Ea) * InR, std::cos(Ea) * OutRad, std::sin(Ea) * OutRad),
+                                SegmentDist(Lx, Ly, std::cos(Eb) * InR, std::sin(Eb) * InR, std::cos(Eb) * OutRad, std::sin(Eb) * OutRad)) - 0.5f;
                         }
                     }
                     const float Core = std::clamp(0.5f - Sd, 0.0f, 1.0f);
-                    if (FiligreeOption >= 0.5f)
+                    if (FiligreeMode >= 0.5f)
                     {
                         const float SpanR = std::max(OutRad - InR, 1.0f);
                         const float Rad   = std::hypot(Lx, Ly);
@@ -787,9 +1782,9 @@ void RasterizeAccumFloatBuffer(
                             }
                             if (Ur < ArchMid && Ur > ArchInner && AsVal < 0.42f)
                             {
-                                const float Hx2 = (AsVal - 0.14f) * 3.2f;
-                                const float Hy2 = (Ur - (ArchInner + 0.07f)) * 9.5f;
-                                const float Hr  = std::fabs(std::hypot(Hx2, Hy2) - 0.42f) * 5.2f;
+                                const float Hx = (AsVal - 0.14f) * 3.2f;
+                                const float Hy = (Ur - (ArchInner + 0.07f)) * 9.5f;
+                                const float Hr = std::fabs(std::hypot(Hx, Hy) - 0.42f) * 5.2f;
                                 AStroke = std::max(AStroke, std::clamp(1.10f - Hr, 0.0f, 1.0f) * 0.90f);
                             }
                             if (Ur < ArchInner)
@@ -824,7 +1819,7 @@ void RasterizeAccumFloatBuffer(
                         const float PipDy = std::fabs(Ur - 0.942f) * SpanR;
                         const float DiamondPip = std::clamp(0.85f - ((PipDx + PipDy * 0.85f) - 3.4f), 0.0f, 1.0f);
 
-                        if (FiligreeOption < 1.5f)
+                        if (FiligreeMode < 1.5f)
                         {
                             const float EdgeT   = std::clamp(std::min(Prog, 1.0f - Prog) / 0.13f, 0.0f, 1.0f);
                             const float EndFade = EdgeT * EdgeT * (3.0f - 2.0f * EdgeT);
@@ -884,7 +1879,7 @@ void RasterizeAccumFloatBuffer(
                     const float Stride = std::max(1.0f, std::floor(E.ShapeParameters1[3]));
                     const float RedF   = E.ShapeParameters1[3] - Stride;
                     const float AbsSw  = std::max(std::fabs(Swp), 1.0e-4f);
-                    const float RelM   = WrapAngleRad(std::atan2(Ly, Lx) - (SAng + 0.5f * Swp));
+                    const float RelM   = WrapAngle(std::atan2(Ly, Lx) - (SAng + 0.5f * Swp));
                     const float NormU  = (Swp >= 0.0f ? (RelM + 0.5f * AbsSw) : (0.5f * AbsSw - RelM)) / AbsSw;
                     const float NearI  = std::clamp(std::round(NormU * (TCount - 1.0f)), 0.0f, TCount - 1.0f);
                     const float TFrac  = NearI / (TCount - 1.0f);
@@ -920,7 +1915,7 @@ void RasterizeAccumFloatBuffer(
                     const float Arm = E.ShapeParameters0[2];
                     const float Hw  = E.ShapeParameters0[3];
                     const float Apx = E.ShapeParameters1[0];
-                    const float Sd  = EvaluateSegmentDist(Lx, std::fabs(Ly), -Apx, Arm, Apx, 0.0f) - Hw;
+                    const float Sd  = SegmentDist(Lx, std::fabs(Ly), -Apx, Arm, Apx, 0.0f) - Hw;
                     OutR = E.PrimaryRgba[0]; OutG = E.PrimaryRgba[1]; OutB = E.PrimaryRgba[2];
                     OutA = std::clamp(0.5f - Sd, 0.0f, 1.0f) * E.PrimaryRgba[3];
                 }
@@ -934,11 +1929,11 @@ void RasterizeAccumFloatBuffer(
                     float PrevX = Ax, PrevY = Ay;
                     for (int S = 1; S <= 16; ++S)
                     {
-                        const float T  = static_cast<float>(S) / 16.0f;
+                        const float T = static_cast<float>(S) / 16.0f;
                         const float Om = 1.0f - T;
                         const float Qx = Om * Om * Ax + 2.0f * Om * T * Bx + T * T * Cx2;
                         const float Qy = Om * Om * Ay + 2.0f * Om * T * By + T * T * Cy2;
-                        const float D  = EvaluateSegmentDist(Lx, Ly, PrevX, PrevY, Qx, Qy);
+                        const float D  = SegmentDist(Lx, Ly, PrevX, PrevY, Qx, Qy);
                         if (D < BestD) { BestD = D; BestT = T; }
                         PrevX = Qx; PrevY = Qy;
                     }
@@ -954,8 +1949,9 @@ void RasterizeAccumFloatBuffer(
                     const float Qv = std::clamp((Ly + Hy) / std::max(2.0f * Hy, 1.0e-3f), 0.0f, 1.0f);
                     const float Su = E.ShapeParameters0[2] + (E.ShapeParameters1[0] - E.ShapeParameters0[2]) * Qu;
                     const float Sv = E.ShapeParameters0[3] + (E.ShapeParameters1[1] - E.ShapeParameters0[3]) * Qv;
-                    const float Sample = SampleBilinearRedChannel(SheetTexels, SheetW, SheetH, Su, Sv);
-                    const float CellTexH = std::max(1.0f, (E.ShapeParameters1[1] - E.ShapeParameters0[3]) * static_cast<float>(SheetH));
+                    const float Sample = SampleBilinearRed01(
+                        SheetTexels, Typeface.QueryActiveSheetWidthPx(), Typeface.QueryActiveSheetHeightPx(), Su, Sv);
+                    const float CellTexH = std::max(1.0f, (E.ShapeParameters1[1] - E.ShapeParameters0[3]) * static_cast<float>(Typeface.QueryActiveSheetHeightPx()));
                     const float ScaleRatio = (2.0f * Hy) / CellTexH;
                     const float PxDist = (Sample - 0.5f + E.ShapeParameters1[2]) * ProceduralTypefaceSheet::DistanceRangePx * std::max(ScaleRatio, 0.65f);
                     const float Op = std::clamp(PxDist + 0.5f, 0.0f, 1.0f);
@@ -978,8 +1974,8 @@ void RasterizeAccumFloatBuffer(
                     const float LocA  = (Vert ? Ly : Lx) - CCtr;
                     const float Chalf = std::max(0.8f, 0.5f * Pitch - 0.5f * Gap);
                     const float Sd    = Vert
-                        ? EvaluateRoundedBoxSdf(Lx, LocA, Hx, Chalf, E.ShapeParameters1[1])
-                        : EvaluateRoundedBoxSdf(LocA, Ly, Chalf, Hy, E.ShapeParameters1[1]);
+                        ? RoundedBoxSdf(Lx, LocA, Hx, Chalf, E.ShapeParameters1[1])
+                        : RoundedBoxSdf(LocA, Ly, Chalf, Hy, E.ShapeParameters1[1]);
                     const float Op    = std::clamp(0.5f - Sd, 0.0f, 1.0f);
                     const float Frac  = (CIdx + 0.5f) / Segs;
                     const bool  Lit   = (CIdx < std::round(Ratio * Segs));
@@ -1002,10 +1998,10 @@ void RasterizeAccumFloatBuffer(
                     OutG = (Da > Ga) ? E.SecondaryRgba[1] : E.PrimaryRgba[1];
                     OutB = (Da > Ga) ? E.SecondaryRgba[2] : E.PrimaryRgba[2];
                 }
-                else if (Cat == 9u && !Spec.WaveformTexels.empty())
+                else if (Cat == 9u && !WaveformTexels.empty())
                 {
                     const float Nu   = std::clamp((Lx + Hx) / std::max(2.0f * Hx, 1.0f), 0.0f, 1.0f);
-                    const float Smp  = SampleBilinearRedChannel(Spec.WaveformTexels, 64u, 4u, Nu, E.ShapeParameters0[2]);
+                    const float Smp  = SampleBilinearRed01(WaveformTexels, 64u, 4u, Nu, E.ShapeParameters0[2]);
                     const float Wy   = Hy * 0.80f - Smp * (2.0f * Hy * 0.80f);
                     const float Dist = std::fabs(Ly - Wy) - E.ShapeParameters0[3];
                     const float La   = std::clamp(0.5f - Dist, 0.0f, 1.0f);
@@ -1015,30 +2011,22 @@ void RasterizeAccumFloatBuffer(
                 }
                 else if (Cat == 10u)
                 {
-                    const float Sd                 = EvaluateRoundedBoxSdf(Lx, Ly, Hx, Hy, E.ShapeParameters0[2]);
-                    const float VignetteStrength   = E.ShapeParameters0[3];
-                    const bool  TransparentCutout  = (E.ShapeParameters1[0] >= 0.5f);
-                    const bool  PreserveHorizUv    = (E.ShapeParameters1[1] >= 0.5f);
+                    const float Sd               = RoundedBoxSdf(Lx, Ly, Hx, Hy, E.ShapeParameters0[2]);
+                    const float VignetteStrength = E.ShapeParameters0[3];
+                    const bool  TransparentStage = (E.ShapeParameters1[0] >= 0.5f);
+                    const bool  PreserveHorizUv  = (E.ShapeParameters1[1] >= 0.5f);
                     const float Nu = std::clamp((Lx + Hx) / std::max(2.0f * Hx, 1.0f), 0.0f, 1.0f);
                     const float Nv = std::clamp((Ly + Hy) / std::max(2.0f * Hy, 1.0f), 0.0f, 1.0f);
                     const float Op = std::clamp(0.5f - Sd, 0.0f, 1.0f);
 
-                    if (!Spec.AuxiliaryRgba8.empty() && Spec.AuxiliaryWidthPx > 0u && Spec.AuxiliaryHeightPx > 0u)
+                    if (!StudioTexels.empty() && StudioWidth > 0u && StudioHeight > 0u)
                     {
                         const float SampleU = PreserveHorizUv ? Nu : (1.0f - Nu);
-                        const float SampleV = Spec.AuxiliaryBottomUpRows
-                            ? (PreserveHorizUv ? (1.0f - Nv) : Nv)
-                            : Nv;
+                        const float SampleV = PreserveHorizUv ? (1.0f - Nv) : Nv;
                         float Tr = 0.0f, Tg = 0.0f, Tb = 0.0f, Ta = 1.0f;
-                        SampleBilinearRgbaChannels(
-                            Spec.AuxiliaryRgba8,
-                            Spec.AuxiliaryWidthPx,
-                            Spec.AuxiliaryHeightPx,
-                            SampleU,
-                            SampleV,
-                            Tr, Tg, Tb, Ta);
+                        SampleBilinearRgba01(StudioTexels, StudioWidth, StudioHeight, SampleU, SampleV, Tr, Tg, Tb, Ta);
                         const float Vig = 1.0f - VignetteStrength * ((Nu - 0.5f) * (Nu - 0.5f) + (Nv - 0.5f) * (Nv - 0.5f)) * 1.4f;
-                        if (TransparentCutout)
+                        if (TransparentStage)
                         {
                             auto SmoothStep = [](float E0, float E1, float X) -> float
                             {
@@ -1047,12 +2035,12 @@ void RasterizeAccumFloatBuffer(
                             };
                             const float EdgeUx       = std::fabs(Nu - 0.5f) * 2.0f;
                             const float EdgeUy       = std::fabs(Nv - 0.5f) * 2.0f;
-                            const float EdgeFeather  = (1.0f - SmoothStep(0.76f, 0.99f, EdgeUx)) * (1.0f - SmoothStep(0.74f, 0.99f, EdgeUy));
+                            const float StageFeather = (1.0f - SmoothStep(0.76f, 0.99f, EdgeUx)) * (1.0f - SmoothStep(0.74f, 0.99f, EdgeUy));
                             const float InvTa        = 1.0f / std::max(Ta, 1.0e-4f);
                             OutR = std::min(1.0f, Tr * InvTa) * E.PrimaryRgba[0];
                             OutG = std::min(1.0f, Tg * InvTa) * E.PrimaryRgba[1];
                             OutB = std::min(1.0f, Tb * InvTa) * E.PrimaryRgba[2];
-                            OutA = Op * E.PrimaryRgba[3] * Ta * EdgeFeather;
+                            OutA = Op * E.PrimaryRgba[3] * Ta * StageFeather;
                         }
                         else
                         {
@@ -1075,7 +2063,7 @@ void RasterizeAccumFloatBuffer(
                 {
                     const float Ny    = Ly / std::max(Hy, 1.0f);
                     const float Taper = 0.74f - 0.12f * Ny * Ny + 0.08f * std::sin(Ny * 2.6f);
-                    const float Bd    = EvaluateRoundedBoxSdf(Lx, Ly, Hx * Taper, Hy * 0.94f, std::min(Hx, Hy) * 0.34f);
+                    const float Bd    = RoundedBoxSdf(Lx, Ly, Hx * Taper, Hy * 0.94f, std::min(Hx, Hy) * 0.34f);
                     const float Fill  = std::clamp(0.5f - Bd, 0.0f, 1.0f);
                     const float Brd   = std::clamp(1.0f - std::fabs(Bd) * 0.65f, 0.0f, 1.0f);
                     OutR = E.PrimaryRgba[0] + (E.SecondaryRgba[0] - E.PrimaryRgba[0]) * Brd;
@@ -1096,8 +2084,8 @@ void RasterizeAccumFloatBuffer(
                     if (Variant == 0u)
                     {
                         const float Cr    = Rad * 0.14f;
-                        const float OutD  = EvaluateRegularOctagonSdf(Lx, Ly, Rad * 0.92f - Cr) - Cr;
-                        const float InnD  = EvaluateRegularOctagonSdf(Lx, Ly, Rad * 0.72f - Cr * 0.8f) - Cr * 0.8f;
+                        const float OutD  = RegularOctagonSdf(Lx, Ly, Rad * 0.92f - Cr) - Cr;
+                        const float InnD  = RegularOctagonSdf(Lx, Ly, Rad * 0.72f - Cr * 0.8f) - Cr * 0.8f;
                         const float InnM  = Aa(InnD);
                         const float Bevel = std::clamp(1.0f - std::fabs(InnD) / 1.6f, 0.0f, 1.0f) * 0.25f;
                         OutR = Lerp(E.PrimaryRgba[0], E.SecondaryRgba[0], InnM) + Bevel;
@@ -1132,7 +2120,7 @@ void RasterizeAccumFloatBuffer(
                     }
                     else if (Variant == 2u)
                     {
-                        const float DropD = EvaluateUnevenDropSdf(Lx, Ly - Rad * 0.24f, Rad * 0.48f, Rad * 0.055f, Rad * 0.84f);
+                        const float DropD = UnevenDropSdf(Lx, Ly - Rad * 0.24f, Rad * 0.48f, Rad * 0.055f, Rad * 0.84f);
                         const float Spec  = std::clamp(1.0f - std::hypot(Lx + Rad * 0.14f, Ly - Rad * 0.20f) / (Rad * 0.22f), 0.0f, 1.0f) * 0.22f;
                         OutR = std::min(1.0f, E.PrimaryRgba[0] + Spec);
                         OutG = std::min(1.0f, E.PrimaryRgba[1] + Spec);
@@ -1145,7 +2133,7 @@ void RasterizeAccumFloatBuffer(
                         const float Ox = 0.0f, Oy = Rad * 0.48f;
                         const float Rx = Lx - Ox, Ry = Ly - Oy;
                         const float DistO = std::hypot(Rx, Ry);
-                        const float Ang   = WrapAngleRad(std::atan2(Rx, -Ry) - ParamA);
+                        const float Ang   = WrapAngle(std::atan2(Rx, -Ry) - ParamA);
                         float Cr = 0.082f, Cg = 0.096f, Cb = 0.110f;
                         const float R1 = std::clamp(1.15f - std::fabs(DistO - Rad * 0.46f), 0.0f, 1.0f);
                         const float R2 = std::clamp(1.15f - std::fabs(DistO - Rad * 0.88f), 0.0f, 1.0f);
@@ -1187,21 +2175,21 @@ void RasterizeAccumFloatBuffer(
                         float Cb = Lerp(1.00f, Lerp(0.90f, 0.72f, Vig * Vig), WellM);
 
                         const float Bx = Lx, By = Ly + Rad * 0.04f;
-                        const float BodyD = EvaluateRoundedBoxSdf(Bx, By, Rad * 0.43f, Rad * 0.33f, Rad * 0.14f);
-                        const float TailD = EvaluateSegmentDist(Lx, Ly, -Rad * 0.15f, Rad * 0.20f, -Rad * 0.25f, Rad * 0.40f) - Rad * 0.065f;
+                        const float BodyD = RoundedBoxSdf(Bx, By, Rad * 0.43f, Rad * 0.33f, Rad * 0.14f);
+                        const float TailD = SegmentDist(Lx, Ly, -Rad * 0.15f, Rad * 0.20f, -Rad * 0.25f, Rad * 0.40f) - Rad * 0.065f;
                         const float BubD  = std::min(BodyD, TailD);
                         float CarveD = 1.0e4f;
                         if (ParamA < 0.5f)
                         {
                             CarveD = std::min(
-                                EvaluateSegmentDist(Bx, By, -Rad * 0.15f, 0.0f, Rad * 0.15f, 0.0f) - Rad * 0.046f,
-                                EvaluateSegmentDist(Bx, By, 0.0f, -Rad * 0.15f, 0.0f, Rad * 0.15f) - Rad * 0.046f);
+                                SegmentDist(Bx, By, -Rad * 0.15f, 0.0f, Rad * 0.15f, 0.0f) - Rad * 0.046f,
+                                SegmentDist(Bx, By, 0.0f, -Rad * 0.15f, 0.0f, Rad * 0.15f) - Rad * 0.046f);
                         }
                         else
                         {
-                            const float W1 = EvaluateSegmentDist(Bx, By, -Rad * 0.16f, -Rad * 0.09f, -Rad * 0.16f, Rad * 0.09f) - Rad * 0.036f;
-                            const float W2 = EvaluateSegmentDist(Bx, By,  0.0f,        -Rad * 0.16f,  0.0f,        Rad * 0.16f) - Rad * 0.036f;
-                            const float W3 = EvaluateSegmentDist(Bx, By,  Rad * 0.16f, -Rad * 0.11f,  Rad * 0.16f, Rad * 0.11f) - Rad * 0.036f;
+                            const float W1 = SegmentDist(Bx, By, -Rad * 0.16f, -Rad * 0.09f, -Rad * 0.16f, Rad * 0.09f) - Rad * 0.036f;
+                            const float W2 = SegmentDist(Bx, By,  0.0f,        -Rad * 0.16f,  0.0f,        Rad * 0.16f) - Rad * 0.036f;
+                            const float W3 = SegmentDist(Bx, By,  Rad * 0.16f, -Rad * 0.11f,  Rad * 0.16f, Rad * 0.11f) - Rad * 0.036f;
                             CarveD = std::min({ W1, W2, W3 });
                         }
                         const float Bm = Aa(std::max(BubD, -CarveD));
@@ -1218,18 +2206,18 @@ void RasterizeAccumFloatBuffer(
                         float Cb = Lerp(0.18f, Lerp(0.08f, 0.04f, Vig), InnerM);
 
                         const float Tx = Lx - Rad * 0.24f, Ty = Ly - Rad * 0.24f;
-                        const float TriD = EvaluateEqTriangleUpSdf(Tx, Ty, Rad * 0.27f) - Rad * 0.048f;
+                        const float TriD = EqTriangleUpSdf(Tx, Ty, Rad * 0.27f) - Rad * 0.048f;
                         const float CamL = std::hypot(Lx + Rad * 0.10f, Ly + Rad * 0.08f);
                         const float SensD = std::max(
                             std::min({ std::fabs(CamL - Rad * 0.31f) - Rad * 0.052f, CamL - Rad * 0.135f,
-                                       EvaluateSegmentDist(Lx, Ly, -Rad * 0.10f, Rad * 0.23f, -Rad * 0.10f, Rad * 0.39f) - Rad * 0.042f,
-                                       EvaluateSegmentDist(Lx, Ly, -Rad * 0.28f, Rad * 0.39f,  Rad * 0.06f, Rad * 0.39f) - Rad * 0.042f }),
+                                       SegmentDist(Lx, Ly, -Rad * 0.10f, Rad * 0.23f, -Rad * 0.10f, Rad * 0.39f) - Rad * 0.042f,
+                                       SegmentDist(Lx, Ly, -Rad * 0.28f, Rad * 0.39f,  Rad * 0.06f, Rad * 0.39f) - Rad * 0.042f }),
                             -(TriD - Rad * 0.065f));
                         const float Sm = Aa(SensD);
                         Cr = Lerp(Cr, 0.76f, Sm); Cg = Lerp(Cg, 0.78f, Sm); Cb = Lerp(Cb, 0.82f, Sm);
 
                         const float BangD = std::min(
-                            EvaluateSegmentDist(Tx, Ty, 0.0f, -Rad * 0.11f, 0.0f, Rad * 0.04f) - Rad * 0.028f,
+                            SegmentDist(Tx, Ty, 0.0f, -Rad * 0.11f, 0.0f, Rad * 0.04f) - Rad * 0.028f,
                             std::hypot(Tx, Ty - Rad * 0.125f) - Rad * 0.030f);
                         const float Tm = Aa(std::max(TriD, -BangD));
                         OutR = Lerp(Cr, 0.99f, Tm); OutG = Lerp(Cg, 0.99f, Tm); OutB = Lerp(Cb, 1.00f, Tm);
@@ -1238,18 +2226,18 @@ void RasterizeAccumFloatBuffer(
                     else if (Variant == 6u)
                     {
                         const float Nx = Lx / Rad, Ny = Ly / Rad;
-                        const float PolyD = EvaluateLightningPolygonSdf(Nx, Ny) * Rad - Rad * 0.022f;
+                        const float PolyD = LightningPolygonSdf(Nx, Ny) * Rad - Rad * 0.022f;
                         const float Mask  = Aa(PolyD);
                         const float EdgeT = std::clamp((0.98f - std::hypot(Nx, Ny)) / 0.63f, 0.0f, 1.0f);
                         const float EdgeF = EdgeT * EdgeT * (3.0f - 2.0f * EdgeT);
-                        const float Glare = std::exp(-std::hypot(Nx - 0.04f, Ny - 0.08f) * 2.1f) * 0.38f * EdgeF;
+                        const float Bloom = std::exp(-std::hypot(Nx - 0.04f, Ny - 0.08f) * 2.1f) * 0.38f * EdgeF;
                         const float Split = std::clamp((Ny + Nx * 0.18f + 0.02f) * 14.0f, 0.0f, 1.0f);
                         const float Lt    = std::clamp((Ny + 0.1f) * 0.95f, 0.0f, 1.0f);
                         const float Br = Lerp(0.46f, Lerp(1.00f, 0.95f, Lt), Split);
                         const float Bg = Lerp(0.34f, Lerp(0.72f, 0.48f, Lt), Split);
                         const float Bb = Lerp(0.23f, Lerp(0.20f, 0.08f, Lt), Split);
                         OutR = Lerp(0.95f, Br, Mask); OutG = Lerp(0.56f, Bg, Mask); OutB = Lerp(0.14f, Bb, Mask);
-                        OutA = std::clamp(std::max(Mask, Glare), 0.0f, 1.0f) * E.PrimaryRgba[3];
+                        OutA = std::clamp(std::max(Mask, Bloom), 0.0f, 1.0f) * E.PrimaryRgba[3];
                     }
                     else if (Variant == 7u)
                     {
@@ -1258,7 +2246,7 @@ void RasterizeAccumFloatBuffer(
                         const float CurH = Lerp(Lh, Rh, Nx);
                         const float Cr   = std::min(std::min(Lh, Rh) * 0.55f, 5.5f);
                         const float ShiftY = std::max(Lh, Rh) - CurH;
-                        const float TrapD  = EvaluateRoundedBoxSdf(Lx, Ly - ShiftY, Hx, CurH, Cr);
+                        const float TrapD  = RoundedBoxSdf(Lx, Ly - ShiftY, Hx, CurH, Cr);
                         OutR = Lerp(E.PrimaryRgba[0], E.SecondaryRgba[0], Nx);
                         OutG = Lerp(E.PrimaryRgba[1], E.SecondaryRgba[1], Nx);
                         OutB = Lerp(E.PrimaryRgba[2], E.SecondaryRgba[2], Nx);
@@ -1267,7 +2255,7 @@ void RasterizeAccumFloatBuffer(
                     else if (Variant == 8u)
                     {
                         const float Cr    = Hy;
-                        const float TrackD= EvaluateRoundedBoxSdf(Lx, Ly, Hx, Hy, Cr);
+                        const float TrackD= RoundedBoxSdf(Lx, Ly, Hx, Hy, Cr);
                         const float Nx    = std::clamp((Lx + Hx) / std::max(2.0f * Hx, 1.0f), 0.0f, 1.0f);
                         const float Fill01= std::clamp(ParamA, 0.04f, 0.96f);
                         float ColR = 0.165f, ColG = 0.165f, ColB = 0.205f;
@@ -1290,7 +2278,7 @@ void RasterizeAccumFloatBuffer(
                         else
                         {
                             const float Fw = std::max(Cr, Hx * Fill01);
-                            const float Fm = Aa(EvaluateRoundedBoxSdf(Lx - (-Hx + Fw), Ly, Fw, Hy, Cr));
+                            const float Fm = Aa(RoundedBoxSdf(Lx - (-Hx + Fw), Ly, Fw, Hy, Cr));
                             const float Gt = std::clamp(Nx / std::max(Fill01, 0.05f), 0.0f, 1.0f);
                             const float Gr = (Gt < 0.5f) ? Lerp(0.16f, 0.18f, Gt * 2.0f) : Lerp(0.18f, 0.34f, (Gt - 0.5f) * 2.0f);
                             const float Gg = (Gt < 0.5f) ? Lerp(0.64f, 0.86f, Gt * 2.0f) : Lerp(0.86f, 0.92f, (Gt - 0.5f) * 2.0f);
@@ -1314,11 +2302,11 @@ void RasterizeAccumFloatBuffer(
                         }
                         else
                         {
-                            const float Cy2 = std::clamp(Ny, -0.78f, 0.78f);
+                            const float Cy = std::clamp(Ny, -0.78f, 0.78f);
                             for (int K = -1; K <= 1; ++K)
                             {
-                                const float Wx = static_cast<float>(K) * 0.42f + std::sin(Cy2 * 4.2f + 0.4f) * 0.11f;
-                                MinD = std::min(MinD, std::hypot(Lx - Wx * Rad, Ly - Cy2 * Rad) - Rad * 0.075f);
+                                const float Wx = static_cast<float>(K) * 0.42f + std::sin(Cy * 4.2f + 0.4f) * 0.11f;
+                                MinD = std::min(MinD, std::hypot(Lx - Wx * Rad, Ly - Cy * Rad) - Rad * 0.075f);
                             }
                         }
                         OutR = E.PrimaryRgba[0]; OutG = E.PrimaryRgba[1]; OutB = E.PrimaryRgba[2];
@@ -1328,7 +2316,7 @@ void RasterizeAccumFloatBuffer(
                     {
                         const float MinD = std::min({
                             std::fabs(std::hypot(Lx, Ly) - Rad * 0.78f) - Rad * 0.11f,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, Rad * 0.08f, -Rad * 0.42f, -Rad * 0.36f) - Rad * 0.10f,
+                            SegmentDist(Lx, Ly, 0.0f, Rad * 0.08f, -Rad * 0.42f, -Rad * 0.36f) - Rad * 0.10f,
                             std::hypot(Lx, Ly - Rad * 0.08f) - Rad * 0.16f });
                         OutR = E.PrimaryRgba[0]; OutG = E.PrimaryRgba[1]; OutB = E.PrimaryRgba[2];
                         OutA = Aa(MinD) * E.PrimaryRgba[3];
@@ -1337,7 +2325,7 @@ void RasterizeAccumFloatBuffer(
                     {
                         const float Rx = (Lx + Ly) * 0.70710678f, Ry = (Ly - Lx) * 0.70710678f;
                         const float MinD = std::min({
-                            std::fabs(EvaluateRoundedBoxSdf(Rx, Ry, Rad * 0.56f, Rad * 0.56f, Rad * 0.18f)) - Rad * 0.095f,
+                            std::fabs(RoundedBoxSdf(Rx, Ry, Rad * 0.56f, Rad * 0.56f, Rad * 0.18f)) - Rad * 0.095f,
                             std::hypot(Lx, Ly) - Rad * 0.17f,
                             std::hypot(std::fabs(Lx) - Rad * 0.72f, std::fabs(Ly)) - Rad * 0.10f,
                             std::hypot(std::fabs(Lx), std::fabs(Ly) - Rad * 0.72f) - Rad * 0.10f });
@@ -1347,42 +2335,42 @@ void RasterizeAccumFloatBuffer(
                     else if (Variant == 12u)
                     {
                         const float ShD = std::min({
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, -Rad * 0.68f, 0.0f,  Rad * 0.62f) - Rad * 0.11f,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, -Rad * 0.12f, -Rad * 0.64f, Rad * 0.20f) - Rad * 0.085f,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, -Rad * 0.12f,  Rad * 0.64f, Rad * 0.20f) - Rad * 0.085f,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f,  Rad * 0.46f, -Rad * 0.30f, Rad * 0.64f) - Rad * 0.075f,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f,  Rad * 0.46f,  Rad * 0.30f, Rad * 0.64f) - Rad * 0.075f });
+                            SegmentDist(Lx, Ly, 0.0f, -Rad * 0.68f, 0.0f,  Rad * 0.62f) - Rad * 0.11f,
+                            SegmentDist(Lx, Ly, 0.0f, -Rad * 0.12f, -Rad * 0.64f, Rad * 0.20f) - Rad * 0.085f,
+                            SegmentDist(Lx, Ly, 0.0f, -Rad * 0.12f,  Rad * 0.64f, Rad * 0.20f) - Rad * 0.085f,
+                            SegmentDist(Lx, Ly, 0.0f,  Rad * 0.46f, -Rad * 0.30f, Rad * 0.64f) - Rad * 0.075f,
+                            SegmentDist(Lx, Ly, 0.0f,  Rad * 0.46f,  Rad * 0.30f, Rad * 0.64f) - Rad * 0.075f });
                         OutR = E.PrimaryRgba[0]; OutG = E.PrimaryRgba[1]; OutB = E.PrimaryRgba[2];
                         OutA = Aa(ParamA > 0.5f ? ShD : (std::fabs(ShD) - Rad * 0.038f)) * E.PrimaryRgba[3];
                     }
                     else if (Variant == 13u)
                     {
                         const float MinD = std::min({
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, -Rad * 0.72f, -Rad * 0.68f, -Rad * 0.12f) - Rad * 0.068f,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, -Rad * 0.72f,  Rad * 0.68f, -Rad * 0.12f) - Rad * 0.068f,
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.68f, -Rad * 0.12f, -Rad * 0.68f, Rad * 0.68f) - Rad * 0.068f,
-                            EvaluateSegmentDist(Lx, Ly,  Rad * 0.68f, -Rad * 0.12f,  Rad * 0.68f, Rad * 0.68f) - Rad * 0.068f,
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.68f,  Rad * 0.68f,  Rad * 0.68f, Rad * 0.68f) - Rad * 0.068f,
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.24f,  Rad * 0.40f,  Rad * 0.24f, Rad * 0.40f) - Rad * 0.068f });
+                            SegmentDist(Lx, Ly, 0.0f, -Rad * 0.72f, -Rad * 0.68f, -Rad * 0.12f) - Rad * 0.068f,
+                            SegmentDist(Lx, Ly, 0.0f, -Rad * 0.72f,  Rad * 0.68f, -Rad * 0.12f) - Rad * 0.068f,
+                            SegmentDist(Lx, Ly, -Rad * 0.68f, -Rad * 0.12f, -Rad * 0.68f, Rad * 0.68f) - Rad * 0.068f,
+                            SegmentDist(Lx, Ly,  Rad * 0.68f, -Rad * 0.12f,  Rad * 0.68f, Rad * 0.68f) - Rad * 0.068f,
+                            SegmentDist(Lx, Ly, -Rad * 0.68f,  Rad * 0.68f,  Rad * 0.68f, Rad * 0.68f) - Rad * 0.068f,
+                            SegmentDist(Lx, Ly, -Rad * 0.24f,  Rad * 0.40f,  Rad * 0.24f, Rad * 0.40f) - Rad * 0.068f });
                         OutR = E.PrimaryRgba[0]; OutG = E.PrimaryRgba[1]; OutB = E.PrimaryRgba[2];
                         OutA = Aa(MinD) * E.PrimaryRgba[3];
                     }
                     else if (Variant == 14u)
                     {
-                        const float BoxD = EvaluateRoundedBoxSdf(Lx, Ly, Rad * 0.74f, Rad * 0.74f, Rad * 0.28f);
+                        const float BoxD = RoundedBoxSdf(Lx, Ly, Rad * 0.74f, Rad * 0.74f, Rad * 0.28f);
                         const float Bars = std::min({
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.30f,  Rad * 0.04f, -Rad * 0.30f, Rad * 0.34f) - Rad * 0.072f,
-                            EvaluateSegmentDist(Lx, Ly,  0.0f,        -Rad * 0.28f,  0.0f,        Rad * 0.34f) - Rad * 0.072f,
-                            EvaluateSegmentDist(Lx, Ly,  Rad * 0.30f, -Rad * 0.08f,  Rad * 0.30f, Rad * 0.34f) - Rad * 0.072f });
+                            SegmentDist(Lx, Ly, -Rad * 0.30f,  Rad * 0.04f, -Rad * 0.30f, Rad * 0.34f) - Rad * 0.072f,
+                            SegmentDist(Lx, Ly,  0.0f,        -Rad * 0.28f,  0.0f,        Rad * 0.34f) - Rad * 0.072f,
+                            SegmentDist(Lx, Ly,  Rad * 0.30f, -Rad * 0.08f,  Rad * 0.30f, Rad * 0.34f) - Rad * 0.072f });
                         OutR = E.PrimaryRgba[0]; OutG = E.PrimaryRgba[1]; OutB = E.PrimaryRgba[2];
                         OutA = Aa(std::max(BoxD, -Bars)) * E.PrimaryRgba[3];
                     }
                     else if (Variant == 15u)
                     {
                         const float Phx = Hx * 0.80f, Phy = Hy * 0.80f;
-                        const float PillD = EvaluateRoundedBoxSdf(Lx, Ly, Phx, Phy, Phy);
+                        const float PillD = RoundedBoxSdf(Lx, Ly, Phx, Phy, Phy);
                         const float PillM = Aa(PillD);
-                        const float Glare = std::exp(-std::max(0.0f, PillD) * 0.16f) * 0.48f;
+                        const float Bloom = std::exp(-std::max(0.0f, PillD) * 0.16f) * 0.48f;
                         const float Ny    = Ly / std::max(Phy, 1.0f);
                         float Or = (Ny < 0.15f) ? Lerp(0.68f, 0.48f, (Ny + 1.0f) / 1.15f) : Lerp(0.48f, 0.94f, (Ny - 0.15f) / 0.85f);
                         float Og = (Ny < 0.15f) ? Lerp(0.52f, 0.26f, (Ny + 1.0f) / 1.15f) : Lerp(0.26f, 0.44f, (Ny - 0.15f) / 0.85f);
@@ -1397,7 +2385,7 @@ void RasterizeAccumFloatBuffer(
                         OutR = std::min(1.0f, Lerp(Lerp(0.55f, 0.96f, Bt), Or, PillM));
                         OutG = std::min(1.0f, Lerp(Lerp(0.32f, 0.46f, Bt), Og, PillM));
                         OutB = std::min(1.0f, Lerp(Lerp(0.98f, 0.42f, Bt), Ob, PillM));
-                        OutA = std::clamp(std::max(PillM, Glare), 0.0f, 1.0f) * E.PrimaryRgba[3];
+                        OutA = std::clamp(std::max(PillM, Bloom), 0.0f, 1.0f) * E.PrimaryRgba[3];
                     }
                     else if (Variant == 16u)
                     {
@@ -1463,8 +2451,8 @@ void RasterizeAccumFloatBuffer(
                         float CwAng = std::atan2(Lx, -Ly);
                         if (CwAng < 0.0f) CwAng += 6.283185307f;
                         const float SweepRad = std::clamp(ParamA, 0.05f, 0.98f) * 6.283185307f;
-                        const float Seg0 = EvaluateSegmentDist(Lx, Ly, 0.0f, 0.0f, 0.0f, -Rad * 0.84f);
-                        const float Seg1 = EvaluateSegmentDist(Lx, Ly, 0.0f, 0.0f, std::sin(SweepRad) * Rad * 0.84f, -std::cos(SweepRad) * Rad * 0.84f);
+                        const float Seg0 = SegmentDist(Lx, Ly, 0.0f, 0.0f, 0.0f, -Rad * 0.84f);
+                        const float Seg1 = SegmentDist(Lx, Ly, 0.0f, 0.0f, std::sin(SweepRad) * Rad * 0.84f, -std::cos(SweepRad) * Rad * 0.84f);
                         const float EdgeD = std::min(Seg0, Seg1);
                         const float SectorSd = std::max(DiscD, (CwAng <= SweepRad) ? -EdgeD : EdgeD);
 
@@ -1487,7 +2475,7 @@ void RasterizeAccumFloatBuffer(
                         const float StartA = 2.4783675f, SweepA = 4.4680429f;
                         const float InR = Rad * 0.74f, OutRad = Rad * 0.94f;
                         const float MeanR = 0.5f * (InR + OutRad), HalfW = 0.5f * (OutRad - InR);
-                        const float RelMid = WrapAngleRad(std::atan2(Ly, Lx) - (StartA + 0.5f * SweepA));
+                        const float RelMid = WrapAngle(std::atan2(Ly, Lx) - (StartA + 0.5f * SweepA));
                         const float Prog = std::clamp((RelMid + 0.5f * SweepA) / SweepA, 0.0f, 1.0f);
                         const float ArcSd = (std::fabs(RelMid) <= 0.5f * SweepA)
                             ? (std::fabs(std::hypot(Lx, Ly) - MeanR) - HalfW)
@@ -1514,11 +2502,11 @@ void RasterizeAccumFloatBuffer(
                         const float HexD = std::max(Qx - Apoth, Qx * 0.5f + Qy * 0.8660254f - Apoth);
                         const float Sw   = Rad * 0.055f;
                         const float Seams = std::min({
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, 0.0f, 0.0f, CubeR) - Sw,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, 0.0f, -Apoth, -0.5f * CubeR) - Sw,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, 0.0f,  Apoth, -0.5f * CubeR) - Sw,
-                            EvaluateSegmentDist(Lx, Ly, -0.48f * Apoth, -0.74f * CubeR, 0.48f * Apoth, -0.24f * CubeR) - Sw * 0.88f,
-                            EvaluateSegmentDist(Lx, Ly,  0.48f * Apoth, -0.24f * CubeR, 0.48f * Apoth,  0.02f * CubeR) - Sw * 0.85f });
+                            SegmentDist(Lx, Ly, 0.0f, 0.0f, 0.0f, CubeR) - Sw,
+                            SegmentDist(Lx, Ly, 0.0f, 0.0f, -Apoth, -0.5f * CubeR) - Sw,
+                            SegmentDist(Lx, Ly, 0.0f, 0.0f,  Apoth, -0.5f * CubeR) - Sw,
+                            SegmentDist(Lx, Ly, -0.48f * Apoth, -0.74f * CubeR, 0.48f * Apoth, -0.24f * CubeR) - Sw * 0.88f,
+                            SegmentDist(Lx, Ly,  0.48f * Apoth, -0.24f * CubeR, 0.48f * Apoth,  0.02f * CubeR) - Sw * 0.85f });
                         if (Ly < -Qx * 0.57735f) { OutR = 0.99f; OutG = 0.99f; OutB = 1.00f; }
                         else if (Lx < 0.0f)      { OutR = 0.94f; OutG = 0.95f; OutB = 0.99f; }
                         else                     { OutR = 0.85f; OutG = 0.87f; OutB = 0.93f; }
@@ -1530,8 +2518,8 @@ void RasterizeAccumFloatBuffer(
                         {
                             const float BowlD = std::max(
                                 std::hypot(Lx, Ly + Rad * 0.04f) - Rad * 0.86f,
-                                EvaluateRoundedBoxSdf(Lx, Ly - Rad * 0.38f, Rad * 0.88f, Rad * 0.50f, Rad * 0.22f));
-                            const float LipD  = EvaluateRoundedBoxSdf(Lx, Ly + Rad * 0.21f, Rad * 0.62f, Rad * 0.028f, Rad * 0.028f);
+                                RoundedBoxSdf(Lx, Ly - Rad * 0.38f, Rad * 0.88f, Rad * 0.50f, Rad * 0.22f));
+                            const float LipD  = RoundedBoxSdf(Lx, Ly + Rad * 0.21f, Rad * 0.62f, Rad * 0.028f, Rad * 0.028f);
                             const float BowlM = Aa(BowlD);
                             const float LipM  = Aa(LipD) * (1.0f - BowlM);
                             const float Gy    = std::clamp((Ly + Rad * 0.12f) / std::max(Rad * 0.95f, 1.0f), 0.0f, 1.0f);
@@ -1551,15 +2539,15 @@ void RasterizeAccumFloatBuffer(
                     else if (Variant == 23u)
                     {
                         const float EquipM = Aa(std::min({
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.62f, -Rad * 0.08f, Rad * 0.20f, Rad * 0.74f) - Rad * 0.045f,
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.72f,  Rad * 0.06f, Rad * 0.08f, Rad * 0.84f) - Rad * 0.042f,
-                            EvaluateSegmentDist(Lx, Ly,  Rad * 0.46f, -Rad * 0.14f, Rad * 0.46f, Rad * 0.54f) - Rad * 0.038f }));
+                            SegmentDist(Lx, Ly, -Rad * 0.62f, -Rad * 0.08f, Rad * 0.20f, Rad * 0.74f) - Rad * 0.045f,
+                            SegmentDist(Lx, Ly, -Rad * 0.72f,  Rad * 0.06f, Rad * 0.08f, Rad * 0.84f) - Rad * 0.042f,
+                            SegmentDist(Lx, Ly,  Rad * 0.46f, -Rad * 0.14f, Rad * 0.46f, Rad * 0.54f) - Rad * 0.038f }));
                         const float BodyM = Aa(std::min({
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.10f, -Rad * 0.30f,  Rad * 0.22f, -Rad * 0.16f) - Rad * 0.095f,
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.06f, -Rad * 0.20f, -Rad * 0.18f,  Rad * 0.24f) - Rad * 0.075f,
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.18f,  Rad * 0.24f,  Rad * 0.02f,  Rad * 0.46f) - Rad * 0.068f,
-                            EvaluateSegmentDist(Lx, Ly,  Rad * 0.12f, -Rad * 0.24f,  Rad * 0.46f, -Rad * 0.14f) - Rad * 0.055f,
-                            EvaluateSegmentDist(Lx, Ly, -Rad * 0.10f, -Rad * 0.32f, -Rad * 0.44f, -Rad * 0.34f) - Rad * 0.050f,
+                            SegmentDist(Lx, Ly, -Rad * 0.10f, -Rad * 0.30f,  Rad * 0.22f, -Rad * 0.16f) - Rad * 0.095f,
+                            SegmentDist(Lx, Ly, -Rad * 0.06f, -Rad * 0.20f, -Rad * 0.18f,  Rad * 0.24f) - Rad * 0.075f,
+                            SegmentDist(Lx, Ly, -Rad * 0.18f,  Rad * 0.24f,  Rad * 0.02f,  Rad * 0.46f) - Rad * 0.068f,
+                            SegmentDist(Lx, Ly,  Rad * 0.12f, -Rad * 0.24f,  Rad * 0.46f, -Rad * 0.14f) - Rad * 0.055f,
+                            SegmentDist(Lx, Ly, -Rad * 0.10f, -Rad * 0.32f, -Rad * 0.44f, -Rad * 0.34f) - Rad * 0.050f,
                             std::hypot(Lx - Rad * 0.24f, Ly + Rad * 0.44f) - Rad * 0.125f }));
                         OutR = Lerp(0.36f, 0.92f, BodyM);
                         OutG = Lerp(0.86f, 0.98f, BodyM);
@@ -1583,9 +2571,9 @@ void RasterizeAccumFloatBuffer(
                         const float Lat2   = std::fabs(std::hypot(Rpx / (Rx * 0.88f), Rpy / (Rx * 0.72f)) - 1.0f) * (Rx * 0.72f) - Rad * 0.024f;
                         const float LatM   = std::max(Aa(Lat1), Aa(Lat2)) * (Rpy >= 0.0f ? 1.0f : 0.0f) * InBowl;
 
-                        const float Cr = 0.24f * InBowl + Lerp(0.68f, 1.00f, CoreG) * CoreG * 0.92f;
-                        const float Cg = 0.03f * InBowl + Lerp(0.10f, 0.38f, CoreG) * CoreG * 0.92f;
-                        const float Cb = 0.06f * InBowl + Lerp(0.18f, 0.48f, CoreG) * CoreG * 0.92f;
+                        float Cr = 0.24f * InBowl + Lerp(0.68f, 1.00f, CoreG) * CoreG * 0.92f;
+                        float Cg = 0.03f * InBowl + Lerp(0.10f, 0.38f, CoreG) * CoreG * 0.92f;
+                        float Cb = 0.06f * InBowl + Lerp(0.18f, 0.48f, CoreG) * CoreG * 0.92f;
                         const float Wr = (Rpy >= 0.0f ? 0.86f : 0.52f) + 0.14f * CoreG;
                         const float Wg = (Rpy >= 0.0f ? 0.22f : 0.12f) + 0.12f * CoreG;
                         const float Wb = (Rpy >= 0.0f ? 0.28f : 0.16f) + 0.12f * CoreG;
@@ -1598,9 +2586,9 @@ void RasterizeAccumFloatBuffer(
                     else if (Variant == 25u)
                     {
                         const float Tx = Lx, Ty = Ly - Rad * 0.22f;
-                        const float TriD  = EvaluateEqTriangleUpSdf(Tx, Ty, Rad * 0.68f) - Rad * 0.13f;
+                        const float TriD  = EqTriangleUpSdf(Tx, Ty, Rad * 0.68f) - Rad * 0.13f;
                         const float BangD = std::min(
-                            EvaluateSegmentDist(Tx, Ty, 0.0f, -Rad * 0.30f, 0.0f, Rad * 0.06f) - Rad * 0.068f,
+                            SegmentDist(Tx, Ty, 0.0f, -Rad * 0.30f, 0.0f, Rad * 0.06f) - Rad * 0.068f,
                             std::hypot(Tx, Ty - Rad * 0.26f) - Rad * 0.074f);
                         OutR = E.PrimaryRgba[0]; OutG = E.PrimaryRgba[1]; OutB = E.PrimaryRgba[2];
                         OutA = Aa(std::max(TriD, -BangD)) * E.PrimaryRgba[3];
@@ -1609,16 +2597,16 @@ void RasterizeAccumFloatBuffer(
                     {
                         const float CircD = std::hypot(Lx, Ly) - Rad * 0.86f;
                         const float ArrD  = std::min({
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, -Rad * 0.42f,  0.0f,       Rad * 0.44f) - Rad * 0.105f,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, -Rad * 0.44f, -Rad * 0.36f, -Rad * 0.06f) - Rad * 0.105f,
-                            EvaluateSegmentDist(Lx, Ly, 0.0f, -Rad * 0.44f,  Rad * 0.36f, -Rad * 0.06f) - Rad * 0.105f });
+                            SegmentDist(Lx, Ly, 0.0f, -Rad * 0.42f,  0.0f,       Rad * 0.44f) - Rad * 0.105f,
+                            SegmentDist(Lx, Ly, 0.0f, -Rad * 0.44f, -Rad * 0.36f, -Rad * 0.06f) - Rad * 0.105f,
+                            SegmentDist(Lx, Ly, 0.0f, -Rad * 0.44f,  Rad * 0.36f, -Rad * 0.06f) - Rad * 0.105f });
                         OutR = E.PrimaryRgba[0]; OutG = E.PrimaryRgba[1]; OutB = E.PrimaryRgba[2];
                         OutA = Aa(std::max(CircD, -ArrD)) * E.PrimaryRgba[3];
                     }
                     else if (Variant == 27u)
                     {
                         const float CornerR  = (ParamC > 0.5f) ? ParamC : (std::min(Hx, Hy) * 0.24f);
-                        const float CardSd   = EvaluateRoundedBoxSdf(Lx, Ly, Hx, Hy, CornerR);
+                        const float CardSd   = RoundedBoxSdf(Lx, Ly, Hx, Hy, CornerR);
                         const float CardMask = Aa(CardSd);
                         if (CardMask > 0.0f)
                         {
@@ -1636,7 +2624,7 @@ void RasterizeAccumFloatBuffer(
                             const float Charge01 = std::clamp(ParamA, 0.04f, 0.98f);
                             const float WaveBase = Lerp(0.68f, -0.66f, Charge01) * Hy;
                             const float WaveY    = WaveBase + std::sin(Lx / std::max(Hx * 0.28f, 1.0f) + ParamB) * (Hy * 0.088f);
-                            const float BoltSd   = EvaluateCroppedLightningBoltSdf(Lx, Ly, Hx, Hy);
+                            const float BoltSd   = CroppedLightningBoltSdf(Lx, Ly, Hx, Hy);
                             const float BoltMask = Aa(BoltSd);
                             const float LiqMask  = std::clamp(0.5f - (WaveY - Ly) / 1.25f, 0.0f, 1.0f);
 
@@ -1666,19 +2654,19 @@ void RasterizeAccumFloatBuffer(
                     }
                     else if (Variant == 28u)
                     {
-                        const uint32_t CategoryIdx = static_cast<uint32_t>(std::clamp(std::round(ParamB), 0.0f, 24.0f));
-                        const float    ScalePx     = std::max(Rad * 0.62f, 1.0f);
-                        const float    SdPx        = EvaluateTelltalePictogramSdf(CategoryIdx, Lx / ScalePx, Ly / ScalePx, ParamC) * ScalePx;
-                        const float    CoreM       = Aa(SdPx);
-                        const float    GlowInt     = std::clamp(ParamA, 0.0f, 1.30f);
-                        const float    Qt          = std::clamp((0.98f - std::hypot(Lx, Ly) / std::max(Rad, 1.0f)) / 0.64f, 0.0f, 1.0f);
-                        const float    QuadAtt     = Qt * Qt * (3.0f - 2.0f * Qt);
-                        const float    GlareA      = std::exp(-std::max(SdPx, 0.0f) / std::max(Rad * 0.25f, 1.0f)) * 0.70f * GlowInt * QuadAtt;
-                        const float    HotMix      = CoreM * std::clamp(GlowInt, 0.0f, 1.0f) * 0.30f;
+                        const uint32_t Kind    = static_cast<uint32_t>(std::clamp(std::round(ParamB), 0.0f, 24.0f));
+                        const float    ScalePx = std::max(Rad * 0.62f, 1.0f);
+                        const float    SdPx    = TelltalePictogramSdf(Kind, Lx / ScalePx, Ly / ScalePx, ParamC) * ScalePx;
+                        const float    CoreM   = Aa(SdPx);
+                        const float    GlowInt = std::clamp(ParamA, 0.0f, 1.30f);
+                        const float    Qt      = std::clamp((0.98f - std::hypot(Lx, Ly) / std::max(Rad, 1.0f)) / 0.64f, 0.0f, 1.0f);
+                        const float    QuadAtt = Qt * Qt * (3.0f - 2.0f * Qt);
+                        const float    HaloA   = std::exp(-std::max(SdPx, 0.0f) / std::max(Rad * 0.25f, 1.0f)) * 0.70f * GlowInt * QuadAtt;
+                        const float    HotMix  = CoreM * std::clamp(GlowInt, 0.0f, 1.0f) * 0.30f;
                         OutR = Lerp(E.PrimaryRgba[0], 1.00f, HotMix);
                         OutG = Lerp(E.PrimaryRgba[1], 0.98f, HotMix);
                         OutB = Lerp(E.PrimaryRgba[2], 0.94f, HotMix);
-                        OutA = std::clamp(std::max(CoreM, GlareA), 0.0f, 1.0f) * E.PrimaryRgba[3];
+                        OutA = std::clamp(std::max(CoreM, HaloA), 0.0f, 1.0f) * E.PrimaryRgba[3];
                     }
                 }
 
@@ -1694,54 +2682,48 @@ void RasterizeAccumFloatBuffer(
             }
         }
     }
-}
 
-} // namespace
-
-void RasterizeInstrumentPrimitiveBufferPacked(
-    const InstrumentRasterTargetSpec& Spec,
-    uint32_t*                         OutPackedRgba8,
-    std::vector<float>*               ScratchAccum)
-{
-    if (!Spec.Buffer || !OutPackedRgba8) return;
-    const uint32_t W = Spec.Buffer->QueryWidthPx();
-    const uint32_t H = Spec.Buffer->QueryHeightPx();
-    const std::size_t PixelCount = static_cast<std::size_t>(W) * static_cast<std::size_t>(H);
-    if (PixelCount == 0u) return;
-
-    thread_local std::vector<float> LocalScratch {};
-    std::vector<float>& Accum = ScratchAccum ? *ScratchAccum : LocalScratch;
-    RasterizeAccumFloatBuffer(Spec, Accum);
-
-    for (std::size_t P = 0u; P < PixelCount; ++P)
+    OutRgba8.resize(static_cast<std::size_t>(W) * H * 4u);
+    for (std::size_t Idx = 0u; Idx < OutRgba8.size(); ++Idx)
     {
-        const uint32_t R = static_cast<uint32_t>(std::lround(std::clamp(Accum[P * 4u + 0u], 0.0f, 1.0f) * 255.0f));
-        const uint32_t G = static_cast<uint32_t>(std::lround(std::clamp(Accum[P * 4u + 1u], 0.0f, 1.0f) * 255.0f));
-        const uint32_t B = static_cast<uint32_t>(std::lround(std::clamp(Accum[P * 4u + 2u], 0.0f, 1.0f) * 255.0f));
-        const uint32_t A = static_cast<uint32_t>(std::lround(std::clamp(Accum[P * 4u + 3u], 0.0f, 1.0f) * 255.0f));
-        OutPackedRgba8[P] = R | (G << 8u) | (B << 16u) | (A << 24u);
+        OutRgba8[Idx] = static_cast<uint8_t>(std::lround(std::clamp(Accum[Idx], 0.0f, 1.0f) * 255.0f));
     }
 }
 
-void RasterizeInstrumentPrimitiveBufferRgba8(
-    const InstrumentRasterTargetSpec& Spec,
-    std::vector<uint8_t>&             OutRgba8,
-    std::vector<float>*               ScratchAccum)
+
+void RasterizePrimitiveStreamToPackedAtlas(
+    const InstrumentPrimitiveBuffer& Buffer,
+    const ProceduralTypefaceSheet&   Typeface,
+    std::span<const uint8_t>         WaveformTexels,
+    const RgbaColor&                 BackdropClear,
+    uint32_t*                        OutPackedRgba8,
+    std::span<const uint8_t>         StudioTexels,
+    uint32_t                         StudioWidth,
+    uint32_t                         StudioHeight)
 {
-    if (!Spec.Buffer) return;
-    const uint32_t W = Spec.Buffer->QueryWidthPx();
-    const uint32_t H = Spec.Buffer->QueryHeightPx();
-    const std::size_t ByteCount = static_cast<std::size_t>(W) * static_cast<std::size_t>(H) * 4u;
-    OutRgba8.resize(ByteCount);
-    if (ByteCount == 0u) return;
-
-    thread_local std::vector<float> LocalScratch {};
-    std::vector<float>& Accum = ScratchAccum ? *ScratchAccum : LocalScratch;
-    RasterizeAccumFloatBuffer(Spec, Accum);
-
-    for (std::size_t Idx = 0u; Idx < ByteCount; ++Idx)
+    if (OutPackedRgba8 == nullptr)
     {
-        OutRgba8[Idx] = static_cast<uint8_t>(std::lround(std::clamp(Accum[Idx], 0.0f, 1.0f) * 255.0f));
+        return;
+    }
+    std::vector<uint8_t> RgbaBytes {};
+    RasterizePrimitiveStreamReference(
+        Buffer,
+        Typeface,
+        WaveformTexels,
+        BackdropClear,
+        RgbaBytes,
+        StudioTexels,
+        StudioWidth,
+        StudioHeight);
+    const std::size_t PixelCount = static_cast<std::size_t>(Buffer.QueryWidthPx()) * Buffer.QueryHeightPx();
+    for (std::size_t P = 0u; P < PixelCount; ++P)
+    {
+        const std::size_t B = P * 4u;
+        OutPackedRgba8[P] =
+            static_cast<uint32_t>(RgbaBytes[B + 0u]) |
+            (static_cast<uint32_t>(RgbaBytes[B + 1u]) << 8u) |
+            (static_cast<uint32_t>(RgbaBytes[B + 2u]) << 16u) |
+            (static_cast<uint32_t>(RgbaBytes[B + 3u]) << 24u);
     }
 }
 
