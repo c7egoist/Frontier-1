@@ -21,13 +21,14 @@ struct CockpitProjectionUniformBlock
 {
     float4x4                 ViewProjection;
     float4                   CameraOriginExposure; // xyz = CameraOriginWorld [m], w = PostExposureScale
-    CockpitSurfaceDescriptor Surfaces[3];
+    CockpitSurfaceDescriptor Surfaces[4];
 };
 
 [[vk::binding(0, 0)]] ConstantBuffer<CockpitProjectionUniformBlock> ProjectionUniforms;
 [[vk::binding(1, 0)]] Sampler2D                                     WindshieldHudTarget;
 [[vk::binding(2, 0)]] Sampler2D                                     InstrumentClusterTarget;
 [[vk::binding(3, 0)]] Sampler2D                                     CenterConsoleHmiTarget;
+[[vk::binding(4, 0)]] Sampler2D                                     DashboardWidgetTarget;
 
 struct CockpitVertexOutput
 {
@@ -48,7 +49,11 @@ float4 SampleRegisteredSurface(uint SurfaceOrdinal, float2 SampleUv)
     {
         return InstrumentClusterTarget.Sample(SampleUv);
     }
-    return CenterConsoleHmiTarget.Sample(SampleUv);
+    if (SurfaceOrdinal == 2u)
+    {
+        return CenterConsoleHmiTarget.Sample(SampleUv);
+    }
+    return DashboardWidgetTarget.Sample(SampleUv);
 }
 
 //------------------------------------------------------------------------------------------------------------------------

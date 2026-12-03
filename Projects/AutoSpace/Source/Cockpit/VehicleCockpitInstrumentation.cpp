@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                 VEHICLECOCKPITINSTRUMENTATION.CPP
 ============================================================================================================================================*/
-// 🚘 Native automotive cockpit displays, 2nd-render-engine HMI compositor, optical windshield HUD, and 3D ray-plane picking
+// 🚘 Native automotive cockpit displays: C++20 TabletHMI + RPM Cluster Editor + Optical Windshield HUD + On-Screen HUD
 
 //------------------------------------------------------------------------------------------------------------------------
 //                                                        INCLUDES
@@ -9,6 +9,7 @@
 
 #include "Source/Cockpit/VehicleCockpitInstrumentation.h"
 
+#include "Engine/Components/Instrumentation/InstrumentPrimitiveSoftwareRasterizer.h"
 #include "Engine/Constants/MathConstants.h"
 
 #include <algorithm>
@@ -17,12 +18,29 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 
 namespace AutoSpace
 {
 namespace
 {
 
+using Frontier::Components::Instrumentation::CenterConsoleHmiEncoder;
+using Frontier::Components::Instrumentation::ClusterBootPhase;
+using Frontier::Components::Instrumentation::ClusterDesignTheme;
+using Frontier::Components::Instrumentation::HmiInteractiveConfiguration;
+using Frontier::Components::Instrumentation::HmiPageCategory;
+using Frontier::Components::Instrumentation::HmiTouchCommand;
+using Frontier::Components::Instrumentation::InstrumentClusterEncoder;
+using Frontier::Components::Instrumentation::InstrumentRasterTargetSpec;
+using Frontier::Components::Instrumentation::ProceduralTypefaceSheet;
+using Frontier::Components::Instrumentation::RasterizeInstrumentPrimitiveBufferPacked;
+using Frontier::Components::Instrumentation::RgbaColor;
+using Frontier::Components::Instrumentation::SuspensionHeightPreset;
+using Frontier::Components::Instrumentation::VehicleCustomizerSection;
+using Frontier::Components::Instrumentation::VehicleDriveProfile;
+using Frontier::Components::Instrumentation::VehicleInstrumentReading;
+using Frontier::Components::Instrumentation::CameraViewpointSource;
 using Frontier::GeometricRaster::CockpitDisplaySurfaceSpec;
 using Frontier::GeometricRaster::PerspectiveCameraBasis;
 using Frontier::GeometricRaster::WorldRenderEngine;
@@ -314,6 +332,143 @@ struct Canvas2D
     return std::to_string(Gear);
 }
 
+[[nodiscard]] std::filesystem::path LocateFontPath(std::string_view RelativeFontPath)
+{
+    std::error_code Ec {};
+    std::vector<std::filesystem::path> Roots {};
+#ifdef FRONTIER_REPO_ROOT_DIR
+    Roots.emplace_back(FRONTIER_REPO_ROOT_DIR);
+#endif
+#ifdef AUTOSPACE_PROJECT_ROOT_DIR
+    Roots.emplace_back(std::filesystem::path(AUTOSPACE_PROJECT_ROOT_DIR).parent_path().parent_path());
+#endif
+    std::filesystem::path Cursor = std::filesystem::current_path(Ec);
+    for (int Depth = 0; Depth < 5 && !Cursor.empty(); ++Depth)
+    {
+        Roots.push_back(Cursor);
+        const auto Next = Cursor.parent_path();
+        if (Next == Cursor) break;
+        Cursor = Next;
+    }
+
+    for (const auto& Root : Roots)
+    {
+        const auto Candidate = Root / RelativeFontPath;
+        if (std::filesystem::is_regular_file(Candidate, Ec))
+        {
+            return Candidate;
+        }
+    }
+    return {};
+}
+
+void LoadTypefaceOrFallback(ProceduralTypefaceSheet& Sheet, std::string_view RelativeFontPath)
+{
+    const auto Path = LocateFontPath(RelativeFontPath);
+    if (!Path.empty() && Sheet.LoadTrueTypeFile(Path, false))
+    {
+        return;
+    }
+    Sheet.InitializeGeometricTypeface();
+}
+
+[[nodiscard]] RgbaColor ResolveClusterBackdropColor(
+    ClusterDesignTheme Theme,
+    bool               BootActive,
+    ClusterBootPhase   BootPhase) noexcept
+{
+    if (BootActive && BootPhase == ClusterBootPhase::BlackScreenStartup)
+    {
+        return { 0.0f, 0.0f, 0.0f, 1.0f };
+    }
+    switch (Theme)
+    {
+        case ClusterDesignTheme::SportChronoGForce:       return { 0.03f, 0.035f, 0.045f, 1.0f };
+        case ClusterDesignTheme::ApexHockeyRibbon:        return { 0.01f, 0.01f, 0.014f, 1.0f };
+        case ClusterDesignTheme::LuxuryFiligreeMedallion: return { 0.012f, 0.010f, 0.014f, 1.0f };
+        case ClusterDesignTheme::CobaltDualDialShowcase:  return { 0.018f, 0.028f, 0.044f, 1.0f };
+        case ClusterDesignTheme::GrandTourerQuadWing:     return { 0.0f, 0.0f, 0.0f, 1.0f };
+        default:                                          return { 0.02f, 0.025f, 0.035f, 1.0f };
+    }
+}
+
+[[nodiscard]] VehicleInstrumentReading BuildInstrumentReading(
+    const CockpitTelemetryReading&     T,
+    const HmiInteractiveConfiguration& Cfg) noexcept
+{
+    VehicleInstrumentReading Out {};
+    Out.SpeedKph              = T.SpeedKph;
+    Out.EngineRpm             = T.EngineRpm;
+    Out.MaximumRpm            = std::max(7800.0f, T.MaxRpm);
+    Out.RedlineRpm            = Out.MaximumRpm * 0.90f;
+    Out.ActiveGear            = T.Gear;
+    Out.ShiftInProgress       = false;
+    Out.Throttle01            = T.Throttle01;
+    Out.Brake01               = T.Brake01;
+    Out.SteeringNormalized    = T.SteerInput;
+    Out.TurboBoostBar         = T.TurboBoostBar;
+    Out.EngineTorqueNm        = T.EngineTorqueNm;
+    Out.EnginePowerKw         = T.EnginePowerKw;
+    Out.CoolantTempCelsius    = T.CoolantTempCelsius;
+    Out.OilTempCelsius        = T.OilTempCelsius;
+    Out.FuelFraction01        = T.FuelFraction01;
+    Out.EstimatedRangeKm      = T.EstimatedRangeKm;
+    Out.OdometerKm            = T.OdometerKm;
+    Out.LongitudinalG         = T.LongitudinalG;
+    Out.LateralG              = T.LateralG;
+    Out.HeadingDegrees        = T.VehicleYawDeg;
+    Out.AeroDownforceNewtons  = T.AeroDownforceNewtons;
+    Out.AbsIntervening        = T.AbsActive;
+    Out.TcsIntervening        = T.TcsIntervening;
+    Out.EscIntervening        = T.EscIntervening;
+    Out.ElapsedSeconds        = T.ElapsedSeconds;
+    Out.DeltaSeconds          = std::clamp(T.DeltaSeconds, 1.0f / 240.0f, 0.05f);
+
+    for (size_t W = 0u; W < 4u; ++W)
+    {
+        Out.Corners[W].TreadTemperatureCelsius = T.WheelTreadTempC[W];
+        Out.Corners[W].BrakeTemperatureCelsius = T.WheelBrakeTempC[W];
+        Out.Corners[W].PressureBar             = 2.35f;
+        Out.Corners[W].CombinedSlipRatio       = T.WheelSlipRatios[W];
+        Out.Corners[W].VerticalLoadNewtons     = T.WheelVerticalLoadN[W];
+    }
+
+    Out.Navigation.SpeedLimitKph        = 120u;
+    Out.Navigation.DistanceToTurnMeters = 280.0f;
+    Out.Navigation.TurnAngleDegrees     = 42.0f;
+    Out.Navigation.LeadVehicleMeters    = 38.0f;
+    Out.AugmentedHud.RoadCarpetEnabled  = Cfg.WindshieldHudEnabled;
+    return Out;
+}
+
+[[nodiscard]] HmiCameraFeedMode CameraSourceToFeedMode(CameraViewpointSource Src) noexcept
+{
+    switch (Src)
+    {
+        case CameraViewpointSource::RearReverse:   return HmiCameraFeedMode::RearBackupCam;
+        case CameraViewpointSource::FrontSplitter: return HmiCameraFeedMode::FrontBumperCam;
+        case CameraViewpointSource::QuarterWheel:  return HmiCameraFeedMode::DriftWheelCam;
+        default:                                   return HmiCameraFeedMode::RearBackupCam;
+    }
+}
+
+[[nodiscard]] CameraViewpointSource FeedModeToCameraSource(HmiCameraFeedMode Mode) noexcept
+{
+    switch (Mode)
+    {
+        case HmiCameraFeedMode::RearBackupCam:  return CameraViewpointSource::RearReverse;
+        case HmiCameraFeedMode::FrontBumperCam: return CameraViewpointSource::FrontSplitter;
+        case HmiCameraFeedMode::ChaseFollowCam:
+        case HmiCameraFeedMode::DriftWheelCam:
+        default:                                return CameraViewpointSource::QuarterWheel;
+    }
+}
+
+[[nodiscard]] uint64_t MixHash64(uint64_t H, uint64_t V) noexcept
+{
+    return (H ^ V) * 1099511628211ull;
+}
+
 } // namespace
 
 VehicleCockpitInstrumentation::VehicleCockpitInstrumentation()
@@ -325,24 +480,17 @@ VehicleCockpitInstrumentation::VehicleCockpitInstrumentation()
     OverlayOffset_ = WindOffset_ + WindshieldWidthPx * WindshieldHeightPx;
     TotalTexels_   = OverlayOffset_ + OverlayWidthPx * OverlayHeightPx;
 
-    // 5 ergonomic interactive buttons stacked neatly along the right side of the 512x288 HMI screen
-    constexpr int32_t BtnX0 = 324;
-    constexpr int32_t BtnX1 = 502;
-    constexpr int32_t TopY  = 40;
-    constexpr int32_t BtnH  = 41;
-    constexpr int32_t GapY  = 8;
-    const std::array<HmiButtonId, 5u> Order {{
-        HmiButtonId::CycleFeedCam,
-        HmiButtonId::CycleHmiEngine,
-        HmiButtonId::ToggleWindshieldHud,
-        HmiButtonId::ToggleStabilityAssist,
-        HmiButtonId::ToggleTransmissionMode,
-    }};
-    for (size_t I = 0u; I < Order.size(); ++I)
-    {
-        const int32_t Y0 = TopY + static_cast<int32_t>(I) * (BtnH + GapY);
-        HmiButtons_[I] = { Order[I], BtnX0, Y0, BtnX1, Y0 + BtnH };
-    }
+    HmiEncoder_.Initialize();
+    ClusterEncoder_.Initialize();
+    HmiPrimitiveBuffer_.ConfigureSurface(HmiWidthPx, HmiHeightPx);
+    ClusterBuffer_.ConfigureSurface(ClusterWidthPx, ClusterHeightPx);
+
+    LoadTypefaceOrFallback(TabletTypeface_, "Workbench/Fonts/Poppins-Medium.ttf");
+    LoadTypefaceOrFallback(ClusterTypeface_, "Workbench/Fonts/Michroma-Regular.ttf");
+
+    HmiConfiguration_.ActivePage          = HmiPageCategory::AppLauncherHome;
+    HmiConfiguration_.ClusterTheme        = ClusterDesignTheme::SportChronoGForce;
+    HmiConfiguration_.LauncherAllAppsOpen = false;
 }
 
 const char* VehicleCockpitInstrumentation::FeedModeShortLabel(HmiCameraFeedMode Mode) noexcept
@@ -361,9 +509,9 @@ const char* VehicleCockpitInstrumentation::RenderEngineShortLabel(WorldRenderEng
 {
     switch (Engine)
     {
-        case WorldRenderEngine::MatCap:               return "MATCAP";
-        case WorldRenderEngine::OpenPbrDirect:        return "PBR";
-        case WorldRenderEngine::SurfelGi:             return "SURFEL";
+        case WorldRenderEngine::MatCap:                     return "MATCAP";
+        case WorldRenderEngine::OpenPbrDirect:              return "PBR";
+        case WorldRenderEngine::SurfelGi:                   return "SURFEL";
         case WorldRenderEngine::RealTimeGiHighEnd:          return "RT-GI";
         case WorldRenderEngine::PathTracerGameRealtime:     return "PATHTRACE";
         case WorldRenderEngine::PathTracerSceneFinalRender: return "PATHTRACE";
@@ -378,8 +526,6 @@ WorldRenderEngine VehicleCockpitInstrumentation::ResolveHmiRenderEngine(
     switch (SyncMode)
     {
         case HmiEngineSyncMode::SyncToMain:
-            // Default SyncToMain uses fast direct physical shading when the main viewport runs temporal GI / path tracing,
-            // both multiplying cockpit FPS and preserving the main viewport's SVGF temporal history intact!
             if (MainEngine == WorldRenderEngine::MatCap)
             {
                 return WorldRenderEngine::MatCap;
@@ -408,26 +554,22 @@ PerspectiveCameraBasis VehicleCockpitInstrumentation::BuildHmiFeedCamera(
     switch (FeedMode)
     {
         case HmiCameraFeedMode::RearBackupCam:
-            // Rear bumper wide-angle backup camera cleanly aft of X = -3.11 m tail, looking back along -X
             LocalEye    = { -3.25f, 0.00f, 0.98f };
             LocalTarget = { -14.50f, 0.00f, 0.35f };
             FovDeg      = 68.0f;
             break;
         case HmiCameraFeedMode::ChaseFollowCam:
-            // Exterior chase perspective embedded inside HMI
             LocalEye    = { -6.40f, 0.00f, 2.25f };
             LocalTarget = {  2.00f, 0.00f, 0.90f };
             FovDeg      = 50.0f;
             break;
         case HmiCameraFeedMode::FrontBumperCam:
-            // Low front-splitter track camera cleanly ahead of X = +3.11 m nose
             LocalEye    = {  3.25f, 0.00f, 0.65f };
             LocalTarget = { 18.00f, 0.00f, 0.68f };
             FovDeg      = 60.0f;
             break;
         case HmiCameraFeedMode::DriftWheelCam:
         default:
-            // Fender-mounted rear wheel & tire smoke action camera
             LocalEye    = { -4.40f, 2.75f, 1.10f };
             LocalTarget = { -1.10f, 0.25f, 0.55f };
             FovDeg      = 52.0f;
@@ -439,18 +581,106 @@ PerspectiveCameraBasis VehicleCockpitInstrumentation::BuildHmiFeedCamera(
     Cam.TargetPoint        = TransformLocalPointToWorld(LocalTarget, VehiclePosWorld, C, S);
     Cam.WorldUpAxis        = { 0.0f, 0.0f, 1.0f };
     Cam.VerticalFovRadians = FovDeg * Frontier::Constants::DegToRadFloat;
-    // Balanced 3:4 internal camera feed resolution (228x162 -> upsampled cleanly into 304x216 HMI viewport: 44% fewer GPU pixels!)
-    Cam.ViewportWidthPx    = 228u;
-    Cam.ViewportHeightPx   = 162u;
+    Cam.ViewportWidthPx    = HmiFeedWidthPx;
+    Cam.ViewportHeightPx   = HmiFeedHeightPx;
+    Cam.NearClipMeters     = 0.08f;
+    return Cam;
+}
+
+bool VehicleCockpitInstrumentation::QueryAuxiliaryFeedRequired() const noexcept
+{
+    switch (HmiConfiguration_.ActivePage)
+    {
+        case HmiPageCategory::AppLauncherHome:
+            return !HmiConfiguration_.LauncherAllAppsOpen;
+        case HmiPageCategory::CabinClimate:
+        case HmiPageCategory::CameraTelemetry:
+        case HmiPageCategory::VehicleCustomizerApp:
+        case HmiPageCategory::ArcadeRacerApp:
+            return true;
+        default:
+            return false;
+    }
+}
+
+PerspectiveCameraBasis VehicleCockpitInstrumentation::BuildPageAwareHmiFeedCamera(
+    const Axis3D&     VehiclePosWorld,
+    float             VehicleYawDeg,
+    HmiCameraFeedMode FallbackFeedMode) const noexcept
+{
+    if (HmiConfiguration_.ActivePage == HmiPageCategory::CameraTelemetry)
+    {
+        return BuildHmiFeedCamera(VehiclePosWorld, VehicleYawDeg, FallbackFeedMode);
+    }
+    if (HmiConfiguration_.ActivePage == HmiPageCategory::ArcadeRacerApp)
+    {
+        return BuildHmiFeedCamera(VehiclePosWorld, VehicleYawDeg, HmiCameraFeedMode::ChaseFollowCam);
+    }
+
+    const float YawRad = VehicleYawDeg * Frontier::Constants::DegToRadFloat;
+    const float C = std::cos(YawRad);
+    const float S = std::sin(YawRad);
+
+    float BaseYawRad = 0.62f;
+    float RadiusM    = 5.60f;
+    float HeightM    = 1.45f;
+    float TargetZ    = 0.72f;
+    float FovDeg     = 42.0f;
+
+    if (HmiConfiguration_.ActivePage == HmiPageCategory::VehicleCustomizerApp)
+    {
+        switch (HmiConfiguration_.CustomizerSection)
+        {
+            case VehicleCustomizerSection::ExteriorCabinLighting:
+                BaseYawRad = 0.46f;
+                RadiusM    = 5.20f;
+                HeightM    = 1.25f;
+                break;
+            case VehicleCustomizerSection::AdaptiveAirSuspension:
+                BaseYawRad = 1.57f;
+                RadiusM    = 5.60f;
+                HeightM    = 0.95f;
+                TargetZ    = 0.68f;
+                break;
+            case VehicleCustomizerSection::CabinSeatingLayout:
+                BaseYawRad = 0.95f;
+                RadiusM    = 4.10f;
+                HeightM    = 1.55f;
+                TargetZ    = 0.86f;
+                break;
+            default:
+                break;
+        }
+    }
+    else if (HmiConfiguration_.ActivePage == HmiPageCategory::CabinClimate)
+    {
+        BaseYawRad = 0.72f;
+        RadiusM    = 4.60f;
+        HeightM    = 1.75f;
+        TargetZ    = 0.80f;
+    }
+
+    const float OrbitYaw = BaseYawRad + HmiConfiguration_.VehicleStudioYawRad;
+    const float EyeZ     = std::clamp(HeightM + HmiConfiguration_.VehicleStudioPitchRad * 1.4f, 0.45f, 3.80f);
+    const Axis3D LocalEye { std::cos(OrbitYaw) * RadiusM, std::sin(OrbitYaw) * RadiusM, EyeZ };
+    const Axis3D LocalTarget { 0.0f, 0.0f, TargetZ };
+
+    PerspectiveCameraBasis Cam {};
+    Cam.CameraOrigin       = TransformLocalPointToWorld(LocalEye, VehiclePosWorld, C, S);
+    Cam.TargetPoint        = TransformLocalPointToWorld(LocalTarget, VehiclePosWorld, C, S);
+    Cam.WorldUpAxis        = { 0.0f, 0.0f, 1.0f };
+    Cam.VerticalFovRadians = FovDeg * Frontier::Constants::DegToRadFloat;
+    Cam.ViewportWidthPx    = HmiFeedWidthPx;
+    Cam.ViewportHeightPx   = HmiFeedHeightPx;
     Cam.NearClipMeters     = 0.08f;
     return Cam;
 }
 
 std::array<CockpitDisplaySurfaceSpec, 4u> VehicleCockpitInstrumentation::BuildWorldDisplaySpecs(
-    const Axis3D&              VehiclePosWorld,
-    float                      VehicleYawDeg,
+    const Axis3D&          VehiclePosWorld,
+    float                  VehicleYawDeg,
     const HmiControlPanel& HmiPanel,
-    bool                       IncludeInCarDisplays) const noexcept
+    bool                   IncludeInCarDisplays) const noexcept
 {
     const float YawRad = VehicleYawDeg * Frontier::Constants::DegToRadFloat;
     const float C = std::cos(YawRad);
@@ -458,7 +688,7 @@ std::array<CockpitDisplaySurfaceSpec, 4u> VehicleCockpitInstrumentation::BuildWo
 
     std::array<CockpitDisplaySurfaceSpec, 4u> Specs {};
 
-    // Slot 0: Center-Console In-Car HMI Touchscreen
+    // Slot 0: Center-Console In-Car TabletHMI Touchscreen (1280x720)
     Specs[0u].OriginWorld     = TransformLocalPointToWorld(Layout_.HmiOriginLocal, VehiclePosWorld, C, S);
     Specs[0u].RightAxisWorld  = RotateYawZ(Layout_.HmiRightLocal, C, S);
     Specs[0u].UpAxisWorld     = RotateYawZ(Layout_.HmiUpLocal, C, S);
@@ -471,7 +701,7 @@ std::array<CockpitDisplaySurfaceSpec, 4u> VehicleCockpitInstrumentation::BuildWo
     Specs[0u].Enabled         = IncludeInCarDisplays;
     Specs[0u].AdditiveOptical = false;
 
-    // Slot 1: Recessed Dashboard Instrument Cluster
+    // Slot 1: Recessed Dashboard Instrument Cluster (1280x480 RPM Cluster Editor themes)
     Specs[1u].OriginWorld     = TransformLocalPointToWorld(Layout_.ClusterOriginLocal, VehiclePosWorld, C, S);
     Specs[1u].RightAxisWorld  = RotateYawZ(Layout_.ClusterRightLocal, C, S);
     Specs[1u].UpAxisWorld     = RotateYawZ(Layout_.ClusterUpLocal, C, S);
@@ -484,7 +714,7 @@ std::array<CockpitDisplaySurfaceSpec, 4u> VehicleCockpitInstrumentation::BuildWo
     Specs[1u].Enabled         = IncludeInCarDisplays;
     Specs[1u].AdditiveOptical = false;
 
-    // Slot 2: Optical Windshield Glass HUD (additive emissive on glass combiner plane)
+    // Slot 2: Optical Windshield Glass HUD (retained intact from b1c3627)
     Specs[2u].OriginWorld     = TransformLocalPointToWorld(Layout_.WindshieldOriginLocal, VehiclePosWorld, C, S);
     Specs[2u].RightAxisWorld  = RotateYawZ(Layout_.WindshieldRightLocal, C, S);
     Specs[2u].UpAxisWorld     = RotateYawZ(Layout_.WindshieldUpLocal, C, S);
@@ -497,7 +727,7 @@ std::array<CockpitDisplaySurfaceSpec, 4u> VehicleCockpitInstrumentation::BuildWo
     Specs[2u].Enabled         = IncludeInCarDisplays && HmiPanel.WindshieldHudEnabled;
     Specs[2u].AdditiveOptical = true;
 
-    // Slot 3: On-Screen Overlay HUD (fullscreen alpha-composited)
+    // Slot 3: On-Screen Overlay HUD (retained intact from b1c3627)
     Specs[3u].LuminanceGain   = 1.0f;
     Specs[3u].WidthPx         = OverlayWidthPx;
     Specs[3u].HeightPx        = OverlayHeightPx;
@@ -566,337 +796,204 @@ HmiRayHitResult VehicleCockpitInstrumentation::EvaluateHmiRayHit(
     const float V = 1.0f - (DotVec(Rel, UpW) / std::max(1.0e-4f, Layout_.HmiHeightMeters));
     if (U < 0.0f || U > 1.0f || V < 0.0f || V > 1.0f) return Out;
 
-    Out.HitScreen = true;
-    Out.U         = U;
-    Out.V         = V;
-
-    const int32_t Px = static_cast<int32_t>(U * static_cast<float>(HmiWidthPx));
-    const int32_t Py = static_cast<int32_t>(V * static_cast<float>(HmiHeightPx));
-    for (const auto& Btn : HmiButtons_)
-    {
-        if (Px >= Btn.X0 && Px <= Btn.X1 && Py >= Btn.Y0 && Py <= Btn.Y1)
-        {
-            Out.HoveredButton = Btn.Id;
-            break;
-        }
-    }
+    Out.HitScreen      = true;
+    Out.U              = U;
+    Out.V              = V;
+    Out.HoveredCommand = HmiEncoder_.ResolveTouchCommand(U, V);
     return Out;
+}
+
+HmiCommandSyncDirective VehicleCockpitInstrumentation::DispatchHmiTouchCommand(
+    HmiTouchCommand  Command,
+    HmiControlPanel& InOutPanel) noexcept
+{
+    HmiCommandSyncDirective Sync {};
+    if (Command == HmiTouchCommand::None) return Sync;
+
+    const ClusterDesignTheme PrevTheme = HmiConfiguration_.ClusterTheme;
+    const bool PrevHudEnabled          = HmiConfiguration_.WindshieldHudEnabled;
+    const CameraViewpointSource PrevCam = HmiConfiguration_.CameraSource;
+    const bool PrevEsc                 = HmiConfiguration_.StabilityEscEnabled;
+    const bool PrevTcs                 = HmiConfiguration_.TractionTcsEnabled;
+    const VehicleDriveProfile PrevProf = HmiConfiguration_.DriveProfile;
+
+    CenterConsoleHmiEncoder::ApplyTouchCommand(Command, HmiConfiguration_);
+    HmiConfiguration_.TouchPulse01 = 1.0f;
+    InOutPanel.LastClickedHmiCommand = Command;
+    InOutPanel.ClickFlashSeconds     = 0.25f;
+
+    if (HmiConfiguration_.ClusterTheme != PrevTheme)
+    {
+        ClusterEncoder_.BeginBootSequence();
+    }
+    if (HmiConfiguration_.WindshieldHudEnabled != PrevHudEnabled)
+    {
+        InOutPanel.WindshieldHudEnabled = HmiConfiguration_.WindshieldHudEnabled;
+        Sync.SyncWindshieldHud          = true;
+        Sync.WindshieldHudEnabled       = HmiConfiguration_.WindshieldHudEnabled;
+    }
+    if (HmiConfiguration_.CameraSource != PrevCam)
+    {
+        InOutPanel.FeedMode   = CameraSourceToFeedMode(HmiConfiguration_.CameraSource);
+        Sync.SyncCameraFeedMode = true;
+        Sync.FeedMode           = InOutPanel.FeedMode;
+    }
+    if (HmiConfiguration_.StabilityEscEnabled != PrevEsc ||
+        HmiConfiguration_.TractionTcsEnabled != PrevTcs ||
+        HmiConfiguration_.DriveProfile != PrevProf)
+    {
+        Sync.SyncDriverAssists   = true;
+        Sync.StabilityEscEnabled = HmiConfiguration_.StabilityEscEnabled;
+        Sync.TractionTcsEnabled  = HmiConfiguration_.TractionTcsEnabled;
+    }
+
+    LastTabletSig_ = 0ull;
+    return Sync;
+}
+
+void VehicleCockpitInstrumentation::ReplayClusterBootSequence() noexcept
+{
+    ClusterEncoder_.BeginBootSequence();
+    LastClusterSig_ = 0ull;
+}
+
+void VehicleCockpitInstrumentation::SkipClusterBootSequence() noexcept
+{
+    ClusterEncoder_.SkipBootSequence();
+    LastClusterSig_ = 0ull;
+}
+
+void VehicleCockpitInstrumentation::CycleClusterTheme(bool ReplayBoot) noexcept
+{
+    const uint8_t NextIdx = (static_cast<uint8_t>(HmiConfiguration_.ClusterTheme) + 1u) %
+                            static_cast<uint8_t>(ClusterDesignTheme::Count);
+    SelectClusterTheme(static_cast<ClusterDesignTheme>(NextIdx), ReplayBoot);
+}
+
+void VehicleCockpitInstrumentation::SelectClusterTheme(ClusterDesignTheme Theme, bool ReplayBoot) noexcept
+{
+    HmiConfiguration_.ClusterTheme = Theme;
+    if (ReplayBoot)
+    {
+        ClusterEncoder_.BeginBootSequence();
+    }
+    else
+    {
+        ClusterEncoder_.SkipBootSequence();
+    }
+    LastClusterSig_ = 0ull;
+    LastTabletSig_  = 0ull;
+}
+
+void VehicleCockpitInstrumentation::SelectHmiPage(HmiPageCategory Page) noexcept
+{
+    HmiConfiguration_.ActivePage          = Page;
+    HmiConfiguration_.LauncherAllAppsOpen = false;
+    LastTabletSig_                        = 0ull;
+}
+
+void VehicleCockpitInstrumentation::OrbitAuxiliaryVehicleView(float DeltaYawRad, float DeltaPitchRad) noexcept
+{
+    HmiConfiguration_.VehicleStudioYawRad += DeltaYawRad;
+    HmiConfiguration_.VehicleStudioPitchRad =
+        std::clamp(HmiConfiguration_.VehicleStudioPitchRad + DeltaPitchRad, -0.60f, 0.80f);
+    LastTabletSig_ = 0ull;
+}
+
+const HmiInteractiveConfiguration& VehicleCockpitInstrumentation::InspectHmiConfiguration() const noexcept
+{
+    return HmiConfiguration_;
+}
+
+HmiInteractiveConfiguration& VehicleCockpitInstrumentation::AccessHmiConfiguration() noexcept
+{
+    return HmiConfiguration_;
+}
+
+bool VehicleCockpitInstrumentation::QueryLiveTabletAnimationActive() const noexcept
+{
+    if (HmiConfiguration_.TouchPulse01 > 0.01f) return true;
+    switch (HmiConfiguration_.ActivePage)
+    {
+        case HmiPageCategory::CabinClimate:
+        case HmiPageCategory::CameraTelemetry:
+            return true;
+        case HmiPageCategory::MediaAcoustics:
+            return HmiConfiguration_.MediaPlaying;
+        case HmiPageCategory::ApplicationMarketApp:
+            return HmiConfiguration_.MarketDownloadingSlot >= 0;
+        case HmiPageCategory::ArcadeRacerApp:
+            return !HmiConfiguration_.ArcadeRoundOver;
+        case HmiPageCategory::VehicleCustomizerApp:
+            return HmiConfiguration_.SuspensionBounceDemoActive || HmiConfiguration_.SeatMassageMode > 0u;
+        case HmiPageCategory::MessagingChatApp:
+            return HmiConfiguration_.MessengerVoiceCallActive || HmiConfiguration_.MessengerVideoCallActive;
+        default:
+            return false;
+    }
 }
 
 void VehicleCockpitInstrumentation::RenderHmiCanvas(
     uint32_t*                       Dst,
-    const CockpitTelemetryReading& T,
-    const HmiControlPanel&      S,
+    const VehicleInstrumentReading& InstrumentReading,
+    const HmiControlPanel&          Panel,
     const std::vector<uint8_t>&     FeedRgba8,
     uint32_t                        FeedW,
-    uint32_t                        FeedH) const
+    uint32_t                        FeedH)
 {
-    Canvas2D Cv { Dst, static_cast<int32_t>(HmiWidthPx), static_cast<int32_t>(HmiHeightPx) };
+    HmiConfiguration_.HoveredCommand = Panel.HoveredHmiCommand;
+    HmiEncoder_.AdvanceWaveformSamples(InstrumentReading);
+    HmiEncoder_.EncodeSurface(HmiPrimitiveBuffer_, TabletTypeface_, InstrumentReading, HmiConfiguration_);
 
-    // Automotive OLED dark obsidian canvas + outer hairline frame
-    Cv.Clear(PackRgba8(9, 13, 21, 255));
-    Cv.PaintRectBorder(0, 0, Cv.W, Cv.H, 2, PackRgba8(38, 66, 94, 255));
-
-    // Top Status Header Bar
-    Cv.FillRect(2, 2, Cv.W - 2, 32, PackRgba8(16, 24, 38, 255));
-    Cv.FillRect(2, 31, Cv.W - 2, 33, PackRgba8(48, 178, 232, 220));
-    Cv.PaintText(12, 10, "FRONTIER HMI", 2, PackRgba8(232, 244, 255, 255));
-
-    // Active Feed & 2nd-Engine Parity Status Pills in Header
-    const bool IsSynced = (S.EngineMode == HmiEngineSyncMode::SyncToMain);
-    char EngPillText[48] {};
-    std::snprintf(
-        EngPillText,
-        sizeof(EngPillText),
-        "%s:%s",
-        IsSynced ? "SYNC" : "ENG",
-        RenderEngineShortLabel(T.ActiveHmiRenderEngine));
-    Cv.FillRect(318, 6, 504, 27, IsSynced ? PackRgba8(18, 66, 56, 255) : PackRgba8(74, 48, 16, 255));
-    Cv.PaintRectBorder(318, 6, 504, 27, 1, IsSynced ? PackRgba8(58, 236, 172, 255) : PackRgba8(250, 184, 52, 255));
-    Cv.PaintTextCentered(411, 13, EngPillText, 1, PackRgba8(238, 252, 248, 255));
-
-    // Left Live 2nd Render Engine Viewport (x = 10..314, y = 40..256, exact 304x216)
-    constexpr int32_t VpX = 10;
-    constexpr int32_t VpY = 40;
-    constexpr int32_t VpW = static_cast<int32_t>(HmiFeedWidthPx);
-    constexpr int32_t VpH = static_cast<int32_t>(HmiFeedHeightPx);
-    Cv.FillRect(VpX, VpY, VpX + VpW, VpY + VpH, PackRgba8(14, 20, 30, 255));
-
-    if (!FeedRgba8.empty() && FeedW > 0u && FeedH > 0u &&
-        FeedRgba8.size() >= static_cast<size_t>(FeedW) * static_cast<size_t>(FeedH) * 4u)
-    {
-        for (int32_t Y = 0; Y < VpH; ++Y)
-        {
-            const uint32_t SrcY = (static_cast<uint32_t>(Y) * FeedH) / static_cast<uint32_t>(VpH);
-            uint32_t* DstRow = Dst + (VpY + Y) * Cv.W + VpX;
-            const uint8_t* SrcRow = FeedRgba8.data() + static_cast<size_t>(SrcY) * static_cast<size_t>(FeedW) * 4u;
-            for (int32_t X = 0; X < VpW; ++X)
-            {
-                const uint32_t SrcX = (static_cast<uint32_t>(X) * FeedW) / static_cast<uint32_t>(VpW);
-                const uint8_t* Px = SrcRow + static_cast<size_t>(SrcX) * 4u;
-                DstRow[X] = PackRgba8(Px[0], Px[1], Px[2], 255u);
-            }
-        }
-    }
-    else
-    {
-        Cv.PaintTextCentered(VpX + VpW / 2, VpY + VpH / 2 - 7, "2ND ENGINE FEED STANDBY", 1, PackRgba8(110, 155, 195, 255));
-    }
-
-    // Subtle automotive camera viewfinder overlay on the 2nd-engine feed
-    Cv.PaintRectBorder(VpX, VpY, VpX + VpW, VpY + VpH, 2, PackRgba8(62, 168, 218, 255));
-    // Rear backup parking trajectory guides when RearBackupCam is active
-    if (S.FeedMode == HmiCameraFeedMode::RearBackupCam)
-    {
-        const float SteerShift = T.SteerInput * 28.0f;
-        Cv.PaintLine(VpX + 54.0f, VpY + VpH - 6.0f, VpX + 102.0f + SteerShift, VpY + VpH - 72.0f, 2.0f, PackRgba8(64, 245, 160, 210));
-        Cv.PaintLine(VpX + VpW - 54.0f, VpY + VpH - 6.0f, VpX + VpW - 102.0f + SteerShift, VpY + VpH - 72.0f, 2.0f, PackRgba8(64, 245, 160, 210));
-        Cv.PaintLine(VpX + 86.0f + SteerShift * 0.65f, VpY + VpH - 48.0f, VpX + VpW - 86.0f + SteerShift * 0.65f, VpY + VpH - 48.0f, 1.5f, PackRgba8(255, 196, 52, 210));
-        Cv.PaintLine(VpX + 68.0f + SteerShift * 0.30f, VpY + VpH - 22.0f, VpX + VpW - 68.0f + SteerShift * 0.30f, VpY + VpH - 22.0f, 2.0f, PackRgba8(248, 74, 74, 220));
-    }
-
-    // Live feed label chip in upper-left of embedded viewport
-    char FeedTag[48] {};
-    std::snprintf(FeedTag, sizeof(FeedTag), "LIVE %s CAM", FeedModeShortLabel(S.FeedMode));
-    Cv.FillRect(VpX + 6, VpY + 6, VpX + 132, VpY + 23, PackRgba8(8, 14, 22, 205));
-    Cv.FillRect(VpX + 11, VpY + 11, VpX + 17, VpY + 17, PackRgba8(58, 245, 146, 255));
-    Cv.PaintText(VpX + 22, VpY + 11, FeedTag, 1, PackRgba8(236, 248, 255, 255));
-
-    // Bottom Live Telemetry Strip under viewport
-    Cv.FillRect(VpX, 260, VpX + VpW, 282, PackRgba8(16, 23, 34, 255));
-    Cv.PaintRectBorder(VpX, 260, VpX + VpW, 282, 1, PackRgba8(44, 76, 108, 255));
-    char BottomTel[80] {};
-    std::snprintf(
-        BottomTel,
-        sizeof(BottomTel),
-        "%3d KPH | %4d RPM | G%s | SLIP %2d%%",
-        static_cast<int>(std::lround(T.SpeedKph)),
-        static_cast<int>(std::lround(T.EngineRpm)),
-        FormatGearLabel(T.Gear).c_str(),
-        static_cast<int>(std::lround(std::clamp(T.RearSlipRatio * 100.0f, 0.0f, 99.0f))));
-    Cv.PaintText(VpX + 10, 268, BottomTel, 1, PackRgba8(178, 232, 255, 255));
-
-    // Right Column: 6 Interactive Automotive Tactile Buttons
-    for (const auto& Btn : HmiButtons_)
-    {
-        const bool IsHover   = (S.HoveredButton == Btn.Id);
-        const bool IsClicked = (S.LastClickedButton == Btn.Id && S.ClickFlashSeconds > 0.0f);
-        bool       IsActive  = false;
-        std::string Title;
-        std::string StatusText;
-        switch (Btn.Id)
-        {
-            case HmiButtonId::CycleFeedCam:
-                Title    = "FEED CAM";
-                StatusText = FeedModeShortLabel(S.FeedMode);
-                IsActive = true;
-                break;
-            case HmiButtonId::CycleHmiEngine:
-                Title    = "2ND ENGINE";
-                StatusText = (S.EngineMode == HmiEngineSyncMode::SyncToMain)
-                               ? (std::string("SYNC:") + RenderEngineShortLabel(T.ActiveHmiRenderEngine))
-                               : RenderEngineShortLabel(T.ActiveHmiRenderEngine);
-                IsActive = (S.EngineMode == HmiEngineSyncMode::SyncToMain);
-                break;
-            case HmiButtonId::ToggleWindshieldHud:
-                Title    = "GLASS HUD";
-                StatusText = S.WindshieldHudEnabled ? "ACTIVE" : "OFF";
-                IsActive = S.WindshieldHudEnabled;
-                break;
-            case HmiButtonId::ToggleStabilityAssist:
-                Title    = "ESC / TC";
-                StatusText = T.StabilityAssistOn ? "ON" : "DRIFT";
-                IsActive = T.StabilityAssistOn;
-                break;
-            case HmiButtonId::ToggleTransmissionMode:
-                Title    = "SHIFT MODE";
-                StatusText = T.AutomaticTransmission ? "AUTO" : "MANUAL";
-                IsActive = T.AutomaticTransmission;
-                break;
-            default:
-                break;
-        }
-
-        uint32_t FillCol   = IsActive ? PackRgba8(20, 42, 62, 255) : PackRgba8(22, 26, 36, 255);
-        uint32_t BorderCol = IsActive ? PackRgba8(58, 198, 245, 255) : PackRgba8(76, 92, 112, 255);
-        uint32_t AccentCol = IsActive ? PackRgba8(64, 244, 188, 255) : PackRgba8(255, 168, 60, 255);
-        if (IsHover)
-        {
-            FillCol   = PackRgba8(34, 72, 104, 255);
-            BorderCol = PackRgba8(120, 244, 255, 255);
-        }
-        if (IsClicked)
-        {
-            FillCol   = PackRgba8(72, 164, 212, 255);
-            BorderCol = PackRgba8(255, 255, 255, 255);
-        }
-
-        Cv.FillRect(Btn.X0, Btn.Y0, Btn.X1, Btn.Y1, FillCol);
-        Cv.PaintRectBorder(Btn.X0, Btn.Y0, Btn.X1, Btn.Y1, IsHover ? 2 : 1, BorderCol);
-        Cv.FillRect(Btn.X0 + 3, Btn.Y0 + 4, Btn.X0 + 7, Btn.Y1 - 4, AccentCol);
-        Cv.PaintText(Btn.X0 + 13, Btn.Y0 + 6, Title, 1, PackRgba8(170, 196, 220, 255));
-        Cv.PaintText(Btn.X0 + 13, Btn.Y0 + 19, StatusText, 1, PackRgba8(244, 252, 255, 255));
-    }
+    InstrumentRasterTargetSpec Spec {};
+    Spec.Buffer                = &HmiPrimitiveBuffer_;
+    Spec.Typeface              = &TabletTypeface_;
+    Spec.WaveformTexels        = HmiEncoder_.InspectWaveformTexelsRgba8();
+    Spec.BackdropClear         = { 0.02f, 0.025f, 0.03f, 1.0f };
+    Spec.AuxiliaryRgba8        = FeedRgba8;
+    Spec.AuxiliaryWidthPx      = FeedW;
+    Spec.AuxiliaryHeightPx     = FeedH;
+    Spec.AuxiliaryBottomUpRows = false;
+    RasterizeInstrumentPrimitiveBufferPacked(Spec, Dst, &RasterScratch_);
 }
 
 void VehicleCockpitInstrumentation::RenderClusterCanvas(
     uint32_t*                       Dst,
-    const CockpitTelemetryReading& T) const
+    const VehicleInstrumentReading& InstrumentReading)
 {
-    Canvas2D Cv { Dst, static_cast<int32_t>(ClusterWidthPx), static_cast<int32_t>(ClusterHeightPx) };
-    Cv.Clear(PackRgba8(6, 10, 16, 255));
-    Cv.PaintRectBorder(0, 0, Cv.W, Cv.H, 2, PackRgba8(34, 58, 86, 255));
+    ClusterEncoder_.EncodeSurface(ClusterBuffer_, ClusterTypeface_, InstrumentReading, HmiConfiguration_);
 
-    const float RpmFrac = std::clamp(T.EngineRpm / std::max(1000.0f, T.MaxRpm), 0.0f, 1.0f);
-
-    // 1. Top Progressive F1/GT Shift-Light LED Strip
-    constexpr int32_t LedCount = 18;
-    constexpr int32_t LedX0    = 68;
-    constexpr int32_t LedW     = 17;
-    constexpr int32_t LedGap   = 4;
-    for (int32_t I = 0; I < LedCount; ++I)
-    {
-        const float Thresh = 0.20f + 0.78f * (static_cast<float>(I) / static_cast<float>(LedCount - 1));
-        const bool Lit = (RpmFrac >= Thresh);
-        uint32_t Col = PackRgba8(24, 34, 46, 255);
-        if (Lit)
-        {
-            if (I < 9)       Col = PackRgba8(48, 242, 152, 255);
-            else if (I < 14) Col = PackRgba8(255, 192, 42, 255);
-            else             Col = PackRgba8(255, 58, 58, 255);
-        }
-        const int32_t Lx = LedX0 + I * (LedW + LedGap);
-        Cv.FillRect(Lx, 8, Lx + LedW, 17, Col);
-    }
-
-    // 2. Left Circular Tachometer Dial (Cx = 104, Cy = 108, R = 68)
-    constexpr float TachCx = 104.0f;
-    constexpr float TachCy = 110.0f;
-    Cv.PaintGaugeArc(TachCx, TachCy, 52.0f, 68.0f, 135.0f, 385.0f, PackRgba8(22, 34, 48, 255));
-    Cv.PaintGaugeArc(TachCx, TachCy, 52.0f, 68.0f, 345.0f, 385.0f, PackRgba8(120, 26, 32, 255)); // Redline track
-    const float ActiveEndDeg = 135.0f + 250.0f * RpmFrac;
-    const uint32_t TachCol = (RpmFrac > 0.84f)
-        ? PackRgba8(255, 68, 62, 255)
-        : ((RpmFrac > 0.65f) ? PackRgba8(255, 196, 48, 255) : PackRgba8(52, 224, 255, 255));
-    Cv.PaintGaugeArc(TachCx, TachCy, 52.0f, 68.0f, 135.0f, ActiveEndDeg, TachCol);
-    // Needle tick marks 0..8
-    for (int32_t Tick = 0; Tick <= 8; ++Tick)
-    {
-        const float Deg = 135.0f + 250.0f * (static_cast<float>(Tick) / 8.0f);
-        const float Rad = Deg * Frontier::Constants::DegToRadFloat;
-        const float C = std::cos(Rad), S = std::sin(Rad);
-        Cv.PaintLine(TachCx + C * 44.0f, TachCy + S * 44.0f, TachCx + C * 51.0f, TachCy + S * 51.0f, 1.5f,
-            (Tick >= 7) ? PackRgba8(255, 76, 76, 255) : PackRgba8(170, 205, 232, 255));
-    }
-    char RpmBuf[16] {};
-    std::snprintf(RpmBuf, sizeof(RpmBuf), "%d", static_cast<int>(std::lround(T.EngineRpm)));
-    Cv.PaintTextCentered(static_cast<int32_t>(TachCx), 96, RpmBuf, 2, PackRgba8(240, 250, 255, 255));
-    Cv.PaintTextCentered(static_cast<int32_t>(TachCx), 118, "RPM", 1, PackRgba8(116, 178, 212, 255));
-
-    // 3. Center Digital Speedometer + Giant Gear Tower
-    Cv.FillRect(190, 28, 322, 178, PackRgba8(12, 20, 32, 255));
-    Cv.PaintRectBorder(190, 28, 322, 178, 1, PackRgba8(48, 108, 152, 255));
-
-    char SpeedBuf[16] {};
-    std::snprintf(SpeedBuf, sizeof(SpeedBuf), "%03d", static_cast<int>(std::clamp(std::lround(T.SpeedKph), 0l, 999l)));
-    Cv.PaintTextCentered(256, 38, SpeedBuf, 4, PackRgba8(245, 252, 255, 255));
-    Cv.PaintTextCentered(256, 72, "KM/H", 1, PackRgba8(84, 218, 255, 255));
-
-    // Framed Gear Box
-    Cv.FillRect(228, 88, 284, 134, PackRgba8(18, 38, 58, 255));
-    Cv.PaintRectBorder(228, 88, 284, 134, 2, (RpmFrac > 0.85f) ? PackRgba8(255, 72, 68, 255) : PackRgba8(64, 232, 255, 255));
-    Cv.PaintTextCentered(256, 97, FormatGearLabel(T.Gear), 4, PackRgba8(255, 255, 255, 255));
-
-    // Throttle & Brake Vertical Micro-Bars flanking gear box
-    const int32_t ThrH = static_cast<int32_t>(std::lround(std::clamp(T.Throttle01, 0.0f, 1.0f) * 44.0f));
-    const int32_t BrkH = static_cast<int32_t>(std::lround(std::clamp(T.Brake01, 0.0f, 1.0f) * 44.0f));
-    Cv.FillRect(204, 88, 216, 134, PackRgba8(20, 28, 38, 255));
-    if (BrkH > 0) Cv.FillRect(205, 133 - BrkH, 215, 133, PackRgba8(255, 66, 62, 255));
-    Cv.FillRect(296, 88, 308, 134, PackRgba8(20, 28, 38, 255));
-    if (ThrH > 0) Cv.FillRect(297, 133 - ThrH, 307, 133, PackRgba8(58, 245, 146, 255));
-    Cv.PaintText(207, 138, "B", 1, PackRgba8(248, 118, 114, 255));
-    Cv.PaintText(299, 138, "T", 1, PackRgba8(102, 242, 168, 255));
-
-    // Mode Status Chips at bottom of center tower
-    Cv.FillRect(198, 152, 252, 170, T.StabilityAssistOn ? PackRgba8(22, 68, 56, 255) : PackRgba8(102, 54, 18, 255));
-    Cv.PaintTextCentered(225, 158, T.StabilityAssistOn ? "ESC ON" : "DRIFT", 1, PackRgba8(240, 252, 248, 255));
-    Cv.FillRect(260, 152, 314, 170, PackRgba8(24, 48, 72, 255));
-    Cv.PaintTextCentered(287, 158, T.AutomaticTransmission ? "AUTO" : "MAN", 1, PackRgba8(230, 244, 255, 255));
-
-    // 4. Right Circular Tire Slip Telemetry Pod (Cx = 408, Cy = 110, R = 68)
-    constexpr float SlipCx = 408.0f;
-    constexpr float SlipCy = 110.0f;
-    const float SlipFrac = std::clamp(T.RearSlipRatio, 0.0f, 1.0f);
-    Cv.PaintGaugeArc(SlipCx, SlipCy, 52.0f, 68.0f, 135.0f, 385.0f, PackRgba8(22, 34, 48, 255));
-    const uint32_t SlipCol = (SlipFrac > 0.45f)
-        ? PackRgba8(255, 108, 42, 255)
-        : ((SlipFrac > 0.18f) ? PackRgba8(255, 206, 54, 255) : PackRgba8(58, 242, 178, 255));
-    Cv.PaintGaugeArc(SlipCx, SlipCy, 52.0f, 68.0f, 135.0f, 135.0f + 250.0f * SlipFrac, SlipCol);
-
-    // 4-Wheel Slip Schematic inside right dial
-    auto WheelColor = [](float Slip) -> uint32_t
-    {
-        if (Slip > 0.45f) return PackRgba8(255, 76, 52, 255);
-        if (Slip > 0.18f) return PackRgba8(255, 196, 52, 255);
-        return PackRgba8(64, 232, 176, 255);
-    };
-    Cv.PaintRectBorder(394, 78, 422, 124, 1, PackRgba8(74, 126, 162, 255)); // Chassis outline
-    Cv.FillRect(384, 82, 392, 96, WheelColor(T.WheelSlipRatios[0]));       // FL
-    Cv.FillRect(424, 82, 432, 96, WheelColor(T.WheelSlipRatios[1]));       // FR
-    Cv.FillRect(384, 106, 392, 122, WheelColor(T.WheelSlipRatios[2]));     // RL
-    Cv.FillRect(424, 106, 432, 122, WheelColor(T.WheelSlipRatios[3]));     // RR
-
-    char SlipBuf[24] {};
-    std::snprintf(SlipBuf, sizeof(SlipBuf), "SLIP %d%%", static_cast<int>(std::lround(SlipFrac * 100.0f)));
-    Cv.PaintTextCentered(static_cast<int32_t>(SlipCx), 132, SlipBuf, 1, PackRgba8(232, 244, 255, 255));
-    Cv.PaintTextCentered(
-        static_cast<int32_t>(SlipCx),
-        146,
-        (SlipFrac > 0.22f) ? "SLIP HIGH" : "GRIP OK",
-        1,
-        (SlipFrac > 0.22f) ? PackRgba8(255, 186, 68, 255) : PackRgba8(76, 238, 176, 255));
+    InstrumentRasterTargetSpec Spec {};
+    Spec.Buffer         = &ClusterBuffer_;
+    Spec.Typeface       = &ClusterTypeface_;
+    Spec.WaveformTexels = HmiEncoder_.InspectWaveformTexelsRgba8();
+    Spec.BackdropClear  = ResolveClusterBackdropColor(
+        HmiConfiguration_.ClusterTheme,
+        ClusterEncoder_.QueryBootSequenceActive(),
+        ClusterEncoder_.QueryActiveBootPhase());
+    RasterizeInstrumentPrimitiveBufferPacked(Spec, Dst, &RasterScratch_);
 }
 
 void VehicleCockpitInstrumentation::RenderWindshieldHudCanvas(
-    uint32_t*                       Dst,
+    uint32_t*                      Dst,
     const CockpitTelemetryReading& T) const
 {
     Canvas2D Cv { Dst, static_cast<int32_t>(WindshieldWidthPx), static_cast<int32_t>(WindshieldHeightPx) };
-    // Fully transparent background so ONLY collimated HUD optics glow on the windshield glass!
+    // Pure transparent everywhere except crisp collimated green/cyan HUD symbology
     Cv.Clear(PackRgba8(0, 0, 0, 0));
 
-    const uint32_t HudCyan  = PackRgba8(58, 252, 206, 245);
-    const uint32_t HudSoft  = PackRgba8(48, 212, 178, 185);
-    const uint32_t HudAmber = PackRgba8(255, 182, 48, 250);
-    const uint32_t HudRed   = PackRgba8(255, 68, 62, 250);
+    const uint32_t HudCyan  = PackRgba8(64, 244, 232, 235);
+    const uint32_t HudSoft  = PackRgba8(58, 210, 178, 175);
+    const uint32_t HudAmber = PackRgba8(255, 192, 48, 240);
+    const uint32_t HudRed   = PackRgba8(255, 64, 64, 245);
 
-    // 1. Top Heading Compass Tape (scrolls cleanly with live vehicle Yaw)
-    Cv.FillRect(96, 30, 416, 32, HudSoft);
-    Cv.FillRect(255, 20, 257, 36, HudCyan); // Center heading lubber line
-    float HeadingDeg = std::fmod(-T.VehicleYawDeg, 360.0f);
-    if (HeadingDeg < 0.0f) HeadingDeg += 360.0f;
-    char HdgText[16] {};
-    std::snprintf(HdgText, sizeof(HdgText), "HDG %03d", static_cast<int>(std::lround(HeadingDeg)) % 360);
-    Cv.PaintTextCentered(256, 8, HdgText, 1, HudCyan);
-
-    // Compass ticks every 15 deg across +/- 60 deg window
-    for (int32_t Offset = -60; Offset <= 60; Offset += 15)
-    {
-        const int32_t TickDeg = (static_cast<int32_t>(std::lround(HeadingDeg / 15.0f)) * 15 + Offset + 360) % 360;
-        const float Diff = static_cast<float>(TickDeg) - HeadingDeg;
-        float WrappedDiff = Diff;
-        if (WrappedDiff > 180.0f) WrappedDiff -= 360.0f;
-        if (WrappedDiff < -180.0f) WrappedDiff += 360.0f;
-        const int32_t Tx = 256 + static_cast<int32_t>(std::lround(WrappedDiff * 2.5f));
-        if (Tx < 102 || Tx > 410) continue;
-        const bool Cardinal = (TickDeg % 90 == 0);
-        Cv.FillRect(Tx, 32, Tx + 2, Cardinal ? 42 : 38, HudSoft);
-        if (Cardinal)
-        {
-            const char* CLabel = (TickDeg == 0) ? "N" : ((TickDeg == 90) ? "E" : ((TickDeg == 180) ? "S" : "W"));
-            Cv.PaintTextCentered(Tx + 1, 44, CLabel, 1, HudCyan);
-        }
-    }
+    // 1. Top Heading Tape
+    const int32_t HeadingDeg = ((static_cast<int32_t>(std::lround(T.VehicleYawDeg)) % 360) + 360) % 360;
+    char HdgStr[24] {};
+    std::snprintf(HdgStr, sizeof(HdgStr), "HDG %03d", HeadingDeg);
+    Cv.PaintTextCentered(256, 22, HdgStr, 2, HudSoft);
+    Cv.FillRect(148, 44, 364, 46, HudSoft);
+    Cv.FillRect(255, 38, 257, 50, HudCyan);
 
     // 2. Center Collimated Road Reticle Brackets
     Cv.FillRect(160, 126, 204, 128, HudSoft);
@@ -932,12 +1029,7 @@ void VehicleCockpitInstrumentation::RenderWindshieldHudCanvas(
     if (T.RearSlipRatio > 0.22f)
     {
         Cv.PaintRectBorder(168, 190, 344, 214, 2, HudAmber);
-        Cv.PaintTextCentered(
-            256,
-            197,
-            "REAR TRACTION SLIP",
-            1,
-            HudAmber);
+        Cv.PaintTextCentered(256, 197, "REAR TRACTION SLIP", 1, HudAmber);
     }
     else
     {
@@ -953,7 +1045,7 @@ void VehicleCockpitInstrumentation::RenderWindshieldHudCanvas(
 }
 
 void VehicleCockpitInstrumentation::RenderOnScreenOverlayCanvas(
-    uint32_t*                       Dst,
+    uint32_t*                      Dst,
     const CockpitTelemetryReading& T) const
 {
     Canvas2D Cv { Dst, static_cast<int32_t>(OverlayWidthPx), static_cast<int32_t>(OverlayHeightPx) };
@@ -980,7 +1072,7 @@ void VehicleCockpitInstrumentation::RenderOnScreenOverlayCanvas(
         T.ActiveCameraLabel.empty() ? "DRIVE" : T.ActiveCameraLabel.c_str());
     Cv.PaintText(26, 34, CamHint, 1, PackRgba8(146, 212, 240, 235));
 
-    // 2. Bottom-Right Compact GT Racing Speed/Tach Pod (hidden only if desired; kept ultra-compact in exterior & cockpit)
+    // 2. Bottom-Right Compact GT Racing Speed/Tach Pod
     if (!T.InteriorViewActive)
     {
         constexpr int32_t Px0 = 448;
@@ -990,7 +1082,6 @@ void VehicleCockpitInstrumentation::RenderOnScreenOverlayCanvas(
         Cv.FillRect(Px0, Py0, Px1, Py1, PackRgba8(9, 14, 22, 204));
         Cv.PaintRectBorder(Px0, Py0, Px1, Py1, 1, PackRgba8(58, 174, 224, 220));
 
-        // Compact Tachometer Arc
         const float RpmFrac = std::clamp(T.EngineRpm / std::max(1000.0f, T.MaxRpm), 0.0f, 1.0f);
         Cv.PaintGaugeArc(502.0f, 300.0f, 30.0f, 40.0f, 135.0f, 385.0f, PackRgba8(28, 40, 56, 230));
         const uint32_t TachC = (RpmFrac > 0.85f) ? PackRgba8(255, 68, 62, 255) : PackRgba8(56, 228, 255, 255);
@@ -1002,7 +1093,6 @@ void VehicleCockpitInstrumentation::RenderOnScreenOverlayCanvas(
         Cv.PaintText(554, 260, Spd, 3, PackRgba8(245, 252, 255, 255));
         Cv.PaintText(556, 286, "KM/H", 1, PackRgba8(98, 218, 252, 255));
 
-        // Throttle & Brake Bars
         const int32_t ThrW = static_cast<int32_t>(std::lround(std::clamp(T.Throttle01, 0.0f, 1.0f) * 62.0f));
         const int32_t BrkW = static_cast<int32_t>(std::lround(std::clamp(T.Brake01, 0.0f, 1.0f) * 62.0f));
         Cv.FillRect(554, 302, 616, 309, PackRgba8(26, 36, 48, 235));
@@ -1010,7 +1100,6 @@ void VehicleCockpitInstrumentation::RenderOnScreenOverlayCanvas(
         Cv.FillRect(554, 313, 616, 320, PackRgba8(26, 36, 48, 235));
         if (BrkW > 0) Cv.FillRect(554, 313, 554 + BrkW, 320, PackRgba8(255, 68, 64, 255));
 
-        // Status chips
         Cv.PaintText(
             554,
             328,
@@ -1022,8 +1111,8 @@ void VehicleCockpitInstrumentation::RenderOnScreenOverlayCanvas(
 
 void VehicleCockpitInstrumentation::PublishCockpitDisplaysToScene(
     Frontier::GeometricRaster::WorldSceneSpecification& Scene,
-    const CockpitTelemetryReading&                     Telemetry,
-    const HmiControlPanel&                          HmiPanel,
+    const CockpitTelemetryReading&                      Telemetry,
+    const HmiControlPanel&                              HmiPanel,
     const std::vector<uint8_t>&                         HmiFeedRgba8,
     uint32_t                                            HmiFeedW,
     uint32_t                                            HmiFeedH,
@@ -1037,77 +1126,137 @@ void VehicleCockpitInstrumentation::PublishCockpitDisplaysToScene(
         Scene.CockpitDisplayAtlasRgba8.assign(TotalTexels_, 0u);
     }
 
-    // Always keep 3D world-space display quad anchors locked to the moving chassis every frame (< 1 us CPU!)
+    // Keep 3D world-space display quad anchors locked to the moving chassis every tick
     Scene.CockpitDisplays = BuildWorldDisplaySpecs(VehiclePosWorld, VehicleYawDeg, HmiPanel, IncludeInCarDisplays);
-
-    // Balanced 30 Hz + dirty-gated rasterization:
-    // - Immediate redraw on button hover/click, view-mode switch, or fresh HMI camera feed;
-    // - Throttled to 30 Hz (33.3 ms) when quantized telemetry changes, 0 ms CPU + 0 GPU upload when steady!
-    auto MixHash = [](uint64_t H, uint64_t V) noexcept -> uint64_t
-    {
-        return (H ^ V) * 1099511628211ull;
-    };
-    uint64_t InteractiveSig = 14695981039346656037ull;
-    InteractiveSig = MixHash(InteractiveSig, IncludeInCarDisplays ? 1ull : 0ull);
-    InteractiveSig = MixHash(InteractiveSig, HmiPanel.WindshieldHudEnabled ? 1ull : 0ull);
-    InteractiveSig = MixHash(InteractiveSig, HmiPanel.OnScreenHudEnabled ? 1ull : 0ull);
-    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(HmiPanel.FeedMode));
-    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(HmiPanel.EngineMode));
-    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(HmiPanel.HoveredButton));
-    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(HmiPanel.LastClickedButton));
-    InteractiveSig = MixHash(InteractiveSig, (HmiPanel.ClickFlashSeconds > 0.0f) ? 1ull : 0ull);
-    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(Telemetry.MainRenderEngine));
-    InteractiveSig = MixHash(InteractiveSig, static_cast<uint64_t>(Telemetry.ActiveHmiRenderEngine));
-
-    uint64_t TelemetrySig = 14695981039346656037ull;
-    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.SpeedKph)));
-    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.EngineRpm * 0.04f))); // 25 RPM steps
-    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(static_cast<int64_t>(Telemetry.Gear) + 16));
-    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.Throttle01 * 50.0f)));
-    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.Brake01 * 50.0f)));
-    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.SteerInput * 40.0f)));
-    TelemetrySig = MixHash(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.RearSlipRatio * 50.0f)));
-    TelemetrySig = MixHash(TelemetrySig, Telemetry.AbsActive ? 1ull : 0ull);
-    TelemetrySig = MixHash(TelemetrySig, Telemetry.StabilityAssistOn ? 1ull : 0ull);
-    TelemetrySig = MixHash(TelemetrySig, Telemetry.AutomaticTransmission ? 1ull : 0ull);
 
     const double NowSec = std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
-    const uint8_t* FeedPtr = HmiFeedRgba8.empty() ? nullptr : HmiFeedRgba8.data();
-    const bool ImmediateDirty =
-        FirstInit ||
-        (InteractiveSig != LastInteractiveSig_) ||
-        (IncludeInCarDisplays && FeedPtr != LastFeedPtr_);
-    const bool ThrottledTelemetryDirty =
-        (TelemetrySig != LastTelemetrySig_) &&
-        ((NowSec - LastRasterClockSec_) >= (1.0 / 30.0));
+    float TimelineDt = Telemetry.DeltaSeconds;
+    if (LastTimelineClockSec_ > 0.0)
+    {
+        TimelineDt = static_cast<float>(std::clamp(NowSec - LastTimelineClockSec_, 1.0 / 240.0, 0.05));
+    }
+    LastTimelineClockSec_ = NowSec;
 
-    if (!ImmediateDirty && !ThrottledTelemetryDirty)
+    // Sync AutoSpace panel & physics assists into HmiConfiguration_
+    HmiConfiguration_.WindshieldHudEnabled = HmiPanel.WindshieldHudEnabled;
+    HmiConfiguration_.StabilityEscEnabled  = Telemetry.StabilityAssistOn;
+    HmiConfiguration_.TractionTcsEnabled   = Telemetry.TractionAssistOn;
+    if (HmiConfiguration_.ActivePage == HmiPageCategory::CameraTelemetry)
+    {
+        HmiConfiguration_.CameraSource = FeedModeToCameraSource(HmiPanel.FeedMode);
+    }
+
+    CenterConsoleHmiEncoder::AdvanceApplicationTimeline(TimelineDt, HmiConfiguration_);
+
+    // Build decoupled dirty signatures for TabletHMI, RPM Cluster, and Windshield/On-Screen HUD
+    uint64_t TabletSig = 14695981039346656037ull;
+    TabletSig = MixHash64(TabletSig, IncludeInCarDisplays ? 1ull : 0ull);
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.ActivePage));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.ClusterTheme));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.DriveProfile));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.CameraSource));
+    TabletSig = MixHash64(TabletSig, HmiConfiguration_.LauncherAllAppsOpen ? 1ull : 0ull);
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.CustomizerSection));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.HeadlampMode));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.RideHeightPreset));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.SeatingPreset));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.CabinAmbientColorIndex));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.MessengerSelectedThread));
+    TabletSig = MixHash64(TabletSig, HmiConfiguration_.MessengerLightTheme ? 1ull : 0ull);
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.MessengerAccentTintIndex));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiConfiguration_.MessengerSentMessageCount));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiPanel.HoveredHmiCommand));
+    TabletSig = MixHash64(TabletSig, static_cast<uint64_t>(HmiPanel.LastClickedHmiCommand));
+    TabletSig = MixHash64(TabletSig, HmiPanel.WindshieldHudEnabled ? 1ull : 0ull);
+    TabletSig = MixHash64(TabletSig, Telemetry.StabilityAssistOn ? 1ull : 0ull);
+
+    uint64_t TelemetrySig = 14695981039346656037ull;
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.SpeedKph)));
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.EngineRpm * 0.04f)));
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(static_cast<int64_t>(Telemetry.Gear) + 16));
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.Throttle01 * 50.0f)));
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.Brake01 * 50.0f)));
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.SteerInput * 40.0f)));
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.RearSlipRatio * 50.0f)));
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.LateralG * 25.0f)));
+    TelemetrySig = MixHash64(TelemetrySig, static_cast<uint64_t>(std::lround(Telemetry.LongitudinalG * 25.0f)));
+    TelemetrySig = MixHash64(TelemetrySig, Telemetry.AbsActive ? 1ull : 0ull);
+    TelemetrySig = MixHash64(TelemetrySig, Telemetry.StabilityAssistOn ? 1ull : 0ull);
+    TelemetrySig = MixHash64(TelemetrySig, Telemetry.AutomaticTransmission ? 1ull : 0ull);
+
+    uint64_t ClusterSig = 14695981039346656037ull;
+    ClusterSig = MixHash64(ClusterSig, IncludeInCarDisplays ? 1ull : 0ull);
+    ClusterSig = MixHash64(ClusterSig, static_cast<uint64_t>(HmiConfiguration_.ClusterTheme));
+    ClusterSig = MixHash64(ClusterSig, static_cast<uint64_t>(HmiConfiguration_.DriveProfile));
+    ClusterSig = MixHash64(ClusterSig, HmiConfiguration_.StabilityEscEnabled ? 1ull : 0ull);
+    ClusterSig = MixHash64(ClusterSig, HmiConfiguration_.TractionTcsEnabled ? 1ull : 0ull);
+
+    uint64_t HudSig = 14695981039346656037ull;
+    HudSig = MixHash64(HudSig, IncludeInCarDisplays ? 1ull : 0ull);
+    HudSig = MixHash64(HudSig, HmiPanel.WindshieldHudEnabled ? 1ull : 0ull);
+    HudSig = MixHash64(HudSig, HmiPanel.OnScreenHudEnabled ? 1ull : 0ull);
+    HudSig = MixHash64(HudSig, static_cast<uint64_t>(Telemetry.MainRenderEngine));
+    HudSig = MixHash64(HudSig, Telemetry.InteriorViewActive ? 1ull : 0ull);
+
+    const uint8_t* FeedPtr = HmiFeedRgba8.empty() ? nullptr : HmiFeedRgba8.data();
+    const bool FeedChanged = IncludeInCarDisplays &&
+        (FeedPtr != LastFeedPtr_ || HmiFeedW != LastFeedW_ || HmiFeedH != LastFeedH_);
+
+    const bool TelemetryChanged = (TelemetrySig != LastTelemetrySig_);
+    const bool TabletIntervalDue = (NowSec - LastTabletClockSec_) >= (1.0 / 30.0);
+    const bool ClusterIntervalDue = (NowSec - LastClusterClockSec_) >= (1.0 / 30.0);
+    const bool HudIntervalDue = (NowSec - LastHudClockSec_) >= (1.0 / 30.0);
+
+    const bool RedrawTablet = IncludeInCarDisplays &&
+        (FirstInit || (TabletSig != LastTabletSig_) || FeedChanged ||
+         ((TelemetryChanged || QueryLiveTabletAnimationActive()) && TabletIntervalDue));
+    const bool RedrawCluster = IncludeInCarDisplays &&
+        (FirstInit || (ClusterSig != LastClusterSig_) ||
+         ((TelemetryChanged || ClusterEncoder_.QueryBootSequenceActive()) && ClusterIntervalDue));
+    const bool RedrawHud =
+        FirstInit || (HudSig != LastHudSig_) || (TelemetryChanged && HudIntervalDue);
+
+    if (!RedrawTablet && !RedrawCluster && !RedrawHud)
     {
         Scene.CockpitDisplayAtlasGeneration = AtlasGen_;
         return;
     }
 
-    LastInteractiveSig_ = InteractiveSig;
-    LastTelemetrySig_   = TelemetrySig;
-    LastFeedPtr_        = FeedPtr;
-    LastRasterClockSec_ = NowSec;
+    VehicleInstrumentReading InstrumentReading = BuildInstrumentReading(Telemetry, HmiConfiguration_);
+    InstrumentReading.DeltaSeconds = TimelineDt;
 
     uint32_t* Base = Scene.CockpitDisplayAtlasRgba8.data();
-    if (IncludeInCarDisplays)
+    if (RedrawTablet)
     {
-        RenderHmiCanvas(Base + HmiOffset_, Telemetry, HmiPanel, HmiFeedRgba8, HmiFeedW, HmiFeedH);
-        RenderClusterCanvas(Base + ClusterOffset_, Telemetry);
-        if (HmiPanel.WindshieldHudEnabled)
+        RenderHmiCanvas(Base + HmiOffset_, InstrumentReading, HmiPanel, HmiFeedRgba8, HmiFeedW, HmiFeedH);
+        LastTabletSig_      = TabletSig;
+        LastFeedPtr_        = FeedPtr;
+        LastFeedW_          = HmiFeedW;
+        LastFeedH_          = HmiFeedH;
+        LastTabletClockSec_ = NowSec;
+    }
+    if (RedrawCluster)
+    {
+        RenderClusterCanvas(Base + ClusterOffset_, InstrumentReading);
+        LastClusterSig_      = ClusterSig;
+        LastClusterClockSec_ = NowSec;
+    }
+    if (RedrawHud)
+    {
+        if (IncludeInCarDisplays && HmiPanel.WindshieldHudEnabled)
         {
             RenderWindshieldHudCanvas(Base + WindOffset_, Telemetry);
         }
-    }
-    if (HmiPanel.OnScreenHudEnabled)
-    {
-        RenderOnScreenOverlayCanvas(Base + OverlayOffset_, Telemetry);
+        if (HmiPanel.OnScreenHudEnabled)
+        {
+            RenderOnScreenOverlayCanvas(Base + OverlayOffset_, Telemetry);
+        }
+        LastHudSig_      = HudSig;
+        LastHudClockSec_ = NowSec;
     }
 
+    LastTelemetrySig_ = TelemetrySig;
     Scene.CockpitDisplayAtlasGeneration = ++AtlasGen_;
 }
 

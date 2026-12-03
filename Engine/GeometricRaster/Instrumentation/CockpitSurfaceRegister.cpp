@@ -107,6 +107,24 @@ void CockpitSurfaceRegister::ConfigureControlVehicleDefaults() noexcept
             Center.Z - Hmi.RightAxisLocal.Z * (0.5f * Hmi.PhysicalWidthMeters) - Hmi.UpAxisLocal.Z * (0.5f * Hmi.PhysicalHeightMeters),
         };
     }
+
+    // Surface 3: Right Co-Driver / Panoramic Dashboard Widget Display (angled 25 deg toward driver above Alcantara deck)
+    {
+        LocalCockpitSurfaceMount& Widgets = Mounts_[3u];
+        const SpatialVector3D Center      { 0.665f, -0.465f, 1.172f };
+        Widgets.RightAxisLocal            = NormalizeVec({ -0.42262f, -0.90631f, 0.0f });
+        Widgets.UpAxisLocal               = NormalizeVec({ 0.12689f, -0.05917f, 0.99015f });
+        Widgets.PhysicalWidthMeters       = 0.35f;
+        Widgets.PhysicalHeightMeters      = 0.196f;
+        Widgets.LuminanceGain             = 1.24f;
+        Widgets.CollimatedOpticalCombiner = false;
+        Widgets.SurfaceEnabled            = true;
+        Widgets.OriginLocal = {
+            Center.X - Widgets.RightAxisLocal.X * (0.5f * Widgets.PhysicalWidthMeters) - Widgets.UpAxisLocal.X * (0.5f * Widgets.PhysicalHeightMeters),
+            Center.Y - Widgets.RightAxisLocal.Y * (0.5f * Widgets.PhysicalWidthMeters) - Widgets.UpAxisLocal.Y * (0.5f * Widgets.PhysicalHeightMeters),
+            Center.Z - Widgets.RightAxisLocal.Z * (0.5f * Widgets.PhysicalWidthMeters) - Widgets.UpAxisLocal.Z * (0.5f * Widgets.PhysicalHeightMeters),
+        };
+    }
 }
 
 void CockpitSurfaceRegister::AssignSurfaceEnabled(CockpitSurfaceOrdinal Ordinal, bool Enabled) noexcept
@@ -130,7 +148,7 @@ void CockpitSurfaceRegister::AssignHmiTouchFeedback(
     PressPulse_  = std::clamp(PressPulse01, 0.0f, 1.0f);
 }
 
-std::array<GpuCockpitSurfaceDescriptorStd140, 3u> CockpitSurfaceRegister::ConstructWorldSurfaceDescriptors(
+std::array<GpuCockpitSurfaceDescriptorStd140, 4u> CockpitSurfaceRegister::ConstructWorldSurfaceDescriptors(
     const SpatialVector3D& VehiclePositionWorld,
     float                  VehicleYawRadians,
     const SpatialVector3D& DriverEyeWorld) const noexcept
@@ -139,8 +157,8 @@ std::array<GpuCockpitSurfaceDescriptorStd140, 3u> CockpitSurfaceRegister::Constr
     const float SinY = std::sin(VehicleYawRadians);
     const SpatialVector3D ForwardWorld { CosY, SinY, 0.0f };
 
-    std::array<GpuCockpitSurfaceDescriptorStd140, 3u> Out {};
-    for (uint32_t Idx = 0u; Idx < 3u; ++Idx)
+    std::array<GpuCockpitSurfaceDescriptorStd140, 4u> Out {};
+    for (uint32_t Idx = 0u; Idx < 4u; ++Idx)
     {
         const LocalCockpitSurfaceMount& Src = Mounts_[Idx];
         GpuCockpitSurfaceDescriptorStd140& Dst = Out[Idx];
@@ -218,8 +236,9 @@ CockpitRayTouchResult CockpitSurfaceRegister::EvaluateTouchRayIntersection(
         VehiclePositionWorld.Z + DriverEyeRel.Z,
     };
 
-    const std::array<CockpitSurfaceOrdinal, 2u> InteractiveSurfaces {
+    const std::array<CockpitSurfaceOrdinal, 3u> InteractiveSurfaces {
         CockpitSurfaceOrdinal::CenterConsoleHmi,
+        CockpitSurfaceOrdinal::DashboardWidgetDisplay,
         CockpitSurfaceOrdinal::WindshieldOpticalHud,
     };
 

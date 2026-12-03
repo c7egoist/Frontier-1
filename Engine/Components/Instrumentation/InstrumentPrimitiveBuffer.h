@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                      INSTRUMENTPRIMITIVEBUFFER.H
 ============================================================================================================================================*/
-// 🧩 Contiguous 96-byte GPU primitive instance buffer, scissor stack & procedural MSDF typeface sheet for vehicle instrumentation
+// 🧩 Contiguous 96-byte GPU primitive instance buffer, scissor stack & procedural/TrueType SDF typeface sheet for vehicle instrumentation
 
 #pragma once
 
@@ -11,7 +11,9 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -36,6 +38,7 @@ enum class InstrumentPrimitiveCategory : uint8_t
     OscilloscopeStrip     = 9u,
     AuxiliaryCameraRegion = 10u,
     ChassisThermalZone    = 11u,
+    ComplicationMotif     = 12u,
 };
 
 enum class BoxGradientDirection : uint8_t
@@ -79,12 +82,14 @@ static_assert(sizeof(InstrumentPrimitiveEntry) == 96u, "InstrumentPrimitiveEntry
 
 struct CharacterCellMetric
 {
-    float UvMinX       = 0.0f; // [-]  - Left UV in distance sheet
-    float UvMinY       = 0.0f; // [-]  - Top UV in distance sheet
-    float UvMaxX       = 0.0f; // [-]  - Right UV in distance sheet
-    float UvMaxY       = 0.0f; // [-]  - Bottom UV in distance sheet
-    float AdvanceRatio = 0.62f;// [-]  - Horizontal advance in em units
-    bool  Populated    = false;// [-]  - True when visible strokes exist
+    float UvMinX          = 0.0f;  // [-]  - Left UV in distance sheet
+    float UvMinY          = 0.0f;  // [-]  - Top UV in distance sheet
+    float UvMaxX          = 0.0f;  // [-]  - Right UV in distance sheet
+    float UvMaxY          = 0.0f;  // [-]  - Bottom UV in distance sheet
+    float AdvanceRatio    = 0.62f; // [-]  - Horizontal advance in CapHeight units
+    float QuadWidthRatio  = 1.18f; // [-]  - Quad horizontal span in CapHeight units
+    float QuadHeightRatio = 1.18f; // [-]  - Quad vertical span in CapHeight units
+    bool  Populated       = false; // [-]  - True when visible contours exist
 };
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -94,20 +99,38 @@ struct CharacterCellMetric
 class ProceduralTypefaceSheet
 {
 public:
-    static constexpr uint32_t SheetWidthPx    = 512u;
-    static constexpr uint32_t SheetHeightPx   = 512u;
-    static constexpr float    DistanceRangePx = 6.0f;
+    static constexpr uint32_t SheetWidthPx           = 512u;
+    static constexpr uint32_t SheetHeightPx          = 512u;
+    static constexpr uint32_t CustomSheetDimensionPx = 1024u;
+    static constexpr float    DistanceRangePx        = 6.0f;
 
     void InitializeGeometricTypeface();
 
+    bool LoadTrueTypeFile(
+        const std::filesystem::path& FontFilePath,
+        bool                         RetainOctagonalNumerics = false);
+
+    bool LoadTrueTypeMemory(
+        std::span<const uint8_t> FontBytes,
+        std::string_view         TypefaceLabel           = "CustomTrueType",
+        bool                     RetainOctagonalNumerics = false);
+
     [[nodiscard]] const CharacterCellMetric& QueryCharacterMetric(char CharacterCode) const noexcept;
     [[nodiscard]] std::span<const uint8_t>   InspectRgba8Texels() const noexcept;
+    [[nodiscard]] uint32_t                   QueryActiveSheetWidthPx() const noexcept;
+    [[nodiscard]] uint32_t                   QueryActiveSheetHeightPx() const noexcept;
+    [[nodiscard]] bool                       QueryCustomTypefaceActive() const noexcept;
+    [[nodiscard]] std::string_view           InspectActiveTypefaceLabel() const noexcept;
     [[nodiscard]] bool                       QueryInitialized() const noexcept;
 
 private:
-    std::array<CharacterCellMetric, 128u> Metrics_       {};
-    std::vector<uint8_t>                  Rgba8Texels_   {};
-    bool                                  Initialized_   = false;
+    std::array<CharacterCellMetric, 128u> Metrics_              {};
+    std::vector<uint8_t>                  Rgba8Texels_          {};
+    uint32_t                              ActiveSheetWidthPx_   = SheetWidthPx;
+    uint32_t                              ActiveSheetHeightPx_  = SheetHeightPx;
+    std::string                           ActiveTypefaceLabel_  = "ProceduralGeometric";
+    bool                                  CustomTypefaceActive_ = false;
+    bool                                  Initialized_          = false;
 };
 
 //------------------------------------------------------------------------------------------------------------------------

@@ -17,10 +17,11 @@ namespace Frontier::GeometricRaster::Instrumentation
 
 enum class CockpitSurfaceOrdinal : uint8_t
 {
-    WindshieldOpticalHud = 0u,
-    InstrumentCluster    = 1u,
-    CenterConsoleHmi     = 2u,
-    Count                = 3u,
+    WindshieldOpticalHud   = 0u,
+    InstrumentCluster      = 1u,
+    CenterConsoleHmi       = 2u,
+    DashboardWidgetDisplay = 3u,
+    Count                  = 4u,
 };
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -80,7 +81,7 @@ public:
     void AssignSurfaceEnabled(CockpitSurfaceOrdinal Ordinal, bool Enabled) noexcept;
     void AssignHmiTouchFeedback(float NormalizedU, float NormalizedV, bool HoverActive, float PressPulse01) noexcept;
 
-    [[nodiscard]] std::array<GpuCockpitSurfaceDescriptorStd140, 3u> ConstructWorldSurfaceDescriptors(
+    [[nodiscard]] std::array<GpuCockpitSurfaceDescriptorStd140, 4u> ConstructWorldSurfaceDescriptors(
         const SpatialVector3D& VehiclePositionWorld,
         float                  VehicleYawRadians,
         const SpatialVector3D& DriverEyeWorld) const noexcept;
@@ -92,7 +93,7 @@ public:
         float                  VehicleYawRadians) const noexcept;
 
 private:
-    std::array<LocalCockpitSurfaceMount, 3u> Mounts_      {};
+    std::array<LocalCockpitSurfaceMount, 4u> Mounts_      {};
     float                                    TouchU_      = 0.5f;
     float                                    TouchV_      = 0.5f;
     bool                                     HoverActive_ = false;

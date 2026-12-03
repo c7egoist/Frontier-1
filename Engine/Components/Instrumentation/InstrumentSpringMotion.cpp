@@ -31,7 +31,7 @@ float DampedScalarMotion::AdvanceMotion(
     }
 
     const float ClampedDt = std::clamp(DeltaSeconds, 0.0f, 0.1f);
-    const int   SubSteps  = std::max(1, static_cast<int>(std::ceil(ClampedDt * NaturalFrequencyRadS * 0.35f)));
+    const int   SubSteps  = std::max(1, static_cast<int>(std::ceil(ClampedDt / 0.004f)));
     const float StepDt    = ClampedDt / static_cast<float>(SubSteps);
     const float OmegaSq   = NaturalFrequencyRadS * NaturalFrequencyRadS;
     const float TwoZetaW  = 2.0f * DampingRatio * NaturalFrequencyRadS;

@@ -49,6 +49,8 @@ struct PanelBoxParameters
     float                BorderThicknessPx = 0.0f;
     float                RotationRadians   = 0.0f;
     float                HaloRadiusPx      = 0.0f;
+    float                DotMatrixPitchPx  = 0.0f;
+    bool                 ChamferCorners    = false;
     BoxGradientDirection Gradient          = BoxGradientDirection::SolidFill;
     RgbaColor            PrimaryColor      {};
     RgbaColor            SecondaryColor    {};
@@ -63,7 +65,8 @@ struct RadialArcParameters
     float     StartAngleRad    = 0.0f;
     float     SweepAngleRad    = 3.14159f;
     float     HaloRadiusPx     = 0.0f;
-    bool      RoundCapsEnabled = true;
+    float     FiligreeMode     = 0.0f; // 0 = solid arc, 1 = unlit horological mandala, 2 = lit gold mandala
+    bool      RoundCapsEnabled = false;
     RgbaColor StartColor       {};
     RgbaColor EndColor         {};
 };
@@ -110,6 +113,17 @@ public:
         InstrumentPrimitiveBuffer& Buffer,
         const PanelBoxParameters&  Parameters);
 
+    static void AppendOrientedBar(
+        InstrumentPrimitiveBuffer& Buffer,
+        float                      StartX,
+        float                      StartY,
+        float                      EndX,
+        float                      EndY,
+        float                      ThicknessPx,
+        const RgbaColor&           PrimaryTint,
+        float                      CornerRadiusPx = 1.0f,
+        float                      GlareRadiusPx  = 0.0f);
+
     static void AppendRadialArc(
         InstrumentPrimitiveBuffer& Buffer,
         const RadialArcParameters& Parameters);
@@ -149,7 +163,8 @@ public:
         const ProceduralTypefaceSheet& Typeface,
         std::string_view               Text,
         float                          CapHeightPx,
-        float                          LetterSpacingPx = 1.0f) noexcept;
+        float                          LetterSpacingPx = 1.0f,
+        float                          HorizontalScale = 1.0f) noexcept;
 
     static void AppendCharacterRun(
         InstrumentPrimitiveBuffer&     Buffer,
@@ -163,7 +178,8 @@ public:
         float                          LetterSpacingPx = 1.0f,
         float                          WeightBias      = 0.0f,
         float                          HaloStrength    = 0.0f,
-        const RgbaColor&               HaloColor       = { 0.0f, 0.8f, 1.0f, 1.0f });
+        const RgbaColor&               HaloColor       = { 0.0f, 0.8f, 1.0f, 1.0f },
+        float                          HorizontalScale = 1.0f);
 
     static void AppendRollingSpeedReadout(
         InstrumentPrimitiveBuffer&     Buffer,
@@ -225,6 +241,17 @@ public:
         float                      VignetteStrength,
         const RgbaColor&           TintColor = { 1.0f, 1.0f, 1.0f, 1.0f });
 
+    static void AppendStudioMeshViewport(
+        InstrumentPrimitiveBuffer& Buffer,
+        float                      CenterX,
+        float                      CenterY,
+        float                      WidthPx,
+        float                      HeightPx,
+        float                      CornerRadiusPx,
+        bool                       TransparentStage,
+        float                      VignetteStrength = 0.0f,
+        const RgbaColor&           TintColor        = { 1.0f, 1.0f, 1.0f, 1.0f });
+
     static void AppendChassisThermalZone(
         InstrumentPrimitiveBuffer& Buffer,
         float                      CenterX,
@@ -233,6 +260,21 @@ public:
         float                      HeightPx,
         const RgbaColor&           BodyFillColor,
         const RgbaColor&           OutlineAccentColor);
+
+    static void AppendComplicationMotif(
+        InstrumentPrimitiveBuffer& Buffer,
+        uint32_t                   MotifVariant,
+        float                      CenterX,
+        float                      CenterY,
+        float                      WidthPx,
+        float                      HeightPx,
+        const RgbaColor&           PrimaryColor,
+        const RgbaColor&           SecondaryColor = { 1.0f, 1.0f, 1.0f, 1.0f },
+        float                      RotationRadians = 0.0f,
+        float                      ParamA          = 0.0f,
+        float                      ParamB          = 0.0f,
+        float                      ParamC          = 0.0f,
+        float                      ParamD          = 0.0f);
 
     static void AppendInteractiveTouchTile(
         InstrumentPrimitiveBuffer&     Buffer,

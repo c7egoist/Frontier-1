@@ -75,6 +75,19 @@ export const ControlVehicleSurfaces = [
         glassTintOpacity: 0.06,
         interactiveTouch: true,
     },
+    {
+        slot: "dashboardWidgets",
+        localCenter: [0.665, -0.465, 1.172],
+        localRight:  [-0.42262, -0.90631, 0.0],
+        localUp:     [0.12689, -0.05917, 0.99015],
+        halfSizeMeters: [0.175, 0.098],
+        collimated: false,
+        focalDistanceMeters: 0.0,
+        virtualScale: 1.0,
+        luminanceGain: 1.12,
+        glassTintOpacity: 0.05,
+        interactiveTouch: true,
+    },
 ];
 
 export const DriverEyeLocal  = [-0.18, 0.34, 1.40];
@@ -165,14 +178,14 @@ export class VehicleDynamicsSimulator
 {
     constructor()
     {
-        this.autoPilot = true;
+        this.autoPilot = false;
         this.paused    = false;
         this.keys      = new Set();
         this.wheelSpin = 0.0;
         this.posX      = 0.0;
-        this.posY      = -2.4; // Cruising in right-hand lane
+        this.posY      = -2.4; // Parked in right-hand lane
         this.yaw       = 0.0;
-        this.prevSpeedMps = 38.0;
+        this.prevSpeedMps = 0.0;
 
         // World positions of 3D AR entities rendered in the viewport
         this.worldEntities = {
@@ -191,26 +204,27 @@ export class VehicleDynamicsSimulator
         this.reading = {
             elapsedSeconds: 0.0,
             deltaSeconds: 1.0 / 60.0,
-            speedKph: 148.0,
-            engineRpm: 4800.0,
+            speedKph: 0.0,
+            engineRpm: 0.0,
             redlineRpm: 7500.0,
             maximumRpm: 8500.0,
-            activeGear: 4,
-            throttle01: 0.72,
+            activeGear: 0,
+            throttle01: 0.0,
             brake01: 0.0,
             steeringNormalized: 0.0,
-            turboBoostBar: 0.92,
-            engineTorqueNm: 540.0,
-            enginePowerKw: 310.0,
+            turboBoostBar: 0.0,
+            engineTorqueNm: 0.0,
+            enginePowerKw: 0.0,
             coolantCelsius: 89.0,
-            oilCelsius: 97.0,
-            fuelLevel01: 0.68,
+            oilCelsius: 94.0,
+            fuelLevel01: 0.78,
             batteryState01: 0.84,
             lateralG: 0.0,
-            longitudinalG: 0.25,
-            aeroDownforceNewtons: 940.0,
+            longitudinalG: 0.0,
+            chassisRollDegrees: 0.0,
+            aeroDownforceNewtons: 0.0,
             odometerKm: 1284.4,
-            estimatedRangeKm: 318.0,
+            estimatedRangeKm: 342.0,
             navTurnDeltaDeg: 38.0,
             navDistanceMeters: 280.0,
             speedLimitKph: 120.0,
@@ -218,10 +232,10 @@ export class VehicleDynamicsSimulator
             leftSignalActive: false,
             rightSignalActive: false,
             corners: [
-                { tyreSurfaceCelsius: 84, brakeRotorCelsius: 310, pressureBar: 2.38, slipRatio01: 0.06, verticalLoadNewtons: 3750 },
-                { tyreSurfaceCelsius: 86, brakeRotorCelsius: 320, pressureBar: 2.40, slipRatio01: 0.07, verticalLoadNewtons: 3820 },
-                { tyreSurfaceCelsius: 91, brakeRotorCelsius: 295, pressureBar: 2.36, slipRatio01: 0.11, verticalLoadNewtons: 4050 },
-                { tyreSurfaceCelsius: 93, brakeRotorCelsius: 300, pressureBar: 2.38, slipRatio01: 0.12, verticalLoadNewtons: 4120 },
+                { tyreSurfaceCelsius: 32, brakeRotorCelsius: 36, pressureBar: 2.35, slipRatio01: 0.0, verticalLoadNewtons: 3400 },
+                { tyreSurfaceCelsius: 32, brakeRotorCelsius: 36, pressureBar: 2.35, slipRatio01: 0.0, verticalLoadNewtons: 3400 },
+                { tyreSurfaceCelsius: 34, brakeRotorCelsius: 38, pressureBar: 2.35, slipRatio01: 0.0, verticalLoadNewtons: 3450 },
+                { tyreSurfaceCelsius: 34, brakeRotorCelsius: 38, pressureBar: 2.35, slipRatio01: 0.0, verticalLoadNewtons: 3450 },
             ],
             arHud: {
                 roadCarpetEnabled: true,
@@ -341,30 +355,47 @@ export class VehicleDynamicsSimulator
             chosenGear = g;
             if (wheelRpm * gearRatios[g - 1] * finalDrive < 7350.0) break;
         }
-        r.activeGear = r.speedKph < 1.0 && r.throttle01 < 0.05 ? 0 : chosenGear;
+        const parkedNeutral = (r.speedKph < 0.8 && r.throttle01 < 0.03);
+        r.activeGear = parkedNeutral ? 0 : chosenGear;
 
-        const mechRpm = outOfFuel
-            ? Math.max(0.0, r.engineRpm - 1800.0 * clampedDt)
-            : (r.activeGear > 0 ? Math.max(920.0, wheelRpm * gearRatios[r.activeGear - 1] * finalDrive) : 900.0);
-        r.engineRpm = Math.min(r.maximumRpm, mechRpm + r.brake01 * 360.0 * Math.max(0.0, Math.sin(t * 9.0)));
+        if (parkedNeutral)
+        {
+            r.speedKph = 0.0;
+            r.engineRpm += (0.0 - r.engineRpm) * Math.min(1.0, clampedDt * 12.0);
+            if (r.engineRpm < 5.0) r.engineRpm = 0.0;
+            r.turboBoostBar += (0.0 - r.turboBoostBar) * Math.min(1.0, clampedDt * 10.0);
+            if (Math.abs(r.turboBoostBar) < 0.01) r.turboBoostBar = 0.0;
+            r.engineTorqueNm = 0.0;
+            r.enginePowerKw  = 0.0;
+        }
+        else
+        {
+            const mechRpm = outOfFuel
+                ? Math.max(0.0, r.engineRpm - 1800.0 * clampedDt)
+                : Math.max(920.0, wheelRpm * gearRatios[r.activeGear - 1] * finalDrive);
+            r.engineRpm = Math.min(r.maximumRpm, mechRpm + r.brake01 * 360.0 * Math.max(0.0, Math.sin(t * 9.0)));
 
-        const rpmFactor = Math.sin(Math.min(1.0, Math.max(0.0, (r.engineRpm - 800.0) / 7200.0)) * Math.PI * 0.86);
-        const targetBoost = outOfFuel ? -0.6 : (-0.38 + r.throttle01 * (0.65 + 1.15 * Math.min(1.0, r.engineRpm / 5200.0)));
-        r.turboBoostBar += (targetBoost - r.turboBoostBar) * Math.min(1.0, clampedDt * 7.0);
-        r.engineTorqueNm = outOfFuel ? 0.0 : Math.max(95.0, (190.0 + 465.0 * rpmFactor) * (0.22 + 0.78 * r.throttle01));
-        r.enginePowerKw  = (r.engineTorqueNm * r.engineRpm) / 9549.0;
+            const rpmFactor = Math.sin(Math.min(1.0, Math.max(0.0, (r.engineRpm - 800.0) / 7200.0)) * Math.PI * 0.86);
+            const targetBoost = outOfFuel ? -0.6 : (-0.38 + r.throttle01 * (0.65 + 1.15 * Math.min(1.0, r.engineRpm / 5200.0)));
+            r.turboBoostBar += (targetBoost - r.turboBoostBar) * Math.min(1.0, clampedDt * 7.0);
+            r.engineTorqueNm = outOfFuel ? 0.0 : Math.max(95.0, (190.0 + 465.0 * rpmFactor) * (0.22 + 0.78 * r.throttle01));
+            r.enginePowerKw  = (r.engineTorqueNm * r.engineRpm) / 9549.0;
+        }
 
         const rawLonG = ((speedMps - this.prevSpeedMps) / clampedDt) / 9.81;
         this.prevSpeedMps = speedMps;
         r.longitudinalG += (Math.max(-1.45, Math.min(1.25, rawLonG)) - r.longitudinalG) * Math.min(1.0, clampedDt * 8.0);
         const targetLatG = r.steeringNormalized * Math.min(1.35, (speedMps * speedMps) / 2600.0);
         r.lateralG += (targetLatG - r.lateralG) * Math.min(1.0, clampedDt * 8.0);
+        const camberRoll = parkedNeutral ? 0.0 : (-10.0 * Math.cos(t * 0.42));
+        const targetRoll = Math.max(-35.0, Math.min(35.0, camberRoll + r.lateralG * 16.0));
+        r.chassisRollDegrees += (targetRoll - (r.chassisRollDegrees ?? 0.0)) * Math.min(1.0, clampedDt * 5.5);
         r.aeroDownforceNewtons = (config.activeAeroEnabled ? 0.036 : 0.021) * r.speedKph * r.speedKph;
 
         for (let i = 0; i < 4; i++)
         {
             const c = r.corners[i];
-            c.slipRatio01 = Math.min(0.45, 0.02 + Math.abs(r.lateralG) * 0.12 + r.throttle01 * (i >= 2 ? 0.09 : 0.04));
+            c.slipRatio01 = parkedNeutral ? 0.0 : Math.min(0.45, 0.02 + Math.abs(r.lateralG) * 0.12 + r.throttle01 * (i >= 2 ? 0.09 : 0.04));
             const targetTemp = 76.0 + c.slipRatio01 * 115.0 + (i >= 2 ? 5.0 : 0.0);
             c.tyreSurfaceCelsius += (targetTemp - c.tyreSurfaceCelsius) * Math.min(1.0, clampedDt * 0.8);
             c.pressureBar = 2.25 + (c.tyreSurfaceCelsius - 65.0) * 0.0045;

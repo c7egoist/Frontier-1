@@ -1,320 +1,638 @@
 /*============================================================================================================================================
                                                 INSTRUMENTCLUSTERENCODER.JS
 ============================================================================================================================================*/
-// 🧩 Modular GPU primitive encoder for Surface 2: Animated Digital Instrument Cluster (1280x480) with 3 switchable themes
+// 🧩 Modular GPU primitive encoder for Surface 2: Digital Instrument Cluster (1280×480) with 4 switchable themes using ReusableClusterWidgets
 
-import { GaugeComponents, PeakHoldTracker, SpringDamperSolver, resolveProfileAccent } from "../Runtime/ModularGaugeComponents.js";
+import { GaugeComponents, PeakHoldTracker, SpringDamperSolver } from "../Runtime/ModularGaugeComponents.js";
+import { ReusableClusterWidgets } from "../Runtime/ReusableClusterWidgets.js";
 
-function evaluateThermalColor(tempC)
-{
-    if (tempC < 65.0) return [0.26, 0.74, 0.98, 0.95];
-    if (tempC < 95.0) return [0.24, 0.86, 0.54, 0.95];
-    if (tempC < 110.0) return [0.98, 0.72, 0.20, 0.96];
-    return [0.98, 0.28, 0.28, 0.98];
-}
+const kDegToRad = Math.PI / 180.0;
 
 export class InstrumentClusterEncoder
 {
-    static WidthPx  = 1280;
-    static HeightPx = 480;
+    static WidthPx             = 1280;
+    static HeightPx            = 480;
+    static BootDurationSeconds = 4.00;
 
     constructor()
     {
-        this.rpmSpring   = new SpringDamperSolver(25.0, 0.76, 850.0);
-        this.speedSpring = new SpringDamperSolver(18.0, 0.86, 0.0);
-        this.boostSpring = new SpringDamperSolver(19.0, 0.80, 0.0);
-        this.gLatSpring  = new SpringDamperSolver(16.0, 0.78, 0.0);
-        this.gLonSpring  = new SpringDamperSolver(16.0, 0.78, 0.0);
-        this.rpmPeak     = new PeakHoldTracker(1.30, 1100.0);
+        this.rpmSpring          = new SpringDamperSolver(25.0, 0.76, 0.0);
+        this.speedSpring        = new SpringDamperSolver(18.0, 0.86, 0.0);
+        this.boostSpring        = new SpringDamperSolver(19.0, 0.80, 0.0);
+        this.gLatSpring         = new SpringDamperSolver(16.0, 0.78, 0.0);
+        this.gLonSpring         = new SpringDamperSolver(16.0, 0.78, 0.0);
+        this.rpmPeak            = new PeakHoldTracker(1.30, 0.0);
+        this.gPeak              = new PeakHoldTracker(2.40, 0.0);
+        this.bootSequenceActive = false;
+        this.bootElapsedSeconds = 0.0;
+        this.activeBootPhase    = 0;
+    }
+
+    beginBootSequence()
+    {
+        this.bootSequenceActive = true;
+        this.bootElapsedSeconds = 0.0;
+        this.activeBootPhase    = 1;
+    }
+
+    skipBootSequence()
+    {
+        this.bootSequenceActive = false;
+        this.bootElapsedSeconds = InstrumentClusterEncoder.BootDurationSeconds;
+        this.activeBootPhase    = 0;
+    }
+
+    isBootActive()
+    {
+        return this.bootSequenceActive;
+    }
+
+    getBootProgress01()
+    {
+        if (!this.bootSequenceActive) return 1.0;
+        return Math.max(0.0, Math.min(1.0, this.bootElapsedSeconds / InstrumentClusterEncoder.BootDurationSeconds));
+    }
+
+    getActiveBootPhase()
+    {
+        return this.activeBootPhase;
     }
 
     encodeSurface(buf, typeface, reading, config)
     {
         buf.resetCycle();
-        const dt       = reading.deltaSeconds;
+        const dt       = Math.max(1.0 / 240.0, Math.min(0.05, reading.deltaSeconds || (1.0 / 60.0)));
         const sRpm     = Math.max(0.0, this.rpmSpring.advance(reading.engineRpm, dt));
         const sSpd     = Math.max(0.0, this.speedSpring.advance(reading.speedKph, dt));
-        const sBoost   = this.boostSpring.advance(reading.turboBoostBar, dt);
+        this.boostSpring.advance(reading.turboBoostBar, dt);
         const sGLat    = this.gLatSpring.advance(reading.lateralG, dt);
         const sGLon    = this.gLonSpring.advance(reading.longitudinalG, dt);
-        const pRpm     = this.rpmPeak.advance(sRpm, dt);
-        const shiftCue = sRpm >= reading.redlineRpm * 0.95;
+        this.rpmPeak.advance(sRpm, dt);
+        const pGComb   = this.gPeak.advance(Math.hypot(sGLat, sGLon), dt);
 
-        // Deep OLED Glass Backdrop
+        let dispRpm        = sRpm;
+        let dispSpd        = sSpd;
+        let dispGLat       = sGLat;
+        let dispGLon       = sGLon;
+        let dispPeakG      = pGComb;
+        let effReading     = reading;
+        let effConfig      = config;
+        let bootCal        = null;
+
+        if (this.bootSequenceActive)
+        {
+            bootCal = ReusableClusterWidgets.computeBootCalibrationReading(
+                this.bootElapsedSeconds,
+                InstrumentClusterEncoder.BootDurationSeconds,
+                config.clusterTheme ?? 0,
+                reading,
+                config,
+                sRpm,
+                sSpd,
+                sGLat,
+                sGLon,
+                pGComb
+            );
+
+            if (bootCal.bootSequenceActive)
+            {
+                this.activeBootPhase = bootCal.activePhase;
+
+                // Stage 1 (0.00..2.35 s): Pure black-screen bespoke OS startup — cluster is NOT loaded yet
+                if (!bootCal.renderClusterSurface)
+                {
+                    buf.bootOverlayStartIndex = 1;
+                    ReusableClusterWidgets.appendThemeStartupScreen(
+                        buf,
+                        typeface,
+                        config.clusterTheme ?? 0,
+                        bootCal.elapsedBootSeconds
+                    );
+
+                    this.bootElapsedSeconds += dt;
+                    if (this.bootElapsedSeconds >= InstrumentClusterEncoder.BootDurationSeconds)
+                    {
+                        this.bootSequenceActive = false;
+                        this.activeBootPhase    = 0;
+                    }
+                    return;
+                }
+
+                // Stage 2 (2.35..4.00 s): OS startup completed — load actual cluster & calibrate gauges cleanly
+                dispRpm   = bootCal.calibratedRpm;
+                dispSpd   = bootCal.calibratedSpeedKph;
+                dispGLat  = bootCal.calibratedLateralG;
+                dispGLon  = bootCal.calibratedLongitudinalG;
+                dispPeakG = bootCal.calibratedPeakG;
+                effReading = {
+                    ...reading,
+                    activeGear: bootCal.calibratedGear,
+                    coolantCelsius: bootCal.calibratedCoolantCelsius,
+                    coolantTempCelsius: bootCal.calibratedCoolantCelsius,
+                    fuelLevel01: bootCal.calibratedFuel01,
+                    fuelFraction01: bootCal.calibratedFuel01,
+                };
+                effConfig = {
+                    ...config,
+                    driveProfile: bootCal.calibratedDriveProfile,
+                };
+            }
+            else
+            {
+                this.bootSequenceActive = false;
+                this.activeBootPhase    = 0;
+            }
+        }
+
+        const shiftCue = Boolean(bootCal?.calibrationRedlineAlert) || (dispRpm >= reading.redlineRpm * 0.95);
+
+        switch (config.clusterTheme)
+        {
+            case 0:
+                this.encodeSportChronoGForce(buf, typeface, effReading, effConfig, dispRpm, dispSpd, dispGLat, dispGLon, dispPeakG);
+                break;
+            case 1:
+                this.encodeApexHockeyRibbon(buf, typeface, effReading, effConfig, dispRpm, dispSpd, shiftCue);
+                break;
+            case 2:
+                this.encodeLuxuryFiligreeMedallion(buf, typeface, effReading, dispRpm, dispSpd);
+                break;
+            case 3:
+                this.encodeCobaltDualDialShowcase(buf, typeface, effReading, dispRpm, dispSpd);
+                break;
+            case 4:
+                this.encodeGrandTourerQuadWing(buf, typeface, effReading, dispRpm, dispSpd);
+                break;
+            default:
+                this.encodeSportChronoGForce(buf, typeface, effReading, effConfig, dispRpm, dispSpd, dispGLat, dispGLon, dispPeakG);
+                break;
+        }
+
+        if (this.bootSequenceActive && bootCal && bootCal.bootSequenceActive)
+        {
+            buf.bootOverlayStartIndex = buf.count;
+            ReusableClusterWidgets.appendClusterEmergenceVeil(
+                buf,
+                config.clusterTheme ?? 0,
+                bootCal.clusterReveal01
+            );
+
+            this.bootElapsedSeconds += dt;
+            if (this.bootElapsedSeconds >= InstrumentClusterEncoder.BootDurationSeconds)
+            {
+                this.bootSequenceActive = false;
+                this.activeBootPhase    = 0;
+            }
+        }
+    }
+
+    encodeSportChronoGForce(buf, typeface, reading, config, sRpm, sSpd, sGLat, sGLon, peakCombinedG)
+    {
         GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 640.0, centerY: 240.0, widthPx: 1276.0, heightPx: 476.0,
-            cornerRadiusPx: 26.0, borderThicknessPx: 2.0, gradientMode: 1.0,
-            primaryColor: [0.035, 0.040, 0.050, 0.99], secondaryColor: [0.065, 0.072, 0.088, 0.99],
+            centerX: 640.0, centerY: 240.0, widthPx: 1280.0, heightPx: 480.0,
+            cornerRadiusPx: 18.0, gradientMode: 1.0,
+            primaryColor: [0.068, 0.078, 0.096, 1.0], secondaryColor: [0.044, 0.050, 0.064, 1.0],
         });
 
-        const accent = resolveProfileAccent(config.driveProfile);
+        const dialCx     = 376.0;
+        const dialCy     = 248.0;
+        const sportCoral = [0.95, 0.31, 0.21, 1.0];
 
-        // Top Header Bar
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 640.0, centerY: 26.0, widthPx: 1200.0, heightPx: 34.0,
-            cornerRadiusPx: 14.0, borderThicknessPx: 1.0,
-            primaryColor: [0.07, 0.08, 0.10, 0.92], secondaryColor: [0.18, 0.21, 0.26, 0.85],
+        ReusableClusterWidgets.appendConcentricSportDial(buf, typeface, {
+            centerX: dialCx,
+            centerY: dialCy,
+            smoothedRpm: sRpm,
+            maximumRpm: reading.maximumRpm,
+            smoothedSpeedKph: sSpd,
+            activeGear: reading.activeGear,
+            driveProfile: config.driveProfile,
+            accentTint: sportCoral,
         });
-        const modeLabels = ["COMFORT", "SPORT", "TRACK", "DRIFT"];
-        GaugeComponents.appendText(buf, typeface, modeLabels[config.driveProfile] || "SPORT", 84.0, 26.0, 15.0, accent, "left", 1.2, 0.03);
-        GaugeComponents.appendText(buf, typeface, config.stabilityControlEnabled ? "ESC ON" : "ESC OFF", 240.0, 26.0, 13.0,
-            config.stabilityControlEnabled ? [0.68, 0.74, 0.82, 0.90] : [0.98, 0.68, 0.20, 0.98], "left", 1.0);
-        GaugeComponents.appendText(buf, typeface, config.tractionControlEnabled ? "TCS SPORT" : "TCS OFF", 356.0, 26.0, 13.0,
-            config.tractionControlEnabled ? [0.68, 0.74, 0.82, 0.90] : [0.98, 0.40, 0.30, 0.98], "left", 1.0);
 
-        if (reading.leftSignalActive || (shiftCue && Math.sin(reading.elapsedSeconds * 28.0) > 0.0))
-            GaugeComponents.appendChevronSignal(buf, 548.0, 26.0, 9.0, 2.5, 5.5, Math.PI, 6.0, [0.24, 0.94, 0.56, 1.0]);
-        if (reading.rightSignalActive || (shiftCue && Math.sin(reading.elapsedSeconds * 28.0) > 0.0))
-            GaugeComponents.appendChevronSignal(buf, 732.0, 26.0, 9.0, 2.5, 5.5, 0.0, 6.0, [0.24, 0.94, 0.56, 1.0]);
+        const flankTrack = [0.35, 0.41, 0.48, 0.88];
+        const flankFill  = [0.97, 0.98, 1.00, 0.98];
+        const flankLbl   = [0.42, 0.49, 0.56, 0.92];
+        const flankIcon  = [0.44, 0.52, 0.60, 0.95];
+        const flankArcR  = 286.0;
+
+        // Mirrored Left Coolant Temperature Flank Gauge (concave '(' wrapping left side of Sport Dial)
+        const coolantC      = reading.coolantCelsius ?? 90.0;
+        const coolantTopRad = (180.0 + 21.5) * kDegToRad;
+        const coolantBotRad = (180.0 - 21.5) * kDegToRad;
+        const clampedTemp   = Math.max(0.0, Math.min(1.0, (coolantC - 40.0) / 80.0));
+
+        ReusableClusterWidgets.appendCurvedFlankGauge(buf, {
+            arcCenterX: dialCx,
+            arcCenterY: dialCy,
+            arcRadiusPx: flankArcR,
+            topAngleRad: coolantTopRad,
+            bottomAngleRad: coolantBotRad,
+            tickLeftOffsetPx: -8.0,
+            tickRightOffsetPx: 2.0,
+            fillHalfWidthPx: 2.8,
+            fillGlareRadiusPx: 3.5,
+            normalizedFill01: clampedTemp,
+            suppressNearZero: true,
+            trackTint: flankTrack,
+            activeFillTint: coolantC >= 108.0 ? sportCoral : flankFill,
+        });
+
+        GaugeComponents.appendText(buf, typeface, "H", dialCx + Math.cos(coolantTopRad) * flankArcR - 18.0, dialCy + Math.sin(coolantTopRad) * flankArcR + 2.0, 16.5, flankLbl, "right", 0.0, 0.0, 0.0, [0, 0, 0, 0], 0.76);
+        GaugeComponents.appendText(buf, typeface, "C", dialCx + Math.cos(coolantBotRad) * flankArcR - 18.0, dialCy + Math.sin(coolantBotRad) * flankArcR - 2.0, 16.5, flankLbl, "right", 0.0, 0.0, 0.0, [0, 0, 0, 0], 0.76);
+        ReusableClusterWidgets.appendCoolantThermometerIcon(buf, dialCx - flankArcR - 46.0, dialCy - 14.0, 1.24, flankIcon);
+        GaugeComponents.appendText(buf, typeface, `${Math.round(coolantC)}^C`, dialCx - flankArcR - 46.0, dialCy + 18.0, 14.5, flankLbl, "center", 0.4, 0.0, 0.0, [0, 0, 0, 0], 0.80);
+
+        // Mirrored Right Fuel Reserve Flank Gauge (concave ')' wrapping right side of Sport Dial)
+        const fuelTopRad  = -21.5 * kDegToRad;
+        const fuelBotRad  =  21.5 * kDegToRad;
+        const clampedFuel = Math.max(0.0, Math.min(1.0, reading.fuelLevel01));
+
+        ReusableClusterWidgets.appendCurvedFlankGauge(buf, {
+            arcCenterX: dialCx,
+            arcCenterY: dialCy,
+            arcRadiusPx: flankArcR,
+            topAngleRad: fuelTopRad,
+            bottomAngleRad: fuelBotRad,
+            tickLeftOffsetPx: -2.0,
+            tickRightOffsetPx: 8.0,
+            fillHalfWidthPx: 2.8,
+            fillGlareRadiusPx: 3.5,
+            normalizedFill01: clampedFuel,
+            suppressNearZero: true,
+            trackTint: flankTrack,
+            activeFillTint: clampedFuel <= 0.15 ? sportCoral : flankFill,
+        });
+
+        GaugeComponents.appendText(buf, typeface, "F", dialCx + Math.cos(fuelTopRad) * flankArcR + 18.0, dialCy + Math.sin(fuelTopRad) * flankArcR + 2.0, 16.5, flankLbl, "left", 0.0, 0.0, 0.0, [0, 0, 0, 0], 0.76);
+        GaugeComponents.appendText(buf, typeface, "E", dialCx + Math.cos(fuelBotRad) * flankArcR + 18.0, dialCy + Math.sin(fuelBotRad) * flankArcR - 2.0, 16.5, flankLbl, "left", 0.0, 0.0, 0.0, [0, 0, 0, 0], 0.76);
+        ReusableClusterWidgets.appendFuelDispenserIcon(buf, dialCx + flankArcR + 46.0, dialCy - 14.0, 1.32, flankIcon, [0.06, 0.07, 0.09, 1.0], false);
+        GaugeComponents.appendText(buf, typeface, `${Math.round(clampedFuel * 100)}%`, dialCx + flankArcR + 46.0, dialCy + 18.0, 14.5, flankLbl, "center", 0.4, 0.0, 0.0, [0, 0, 0, 0], 0.80);
+
+        ReusableClusterWidgets.appendLateralLoadTarget(buf, typeface, {
+            centerX: 1004.0,
+            centerY: 248.0,
+            outerRadiusPx: 104.0,
+            titleAnchorX: 816.0,
+            titleCenterY: 114.0,
+            peakReadoutCenterY: 434.0,
+            smoothedLateralG: sGLat,
+            smoothedLongitudinalG: sGLon,
+            peakCombinedG,
+            accentTint: sportCoral,
+        });
+
+        ReusableClusterWidgets.appendVerticalIndicatorColumn(buf, {
+            centerX: 1234.0,
+            centerY: 248.0,
+            verticalStepPx: 26.0,
+            totalCount: 3,
+            activeIndex: 1,
+        });
+    }
+
+    encodeApexHockeyRibbon(buf, typeface, reading, config, sRpm, sSpd, redlineFlash)
+    {
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 240.0, widthPx: 1280.0, heightPx: 480.0,
+            cornerRadiusPx: 14.0,
+            primaryColor: [0.014, 0.014, 0.018, 1.0], secondaryColor: [0.014, 0.014, 0.018, 1.0],
+        });
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 638.0, centerY: 456.0, widthPx: 680.0, heightPx: 112.0,
+            cornerRadiusPx: 56.0, dotMatrixPitchPx: 4.8, gradientMode: 3.0,
+            primaryColor: [0.26, 0.11, 0.03, 0.42], secondaryColor: [0.02, 0.01, 0.01, 0.0],
+        });
+
+        const iconSilver   = [0.72, 0.76, 0.81, 0.96];
+        const readoutWhite = [0.95, 0.97, 0.99, 1.00];
+
+        ReusableClusterWidgets.appendFuelDispenserIcon(buf, 80.0, 68.0, 1.04, iconSilver, [0.02, 0.02, 0.03, 1.0], true);
+        const rangeMiles = Math.max(0, Math.round(reading.estimatedRangeKm * 0.621371));
+        GaugeComponents.appendText(
+            buf, typeface, ReusableClusterWidgets.convertDigitsToChiseledCodes(String(rangeMiles)),
+            222.0, 68.0, 29.0, readoutWhite, "right", 2.6, -0.010, 0.0, [0, 0, 0, 0], 1.04);
+        GaugeComponents.appendText(
+            buf, typeface, "mi", 226.0, 72.0, 20.0, iconSilver, "left", 0.8, -0.010, 0.0, [0, 0, 0, 0], 0.96);
+
+        ReusableClusterWidgets.appendSegmentedLevelBar(buf, {
+            originX: 82.0,
+            centerY: 95.0,
+            segmentPitchPx: 48.0,
+            segmentWidthPx: 43.0,
+            segmentHeightPx: 5.5,
+            segmentCount: 4,
+            normalizedFill01: reading.fuelLevel01,
+            enableLeftUnderline: true,
+            leftUnderlineStartX: 60.5,
+            leftUnderlineEndX: 82.5,
+            leftUnderlineTint: [0.80, 0.16, 0.16, 0.96],
+        });
+
+        ReusableClusterWidgets.appendCoolantThermometerIcon(buf, 78.0, 128.0, 1.04, iconSilver);
+        const coolantF = Math.round(reading.coolantCelsius * 1.8 + 32.0);
+        GaugeComponents.appendText(
+            buf, typeface, ReusableClusterWidgets.convertDigitsToChiseledCodes(`${coolantF}^`),
+            248.0, 128.0, 29.0, readoutWhite, "right", 2.6, -0.010, 0.0, [0, 0, 0, 0], 1.04);
+
+        ReusableClusterWidgets.appendSegmentedLevelBar(buf, {
+            originX: 82.0,
+            centerY: 155.0,
+            segmentPitchPx: 48.0,
+            segmentWidthPx: 43.0,
+            segmentHeightPx: 5.5,
+            segmentCount: 4,
+            normalizedFill01: (reading.coolantCelsius - 40.0) / 80.0,
+            enableLeftUnderline: true,
+            leftUnderlineStartX: 60.5,
+            leftUnderlineEndX: 82.5,
+            leftUnderlineTint: [0.12, 0.56, 0.96, 0.96],
+            enableRightUnderline: true,
+            rightUnderlineStartX: 226.5,
+            rightUnderlineEndX: 248.5,
+            rightUnderlineTint: [0.82, 0.16, 0.16, 0.96],
+        });
+
+        const flashOn = redlineFlash && (Math.sin(reading.elapsedSeconds * 30.0) > -0.1);
+        ReusableClusterWidgets.appendCurvedRibbonTachometer(buf, typeface, {
+            smoothedRpm: sRpm,
+            redlineAlertActive: flashOn,
+        });
+
+        ReusableClusterWidgets.appendEllipticalProfileSelector(buf, typeface, {
+            centerX: 348.0,
+            centerY: 318.0,
+            radiusX: 20.0,
+            radiusY: 76.0,
+            driveProfile: config.driveProfile,
+        });
+
+        ReusableClusterWidgets.appendOctagonalGearReadout(buf, typeface, {
+            centerX: 638.0,
+            centerY: 314.0,
+            guideLineY: 318.0,
+            captionY: 444.0,
+            activeGear: reading.activeGear,
+        });
+
+        ReusableClusterWidgets.appendLinearGearRow(buf, typeface, reading.activeGear, 64.0, 444.0, 48.0);
+
+        const speedMph = Math.max(0, Math.round(sSpd * 0.621371));
+        GaugeComponents.appendText(
+            buf, typeface, ReusableClusterWidgets.convertDigitsToChiseledCodes(String(speedMph)),
+            1224.0, 308.0, 92.0, [0.85, 0.87, 0.91, 0.98], "right", 6.0, -0.008, 0.0, [0, 0, 0, 0], 1.04);
+        GaugeComponents.appendText(
+            buf, typeface, "MPH", 1224.0, 390.0, 25.0, [0.34, 0.36, 0.40, 0.92], "right", 6.5, -0.025, 0.0, [0, 0, 0, 0], 1.16);
+
+        const odoMiStr = ReusableClusterWidgets.convertDigitsToChiseledCodes((reading.odometerKm * 0.621371).toFixed(1));
+        const miW      = GaugeComponents.measureTextWidth(typeface, "mi", 21.0, 0.8, 0.96);
+        GaugeComponents.appendText(
+            buf, typeface, odoMiStr, 1224.0 - miW - 4.0, 444.0, 28.0,
+            [0.80, 0.83, 0.87, 0.96], "right", 2.4, -0.008, 0.0, [0, 0, 0, 0], 1.04);
+        GaugeComponents.appendText(
+            buf, typeface, "mi", 1224.0, 447.0, 21.0,
+            [0.74, 0.77, 0.82, 0.94], "right", 0.8, -0.008, 0.0, [0, 0, 0, 0], 1.04);
+    }
+
+    encodeLuxuryFiligreeMedallion(buf, typeface, reading, sRpm, sSpd)
+    {
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 240.0, widthPx: 1280.0, heightPx: 480.0,
+            cornerRadiusPx: 18.0, gradientMode: 1.0,
+            primaryColor: [0.042, 0.038, 0.046, 1.0], secondaryColor: [0.014, 0.013, 0.016, 1.0],
+        });
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 460.0, centerY: 48.0, widthPx: 580.0, heightPx: 380.0,
+            cornerRadiusPx: 190.0, gradientMode: 3.0,
+            primaryColor: [0.18, 0.14, 0.09, 0.38], secondaryColor: [0.02, 0.02, 0.02, 0.0],
+        });
+
+        ReusableClusterWidgets.appendHorologicalMedallion(buf, typeface, {
+            centerX: 640.0,
+            centerY: 264.0,
+            innerRadiusPx: 110.0,
+            outerRadiusPx: 216.0,
+            smoothedRpm: sRpm,
+            smoothedSpeedKph: sSpd,
+            activeGear: reading.activeGear ?? 0,
+        });
+    }
+
+    encodeCobaltDualDialShowcase(buf, typeface, reading, sRpm, sSpd)
+    {
+        const leftCx       = 258.0;
+        const rightCx      = 1022.0;
+        const dialCy       = 246.0;
+        const startRad     = 140.0 * kDegToRad;
+        const fullSweep    = 260.0 * kDegToRad;
+        const cyanElectric = [0.16, 0.88, 1.00, 1.0];
+        const crimsonNeon  = [0.90, 0.15, 0.30, 1.0];
+
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 240.0, widthPx: 1280.0, heightPx: 480.0,
+            cornerRadiusPx: 16.0, primaryColor: [0.024, 0.034, 0.050, 1.0], secondaryColor: [0.024, 0.034, 0.050, 1.0],
+        });
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 240.0, widthPx: 1256.0, heightPx: 460.0,
+            cornerRadiusPx: 68.0, borderThicknessPx: 2.0, chamferCorners: true, gradientMode: 1.0,
+            primaryColor: [0.042, 0.068, 0.102, 0.98], secondaryColor: [0.11, 0.17, 0.25, 0.90],
+        });
+
+        ReusableClusterWidgets.appendDirectionalHeaderStrip(buf, typeface, {
+            centerX: 640.0,
+            centerY: 28.0,
+            leftTurnLit: (reading.leftSignalActive !== undefined) ? Boolean(reading.leftSignalActive || true) : true,
+            rightTurnLit: Boolean(reading.rightSignalActive),
+            statusHeadline: "2018.01.31    12:36       16^C",
+        });
+
+        const speedFrac = Math.max(0.0, Math.min(1.0, sSpd / 180.0));
+        ReusableClusterWidgets.appendNeonRadarDial(buf, {
+            centerX: leftCx,
+            centerY: dialCy,
+            normalizedSweep01: speedFrac,
+            enableRedlineSector: false,
+        });
+
+        for (let idx = 0; idx <= 9; idx++)
+        {
+            const speedMark = idx * 20;
+            const ang       = startRad + fullSweep * (idx / 9.0);
+            const lit       = speedMark <= sSpd + 1.5;
+            GaugeComponents.appendText(
+                buf, typeface, String(speedMark),
+                leftCx + Math.cos(ang) * 126.0, dialCy + Math.sin(ang) * 126.0, 15.5,
+                lit ? [0.96, 0.99, 1.0, 1.0] : [0.27, 0.34, 0.43, 0.90],
+                "center", 0.4, lit ? 0.02 : 0.0, 0.0, [0, 0, 0, 0], 0.88);
+        }
 
         GaugeComponents.appendText(
-            buf, typeface, `RANGE ${Math.round(reading.estimatedRangeKm)} KM   |   ODO ${reading.odometerKm.toFixed(1)} KM`,
-            1198.0, 26.0, 13.0, [0.76, 0.80, 0.86, 0.92], "right", 0.9);
-
-        // Theme Content
-        if (config.clusterTheme === 0)
-            this.encodeChronoDualDial(buf, typeface, reading, config, sRpm, pRpm, sSpd, sBoost, sGLat, sGLon, shiftCue);
-        else if (config.clusterTheme === 1)
-            this.encodeHorizontalRibbonTach(buf, typeface, reading, config, sRpm, pRpm, sSpd, sBoost, shiftCue);
-        else
-            this.encodeMinimalistHalo(buf, typeface, reading, config, sRpm, sSpd, sBoost, shiftCue);
-
-        // Footer
+            buf, typeface, String(Math.max(0, Math.round(sSpd))), leftCx, dialCy - 10.0, 38.0,
+            [0.99, 1.0, 1.0, 1.0], "center", 1.0, 0.035, 0.0, [0, 0, 0, 0], 0.90);
         GaugeComponents.appendText(
-            buf, typeface, `WATER ${Math.round(reading.coolantCelsius)}C   OIL ${Math.round(reading.oilCelsius)}C`,
-            84.0, 454.0, 13.0, [0.70, 0.75, 0.82, 0.92], "left", 0.8);
-        GaugeComponents.appendText(buf, typeface, "FUEL", 1028.0, 454.0, 12.5, [0.70, 0.75, 0.82, 0.92], "right", 0.8);
-        GaugeComponents.appendSegmentedMeter(buf, 1122.0, 454.0, 156.0, 10.0, 12, reading.fuelLevel01, 3.0, 2.5, false, [0.22, 0.82, 0.94, 0.95], accent);
+            buf, typeface, "Km/h", leftCx, dialCy + 23.0, 14.5,
+            [0.82, 0.90, 0.97, 0.94], "center", 0.8, 0.0, 0.0, [0, 0, 0, 0], 0.90);
+
+        const odoKm = Math.max(0, Math.round(reading.odometerKm || 15874));
+        GaugeComponents.appendText(
+            buf, typeface, `${odoKm} Km`, leftCx, dialCy + 137.0, 13.5,
+            cyanElectric, "center", 0.6, 0.01, 0.0, [0, 0, 0, 0], 0.88);
+        GaugeComponents.appendOrientedBar(buf, leftCx - 48.0, dialCy + 153.0, leftCx + 48.0, dialCy + 153.0, 1.6, [0.12, 0.68, 0.96, 0.82], 0.6, 4.0);
+
+        ReusableClusterWidgets.appendCurvedSegmentArc(buf, {
+            centerX: leftCx,
+            centerY: dialCy,
+            innerRadiusPx: 189.0,
+            outerRadiusPx: 196.0,
+            originAngleDeg: 126.0,
+            stepAngleDeg: 8.2,
+            segmentSweepDeg: 6.4,
+            segmentCount: 4,
+            normalizedFill01: reading.fuelLevel01,
+            activeTint: [0.24, 0.86, 0.74, 0.98],
+        });
+        ReusableClusterWidgets.appendFuelDispenserIcon(buf, 198.0, 438.0, 0.72, [0.22, 0.78, 0.92, 0.95], [0.04, 0.07, 0.10, 1.0], false);
+
+        const rpmThousands = Math.max(0.0, Math.min(9.0, sRpm / 1000.0));
+        ReusableClusterWidgets.appendNeonRadarDial(buf, {
+            centerX: rightCx,
+            centerY: dialCy,
+            normalizedSweep01: rpmThousands / 9.0,
+            enableRedlineSector: true,
+        });
+
+        for (let idx = 0; idx <= 9; idx++)
+        {
+            const ang = startRad + fullSweep * (idx / 9.0);
+            const red = idx >= 7;
+            const lit = idx <= rpmThousands + 0.08;
+            const col = red ? crimsonNeon : (lit ? [0.96, 0.99, 1.0, 1.0] : [0.27, 0.34, 0.43, 0.90]);
+            GaugeComponents.appendText(
+                buf, typeface, String(idx),
+                rightCx + Math.cos(ang) * 126.0, dialCy + Math.sin(ang) * 126.0, 16.0,
+                col, "center", 0.0, (lit || red) ? 0.02 : 0.0, 0.0, [0, 0, 0, 0], 0.90);
+        }
+
+        GaugeComponents.appendText(
+            buf, typeface, rpmThousands.toFixed(1), rightCx, dialCy - 10.0, 38.0,
+            [0.99, 1.0, 1.0, 1.0], "center", 1.0, 0.035, 0.0, [0, 0, 0, 0], 0.90);
+        GaugeComponents.appendText(
+            buf, typeface, "x 1000rmp", rightCx, dialCy + 23.0, 13.5,
+            [0.82, 0.90, 0.97, 0.94], "center", 0.6, 0.0, 0.0, [0, 0, 0, 0], 0.88);
+
+        ReusableClusterWidgets.appendCurvedGearArc(buf, typeface, rightCx, dialCy, reading.activeGear);
+
+        ReusableClusterWidgets.appendCurvedSegmentArc(buf, {
+            centerX: rightCx,
+            centerY: dialCy,
+            innerRadiusPx: 189.0,
+            outerRadiusPx: 196.0,
+            originAngleDeg: 54.0 - 8.2,
+            stepAngleDeg: -8.2,
+            segmentSweepDeg: 6.4,
+            segmentCount: 4,
+            normalizedFill01: ((reading.coolantCelsius || 90.0) - 40.0) / 80.0,
+            activeTint: [0.22, 0.82, 0.66, 0.98],
+        });
+        ReusableClusterWidgets.appendCoolantThermometerIcon(buf, 1082.0, 438.0, 0.72, [0.22, 0.78, 0.92, 0.95]);
+
+        ReusableClusterWidgets.appendIsoTelltaleStrip(buf, typeface, 416.0, 444.0, 64.0);
     }
 
-    encodeChronoDualDial(buf, typeface, reading, config, sRpm, pRpm, sSpd, sBoost, sGLat, sGLon, shiftCue)
+    encodeGrandTourerQuadWing(buf, typeface, reading, sRpm, sSpd)
     {
-        const accent   = resolveProfileAccent(config.driveProfile);
-        const tachX    = 640.0, tachY = 258.0;
-        const startAng = 135.0 * (Math.PI / 180.0);
-        const fullSwp  = 270.0 * (Math.PI / 180.0);
-        const maxRpm   = Math.max(1000.0, reading.maximumRpm);
-        const rpmFrac  = Math.max(0.0, Math.min(1.0, sRpm / maxRpm));
-        const peakFrac = Math.max(0.0, Math.min(1.0, pRpm / maxRpm));
-        const redFrac  = Math.max(0.0, Math.min(0.98, reading.redlineRpm / maxRpm));
-
         GaugeComponents.appendRoundedPanel(buf, {
-            centerX: tachX, centerY: tachY, widthPx: 384.0, heightPx: 384.0,
-            cornerRadiusPx: 192.0, borderThicknessPx: 2.0, gradientMode: 3.0,
-            primaryColor: [0.055, 0.062, 0.078, 0.96], secondaryColor: [0.025, 0.028, 0.035, 0.98],
-        });
-        GaugeComponents.appendCircularArc(buf, {
-            centerX: tachX, centerY: tachY, innerRadiusPx: 168.0, outerRadiusPx: 184.0,
-            startAngleRad: startAng, sweepAngleRad: fullSwp,
-            startColor: [0.12, 0.15, 0.20, 0.88], endColor: [0.16, 0.18, 0.24, 0.88],
-        });
-        GaugeComponents.appendCircularArc(buf, {
-            centerX: tachX, centerY: tachY, innerRadiusPx: 168.0, outerRadiusPx: 184.0,
-            startAngleRad: startAng + fullSwp * redFrac, sweepAngleRad: fullSwp * (1.0 - redFrac),
-            haloRadiusPx: 5.0, startColor: [0.86, 0.20, 0.22, 0.72], endColor: [1.0, 0.24, 0.24, 0.96],
-        });
-        if (rpmFrac > 0.005)
-        {
-            const hi = rpmFrac >= redFrac ? [1.0, 0.26, 0.24, 1.0] : accent;
-            GaugeComponents.appendCircularArc(buf, {
-                centerX: tachX, centerY: tachY, innerRadiusPx: 167.0, outerRadiusPx: 185.0,
-                startAngleRad: startAng, sweepAngleRad: fullSwp * rpmFrac,
-                haloRadiusPx: 10.0, startColor: [0.18, 0.76, 0.98, 0.98], endColor: hi,
-            });
-        }
-        if (peakFrac > 0.02)
-        {
-            GaugeComponents.appendCircularArc(buf, {
-                centerX: tachX, centerY: tachY, innerRadiusPx: 164.0, outerRadiusPx: 188.0,
-                startAngleRad: startAng + fullSwp * peakFrac - 0.012, sweepAngleRad: 0.024,
-                haloRadiusPx: 6.0, startColor: [1.0, 0.84, 0.28, 1.0], endColor: [1.0, 0.84, 0.28, 1.0],
-            });
-        }
-
-        GaugeComponents.appendPolarTickRing(buf, {
-            centerX: tachX, centerY: tachY, majorInnerRadiusPx: 148.0, outerRadiusPx: 165.0,
-            tickHalfWidthPx: 1.4, startAngleRad: startAng, sweepAngleRad: fullSwp,
-            totalTickCount: 46, majorTickStride: 5, redlineStartFrac: redFrac,
+            centerX: 640.0, centerY: 240.0, widthPx: 1280.0, heightPx: 480.0,
+            cornerRadiusPx: 18.0,
+            primaryColor: [0.0, 0.0, 0.0, 1.0],
+            secondaryColor: [0.0, 0.0, 0.0, 1.0],
         });
 
-        for (let k = 0; k <= 8; k++)
-        {
-            const f   = k / 8.5;
-            const ang = startAng + fullSwp * f;
-            const col = k >= 8 ? [1.0, 0.34, 0.32, 1.0] : [0.88, 0.92, 0.96, 0.96];
-            GaugeComponents.appendText(buf, typeface, String(k), tachX + Math.cos(ang) * 129.0, tachY + Math.sin(ang) * 129.0, 18.0, col, "center", 0.0, 0.03);
-        }
+        const iconWhite = [0.90, 0.92, 0.96, 0.94];
+        const coolantC  = reading.coolantCelsius ?? reading.coolantTempCelsius ?? 90.0;
+        const coolantF  = coolantC * 1.8 + 32.0;
+        const fuel01    = Math.max(0.0, Math.min(1.0, reading.fuelLevel01 ?? reading.fuelFraction01 ?? 0.72));
 
-        const needleAng = startAng + fullSwp * rpmFrac;
-        const trailRad  = Math.max(-0.42, Math.min(0.42, this.rpmSpring.vel / maxRpm * 0.22));
-        GaugeComponents.appendTaperedNeedle(buf, {
-            centerX: tachX, centerY: tachY, innerStartRadiusPx: 44.0, tipRadiusPx: 176.0,
-            rootHalfWidthPx: 4.5, tipHalfWidthPx: 1.1, angleRad: needleAng, trailSweepRad: trailRad,
-            bossRadiusPx: 0.0, needleColor: [1.0, 0.34, 0.26, 1.0], trailColor: [accent[0], accent[1], accent[2], 0.32],
+        // 1. Top-Left Wing: Coolant Temperature (100 .. 160 .. 210 .. 265°F)
+        ReusableClusterWidgets.appendConcentricWingGauge(buf, typeface, {
+            centerX: 640.0, centerY: 240.0, innerRadiusPx: 342.0, outerRadiusPx: 351.5,
+            bottomAngleDeg: 189.5, sweepAngleDeg: 27.5,
+            fillFraction01: (coolantF - 100.0) / 165.0,
+            leftSideWing: true, highWarningZoneEnabled: true,
+            scaleMarks: [
+                { fraction01: 0.00, labelText: "100"   },
+                { fraction01: 0.36, labelText: "160"   },
+                { fraction01: 0.67, labelText: "210"   },
+                { fraction01: 1.00, labelText: "265^F" },
+            ],
         });
+        ReusableClusterWidgets.appendCoolantThermometerIcon(buf, 384.0, 134.0, 0.78, iconWhite);
 
-        const gearText = reading.activeGear < 0 ? "R" : (reading.activeGear === 0 ? "N" : String(Math.min(99, reading.activeGear)));
-        GaugeComponents.appendText(buf, typeface, gearText, tachX, tachY - 26.0, 56.0, shiftCue ? [1.0, 0.32, 0.28, 1.0] : accent, "center", 0.0, 0.06, 0.55, accent);
-        GaugeComponents.appendRollingSpeed(buf, typeface, sSpd, tachX, tachY + 46.0, 44.0, [0.96, 0.98, 1.0, 1.0], 0.25, accent);
-        GaugeComponents.appendText(buf, typeface, "KM/H  x1000 RPM", tachX, tachY + 84.0, 12.0, [0.64, 0.70, 0.78, 0.92], "center", 1.1);
-
-        // Left Pod: Turbo Boost & Output
-        const leftX = 236.0;
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: leftX, centerY: tachY, widthPx: 310.0, heightPx: 304.0,
-            cornerRadiusPx: 22.0, borderThicknessPx: 1.5,
-            primaryColor: [0.06, 0.07, 0.09, 0.90], secondaryColor: [0.16, 0.19, 0.24, 0.85],
+        // 2. Bottom-Left Wing: Fuel Level (E .. 1/1)
+        ReusableClusterWidgets.appendConcentricWingGauge(buf, typeface, {
+            centerX: 640.0, centerY: 240.0, innerRadiusPx: 342.0, outerRadiusPx: 351.5,
+            bottomAngleDeg: 143.0, sweepAngleDeg: 27.5,
+            fillFraction01: fuel01,
+            leftSideWing: true, lowWarningActive: fuel01 < 0.14,
+            scaleMarks: [
+                { fraction01: 0.00, labelText: "E"   },
+                { fraction01: 1.00, labelText: "1/1" },
+            ],
         });
-        GaugeComponents.appendText(buf, typeface, "TURBO BOOST & OUTPUT", leftX, tachY - 122.0, 13.0, [0.68, 0.74, 0.82, 0.92], "center", 1.1);
+        ReusableClusterWidgets.appendFuelDispenserIcon(buf, 388.0, 346.0, 0.88, iconWhite, [0.0, 0.0, 0.0, 1.0], true);
 
-        const boostNorm = Math.max(0.0, Math.min(1.0, (sBoost + 0.5) / 2.3));
-        GaugeComponents.appendCircularArc(buf, {
-            centerX: leftX, centerY: tachY - 10.0, innerRadiusPx: 82.0, outerRadiusPx: 96.0,
-            startAngleRad: 140.0 * Math.PI / 180.0, sweepAngleRad: 260.0 * Math.PI / 180.0,
-            startColor: [0.13, 0.16, 0.21, 0.90], endColor: [0.13, 0.16, 0.21, 0.90],
+        // 3. Top-Right Wing: Engine Oil Temperature (100 .. 210 .. 320°F)
+        const warmFactor = Math.max(0.0, Math.min(1.0, (coolantC - 40.0) / 50.0));
+        const rpmNorm    = Math.max(0.0, Math.min(1.0, sRpm / 10000.0));
+        const oilTempF   = 100.0 + warmFactor * 108.0 + rpmNorm * 34.0;
+
+        ReusableClusterWidgets.appendConcentricWingGauge(buf, typeface, {
+            centerX: 640.0, centerY: 240.0, innerRadiusPx: 342.0, outerRadiusPx: 351.5,
+            bottomAngleDeg: 350.5, sweepAngleDeg: -27.5,
+            fillFraction01: (oilTempF - 100.0) / 220.0,
+            leftSideWing: false, highWarningZoneEnabled: true,
+            scaleMarks: [
+                { fraction01: 0.00, labelText: "100"   },
+                { fraction01: 0.50, labelText: "210"   },
+                { fraction01: 0.75, labelText: ""      },
+                { fraction01: 1.00, labelText: "320^F" },
+            ],
         });
-        GaugeComponents.appendCircularArc(buf, {
-            centerX: leftX, centerY: tachY - 10.0, innerRadiusPx: 82.0, outerRadiusPx: 96.0,
-            startAngleRad: 140.0 * Math.PI / 180.0, sweepAngleRad: (260.0 * Math.PI / 180.0) * boostNorm,
-            haloRadiusPx: 7.0, startColor: [0.22, 0.78, 0.98, 1.0], endColor: accent,
+        ReusableClusterWidgets.appendOilTemperatureIcon(buf, 892.0, 136.0, 40.0, iconWhite);
+
+        // 4. Bottom-Right Wing: Engine Oil Pressure (x100kPa  0 .. 4 .. 8)
+        const oilPressUnits = warmFactor * 4.15 + rpmNorm * 3.10 + Math.max(0.0, reading.turboBoostBar || 0.0) * 0.45;
+        ReusableClusterWidgets.appendConcentricWingGauge(buf, typeface, {
+            centerX: 640.0, centerY: 240.0, innerRadiusPx: 342.0, outerRadiusPx: 351.5,
+            bottomAngleDeg: 37.0, sweepAngleDeg: -27.5,
+            fillFraction01: oilPressUnits / 8.0,
+            leftSideWing: false,
+            scaleMarks: [
+                { fraction01: 0.00, labelText: "x100kPa  0" },
+                { fraction01: 0.25, labelText: ""           },
+                { fraction01: 0.50, labelText: "4"          },
+                { fraction01: 0.75, labelText: ""           },
+                { fraction01: 1.00, labelText: "8"          },
+            ],
         });
-        const bSign = sBoost >= 0 ? "+" : "";
-        GaugeComponents.appendText(buf, typeface, `${bSign}${sBoost.toFixed(2)}`, leftX, tachY - 18.0, 30.0, [0.95, 0.98, 1.0, 1.0], "center", 0.5, 0.03);
-        GaugeComponents.appendText(buf, typeface, "BAR", leftX, tachY + 14.0, 13.0, accent, "center", 1.2);
-        GaugeComponents.appendText(buf, typeface, `${Math.round(reading.enginePowerKw)} KW   ${Math.round(reading.engineTorqueNm)} NM`, leftX, tachY + 68.0, 15.0, [0.86, 0.90, 0.95, 0.95], "center", 0.9);
+        GaugeComponents.appendComplicationGlyph(
+            buf, 28, 892.0, 346.0, 42.0, 42.0, iconWhite, iconWhite, 0.0, 0.15, 5, 0.0);
 
-        GaugeComponents.appendText(buf, typeface, "THR", leftX - 122.0, tachY + 106.0, 11.5, [0.62, 0.68, 0.75, 0.90], "left");
-        GaugeComponents.appendSegmentedMeter(buf, leftX + 18.0, tachY + 106.0, 196.0, 9.0, 16, reading.throttle01, 2.5, 2.0, false, [0.20, 0.84, 0.56, 0.96], [0.24, 0.96, 0.76, 1.0]);
-        GaugeComponents.appendText(buf, typeface, "BRK", leftX - 122.0, tachY + 128.0, 11.5, [0.62, 0.68, 0.75, 0.90], "left");
-        GaugeComponents.appendSegmentedMeter(buf, leftX + 18.0, tachY + 128.0, 196.0, 9.0, 16, reading.brake01, 2.5, 2.0, false, [0.95, 0.34, 0.28, 0.96], [1.0, 0.20, 0.20, 1.0]);
+        // 5. Symmetrical Mid-Line Ambient Temperature (70 °F) & Clock (10:10)
+        GaugeComponents.appendText(
+            buf, typeface, "70 ^F", 322.0, 240.0, 19.5,
+            [0.94, 0.96, 0.99, 0.98], "center", 1.0, 0.01, 0.0, [0, 0, 0, 0], 0.90);
+        GaugeComponents.appendText(
+            buf, typeface, "10:10", 958.0, 240.0, 19.5,
+            [0.94, 0.96, 0.99, 0.98], "center", 1.2, 0.01, 0.0, [0, 0, 0, 0], 0.90);
 
-        // Right Pod: Tyre Thermal & G-Load
-        const rightX = 1044.0;
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: rightX, centerY: tachY, widthPx: 310.0, heightPx: 304.0,
-            cornerRadiusPx: 22.0, borderThicknessPx: 1.5,
-            primaryColor: [0.06, 0.07, 0.09, 0.90], secondaryColor: [0.16, 0.19, 0.24, 0.85],
+        // 6. Central Brushed-Titanium 0..10 x1000 RPM Tachometer
+        ReusableClusterWidgets.appendBrushedCentralTachometer(buf, typeface, {
+            centerX: 640.0,
+            centerY: 240.0,
+            smoothedRpm: sRpm,
+            smoothedSpeedKph: sSpd,
+            activeGear: reading.activeGear ?? 0,
+            odometerKm: reading.odometerKm ?? 0.0,
         });
-        GaugeComponents.appendText(buf, typeface, "TYRE THERMAL & G-LOAD", rightX, tachY - 122.0, 13.0, [0.68, 0.74, 0.82, 0.92], "center", 1.1);
-
-        const carX = rightX - 62.0, carY = tachY + 8.0;
-        GaugeComponents.appendChassisSilhouette(buf, carX, carY, 86.0, 168.0, [0.11, 0.14, 0.18, 0.88], [0.34, 0.44, 0.56, 0.92]);
-        const cOff = [[-42, -52], [42, -52], [-42, 52], [42, 52]];
-        for (let i = 0; i < 4; i++)
-        {
-            const tc  = reading.corners[i].tyreSurfaceCelsius;
-            const col = evaluateThermalColor(tc);
-            const px  = carX + cOff[i][0], py = carY + cOff[i][1];
-            GaugeComponents.appendRoundedPanel(buf, {
-                centerX: px, centerY: py, widthPx: 20.0, heightPx: 36.0,
-                cornerRadiusPx: 5.0, haloRadiusPx: 5.0, primaryColor: col, secondaryColor: col,
-            });
-            GaugeComponents.appendText(buf, typeface, `${Math.round(tc)}C`, px + ((i & 1) ? 26.0 : -26.0), py, 12.0, [0.86, 0.90, 0.95, 0.95], (i & 1) ? "left" : "right", 0.6);
-        }
-
-        const gX = rightX + 82.0, gY = tachY + 4.0;
-        GaugeComponents.appendCollimatedReticle(
-            buf, gX, gY, 48.0, 1.3,
-            Math.max(-40.0, Math.min(40.0, sGLat * 28.0)),
-            Math.max(-40.0, Math.min(40.0, -sGLon * 28.0)),
-            5.8, [0.30, 0.38, 0.48, 0.78], accent);
-        GaugeComponents.appendText(buf, typeface, `${Math.hypot(sGLat, sGLon).toFixed(2)} G`, gX, gY + 68.0, 15.0, accent, "center", 0.8);
-    }
-
-    encodeHorizontalRibbonTach(buf, typeface, reading, config, sRpm, pRpm, sSpd, sBoost, shiftCue)
-    {
-        const accent   = resolveProfileAccent(config.driveProfile);
-        const maxRpm   = Math.max(1000.0, reading.maximumRpm);
-        const rpmFrac  = Math.max(0.0, Math.min(1.0, sRpm / maxRpm));
-        const peakFrac = Math.max(0.0, Math.min(1.0, pRpm / maxRpm));
-
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 640.0, centerY: 112.0, widthPx: 1096.0, heightPx: 62.0,
-            cornerRadiusPx: 14.0, borderThicknessPx: 1.5,
-            primaryColor: [0.06, 0.07, 0.09, 0.95], secondaryColor: [0.20, 0.24, 0.30, 0.90],
-        });
-        GaugeComponents.appendSegmentedMeter(
-            buf, 640.0, 112.0, 1056.0, 36.0, 44, rpmFrac, 4.0, 3.0, false,
-            [0.18, 0.84, 0.98, 1.0], rpmFrac > 0.84 ? [1.0, 0.24, 0.24, 1.0] : accent);
-
-        if (peakFrac > 0.02)
-        {
-            GaugeComponents.appendRoundedPanel(buf, {
-                centerX: 112.0 + 1056.0 * peakFrac, centerY: 112.0, widthPx: 5.0, heightPx: 42.0,
-                cornerRadiusPx: 2.0, haloRadiusPx: 6.0,
-                primaryColor: [1.0, 0.86, 0.28, 1.0], secondaryColor: [1.0, 0.86, 0.28, 1.0],
-            });
-        }
-        for (let k = 0; k <= 8; k++)
-        {
-            const tx = 112.0 + 1056.0 * (k / 8.5);
-            GaugeComponents.appendText(buf, typeface, String(k), tx, 158.0, 14.0, k >= 7 ? [1.0, 0.36, 0.32, 0.98] : [0.72, 0.78, 0.85, 0.92], "center");
-        }
-
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 640.0, centerY: 298.0, widthPx: 176.0, heightPx: 188.0,
-            cornerRadiusPx: 24.0, borderThicknessPx: 2.5, haloRadiusPx: shiftCue ? 16.0 : 8.0,
-            primaryColor: [0.07, 0.09, 0.12, 0.96], secondaryColor: shiftCue ? [1.0, 0.28, 0.26, 1.0] : accent,
-        });
-        const gearText = reading.activeGear < 0 ? "R" : (reading.activeGear === 0 ? "N" : String(Math.min(99, reading.activeGear)));
-        GaugeComponents.appendText(buf, typeface, gearText, 640.0, 282.0, 96.0, [0.98, 1.0, 1.0, 1.0], "center", 0.0, 0.06, 0.45, accent);
-        GaugeComponents.appendText(buf, typeface, "GEAR", 640.0, 362.0, 14.0, accent, "center", 2.0);
-
-        GaugeComponents.appendRollingSpeed(buf, typeface, sSpd, 310.0, 276.0, 74.0, [0.96, 0.98, 1.0, 1.0], 0.35, accent);
-        GaugeComponents.appendText(buf, typeface, "KM/H GROUND SPEED", 310.0, 336.0, 14.0, accent, "center", 1.4);
-        GaugeComponents.appendText(buf, typeface, `${Math.round(sRpm)} RPM`, 310.0, 372.0, 22.0, [0.84, 0.90, 0.96, 0.96], "center", 1.0);
-
-        const bSign = sBoost >= 0 ? "+" : "";
-        GaugeComponents.appendText(buf, typeface, `BOOST  ${bSign}${sBoost.toFixed(2)} BAR`, 968.0, 238.0, 18.0, accent, "center", 1.0);
-        GaugeComponents.appendText(buf, typeface, `AERO   ${Math.round(reading.aeroDownforceNewtons)} N`, 968.0, 272.0, 16.0, [0.84, 0.90, 0.96, 0.95], "center", 1.0);
-        const lSign = reading.lateralG >= 0 ? "+" : "";
-        GaugeComponents.appendText(buf, typeface, `LAT G  ${lSign}${reading.lateralG.toFixed(2)} G`, 968.0, 306.0, 16.0, [0.84, 0.90, 0.96, 0.95], "center", 1.0);
-
-        GaugeComponents.appendSegmentedMeter(buf, 968.0, 348.0, 310.0, 12.0, 20, reading.throttle01, 3.0, 2.5, false, [0.22, 0.88, 0.56, 1.0], accent);
-        GaugeComponents.appendSegmentedMeter(buf, 968.0, 372.0, 310.0, 12.0, 20, reading.brake01, 3.0, 2.5, false, [0.98, 0.32, 0.28, 1.0], [1.0, 0.18, 0.18, 1.0]);
-    }
-
-    encodeMinimalistHalo(buf, typeface, reading, config, sRpm, sSpd, sBoost, shiftCue)
-    {
-        const accent  = resolveProfileAccent(config.driveProfile);
-        const startA  = 130.0 * (Math.PI / 180.0);
-        const sweepA  = 280.0 * (Math.PI / 180.0);
-        const spdFrac = Math.max(0.0, Math.min(1.0, sSpd / 320.0));
-        const rpmFrac = Math.max(0.0, Math.min(1.0, sRpm / Math.max(1000.0, reading.maximumRpm)));
-
-        // Left Speed Halo
-        GaugeComponents.appendCircularArc(buf, {
-            centerX: 380.0, centerY: 256.0, innerRadiusPx: 150.0, outerRadiusPx: 162.0,
-            startAngleRad: startA, sweepAngleRad: sweepA,
-            startColor: [0.12, 0.15, 0.20, 0.85], endColor: [0.12, 0.15, 0.20, 0.85],
-        });
-        GaugeComponents.appendCircularArc(buf, {
-            centerX: 380.0, centerY: 256.0, innerRadiusPx: 148.0, outerRadiusPx: 164.0,
-            startAngleRad: startA, sweepAngleRad: sweepA * spdFrac,
-            haloRadiusPx: 12.0, startColor: [0.20, 0.82, 0.98, 1.0], endColor: accent,
-        });
-        GaugeComponents.appendRollingSpeed(buf, typeface, sSpd, 380.0, 248.0, 58.0, [0.96, 0.99, 1.0, 1.0], 0.35, accent);
-        GaugeComponents.appendText(buf, typeface, "KM/H", 380.0, 304.0, 15.0, accent, "center", 1.6);
-
-        // Right RPM Halo
-        GaugeComponents.appendCircularArc(buf, {
-            centerX: 900.0, centerY: 256.0, innerRadiusPx: 150.0, outerRadiusPx: 162.0,
-            startAngleRad: startA, sweepAngleRad: sweepA,
-            startColor: [0.12, 0.15, 0.20, 0.85], endColor: [0.12, 0.15, 0.20, 0.85],
-        });
-        GaugeComponents.appendCircularArc(buf, {
-            centerX: 900.0, centerY: 256.0, innerRadiusPx: 148.0, outerRadiusPx: 164.0,
-            startAngleRad: startA, sweepAngleRad: sweepA * rpmFrac,
-            haloRadiusPx: 12.0, startColor: accent, endColor: shiftCue ? [1.0, 0.26, 0.24, 1.0] : [0.98, 0.70, 0.22, 1.0],
-        });
-        GaugeComponents.appendText(buf, typeface, `${Math.round(sRpm)}`, 900.0, 248.0, 50.0, [0.96, 0.99, 1.0, 1.0], "center", 0.5, 0.04);
-        GaugeComponents.appendText(buf, typeface, "RPM", 900.0, 304.0, 15.0, accent, "center", 1.6);
-
-        // Center Gear Summary
-        const gearText = reading.activeGear < 0 ? "R" : (reading.activeGear === 0 ? "N" : String(Math.min(99, reading.activeGear)));
-        GaugeComponents.appendText(buf, typeface, gearText, 640.0, 224.0, 64.0, shiftCue ? [1.0, 0.30, 0.28, 1.0] : accent, "center", 0.0, 0.06, 0.45, accent);
-        GaugeComponents.appendText(buf, typeface, "ACTIVE GEAR", 640.0, 276.0, 12.5, [0.64, 0.70, 0.78, 0.92], "center", 1.4);
-        const bSign = sBoost >= 0 ? "+" : "";
-        GaugeComponents.appendText(buf, typeface, `${bSign}${sBoost.toFixed(2)} BAR  |  ${Math.round(reading.enginePowerKw)} KW`, 640.0, 316.0, 14.0, [0.84, 0.89, 0.95, 0.94], "center", 0.8);
     }
 }

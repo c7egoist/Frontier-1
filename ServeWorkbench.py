@@ -10,10 +10,21 @@ import sys
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/javascript", ".mjs")
 mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("font/woff", ".woff")
+mimetypes.add_type("font/ttf", ".ttf")
+mimetypes.add_type("font/otf", ".otf")
 mimetypes.add_type("application/octet-stream", ".face")
 
 
 class WorkbenchRequestHandler(http.server.SimpleHTTPRequestHandler):
+    default_page = "index.html"
+
+    def do_GET(self) -> None:
+        if self.path == "/" or self.path.startswith("/?"):
+            query = self.path[1:] if self.path.startswith("/?") else ""
+            self.path = "/" + self.default_page + query
+        super().do_GET()
+
     def end_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Cache-Control", "no-store")
@@ -31,10 +42,12 @@ class ReusableTcpServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main() -> None:
     port = int(os.environ.get("PORT", sys.argv[1] if len(sys.argv) > 1 else "8080"))
+    if len(sys.argv) > 2:
+        WorkbenchRequestHandler.default_page = sys.argv[2].lstrip("/")
     root_dir = os.path.dirname(os.path.abspath(__file__))
     os.chdir(root_dir)
     server = ReusableTcpServer(("0.0.0.0", port), WorkbenchRequestHandler)
-    print(f"Frontier Vehicle Instrumentation GPU Workbench listening on http://0.0.0.0:{port}", flush=True)
+    print(f"Frontier Vehicle Instrumentation GPU Workbench listening on http://0.0.0.0:{port} (default: {WorkbenchRequestHandler.default_page})", flush=True)
     server.serve_forever()
 
 

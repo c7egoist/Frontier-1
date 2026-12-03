@@ -136,8 +136,13 @@ function buildCockpitInteriorVerts()
     appendBox(verts, 0.35, 0.0, 0.78, 0.52, 0.16, 0.16, carbon);
     appendBox(verts, 0.665, -0.07, 1.115, 0.195, 0.012, 0.114, trim, [-0.34202, -0.93969, 0], [0.9304, -0.3386, -0.14], [0.13156, -0.04788, 0.99015]);
 
+    // Right-Dash Panoramic Widget Display Housing & Forged-Carbon Riser Pedestal (around Center = 0.665, -0.465, 1.172)
+    appendBox(verts, 0.692, -0.472, 1.084, 0.085, 0.026, 0.028, carbon, [-0.42262, -0.90631, 0], [0.90631, -0.42262, 0], [0, 0, 1]);
+    appendBox(verts, 0.679, -0.471, 1.170, 0.184, 0.012, 0.106, trim, [-0.42262, -0.90631, 0], [0.8974, -0.4185, -0.14], [0.12689, -0.05917, 0.99015]);
+    appendBox(verts, 0.686, -0.474, 1.280, 0.188, 0.024, 0.008, alcantara, [-0.42262, -0.90631, 0], [0.8974, -0.4185, -0.14], [0.12689, -0.05917, 0.99015]);
+
     // Ambient Emerald Cockpit Accent Strip along dash
-    appendBox(verts, 0.69, -0.44, 1.068, 0.006, 0.26, 0.004, accentLed);
+    appendBox(verts, 0.64, -0.46, 1.068, 0.006, 0.22, 0.004, accentLed);
 
     // Left & Right A-Pillars framing the windshield
     const pillarUpL = [-0.52, -0.14, 0.84];

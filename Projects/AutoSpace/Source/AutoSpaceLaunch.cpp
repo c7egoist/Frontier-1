@@ -127,7 +127,8 @@ void PrintDrivingControlsLegend()
         << "  T                    Cycle Assists (Sport -> Drift/Off -> Safe)\n"
         << "  C / V / Tab          Cycle Camera (Chase / Drift / Interior Cockpit / HMI / Orbit / Portal B)\n"
         << "  P / O                Cycle 2D Portal Shape (Rect/Circle/Hex/Octagon/Cutout) / Toggle World B Cam\n"
-        << "  H                    Toggle HMI Touchscreen Focus View (click 3D HMI buttons with mouse)\n"
+        << "  H                    Toggle HMI Touchscreen Focus View (click 3D TabletHMI UI with mouse)\n"
+        << "  K / I / M            Cycle RPM Cluster Theme / Replay OS Boot / Toggle Tablet Messenger\n"
         << "  U / G                Toggle On-Screen HUD / Windshield Glass Optical HUD\n"
         << "  F5 / F6 / F7 / F8    Switch Render Engine (PBR / SDF+GI / MatCap / PathTracer) - HMI syncs live\n"
         << "  Mouse Drag / Wheel   Orbit Camera / Zoom (Left-Click interacts with HMI in Cockpit/HMI view)\n"
@@ -245,6 +246,9 @@ int main(int ArgumentCount, char** ArgumentVector)
     bool                  ExplicitRenderEngine = false;
     AutoSpace::HmiControlPanel HmiPanel   {};
     int32_t               AutoClickHmiBtnIdx  = -1;
+    std::string           ClusterThemeArg     {};
+    std::string           HmiPageArg          {};
+    bool                  ClusterBootOnStart  = false;
 
     for (int Idx = 1; Idx < ArgumentCount; ++Idx)
     {
@@ -379,6 +383,18 @@ int main(int ArgumentCount, char** ArgumentVector)
         else if (Arg.starts_with("--hmi-click="))
         {
             AutoClickHmiBtnIdx = static_cast<int32_t>(std::strtol(RawArg + 12, nullptr, 10));
+        }
+        else if (Arg.starts_with("--cluster-theme="))
+        {
+            ClusterThemeArg = std::string(Arg.substr(16u));
+        }
+        else if (Arg == "--cluster-boot")
+        {
+            ClusterBootOnStart = true;
+        }
+        else if (Arg.starts_with("--hmi-page="))
+        {
+            HmiPageArg = std::string(Arg.substr(11u));
         }
     }
 
@@ -620,6 +636,74 @@ int main(int ArgumentCount, char** ArgumentVector)
     uint32_t             HmiFeedW = 0u;
     uint32_t             HmiFeedH = 0u;
 
+    if (!ClusterThemeArg.empty())
+    {
+        using Frontier::Components::Instrumentation::ClusterDesignTheme;
+        if (ClusterThemeArg == "0" || ClusterThemeArg == "sport")
+            CockpitUi.SelectClusterTheme(ClusterDesignTheme::SportChronoGForce, ClusterBootOnStart);
+        else if (ClusterThemeArg == "1" || ClusterThemeArg == "hockey")
+            CockpitUi.SelectClusterTheme(ClusterDesignTheme::ApexHockeyRibbon, ClusterBootOnStart);
+        else if (ClusterThemeArg == "2" || ClusterThemeArg == "luxury")
+            CockpitUi.SelectClusterTheme(ClusterDesignTheme::LuxuryFiligreeMedallion, ClusterBootOnStart);
+        else if (ClusterThemeArg == "3" || ClusterThemeArg == "cobalt")
+            CockpitUi.SelectClusterTheme(ClusterDesignTheme::CobaltDualDialShowcase, ClusterBootOnStart);
+        else if (ClusterThemeArg == "4" || ClusterThemeArg == "tourer")
+            CockpitUi.SelectClusterTheme(ClusterDesignTheme::GrandTourerQuadWing, ClusterBootOnStart);
+    }
+    else if (ClusterBootOnStart)
+    {
+        CockpitUi.ReplayClusterBootSequence();
+    }
+
+    if (!HmiPageArg.empty())
+    {
+        using Frontier::Components::Instrumentation::HmiPageCategory;
+        if (HmiPageArg == "0" || HmiPageArg == "nav")
+            CockpitUi.SelectHmiPage(HmiPageCategory::RouteNavigation);
+        else if (HmiPageArg == "1" || HmiPageArg == "dynamics")
+            CockpitUi.SelectHmiPage(HmiPageCategory::VehicleDynamics);
+        else if (HmiPageArg == "2" || HmiPageArg == "climate")
+            CockpitUi.SelectHmiPage(HmiPageCategory::CabinClimate);
+        else if (HmiPageArg == "3" || HmiPageArg == "camera")
+            CockpitUi.SelectHmiPage(HmiPageCategory::CameraTelemetry);
+        else if (HmiPageArg == "4" || HmiPageArg == "media")
+            CockpitUi.SelectHmiPage(HmiPageCategory::MediaAcoustics);
+        else if (HmiPageArg == "5" || HmiPageArg == "home")
+            CockpitUi.SelectHmiPage(HmiPageCategory::AppLauncherHome);
+        else if (HmiPageArg == "6" || HmiPageArg == "customizer")
+            CockpitUi.SelectHmiPage(HmiPageCategory::VehicleCustomizerApp);
+        else if (HmiPageArg == "7" || HmiPageArg == "feed")
+            CockpitUi.SelectHmiPage(HmiPageCategory::EditorialFeedApp);
+        else if (HmiPageArg == "8" || HmiPageArg == "market")
+            CockpitUi.SelectHmiPage(HmiPageCategory::ApplicationMarketApp);
+        else if (HmiPageArg == "9" || HmiPageArg == "arcade")
+            CockpitUi.SelectHmiPage(HmiPageCategory::ArcadeRacerApp);
+        else if (HmiPageArg == "10" || HmiPageArg == "themes")
+            CockpitUi.SelectHmiPage(HmiPageCategory::AppearanceThemeApp);
+        else if (HmiPageArg == "11" || HmiPageArg == "files")
+            CockpitUi.SelectHmiPage(HmiPageCategory::TelemetryStorageApp);
+        else if (HmiPageArg == "12" || HmiPageArg == "recents")
+            CockpitUi.SelectHmiPage(HmiPageCategory::RecentAppsOverview);
+        else if (HmiPageArg == "13" || HmiPageArg == "messenger")
+            CockpitUi.SelectHmiPage(HmiPageCategory::MessagingChatApp);
+    }
+
+    auto ApplyHmiSyncDirective = [&](const AutoSpace::HmiCommandSyncDirective& Sync)
+    {
+        if (Sync.SyncDriverAssists)
+        {
+            AssistModeIndex = Sync.StabilityEscEnabled ? 0u : 1u;
+            Frontier::SimulationSpace::PhysicsSpace::VehicleControlDirective AssistCmd {};
+            AssistCmd.Category    = Frontier::SimulationSpace::PhysicsSpace::VehicleDirectiveCategory::AssignDriverAssists;
+            AssistCmd.AbsEnabled  = true;
+            AssistCmd.TcsCategory = Sync.TractionTcsEnabled
+                ? Frontier::SimulationSpace::PhysicsSpace::TractionAssistCategory::Sport
+                : Frontier::SimulationSpace::PhysicsSpace::TractionAssistCategory::Off;
+            AssistCmd.EscEnabled  = Sync.StabilityEscEnabled;
+            (void)Session.AccessLobbyLifecycle().SubmitHeroVehicleDirective(AssistCmd);
+        }
+    };
+
     auto TriggerHmiButtonCommand = [&](AutoSpace::HmiButtonId Btn)
     {
         if (Btn == AutoSpace::HmiButtonId::None) return;
@@ -631,6 +715,8 @@ int main(int ArgumentCount, char** ArgumentVector)
                 HmiPanel.FeedMode = static_cast<AutoSpace::HmiCameraFeedMode>(
                     (static_cast<uint8_t>(HmiPanel.FeedMode) + 1u) %
                     static_cast<uint8_t>(AutoSpace::HmiCameraFeedMode::Count));
+                ApplyHmiSyncDirective(CockpitUi.DispatchHmiTouchCommand(
+                    Frontier::Components::Instrumentation::HmiTouchCommand::CycleCameraSource, HmiPanel));
                 break;
             case AutoSpace::HmiButtonId::CycleHmiEngine:
                 HmiPanel.EngineMode = static_cast<AutoSpace::HmiEngineSyncMode>(
@@ -638,21 +724,13 @@ int main(int ArgumentCount, char** ArgumentVector)
                     static_cast<uint8_t>(AutoSpace::HmiEngineSyncMode::Count));
                 break;
             case AutoSpace::HmiButtonId::ToggleWindshieldHud:
-                HmiPanel.WindshieldHudEnabled = !HmiPanel.WindshieldHudEnabled;
+                ApplyHmiSyncDirective(CockpitUi.DispatchHmiTouchCommand(
+                    Frontier::Components::Instrumentation::HmiTouchCommand::ToggleWindshieldHud, HmiPanel));
                 break;
             case AutoSpace::HmiButtonId::ToggleStabilityAssist:
-            {
-                AssistModeIndex = (AssistModeIndex == 1u) ? 0u : 1u;
-                Frontier::SimulationSpace::PhysicsSpace::VehicleControlDirective AssistCmd {};
-                AssistCmd.Category    = Frontier::SimulationSpace::PhysicsSpace::VehicleDirectiveCategory::AssignDriverAssists;
-                AssistCmd.AbsEnabled  = true;
-                AssistCmd.TcsCategory = (AssistModeIndex == 1u)
-                    ? Frontier::SimulationSpace::PhysicsSpace::TractionAssistCategory::Off
-                    : Frontier::SimulationSpace::PhysicsSpace::TractionAssistCategory::Sport;
-                AssistCmd.EscEnabled  = (AssistModeIndex != 1u);
-                (void)Session.AccessLobbyLifecycle().SubmitHeroVehicleDirective(AssistCmd);
+                ApplyHmiSyncDirective(CockpitUi.DispatchHmiTouchCommand(
+                    Frontier::Components::Instrumentation::HmiTouchCommand::ToggleStabilityEsc, HmiPanel));
                 break;
-            }
             case AutoSpace::HmiButtonId::ToggleTransmissionMode:
                 AutomaticShiftUi = !AutomaticShiftUi;
                 break;
@@ -862,6 +940,25 @@ int main(int ArgumentCount, char** ArgumentVector)
         if (InputReading.QueryKeyPressed(Frontier::Input::InputLogicalKey::G))
         {
             HmiPanel.WindshieldHudEnabled = !HmiPanel.WindshieldHudEnabled;
+        }
+        if (InputReading.QueryKeyPressed(Frontier::Input::InputLogicalKey::K) &&
+            ActiveLobby == AutoSpace::StudioLobbyId::StudioLobby4TrainingGround)
+        {
+            CockpitUi.CycleClusterTheme(/*ReplayBoot=*/true);
+        }
+        if (InputReading.QueryKeyPressed(Frontier::Input::InputLogicalKey::I) &&
+            ActiveLobby == AutoSpace::StudioLobbyId::StudioLobby4TrainingGround)
+        {
+            CockpitUi.ReplayClusterBootSequence();
+        }
+        if (InputReading.QueryKeyPressed(Frontier::Input::InputLogicalKey::M) &&
+            ActiveLobby == AutoSpace::StudioLobbyId::StudioLobby4TrainingGround)
+        {
+            using Frontier::Components::Instrumentation::HmiPageCategory;
+            const auto NextPage = (CockpitUi.InspectHmiConfiguration().ActivePage == HmiPageCategory::MessagingChatApp)
+                ? HmiPageCategory::AppLauncherHome
+                : HmiPageCategory::MessagingChatApp;
+            CockpitUi.SelectHmiPage(NextPage);
         }
         if (InputReading.QueryKeyPressed(Frontier::Input::InputLogicalKey::F5))
         {
@@ -1214,12 +1311,13 @@ int main(int ArgumentCount, char** ArgumentVector)
             ActiveCamera = CameraRig.ConstructCamera(RenderWidthPx, RenderHeightPx);
         }
 
-        // Interactive 3D Ray-Plane HMI Picking (Hover & Left-Click actuate live vehicle / 2nd-engine controls)
+        // Interactive 3D Ray-Plane TabletHMI Picking (Hover & Left-Click actuate live TabletHMI / vehicle controls)
         if (HmiPanel.ClickFlashSeconds > 0.0f)
         {
             HmiPanel.ClickFlashSeconds = std::max(0.0f, HmiPanel.ClickFlashSeconds - static_cast<float>(WallDt));
         }
-        HmiPanel.HoveredButton = AutoSpace::HmiButtonId::None;
+        HmiPanel.HoveredButton     = AutoSpace::HmiButtonId::None;
+        HmiPanel.HoveredHmiCommand = Frontier::Components::Instrumentation::HmiTouchCommand::None;
         if (DrivingCamActive && InteriorViewActive && InputReading.PointerSeeded && WindowWidthPx > 0u && WindowHeightPx > 0u)
         {
             const float CursorNormX = std::clamp(InputReading.PositionX / static_cast<float>(WindowWidthPx), 0.0f, 1.0f);
@@ -1227,10 +1325,19 @@ int main(int ArgumentCount, char** ArgumentVector)
             const auto Hit = CockpitUi.EvaluateHmiRayHit(ActiveCamera, CursorNormX, CursorNormY, HeroPosWorld, HeroYawWorldDeg);
             if (Hit.HitScreen)
             {
-                HmiPanel.HoveredButton = Hit.HoveredButton;
-                if (InputReading.QueryButtonPressed(0u) && Hit.HoveredButton != AutoSpace::HmiButtonId::None)
+                HmiPanel.HoveredButton     = Hit.HoveredButton;
+                HmiPanel.HoveredHmiCommand = Hit.HoveredCommand;
+                if (InputReading.QueryButtonPressed(0u) &&
+                    Hit.HoveredCommand != Frontier::Components::Instrumentation::HmiTouchCommand::None)
                 {
-                    TriggerHmiButtonCommand(Hit.HoveredButton);
+                    ApplyHmiSyncDirective(CockpitUi.DispatchHmiTouchCommand(Hit.HoveredCommand, HmiPanel));
+                }
+                else if (InputReading.QueryButtonDown(0u) &&
+                         Hit.HoveredCommand == Frontier::Components::Instrumentation::HmiTouchCommand::None)
+                {
+                    CockpitUi.OrbitAuxiliaryVehicleView(
+                        -InputReading.TickDeltaX * 0.008f,
+                        InputReading.TickDeltaY * 0.005f);
                 }
             }
         }
@@ -1309,18 +1416,23 @@ int main(int ArgumentCount, char** ArgumentVector)
                 SyncedGpuThisCycle = true;
             }
 
-            // Render live secondary engine pass ONLY inside the cockpit / HMI view, throttled to ~15 Hz (66.7 ms)
-            // so synchronous readback never stalls 60+ FPS driving!
+            // Render live secondary engine pass ONLY when inside the cockpit and the active TabletHMI page
+            // embeds a 3D live viewport (Camera, Arcade, Home 3D Hero, Customizer, Climate), throttled to ~15 Hz.
             static double LastHmiFeedClockSec = -100.0;
+            static uint8_t LastHmiFeedPageId  = 255u;
             const double  HmiClockNowSec = std::chrono::duration<double>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
+            const uint8_t ActiveHmiPageId = static_cast<uint8_t>(CockpitUi.InspectHmiConfiguration().ActivePage);
+            const bool PageChangedForFeed = (ActiveHmiPageId != LastHmiFeedPageId);
             const bool ShouldRenderHmiFeed =
                 GpuWorldReady &&
                 InteriorViewActive &&
-                (HmiFeedRgba8.empty() || ((HmiClockNowSec - LastHmiFeedClockSec) >= (1.0 / 15.0)));
+                CockpitUi.QueryAuxiliaryFeedRequired() &&
+                (HmiFeedRgba8.empty() || PageChangedForFeed || ((HmiClockNowSec - LastHmiFeedClockSec) >= (1.0 / 15.0)));
             if (ShouldRenderHmiFeed)
             {
                 LastHmiFeedClockSec = HmiClockNowSec;
+                LastHmiFeedPageId   = ActiveHmiPageId;
                 for (auto& Disp : Scene.CockpitDisplays)
                 {
                     Disp.Enabled = false;
@@ -1329,7 +1441,7 @@ int main(int ArgumentCount, char** ArgumentVector)
                 Frontier::GeometricRaster::WorldRenderConfiguration HmiCfg = RenderConfiguration;
                 HmiCfg.Engine              = ActiveHmiEngine;
                 HmiCfg.DebugChannel        = 0u;
-                const auto HmiCam = AutoSpace::VehicleCockpitInstrumentation::BuildHmiFeedCamera(
+                const auto HmiCam = CockpitUi.BuildPageAwareHmiFeedCamera(
                     HeroPosWorld,
                     HeroYawWorldDeg,
                     HmiPanel.FeedMode);
@@ -1343,22 +1455,40 @@ int main(int ArgumentCount, char** ArgumentVector)
                 }
             }
 
-            // Build live automotive telemetry snapshot from Jolt VehicleReading
+            // Build live automotive telemetry reading from Jolt VehicleReading
             AutoSpace::CockpitTelemetryReading Tel {};
+            Tel.ElapsedSeconds = Session.InspectLobbyLifecycle().InspectSimulationTimeSeconds();
+            Tel.DeltaSeconds   = static_cast<float>(std::clamp(WallDt, 0.001, 0.1));
             if (const auto Reading = Session.InspectLobbyLifecycle().AcquireHeroVehicleReading(); Reading.Valid())
             {
-                Tel.SpeedKph        = std::fabs(Reading->SpeedKph);
-                Tel.EngineRpm       = std::max(750.0f, Reading->EngineRpm);
-                Tel.MaxRpm          = 7800.0f;
-                Tel.Gear            = Reading->ActiveGear;
-                Tel.AbsActive       = Reading->AbsIntervening;
-                float MaxRearSlip   = 0.0f;
+                Tel.SpeedKph            = std::fabs(Reading->SpeedKph);
+                Tel.EngineRpm           = std::max(750.0f, Reading->EngineRpm);
+                Tel.MaxRpm              = 7800.0f;
+                Tel.Gear                = Reading->ActiveGear;
+                Tel.AbsActive           = Reading->AbsIntervening;
+                Tel.TcsIntervening      = Reading->TcsIntervening;
+                Tel.EscIntervening      = Reading->EscIntervening;
+                Tel.RearWingAttached    = Reading->RearWingAttached;
+                Tel.TurboBoostBar       = Reading->CombinedBoostBar;
+                Tel.EngineTorqueNm      = Reading->EngineTorqueNm;
+                Tel.EnginePowerKw       = Reading->EnginePowerKw;
+                Tel.CoolantTempCelsius  = Reading->CoolantTempKelvin - 273.15f;
+                Tel.OilTempCelsius      = Reading->OilTempKelvin - 273.15f;
+                Tel.FuelFraction01      = Reading->FuelLevelFraction;
+                Tel.OdometerKm          = Reading->DistanceTraveledMeters * 0.001f;
+                Tel.LongitudinalG       = Reading->LongitudinalG;
+                Tel.LateralG            = Reading->LateralG;
+                Tel.AeroDownforceNewtons = Reading->AeroDownforceNewtons;
+                float MaxRearSlip       = 0.0f;
                 for (uint32_t W = 0u; W < 4u; ++W)
                 {
                     const float Combined = std::hypot(
                         std::fabs(Reading->Corners[W].LongitudinalSlip),
                         std::fabs(Reading->Corners[W].SlipAngleRad));
-                    Tel.WheelSlipRatios[W] = std::clamp(Combined, 0.0f, 1.0f);
+                    Tel.WheelSlipRatios[W]   = std::clamp(Combined, 0.0f, 1.0f);
+                    Tel.WheelTreadTempC[W]   = Reading->Corners[W].TreadTempKelvin - 273.15f;
+                    Tel.WheelBrakeTempC[W]   = Reading->Corners[W].BrakeTempKelvin - 273.15f;
+                    Tel.WheelVerticalLoadN[W] = Reading->Corners[W].VerticalLoadNewtons;
                     if (W >= 2u) MaxRearSlip = std::max(MaxRearSlip, Tel.WheelSlipRatios[W]);
                 }
                 Tel.RearSlipRatio = MaxRearSlip;

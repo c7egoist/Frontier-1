@@ -42,7 +42,40 @@ void ModularGaugeComponents::AppendRoundedPanel(
     Entry.ShapeParameters0[3] = Parameters.BorderThicknessPx;
     Entry.ShapeParameters1[0] = static_cast<float>(Parameters.Gradient);
     Entry.ShapeParameters1[1] = Parameters.HaloRadiusPx;
+    Entry.ShapeParameters1[2] = Parameters.DotMatrixPitchPx;
+    Entry.ShapeParameters1[3] = Parameters.ChamferCorners ? 1.0f : 0.0f;
     Buffer.AppendEntry(Entry);
+}
+
+void ModularGaugeComponents::AppendOrientedBar(
+    InstrumentPrimitiveBuffer& Buffer,
+    float                      StartX,
+    float                      StartY,
+    float                      EndX,
+    float                      EndY,
+    float                      ThicknessPx,
+    const RgbaColor&           PrimaryTint,
+    float                      CornerRadiusPx,
+    float                      GlareRadiusPx)
+{
+    const float Dx  = EndX - StartX;
+    const float Dy  = EndY - StartY;
+    const float Len = std::hypot(Dx, Dy);
+    if (Len < 0.25f)
+    {
+        return;
+    }
+    PanelBoxParameters Bar {};
+    Bar.CenterX         = 0.5f * (StartX + EndX);
+    Bar.CenterY         = 0.5f * (StartY + EndY);
+    Bar.WidthPx         = Len;
+    Bar.HeightPx        = ThicknessPx;
+    Bar.CornerRadiusPx  = CornerRadiusPx;
+    Bar.RotationRadians = std::atan2(Dy, Dx);
+    Bar.HaloRadiusPx    = GlareRadiusPx;
+    Bar.PrimaryColor    = PrimaryTint;
+    Bar.SecondaryColor  = PrimaryTint;
+    AppendRoundedPanel(Buffer, Bar);
 }
 
 void ModularGaugeComponents::AppendRadialArc(
@@ -58,7 +91,7 @@ void ModularGaugeComponents::AppendRadialArc(
     AssignRgba(Entry.PrimaryRgba, Parameters.StartColor);
     AssignRgba(Entry.SecondaryRgba, Parameters.EndColor);
     Entry.ShapeParameters0[0] = static_cast<float>(InstrumentPrimitiveCategory::SweptCircularArc);
-    Entry.ShapeParameters0[1] = 0.0f;
+    Entry.ShapeParameters0[1] = Parameters.FiligreeMode;
     Entry.ShapeParameters0[2] = Parameters.InnerRadiusPx;
     Entry.ShapeParameters0[3] = Parameters.OuterRadiusPx;
     Entry.ShapeParameters1[0] = Parameters.StartAngleRad;
@@ -185,7 +218,8 @@ float ModularGaugeComponents::MeasureCharacterRunWidth(
     const ProceduralTypefaceSheet& Typeface,
     std::string_view               Text,
     float                          CapHeightPx,
-    float                          LetterSpacingPx) noexcept
+    float                          LetterSpacingPx,
+    float                          HorizontalScale) noexcept
 {
     if (Text.empty())
     {
@@ -194,8 +228,14 @@ float ModularGaugeComponents::MeasureCharacterRunWidth(
     float TotalWidth = 0.0f;
     for (std::size_t Idx = 0u; Idx < Text.size(); ++Idx)
     {
-        const CharacterCellMetric& Metric = Typeface.QueryCharacterMetric(Text[Idx]);
-        TotalWidth += Metric.AdvanceRatio * CapHeightPx;
+        char CharacterCode = Text[Idx];
+        if (static_cast<uint8_t>(CharacterCode) == 0xC2u && Idx + 1u < Text.size() && static_cast<uint8_t>(Text[Idx + 1u]) == 0xB0u)
+        {
+            CharacterCode = '^';
+            ++Idx;
+        }
+        const CharacterCellMetric& Metric = Typeface.QueryCharacterMetric(CharacterCode);
+        TotalWidth += Metric.AdvanceRatio * CapHeightPx * HorizontalScale;
         if (Idx + 1u < Text.size())
         {
             TotalWidth += LetterSpacingPx;
@@ -216,14 +256,15 @@ void ModularGaugeComponents::AppendCharacterRun(
     float                          LetterSpacingPx,
     float                          WeightBias,
     float                          HaloStrength,
-    const RgbaColor&               HaloColor)
+    const RgbaColor&               HaloColor,
+    float                          HorizontalScale)
 {
     if (Text.empty())
     {
         return;
     }
 
-    const float RunWidth = MeasureCharacterRunWidth(Typeface, Text, CapHeightPx, LetterSpacingPx);
+    const float RunWidth = MeasureCharacterRunWidth(Typeface, Text, CapHeightPx, LetterSpacingPx, HorizontalScale);
     float CursorX = AnchorX;
     if (Alignment == TextHorizontalAlign::Center)
     {
@@ -234,18 +275,28 @@ void ModularGaugeComponents::AppendCharacterRun(
         CursorX -= RunWidth;
     }
 
-    const float QuadSizePx = CapHeightPx * 1.18f;
-    for (char CharacterCode : Text)
+    const bool  CustomFontActive = Typeface.QueryCustomTypefaceActive();
+    const float EffectiveWeight  = (CustomFontActive && WeightBias < 0.0f) ? (WeightBias * 0.22f) : WeightBias;
+
+    for (std::size_t Idx = 0u; Idx < Text.size(); ++Idx)
     {
+        char CharacterCode = Text[Idx];
+        if (static_cast<uint8_t>(CharacterCode) == 0xC2u && Idx + 1u < Text.size() && static_cast<uint8_t>(Text[Idx + 1u]) == 0xB0u)
+        {
+            CharacterCode = '^';
+            ++Idx;
+        }
         const CharacterCellMetric& Metric = Typeface.QueryCharacterMetric(CharacterCode);
-        const float AdvancePx = Metric.AdvanceRatio * CapHeightPx;
+        const float AdvancePx    = Metric.AdvanceRatio * CapHeightPx * HorizontalScale;
+        const float QuadHeightPx = CapHeightPx * Metric.QuadHeightRatio;
+        const float QuadWidthPx  = (CapHeightPx * Metric.QuadWidthRatio) * HorizontalScale;
         if (Metric.Populated)
         {
             InstrumentPrimitiveEntry Entry {};
             Entry.BoundsCenterHalf[0] = CursorX + 0.5f * AdvancePx;
             Entry.BoundsCenterHalf[1] = CenterY;
-            Entry.BoundsCenterHalf[2] = 0.5f * QuadSizePx;
-            Entry.BoundsCenterHalf[3] = 0.5f * QuadSizePx;
+            Entry.BoundsCenterHalf[2] = 0.5f * QuadWidthPx;
+            Entry.BoundsCenterHalf[3] = 0.5f * QuadHeightPx;
             AssignRgba(Entry.PrimaryRgba, PrimaryColor);
             AssignRgba(Entry.SecondaryRgba, HaloColor);
             Entry.ShapeParameters0[0] = static_cast<float>(InstrumentPrimitiveCategory::MsdfCharacter);
@@ -254,7 +305,7 @@ void ModularGaugeComponents::AppendCharacterRun(
             Entry.ShapeParameters0[3] = Metric.UvMinY;
             Entry.ShapeParameters1[0] = Metric.UvMaxX;
             Entry.ShapeParameters1[1] = Metric.UvMaxY;
-            Entry.ShapeParameters1[2] = WeightBias;
+            Entry.ShapeParameters1[2] = EffectiveWeight;
             Entry.ShapeParameters1[3] = HaloStrength;
             Buffer.AppendEntry(Entry);
         }
@@ -282,7 +333,10 @@ void ModularGaugeComponents::AppendRollingSpeedReadout(
     const int   Ones          = BaseInt % 10;
     const int   NextOnes      = (Ones + 1) % 10;
 
-    const float DigitPitch    = CapHeightPx * 0.76f;
+    const float ZeroAdvRatio  = Typeface.QueryCustomTypefaceActive()
+        ? std::max(0.76f, Typeface.QueryCharacterMetric('0').AdvanceRatio * 1.05f)
+        : 0.76f;
+    const float DigitPitch    = CapHeightPx * ZeroAdvRatio;
     const float ClipHalfH     = CapHeightPx * 0.54f;
 
     Buffer.PushClipRegion({
@@ -440,6 +494,35 @@ void ModularGaugeComponents::AppendAuxiliaryCameraRegion(
     Entry.ShapeParameters0[1] = 0.0f;
     Entry.ShapeParameters0[2] = CornerRadiusPx;
     Entry.ShapeParameters0[3] = VignetteStrength;
+    Entry.ShapeParameters1[0] = 0.0f;
+    Entry.ShapeParameters1[1] = 0.0f;
+    Buffer.AppendEntry(Entry);
+}
+
+void ModularGaugeComponents::AppendStudioMeshViewport(
+    InstrumentPrimitiveBuffer& Buffer,
+    float                      CenterX,
+    float                      CenterY,
+    float                      WidthPx,
+    float                      HeightPx,
+    float                      CornerRadiusPx,
+    bool                       TransparentStage,
+    float                      VignetteStrength,
+    const RgbaColor&           TintColor)
+{
+    InstrumentPrimitiveEntry Entry {};
+    Entry.BoundsCenterHalf[0] = CenterX;
+    Entry.BoundsCenterHalf[1] = CenterY;
+    Entry.BoundsCenterHalf[2] = 0.5f * WidthPx;
+    Entry.BoundsCenterHalf[3] = 0.5f * HeightPx;
+    AssignRgba(Entry.PrimaryRgba, TintColor);
+    AssignRgba(Entry.SecondaryRgba, TintColor);
+    Entry.ShapeParameters0[0] = static_cast<float>(InstrumentPrimitiveCategory::AuxiliaryCameraRegion);
+    Entry.ShapeParameters0[1] = 0.0f;
+    Entry.ShapeParameters0[2] = CornerRadiusPx;
+    Entry.ShapeParameters0[3] = VignetteStrength;
+    Entry.ShapeParameters1[0] = TransparentStage ? 1.0f : 0.0f;
+    Entry.ShapeParameters1[1] = 1.0f;
     Buffer.AppendEntry(Entry);
 }
 
@@ -460,6 +543,39 @@ void ModularGaugeComponents::AppendChassisThermalZone(
     AssignRgba(Entry.PrimaryRgba, BodyFillColor);
     AssignRgba(Entry.SecondaryRgba, OutlineAccentColor);
     Entry.ShapeParameters0[0] = static_cast<float>(InstrumentPrimitiveCategory::ChassisThermalZone);
+    Buffer.AppendEntry(Entry);
+}
+
+void ModularGaugeComponents::AppendComplicationMotif(
+    InstrumentPrimitiveBuffer& Buffer,
+    uint32_t                   MotifVariant,
+    float                      CenterX,
+    float                      CenterY,
+    float                      WidthPx,
+    float                      HeightPx,
+    const RgbaColor&           PrimaryColor,
+    const RgbaColor&           SecondaryColor,
+    float                      RotationRadians,
+    float                      ParamA,
+    float                      ParamB,
+    float                      ParamC,
+    float                      ParamD)
+{
+    InstrumentPrimitiveEntry Entry {};
+    Entry.BoundsCenterHalf[0] = CenterX;
+    Entry.BoundsCenterHalf[1] = CenterY;
+    Entry.BoundsCenterHalf[2] = 0.5f * WidthPx;
+    Entry.BoundsCenterHalf[3] = 0.5f * HeightPx;
+    AssignRgba(Entry.PrimaryRgba, PrimaryColor);
+    AssignRgba(Entry.SecondaryRgba, SecondaryColor);
+    Entry.ShapeParameters0[0] = static_cast<float>(InstrumentPrimitiveCategory::ComplicationMotif);
+    Entry.ShapeParameters0[1] = RotationRadians;
+    Entry.ShapeParameters0[2] = static_cast<float>(MotifVariant);
+    Entry.ShapeParameters0[3] = ParamA;
+    Entry.ShapeParameters1[0] = ParamB;
+    Entry.ShapeParameters1[1] = ParamC;
+    Entry.ShapeParameters1[2] = ParamD;
+    Entry.ShapeParameters1[3] = 0.0f;
     Buffer.AppendEntry(Entry);
 }
 
