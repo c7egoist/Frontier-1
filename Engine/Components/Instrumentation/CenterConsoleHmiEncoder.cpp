@@ -2733,111 +2733,187 @@ void CenterConsoleHmiEncoder::EncodeVehicleDynamicsPage(
     const VehicleInstrumentReading&    Reading,
     const HmiInteractiveConfiguration& Configuration)
 {
-    const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
+    const float SpeedKph   = std::max(0.0f, Reading.SpeedKph);
+    const float Rpm        = std::max(0.0f, Reading.EngineRpm);
+    const float PowerKw    = std::max(0.0f, Reading.EnginePowerKw);
+    const float TorqueNm   = std::max(0.0f, Reading.EngineTorqueNm);
+    const float BoostKpa   = 101.3f + std::max(0.0f, Reading.TurboBoostBar) * 100.0f;
+    const int   SteerDeg   = static_cast<int>(std::lround(Reading.SteeringNormalized * 32.0f + Configuration.FrontAxleSteerDegrees * 0.5f));
+    const int   HeadingDeg = ((static_cast<int>(std::lround(Reading.HeadingDegrees)) % 360) + 360) % 360;
+    const RgbaColor AmberGlow   { 0.96f, 0.58f, 0.16f, 1.0f };
+    const RgbaColor CrimsonGlow { 0.94f, 0.18f, 0.24f, 1.0f };
+    const RgbaColor WarmGold    { 0.88f, 0.68f, 0.36f, 1.0f };
 
-    // Subtle floating Back pill + Drive Mode Strip so the 5-Zone Obsidian Studio Canvas breathes cleanly
+    // Topographic dark contour lines
+    for (int C = 0; C < 6; ++C)
+    {
+        const float YBase = 110.0f + static_cast<float>(C) * 92.0f;
+        ModularGaugeComponents::AppendQuadraticBezier(
+            OutBuffer, 16.0f, YBase + 40.0f, 340.0f, YBase - 46.0f - static_cast<float>(C) * 4.0f, 620.0f, YBase + 22.0f,
+            1.1f, { 0.22f, 0.24f, 0.28f, 0.24f }, { 0.14f, 0.16f, 0.20f, 0.08f });
+        ModularGaugeComponents::AppendQuadraticBezier(
+            OutBuffer, 660.0f, YBase + 18.0f, 960.0f, YBase - 38.0f + static_cast<float>(C) * 5.0f, 1264.0f, YBase + 34.0f,
+            1.1f, { 0.22f, 0.24f, 0.28f, 0.24f }, { 0.14f, 0.16f, 0.20f, 0.08f });
+    }
+
     CommandCapsuleDescriptor BackPill {};
-    BackPill.CenterX      = 78.0f;
+    BackPill.CenterX      = 74.0f;
     BackPill.CenterY      = 58.0f;
-    BackPill.WidthPx      = 92.0f;
-    BackPill.HeightPx     = 32.0f;
+    BackPill.WidthPx      = 88.0f;
+    BackPill.HeightPx     = 30.0f;
     BackPill.LabelText    = "<  Home";
     BackPill.HoveredFocus = (Configuration.HoveredCommand == HmiTouchCommand::AndroidNavigateBack);
-    BackPill.AccentTint   = Accent;
-    BackPill.TextScalePx  = 12.0f;
+    BackPill.AccentTint   = WarmGold;
+    BackPill.TextScalePx  = 11.5f;
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::AndroidNavigateBack, BackPill);
 
-    // 1. TOP-LEFT: Feather Crescent Speedometer (0..260 km/h + Reserve Sub-Ring)
-    GraphicalInterfaceWidgets::AppendFeatherCrescentSpeedo(
-        OutBuffer, Typeface, 224.0f, 206.0f, 110.0f,
-        Reading.SpeedKph, 260.0f, Reading.FuelFraction01, Accent);
+    // Center Concentric Distance Rings (25/50/75/100cm) + Graduated Steer Arc
+    constexpr float RadarCx = 640.0f;
+    constexpr float RadarCy = 304.0f;
+    static constexpr std::array<float, 4u> kRingRadii {{ 116.0f, 148.0f, 180.0f, 212.0f }};
+    static constexpr std::array<const char*, 4u> kRingLabels {{ "25cm", "50cm", "75cm", "100cm" }};
+    for (size_t R = 0u; R < kRingRadii.size(); ++R)
+    {
+        RadialArcParameters Ring {};
+        Ring.CenterX       = RadarCx;
+        Ring.CenterY       = RadarCy;
+        Ring.InnerRadiusPx = kRingRadii[R] - 0.8f;
+        Ring.OuterRadiusPx = kRingRadii[R] + 0.8f;
+        Ring.StartAngleRad = 0.0f;
+        Ring.SweepAngleRad = 2.0f * PiConst;
+        Ring.StartColor    = { 0.28f, 0.30f, 0.35f, 0.42f - static_cast<float>(R) * 0.06f };
+        Ring.EndColor      = Ring.StartColor;
+        ModularGaugeComponents::AppendRadialArc(OutBuffer, Ring);
+        ModularGaugeComponents::AppendCharacterRun(
+            OutBuffer, Typeface, kRingLabels[R], RadarCx, RadarCy - kRingRadii[R] + 9.0f, 8.2f,
+            { 0.58f, 0.62f, 0.70f, 0.72f }, TextHorizontalAlign::Center);
+    }
 
-    // 2. BOTTOM-LEFT: Ultrasonic Parktronic Top-Down Radar (4x5 Snow-White & Ember Fan Arcs)
-    GraphicalInterfaceWidgets::AppendUltrasonicParkRadar(
-        OutBuffer, 224.0f, 492.0f, 122.0f, 0.34f, 0.72f, true, Accent);
+    constexpr float SteerArcR = 232.0f;
+    for (int T = -16; T <= 16; ++T)
+    {
+        const float Ang = -0.5f * PiConst + (static_cast<float>(T) / 16.0f) * 0.68f;
+        const bool Maj = (T % 4 == 0);
+        const float R0 = SteerArcR - (Maj ? 9.0f : 5.0f);
+        const float R1 = SteerArcR + 2.0f;
+        ModularGaugeComponents::AppendOrientedBar(
+            OutBuffer,
+            RadarCx + std::cos(Ang) * R0, RadarCy + std::sin(Ang) * R0,
+            RadarCx + std::cos(Ang) * R1, RadarCy + std::sin(Ang) * R1,
+            Maj ? 1.4f : 0.8f,
+            (T == 0) ? RgbaColor{ 0.96f, 0.97f, 1.0f, 0.9f } : RgbaColor{ 0.58f, 0.62f, 0.68f, 0.65f }, 0.0f);
+    }
 
-    // 3. TOP-CENTER: Sculpted Seat & 15-Segment Dashed Thermal Arc Medallion
-    GraphicalInterfaceWidgets::AppendSeatClimateMedallion(
-        OutBuffer, &HitRegions_, Typeface, 640.0f, 212.0f, 84.0f,
-        Configuration.DriverTempCelsius, Configuration.LeftSeatHeatLevel, Configuration.CabinFanLevel,
-        HmiTouchCommand::DriverTempDown, HmiTouchCommand::DriverTempUp, HmiTouchCommand::ToggleSeatHeatLeft,
-        Configuration.HoveredCommand == HmiTouchCommand::DriverTempDown,
-        Configuration.HoveredCommand == HmiTouchCommand::DriverTempUp,
-        Accent);
-
-    // 4. BOTTOM-CENTER: Luxury Entertainment Medallion + Symmetric 56-Bar Soundwave
+    char SteerBuf[32] {};
+    std::snprintf(SteerBuf, sizeof(SteerBuf), "Steer  %+d deg", SteerDeg);
     ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "Entertainment",
-        640.0f, 344.0f, 15.0f, { 0.94f, 0.95f, 0.98f, 0.96f }, TextHorizontalAlign::Center, 0.15f);
+        OutBuffer, Typeface, SteerBuf, RadarCx, 54.0f, 14.0f, { 0.96f, 0.97f, 0.99f, 0.96f }, TextHorizontalAlign::Center, 0.2f);
+
+    // Seamless Alpha-Composited 3D ControlVehicle X-Ray Centerpiece
+    ModularGaugeComponents::AppendStudioMeshViewport(OutBuffer, RadarCx, 308.0f, 740.0f, 388.0f, 0.0f, true, 0.0f);
+
+    char HeadBuf[24] {};
+    std::snprintf(HeadBuf, sizeof(HeadBuf), "%03d deg", HeadingDeg);
     ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "Lossless Bluetooth Studio",
-        640.0f, 362.0f, 10.0f, { 0.64f, 0.67f, 0.74f, 0.88f }, TextHorizontalAlign::Center, 0.15f);
+        OutBuffer, Typeface, HeadBuf, RadarCx, 460.0f, 13.5f, { 0.96f, 0.97f, 0.99f, 0.96f }, TextHorizontalAlign::Center, 0.2f);
 
-    PanelBoxParameters Disc {};
-    Disc.CenterX           = 640.0f;
-    Disc.CenterY           = 436.0f;
-    Disc.WidthPx           = 112.0f;
-    Disc.HeightPx          = 112.0f;
-    Disc.CornerRadiusPx    = 56.0f;
-    Disc.BorderThicknessPx = 1.2f;
-    Disc.PrimaryColor      = { 0.125f, 0.130f, 0.145f, 0.96f };
-    Disc.SecondaryColor    = { 0.22f, 0.23f, 0.26f, 0.65f };
-    ModularGaugeComponents::AppendRoundedPanel(OutBuffer, Disc);
-    GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, HmiTouchCommand::ToggleMediaPlayback, 640.0f, 436.0f, 112.0f, 112.0f);
+    // Top-Left Amber Mountain Contour Ridge + Stacked Powertrain Metrics
+    for (int Layer = 0; Layer < 5; ++Layer)
+    {
+        const float Ly = 166.0f - static_cast<float>(Layer) * 7.5f;
+        const float Pk = 48.0f - static_cast<float>(Layer) * 8.0f;
+        const float A  = 0.82f - static_cast<float>(Layer) * 0.13f;
+        ModularGaugeComponents::AppendQuadraticBezier(
+            OutBuffer, 56.0f, Ly + 8.0f, 141.0f, Ly - Pk, 217.0f, Ly + 4.0f,
+            1.4f, { 0.94f, 0.62f, 0.22f, A }, { 0.76f, 0.48f, 0.16f, A * 0.6f });
+    }
+    char M1[32] {}, M2[32] {}, M3[32] {};
+    std::snprintf(M1, sizeof(M1), "%.1f kPa", BoostKpa);
+    std::snprintf(M2, sizeof(M2), "%d kW", static_cast<int>(std::lround(PowerKw)));
+    std::snprintf(M3, sizeof(M3), "%d Nm", static_cast<int>(std::lround(TorqueNm)));
+    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, M1, 90.0f, 212.0f, 17.5f, { 0.95f, 0.96f, 0.99f, 0.98f }, TextHorizontalAlign::Left);
+    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, M2, 90.0f, 266.0f, 17.5f, { 0.95f, 0.96f, 0.99f, 0.98f }, TextHorizontalAlign::Left);
+    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, M3, 90.0f, 320.0f, 17.5f, { 0.95f, 0.96f, 0.99f, 0.98f }, TextHorizontalAlign::Left);
 
-    ModularGaugeComponents::AppendOrientedBar(OutBuffer, 636.0f, 426.0f, 636.0f, 404.0f, 1.5f, { 0.95f, 0.96f, 0.99f, 0.95f }, 0.0f);
-    ModularGaugeComponents::AppendOrientedBar(OutBuffer, 649.0f, 423.0f, 649.0f, 401.0f, 1.5f, { 0.95f, 0.96f, 0.99f, 0.95f }, 0.0f);
-    ModularGaugeComponents::AppendOrientedBar(OutBuffer, 636.0f, 404.0f, 649.0f, 401.0f, 2.0f, { 0.95f, 0.96f, 0.99f, 0.95f }, 0.0f);
-    PanelBoxParameters NoteHead {};
-    NoteHead.CenterX = 632.5f; NoteHead.CenterY = 427.0f; NoteHead.WidthPx = 8.5f; NoteHead.HeightPx = 6.5f; NoteHead.CornerRadiusPx = 3.2f;
-    NoteHead.PrimaryColor = { 0.95f, 0.96f, 0.99f, 0.95f }; NoteHead.SecondaryColor = NoteHead.PrimaryColor;
-    ModularGaugeComponents::AppendRoundedPanel(OutBuffer, NoteHead);
-    NoteHead.CenterX = 645.5f; NoteHead.CenterY = 424.0f;
-    ModularGaugeComponents::AppendRoundedPanel(OutBuffer, NoteHead);
+    // Top-Right 4-Corner Glowing Amber Tyre Callout
+    PanelBoxParameters MiniCar {};
+    MiniCar.CenterX = 1126.0f; MiniCar.CenterY = 166.0f; MiniCar.WidthPx = 54.0f; MiniCar.HeightPx = 124.0f;
+    MiniCar.CornerRadiusPx = 22.0f; MiniCar.BorderThicknessPx = 1.2f;
+    MiniCar.PrimaryColor = { 0.10f, 0.11f, 0.14f, 0.92f }; MiniCar.SecondaryColor = { 0.34f, 0.36f, 0.42f, 0.72f };
+    ModularGaugeComponents::AppendRoundedPanel(OutBuffer, MiniCar);
+    for (int C = 0; C < 4; ++C)
+    {
+        const float XOff = (C % 2 == 0) ? -28.0f : 28.0f;
+        const float YOff = (C < 2) ? -34.0f : 34.0f;
+        PanelBoxParameters Tire {};
+        Tire.CenterX = 1126.0f + XOff; Tire.CenterY = 166.0f + YOff; Tire.WidthPx = 11.0f; Tire.HeightPx = 26.0f;
+        Tire.CornerRadiusPx = 4.0f; Tire.PrimaryColor = AmberGlow; Tire.SecondaryColor = { 0.80f, 0.36f, 0.08f, 1.0f };
+        ModularGaugeComponents::AppendRoundedPanel(OutBuffer, Tire);
+    }
 
-    ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "15 Songs ( 1h : 2min )",
-        640.0f, 456.0f, 9.8f, { 0.78f, 0.80f, 0.85f, 0.90f }, TextHorizontalAlign::Center, 0.1f);
+    // Bottom Dual Rotary Arcs + Segmented KM/H & RPM Bars + Gold P/R/N/D Centerpiece
+    RadialArcParameters LeftArc {};
+    LeftArc.CenterX = 112.0f; LeftArc.CenterY = 582.0f; LeftArc.InnerRadiusPx = 40.0f; LeftArc.OuterRadiusPx = 50.0f;
+    LeftArc.StartAngleRad = PiConst * 0.36f; LeftArc.SweepAngleRad = PiConst * 1.28f;
+    LeftArc.StartColor = { 0.92f, 0.94f, 0.98f, 0.92f }; LeftArc.EndColor = { 0.36f, 0.40f, 0.46f, 0.45f }; LeftArc.RoundCapsEnabled = true;
+    ModularGaugeComponents::AppendRadialArc(OutBuffer, LeftArc);
 
-    GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, HmiTouchCommand::PreviousMediaTrack, 524.0f, 468.0f, 44.0f, 36.0f);
-    GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, HmiTouchCommand::NextMediaTrack,     756.0f, 468.0f, 44.0f, 36.0f);
-    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, "|<", 524.0f, 468.0f, 13.0f, { 0.90f, 0.92f, 0.96f, 0.92f }, TextHorizontalAlign::Center);
-    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, ">|", 756.0f, 468.0f, 13.0f, { 0.90f, 0.92f, 0.96f, 0.92f }, TextHorizontalAlign::Center);
+    RadialArcParameters RightArc = LeftArc;
+    RightArc.CenterX = 1168.0f; RightArc.StartAngleRad = -PiConst * 0.64f;
+    ModularGaugeComponents::AppendRadialArc(OutBuffer, RightArc);
 
-    static constexpr std::array<const char*, 3u> kStudioSongs {{
-        "Midnight City - M83",
-        "Solaris Horizon - Bicep",
-        "Nightcall - Kavinsky"
+    char SpdTxt[16] {}, RpmTxt[16] {};
+    std::snprintf(SpdTxt, sizeof(SpdTxt), "%d", static_cast<int>(std::lround(SpeedKph)));
+    std::snprintf(RpmTxt, sizeof(RpmTxt), "%d", static_cast<int>(std::lround(Rpm)));
+    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, SpdTxt, 118.0f, 576.0f, 20.0f, { 0.97f, 0.98f, 1.0f, 1.0f }, TextHorizontalAlign::Center);
+    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, RpmTxt, 1162.0f, 576.0f, 17.0f, { 0.97f, 0.98f, 1.0f, 1.0f }, TextHorizontalAlign::Center);
+
+    const float KphNorm = std::clamp(SpeedKph / 240.0f, 0.0f, 1.0f);
+    const float RpmNorm = std::clamp(Rpm / 8000.0f, 0.0f, 1.0f);
+    for (int S = 0; S < 16; ++S)
+    {
+        const bool OnL = (static_cast<float>(S) / 16.0f) <= KphNorm;
+        PanelBoxParameters SegL {};
+        SegL.CenterX = 184.0f + static_cast<float>(S) * 9.5f; SegL.CenterY = 598.0f;
+        SegL.WidthPx = 6.5f; SegL.HeightPx = 14.0f; SegL.CornerRadiusPx = 1.5f;
+        SegL.PrimaryColor = OnL ? CrimsonGlow : RgbaColor{ 0.22f, 0.24f, 0.28f, 0.75f };
+        SegL.SecondaryColor = OnL ? AmberGlow : RgbaColor{ 0.18f, 0.20f, 0.24f, 0.75f };
+        ModularGaugeComponents::AppendRoundedPanel(OutBuffer, SegL);
+
+        const bool OnR = (static_cast<float>(S) / 16.0f) <= RpmNorm;
+        PanelBoxParameters SegR = SegL;
+        SegR.CenterX = 954.0f + static_cast<float>(S) * 9.5f;
+        SegR.PrimaryColor = OnR ? CrimsonGlow : RgbaColor{ 0.22f, 0.24f, 0.28f, 0.75f };
+        SegR.SecondaryColor = OnR ? AmberGlow : RgbaColor{ 0.18f, 0.20f, 0.24f, 0.75f };
+        ModularGaugeComponents::AppendRoundedPanel(OutBuffer, SegR);
+    }
+
+    PanelBoxParameters GoldDock {};
+    GoldDock.CenterX = 640.0f; GoldDock.CenterY = 562.0f; GoldDock.WidthPx = 236.0f; GoldDock.HeightPx = 44.0f;
+    GoldDock.CornerRadiusPx = 14.0f; GoldDock.BorderThicknessPx = 1.4f;
+    GoldDock.PrimaryColor = { 0.28f, 0.20f, 0.10f, 0.86f }; GoldDock.SecondaryColor = WarmGold;
+    ModularGaugeComponents::AppendRoundedPanel(OutBuffer, GoldDock);
+
+    struct GearBtn { int32_t Val; HmiTouchCommand Cmd; const char* Lbl; };
+    static constexpr std::array<GearBtn, 4u> kGears {{
+        {  0, HmiTouchCommand::DynamicsSelectGearPark,    "P" },
+        { -1, HmiTouchCommand::DynamicsSelectGearReverse, "R" },
+        {  2, HmiTouchCommand::DynamicsSelectGearNeutral, "N" },
+        {  1, HmiTouchCommand::DynamicsSelectGearDrive,   "D" },
     }};
-    ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, kStudioSongs[Configuration.MediaTrackIndex % 3u],
-        640.0f, 514.0f, 11.5f, { 0.90f, 0.92f, 0.96f, 0.94f }, TextHorizontalAlign::Center, 0.15f);
-    ModularGaugeComponents::AppendOrientedBar(OutBuffer, 568.0f, 530.0f, 712.0f, 530.0f, 1.0f, { 0.24f, 0.25f, 0.28f, 0.85f }, 0.0f);
-    ModularGaugeComponents::AppendOrientedBar(OutBuffer, 568.0f, 530.0f, 628.0f, 530.0f, 1.4f, { 0.96f, 0.97f, 1.00f, 0.98f }, 0.0f);
-
-    GraphicalInterfaceWidgets::AppendSymmetricSoundwaveStrip(
-        OutBuffer, 640.0f, 568.0f, 388.0f, 42.0f,
-        Reading.ElapsedSeconds, Configuration.MediaPlaying && !Configuration.MediaMuted, Accent);
-
-    // Subtle Shuffle / Playing / Repeat row matching reference studio
-    GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, HmiTouchCommand::ToggleMediaShuffle, 536.0f, 622.0f, 76.0f, 28.0f);
-    GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, HmiTouchCommand::ToggleMediaPlayback, 640.0f, 622.0f, 84.0f, 28.0f);
-    GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, HmiTouchCommand::ToggleMediaRepeat,  744.0f, 622.0f, 76.0f, 28.0f);
-    ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "Shuffle", 536.0f, 622.0f, 10.2f,
-        Configuration.MediaShuffleEnabled ? Accent : RgbaColor{ 0.56f, 0.58f, 0.64f, 0.85f }, TextHorizontalAlign::Center, 0.15f);
-    ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, Configuration.MediaMuted ? "Muted" : (Configuration.MediaPlaying ? "Playing" : "Paused"),
-        640.0f, 622.0f, 10.5f, { 0.84f, 0.86f, 0.92f, 0.92f }, TextHorizontalAlign::Center, 0.15f);
-    ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "Repeat", 744.0f, 622.0f, 10.2f,
-        Configuration.MediaRepeatEnabled ? Accent : RgbaColor{ 0.56f, 0.58f, 0.64f, 0.85f }, TextHorizontalAlign::Center, 0.15f);
-
-    // 5. RIGHT COLUMN: Minimalist Ember L-Turn Corridor + Pulsing Beacon + Total Time
-    GraphicalInterfaceWidgets::AppendMinimalistTurnCorridor(
-        OutBuffer, Typeface, 1048.0f, 368.0f, 340.0f, 456.0f,
-        "Beethovenstr. 4", "1 min", "0h : 50min",
-        Reading.ElapsedSeconds, Accent);
+    for (size_t G = 0u; G < kGears.size(); ++G)
+    {
+        CommandCapsuleDescriptor GB {};
+        GB.CenterX       = 562.0f + static_cast<float>(G) * 52.0f;
+        GB.CenterY       = 562.0f;
+        GB.WidthPx       = 44.0f;
+        GB.HeightPx      = 30.0f;
+        GB.LabelText     = kGears[G].Lbl;
+        GB.FilledPrimary = (Configuration.SelectedGearOverride == kGears[G].Val);
+        GB.AccentTint    = WarmGold;
+        GB.TextScalePx   = 13.0f;
+        GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, kGears[G].Cmd, GB);
+    }
 }
 
 void CenterConsoleHmiEncoder::EncodeCabinClimatePage(
@@ -2925,41 +3001,72 @@ void CenterConsoleHmiEncoder::EncodeCameraTelemetryPage(
     const HmiInteractiveConfiguration& Configuration)
 {
     const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
+    const RgbaColor AmberMark     { 0.92f, 0.48f, 0.10f, 0.96f };
+    const RgbaColor HairlineSteel { 0.24f, 0.26f, 0.30f, 0.82f };
+    const RgbaColor HairlineAmber { 0.46f, 0.31f, 0.16f, 0.58f };
+    constexpr float Cx = 640.0f;
+    constexpr float Cy = 336.0f;
+
     GraphicalInterfaceWidgets::AppendApplicationTopBar(
         OutBuffer, HitRegions_, Typeface, 28.0f, 48.0f, 1224.0f,
-        "Cameras & Parktronic", "3D ControlVehicle optics & concentric ultrasonic radar",
+        "Cameras & Parktronic", "360 Orbital surround radar & live ultrasonic clearance",
         Configuration.HoveredCommand == HmiTouchCommand::AndroidNavigateBack, Accent);
 
-    // Left Matte-Obsidian Ultrasonic Parktronic Radar Card
-    SurfaceContainerDescriptor RadarCard {};
-    RadarCard.CenterX        = 212.0f;
-    RadarCard.CenterY        = 376.0f;
-    RadarCard.WidthPx        = 368.0f;
-    RadarCard.HeightPx       = 544.0f;
-    RadarCard.CornerRadiusPx = 28.0f;
-    RadarCard.PrimaryTint    = { 0.078f, 0.080f, 0.092f, 0.98f };
-    RadarCard.SecondaryTint  = { 0.050f, 0.052f, 0.060f, 1.00f };
-    GraphicalInterfaceWidgets::AppendSurfaceContainer(OutBuffer, RadarCard);
+    // Concentric Orbital Radar Rings + Horizontal Datum Axis Lines
+    RadialArcParameters OuterRing {};
+    OuterRing.CenterX = Cx; OuterRing.CenterY = Cy; OuterRing.InnerRadiusPx = 238.0f; OuterRing.OuterRadiusPx = 239.4f;
+    OuterRing.StartAngleRad = 0.0f; OuterRing.SweepAngleRad = 2.0f * PiConst;
+    OuterRing.StartColor = HairlineSteel; OuterRing.EndColor = HairlineSteel;
+    ModularGaugeComponents::AppendRadialArc(OutBuffer, OuterRing);
 
-    GraphicalInterfaceWidgets::AppendUltrasonicParkRadar(
-        OutBuffer, 212.0f, 356.0f, 146.0f, 0.36f, 0.78f, true, Accent);
-    ModularGaugeComponents::AppendCharacterRun(
-        OutBuffer, Typeface, "Ultrasonic clearance  |  0.6 m rear",
-        212.0f, 598.0f, 12.5f, { 0.84f, 0.86f, 0.92f, 0.92f }, TextHorizontalAlign::Center);
+    RadialArcParameters InnerRing = OuterRing;
+    InnerRing.InnerRadiusPx = 162.0f; InnerRing.OuterRadiusPx = 163.2f;
+    InnerRing.StartColor = HairlineAmber; InnerRing.EndColor = HairlineAmber;
+    ModularGaugeComponents::AppendRadialArc(OutBuffer, InnerRing);
 
-    // Right 3D Surround Optics Viewport
-    ModularGaugeComponents::AppendStudioMeshViewport(
-        OutBuffer, 834.0f, 344.0f, 836.0f, 456.0f, 26.0f, false, 0.20f);
+    ModularGaugeComponents::AppendOrientedBar(OutBuffer, 118.0f, Cy, Cx - 239.0f, Cy, 1.0f, HairlineSteel, 0.0f);
+    ModularGaugeComponents::AppendOrientedBar(OutBuffer, Cx + 239.0f, Cy, 1162.0f, Cy, 1.0f, HairlineSteel, 0.0f);
 
-    const float SteerOffset = Reading.SteeringNormalized * 110.0f;
-    ModularGaugeComponents::AppendQuadraticBezier(
-        OutBuffer, 644.0f, 546.0f, 690.0f + SteerOffset * 0.45f, 410.0f, 736.0f + SteerOffset, 290.0f,
-        3.0f, Accent, { 0.98f, 0.92f, 0.82f, 0.55f });
-    ModularGaugeComponents::AppendQuadraticBezier(
-        OutBuffer, 1024.0f, 546.0f, 978.0f + SteerOffset * 0.45f, 410.0f, 932.0f + SteerOffset, 290.0f,
-        3.0f, Accent, { 0.98f, 0.92f, 0.82f, 0.55f });
+    // Seamless Alpha-Composited 3D ControlVehicle Inside Orbital Rings
+    ModularGaugeComponents::AppendStudioMeshViewport(OutBuffer, Cx, Cy, 760.0f, 500.0f, 0.0f, true, 0.0f);
 
-    static constexpr std::array<const char*, 3u> kCamNames {{ "Rear reversing wide", "Front carbon splitter", "360 overhead drone" }};
+    if (Configuration.CameraSource != CameraViewpointSource::QuarterWheel)
+    {
+        const float SteerOffset = Reading.SteeringNormalized * 110.0f;
+        ModularGaugeComponents::AppendQuadraticBezier(
+            OutBuffer, 490.0f, 520.0f, 535.0f + SteerOffset * 0.45f, 396.0f, 580.0f + SteerOffset, 290.0f,
+            2.6f, Accent, { 0.98f, 0.92f, 0.82f, 0.45f });
+        ModularGaugeComponents::AppendQuadraticBezier(
+            OutBuffer, 790.0f, 520.0f, 745.0f + SteerOffset * 0.45f, 396.0f, 700.0f + SteerOffset, 290.0f,
+            2.6f, Accent, { 0.98f, 0.92f, 0.82f, 0.45f });
+    }
+
+    // 4 Cardinal Orange Triangles
+    ModularGaugeComponents::AppendChevronSignal(OutBuffer, Cx, Cy - 172.0f, 7.0f, 2.2f, 4.5f,  0.5f * PiConst, 1.5f, AmberMark);
+    ModularGaugeComponents::AppendChevronSignal(OutBuffer, Cx, Cy + 172.0f, 7.0f, 2.2f, 4.5f, -0.5f * PiConst, 1.5f, AmberMark);
+    ModularGaugeComponents::AppendChevronSignal(OutBuffer, Cx - 134.0f, Cy, 7.0f, 2.2f, 4.5f, 0.0f,           1.5f, AmberMark);
+    ModularGaugeComponents::AppendChevronSignal(OutBuffer, Cx + 134.0f, Cy, 7.0f, 2.2f, 4.5f, PiConst,        1.5f, AmberMark);
+
+    // Left & Right Swept Curved Wings + Right Callout Tab
+    RadialArcParameters LeftWing {};
+    LeftWing.CenterX = Cx; LeftWing.CenterY = Cy; LeftWing.InnerRadiusPx = 196.0f; LeftWing.OuterRadiusPx = 215.0f;
+    LeftWing.StartAngleRad = 2.38f; LeftWing.SweepAngleRad = 1.52f; LeftWing.RoundCapsEnabled = true;
+    LeftWing.StartColor = { 0.16f, 0.17f, 0.20f, 0.94f }; LeftWing.EndColor = { 0.24f, 0.26f, 0.30f, 0.92f };
+    ModularGaugeComponents::AppendRadialArc(OutBuffer, LeftWing);
+
+    RadialArcParameters RightWing = LeftWing;
+    RightWing.StartAngleRad = -0.76f;
+    ModularGaugeComponents::AppendRadialArc(OutBuffer, RightWing);
+
+    PanelBoxParameters Callout {};
+    Callout.CenterX = Cx + 225.0f; Callout.CenterY = Cy; Callout.WidthPx = 42.0f; Callout.HeightPx = 92.0f;
+    Callout.CornerRadiusPx = 14.0f; Callout.BorderThicknessPx = 1.2f;
+    Callout.PrimaryColor = { 0.16f, 0.17f, 0.20f, 0.94f }; Callout.SecondaryColor = { 0.42f, 0.45f, 0.52f, 0.82f };
+    ModularGaugeComponents::AppendRoundedPanel(OutBuffer, Callout);
+    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, "0.6 m", Cx + 225.0f, Cy - 12.0f, 12.0f, { 0.95f, 0.96f, 0.99f, 0.95f }, TextHorizontalAlign::Center);
+    ModularGaugeComponents::AppendCharacterRun(OutBuffer, Typeface, "CLEAR", Cx + 225.0f, Cy + 8.0f,  9.0f, AmberMark, TextHorizontalAlign::Center, 0.3f);
+
+    static constexpr std::array<const char*, 3u> kCamNames {{ "Rear trajectory", "Front wide", "360 Orbital" }};
     ModularGaugeComponents::AppendCharacterRun(
         OutBuffer, Typeface, kCamNames[static_cast<size_t>(Configuration.CameraSource) % 3u],
         432.0f, 616.0f, 15.5f, { 0.92f, 0.95f, 0.99f, 0.96f }, TextHorizontalAlign::Left);
@@ -2972,7 +3079,7 @@ void CenterConsoleHmiEncoder::EncodeCameraTelemetryPage(
     SwitchCam.LabelText     = "Switch camera angle";
     SwitchCam.FilledPrimary = true;
     SwitchCam.HoveredFocus  = (Configuration.HoveredCommand == HmiTouchCommand::CycleCameraSource);
-    SwitchCam.AccentTint    = Accent;
+    SwitchCam.AccentTint    = AmberMark;
     GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::CycleCameraSource, SwitchCam);
 }
 

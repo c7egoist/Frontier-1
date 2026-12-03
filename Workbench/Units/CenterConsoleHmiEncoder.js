@@ -2623,17 +2623,264 @@ export class CenterConsoleHmiEncoder
 
     encodeVehicleDynamicsPage(buf, typeface, reading, config, accent)
     {
-        // Luxury 5-Zone Matte-Obsidian & Ember Cockpit Studio Overview + Interactive P/R/N/D Gear & Powertrain Bar
+        // Fusion of 91eb7711 (Topographic Dark Contour X-Ray 3D Stage + Amber Mountain Wireframe + Top-Right 4-Tyre TPMS + Bottom Dual Rotary & Gold Dock)
+        // and f4a32b90 (Concentric 25/50/75/100cm Steer-Arc Radar + Dual Roll/Pitch Clinometers + Horizontal KM/H & RPM Segmented Bars)
+        const tSec = reading.elapsedSeconds ?? 0.0;
+        const speedKph = Math.max(0.0, reading.speedKph ?? 0.0);
+        const rpm = Math.max(0.0, reading.engineRpm ?? 0.0);
+        const powerKw = Math.max(0.0, reading.enginePowerKw ?? 0.0);
+        const torqueNm = Math.max(0.0, reading.engineTorqueNm ?? 0.0);
+        const boostKpa = 101.3 + Math.max(0.0, reading.turboBoostBar ?? 0.0) * 100.0;
+        const steerNorm = reading.steeringNormalized ?? 0.0;
+        const steerDeg = Math.round(steerNorm * 32.0 + (config.studioFrontSteerDegrees ?? 0.0) * 0.5);
+        const headingDeg = Math.round(((reading.headingDegrees ?? 117.0) % 360 + 360) % 360);
+        const rollDeg = reading.chassisRollDegrees ?? 0.0;
+        const pitchDeg = reading.chassisPitchDegrees ?? 0.0;
+        const amberGlow = [0.96, 0.58, 0.16, 1.0];
+        const crimsonGlow = [0.94, 0.18, 0.24, 1.0];
+        const warmGold = [0.88, 0.68, 0.36, 1.0];
+
+        // 0. Subtle Topographic Terrain Contour Lines on Full-Bleed Dark Matte Obsidian Canvas
+        for (let c = 0; c < 6; c++)
+        {
+            const yBase = 110.0 + c * 92.0;
+            GaugeComponents.appendQuadraticBezier(
+                buf, 16.0, yBase + 40.0, 340.0, yBase - 46.0 - c * 4.0, 620.0, yBase + 22.0,
+                1.1, [0.22, 0.24, 0.28, 0.24], [0.14, 0.16, 0.20, 0.08]);
+            GaugeComponents.appendQuadraticBezier(
+                buf, 660.0, yBase + 18.0, 960.0, yBase - 38.0 + c * 5.0, 1264.0, yBase + 34.0,
+                1.1, [0.22, 0.24, 0.28, 0.24], [0.14, 0.16, 0.20, 0.08]);
+        }
+
+        // Top Minimal Return Pill
         GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.AndroidNavigateBack, {
-            centerX: 78.0, centerY: 64.0, widthPx: 92.0, heightPx: 34.0,
+            centerX: 74.0, centerY: 58.0, widthPx: 88.0, heightPx: 30.0,
             labelText: "<  Home", hoveredFocus: config.hoveredCommand === HmiCommand.AndroidNavigateBack,
-            accentTint: accent, textScalePx: 12.0,
+            accentTint: warmGold, textScalePx: 11.5,
         });
 
-        // Interactive Powertrain P / R / N / D Gear Selector + Drive Profile + Regen
-        GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
-            centerX: 690.0, centerY: 64.0, widthPx: 1096.0, heightPx: 46.0, cornerRadiusPx: 23.0,
-            primaryTint: [0.092, 0.106, 0.145, 0.94], secondaryTint: [0.068, 0.080, 0.112, 0.96], elevatedShadow: false,
+        // 1. CENTER: Concentric Distance Rings (25cm / 50cm / 75cm / 100cm) + Graduated Steer Arc (f4a32b90...)
+        const radarCx = 640.0, radarCy = 304.0;
+        const ringRadii = [116.0, 148.0, 180.0, 212.0];
+        const ringLabels = ["25cm", "50cm", "75cm", "100cm"];
+        for (let r = 0; r < ringRadii.length; r++)
+        {
+            const rr = ringRadii[r];
+            GaugeComponents.appendCircularArc(buf, {
+                centerX: radarCx, centerY: radarCy,
+                innerRadiusPx: rr - 0.8, outerRadiusPx: rr + 0.8,
+                startAngleRad: 0.0, sweepAngleRad: Math.PI * 2.0,
+                startColor: [0.28, 0.30, 0.35, 0.42 - r * 0.06],
+                endColor: [0.28, 0.30, 0.35, 0.42 - r * 0.06],
+            });
+            GaugeComponents.appendText(buf, typeface, ringLabels[r], radarCx, radarCy - rr + 9.0, 8.2, [0.58, 0.62, 0.70, 0.72], "center");
+        }
+
+        // Crimson/Amber Hatched Proximity Wedge Sector on front-left quadrant when steering or active
+        const wedgeSweep = 0.56 + 0.12 * Math.sin(tSec * 2.2);
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: radarCx, centerY: radarCy,
+            innerRadiusPx: 118.0, outerRadiusPx: 180.0,
+            startAngleRad: -2.45, sweepAngleRad: wedgeSweep,
+            startColor: [0.85, 0.16, 0.22, 0.24], endColor: [0.85, 0.16, 0.22, 0.06],
+        });
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: radarCx, centerY: radarCy,
+            innerRadiusPx: 178.0, outerRadiusPx: 181.0,
+            startAngleRad: -2.45, sweepAngleRad: wedgeSweep,
+            startColor: crimsonGlow, endColor: [0.85, 0.16, 0.22, 0.45],
+        });
+
+        // Top Graduated Steer Scale (-40° .. +40°)
+        const steerArcR = 232.0;
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: radarCx, centerY: radarCy,
+            innerRadiusPx: steerArcR - 1.0, outerRadiusPx: steerArcR + 1.0,
+            startAngleRad: -Math.PI * 0.72, sweepAngleRad: Math.PI * 0.44,
+            startColor: [0.36, 0.38, 0.44, 0.65], endColor: [0.36, 0.38, 0.44, 0.65],
+        });
+        for (let t = -16; t <= 16; t++)
+        {
+            const ang = -Math.PI * 0.5 + (t / 16.0) * 0.68;
+            const maj = (t % 4 === 0);
+            const r0 = steerArcR - (maj ? 9.0 : 5.0);
+            const r1 = steerArcR + 2.0;
+            GaugeComponents.appendOrientedBar(
+                buf,
+                radarCx + Math.cos(ang) * r0, radarCy + Math.sin(ang) * r0,
+                radarCx + Math.cos(ang) * r1, radarCy + Math.sin(ang) * r1,
+                maj ? 1.4 : 0.8, (t === 0) ? [0.96, 0.97, 1.0, 0.9] : [0.58, 0.62, 0.68, 0.65], 0.0);
+        }
+        const steerAng = (Math.max(-36, Math.min(36, steerDeg)) / 36.0) * 0.62;
+        if (Math.abs(steerAng) > 0.02)
+        {
+            GaugeComponents.appendCircularArc(buf, {
+                centerX: radarCx, centerY: radarCy,
+                innerRadiusPx: steerArcR - 10.0, outerRadiusPx: steerArcR,
+                startAngleRad: steerAng >= 0 ? -Math.PI * 0.5 : (-Math.PI * 0.5 + steerAng),
+                sweepAngleRad: Math.abs(steerAng),
+                startColor: crimsonGlow, endColor: amberGlow,
+            });
+        }
+        const needleAng = -Math.PI * 0.5 + steerAng;
+        GaugeComponents.appendOrientedBar(
+            buf,
+            radarCx + Math.cos(needleAng) * 165.0, radarCy + Math.sin(needleAng) * 165.0,
+            radarCx + Math.cos(needleAng) * (steerArcR + 4.0), radarCy + Math.sin(needleAng) * (steerArcR + 4.0),
+            2.0, crimsonGlow, 0.8);
+        GaugeComponents.appendText(buf, typeface, `Steer  ${steerDeg >= 0 ? "+" : ""}${steerDeg} deg`, radarCx, 54.0, 14.0, [0.96, 0.97, 0.99, 0.96], "center", 0.2);
+
+        // Seamless Alpha-Composited 3D X-Ray / Isometric ControlVehicle Showcase in the Center!
+        GaugeComponents.appendStudioMeshViewport(buf, radarCx, 308.0, 740.0, 388.0, 0.0, true, 0.0);
+
+        // Bottom Heading Compass Tape (f4a32b90...)
+        const compY = 484.0;
+        for (let k = -10; k <= 10; k++)
+        {
+            const tx = radarCx + k * 14.0;
+            const maj = (k % 5 === 0);
+            GaugeComponents.appendOrientedBar(buf, tx, compY - (maj ? 8.0 : 4.0), tx, compY + 4.0, maj ? 1.2 : 0.8, [0.56, 0.60, 0.68, 0.7], 0.0);
+        }
+        GaugeComponents.appendOrientedBar(buf, radarCx, compY - 12.0, radarCx, compY + 6.0, 2.4, crimsonGlow, 0.8);
+        const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        const dirLabel = dirs[Math.round(headingDeg / 45.0) % 8];
+        GaugeComponents.appendText(buf, typeface, `${String(headingDeg).padStart(3, "0")} deg ${dirLabel}`, radarCx, 460.0, 13.5, [0.96, 0.97, 0.99, 0.96], "center", 0.2);
+
+        // 2. TOP-LEFT: 3D Amber Wireframe Mountain / Torque-Power Contour + Stacked Telemetry (91eb7711...)
+        const ridgeX = 56.0, ridgeY = 166.0, ridgeW = 224.0;
+        for (let layer = 0; layer < 5; layer++)
+        {
+            const ly = ridgeY - layer * 7.5;
+            const pk = 48.0 - layer * 8.0;
+            const a = 0.82 - layer * 0.13;
+            GaugeComponents.appendQuadraticBezier(
+                buf, ridgeX, ly + 8.0, ridgeX + ridgeW * 0.38, ly - pk, ridgeX + ridgeW * 0.72, ly + 4.0,
+                1.4, [0.94, 0.62, 0.22, a], [0.76, 0.48, 0.16, a * 0.6]);
+            GaugeComponents.appendQuadraticBezier(
+                buf, ridgeX + ridgeW * 0.42, ly + 6.0, ridgeX + ridgeW * 0.70, ly - pk * 0.72, ridgeX + ridgeW, ly + 8.0,
+                1.2, [0.88, 0.56, 0.20, a * 0.85], [0.52, 0.34, 0.14, 0.25]);
+        }
+        GaugeComponents.appendOrientedBar(buf, ridgeX, ridgeY + 14.0, ridgeX + ridgeW, ridgeY + 14.0, 1.0, [0.42, 0.36, 0.28, 0.55], 0.0);
+
+        // Stacked Metrics (Boost kPa / Power kW / Torque Nm)
+        const leftMetrics = [
+            { val: `${boostKpa.toFixed(1)} kPa`, sub: "Inlet / Barometric" },
+            { val: `${Math.round(powerKw)} kW`,  sub: `${Math.round(powerKw * 1.341)} hp  |  800V Output` },
+            { val: `${Math.round(torqueNm)} Nm`, sub: "AWD Torque Vectoring" },
+        ];
+        for (let i = 0; i < leftMetrics.length; i++)
+        {
+            const my = 216.0 + i * 54.0;
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: 68.0, centerY: my - 4.0, widthPx: 14.0, heightPx: 14.0, cornerRadiusPx: 4.0,
+                borderThicknessPx: 1.2, primaryColor: [0.16, 0.14, 0.12, 0.9], secondaryColor: warmGold,
+            });
+            GaugeComponents.appendText(buf, typeface, leftMetrics[i].val, 90.0, my - 5.0, 17.5, [0.95, 0.96, 0.99, 0.98], "left", 0.2);
+            GaugeComponents.appendText(buf, typeface, leftMetrics[i].sub, 90.0, my + 14.0, 10.2, [0.58, 0.62, 0.70, 0.85], "left", 0.15);
+        }
+
+        // 3. TOP-RIGHT: Minimalist Top-Down Car Silhouette with 4 Glowing Amber Tyres + kPa / °C Callouts (91eb7711...)
+        const tyCx = 1126.0, tyCy = 166.0;
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: tyCx, centerY: tyCy, widthPx: 54.0, heightPx: 124.0, cornerRadiusPx: 22.0,
+            borderThicknessPx: 1.2, primaryColor: [0.10, 0.11, 0.14, 0.92], secondaryColor: [0.34, 0.36, 0.42, 0.72],
+        });
+        const cornerCoords = [
+            { x: tyCx - 28.0, y: tyCy - 34.0, tx: tyCx - 42.0, align: "right" },
+            { x: tyCx + 28.0, y: tyCy - 34.0, tx: tyCx + 42.0, align: "left"  },
+            { x: tyCx - 28.0, y: tyCy + 34.0, tx: tyCx - 42.0, align: "right" },
+            { x: tyCx + 28.0, y: tyCy + 34.0, tx: tyCx + 42.0, align: "left"  },
+        ];
+        const corners = reading.corners || [{}, {}, {}, {}];
+        for (let c = 0; c < 4; c++)
+        {
+            const cc = cornerCoords[c];
+            const kpa = Math.round((corners[c]?.pressureBar ?? 2.54) * 100.0);
+            const degC = Math.round(corners[c]?.treadTempCelsius ?? 28.0);
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: cc.x, centerY: cc.y, widthPx: 11.0, heightPx: 26.0, cornerRadiusPx: 4.0,
+                primaryColor: amberGlow, secondaryColor: [0.80, 0.36, 0.08, 1.0], glowRadiusPx: 6.0,
+            });
+            GaugeComponents.appendText(buf, typeface, `${kpa} kPa`, cc.tx, cc.y - 7.0, 11.8, [0.94, 0.95, 0.98, 0.95], cc.align);
+            GaugeComponents.appendText(buf, typeface, `${degC} C`, cc.tx, cc.y + 9.0, 10.5, [0.72, 0.76, 0.82, 0.86], cc.align);
+        }
+
+        // 4. MIDDLE-RIGHT: Dual Circular Roll & Pitch Clinometer Dials + Drive Mode Badge (f4a32b90...)
+        const clinoDials = [
+            { cy: 318.0, label: "ROLL",  angDeg: rollDeg,  rearView: true },
+            { cy: 422.0, label: "PITCH", angDeg: pitchDeg, rearView: false },
+        ];
+        for (const cd of clinoDials)
+        {
+            const cx = 1166.0, r = 42.0;
+            GaugeComponents.appendCircularArc(buf, {
+                centerX: cx, centerY: cd.cy, innerRadiusPx: r - 1.5, outerRadiusPx: r,
+                startAngleRad: 0.0, sweepAngleRad: Math.PI * 2.0,
+                startColor: [0.30, 0.33, 0.38, 0.85], endColor: [0.30, 0.33, 0.38, 0.85],
+            });
+            // Tilted red horizon bar
+            const rad = (cd.angDeg * Math.PI) / 180.0;
+            GaugeComponents.appendOrientedBar(
+                buf, cx - Math.cos(rad) * (r - 6.0), cd.cy - Math.sin(rad) * (r - 6.0),
+                cx + Math.cos(rad) * (r - 6.0), cd.cy + Math.sin(rad) * (r - 6.0),
+                1.6, crimsonGlow, 0.6);
+            // Compact vehicle silhouette box inside clinometer
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: cx, centerY: cd.cy - 4.0, widthPx: cd.rearView ? 32.0 : 48.0, heightPx: 18.0, cornerRadiusPx: 6.0,
+                borderThicknessPx: 1.2, primaryColor: [0.16, 0.18, 0.22, 0.9], secondaryColor: [0.88, 0.90, 0.95, 0.9],
+            });
+            GaugeComponents.appendText(buf, typeface, `${cd.label} ${cd.angDeg >= 0 ? "+" : ""}${cd.angDeg.toFixed(1)} deg`, cx - 54.0, cd.cy, 10.5, [0.80, 0.84, 0.90, 0.90], "right");
+        }
+
+        // 5. BOTTOM FLOATING DOCK: Dual Crescent Rotary Gauges + Segmented KM/H & RPM Bars + Gold P/R/N/D Centerpiece
+        // Bottom-Left Crescent Rotary Speedo + Horizontal Segmented KM/H Bar
+        const lDialX = 112.0, lDialY = 582.0;
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: lDialX, centerY: lDialY, innerRadiusPx: 40.0, outerRadiusPx: 50.0,
+            startAngleRad: Math.PI * 0.36, sweepAngleRad: Math.PI * 1.28,
+            startColor: [0.92, 0.94, 0.98, 0.92], endColor: [0.36, 0.40, 0.46, 0.45], roundCaps: true,
+        });
+        GaugeComponents.appendText(buf, typeface, `${Math.round(speedKph)}`, lDialX + 6.0, lDialY - 6.0, 20.0, [0.97, 0.98, 1.0, 1.0], "center");
+        GaugeComponents.appendText(buf, typeface, "KM/H", lDialX + 6.0, lDialY + 14.0, 9.5, [0.68, 0.72, 0.80, 0.88], "center");
+        const kphNorm = Math.min(1.0, speedKph / 240.0);
+        for (let s = 0; s < 16; s++)
+        {
+            const sx = 184.0 + s * 9.5;
+            const on = (s / 16.0) <= kphNorm;
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: sx, centerY: 598.0, widthPx: 6.5, heightPx: 14.0, cornerRadiusPx: 1.5,
+                primaryColor: on ? crimsonGlow : [0.22, 0.24, 0.28, 0.75],
+                secondaryColor: on ? amberGlow : [0.18, 0.20, 0.24, 0.75],
+            });
+        }
+        GaugeComponents.appendText(buf, typeface, "0          100          200", 256.0, 578.0, 9.2, [0.64, 0.68, 0.76, 0.85], "center");
+
+        // Bottom-Right Crescent Rotary RPM + Horizontal Segmented RPM Bar
+        const rDialX = 1168.0, rDialY = 582.0;
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: rDialX, centerY: rDialY, innerRadiusPx: 40.0, outerRadiusPx: 50.0,
+            startAngleRad: -Math.PI * 0.64, sweepAngleRad: Math.PI * 1.28,
+            startColor: [0.36, 0.40, 0.46, 0.45], endColor: [0.92, 0.94, 0.98, 0.92], roundCaps: true,
+        });
+        GaugeComponents.appendText(buf, typeface, `${Math.round(rpm)}`, rDialX - 6.0, rDialY - 6.0, 17.0, [0.97, 0.98, 1.0, 1.0], "center");
+        GaugeComponents.appendText(buf, typeface, "RPM", rDialX - 6.0, rDialY + 14.0, 9.5, [0.68, 0.72, 0.80, 0.88], "center");
+        const rpmNorm = Math.min(1.0, rpm / 8000.0);
+        for (let s = 0; s < 16; s++)
+        {
+            const sx = 954.0 + s * 9.5;
+            const on = (s / 16.0) <= rpmNorm;
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: sx, centerY: 598.0, widthPx: 6.5, heightPx: 14.0, cornerRadiusPx: 1.5,
+                primaryColor: on ? crimsonGlow : [0.22, 0.24, 0.28, 0.75],
+                secondaryColor: on ? amberGlow : [0.18, 0.20, 0.24, 0.75],
+            });
+        }
+        GaugeComponents.appendText(buf, typeface, "2      4      6      8", 1026.0, 578.0, 9.2, [0.64, 0.68, 0.76, 0.85], "center");
+
+        // Bottom-Center Glowing Gold Gear Selector Crest (91eb7711...) + Drive Mode Chips
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 562.0, widthPx: 236.0, heightPx: 44.0, cornerRadiusPx: 14.0,
+            borderThicknessPx: 1.4, primaryColor: [0.28, 0.20, 0.10, 0.86], secondaryColor: warmGold, glowRadiusPx: 12.0,
         });
         const gears = [
             { val: 0,  cmd: HmiCommand.DynamicsSelectGearP, lbl: "P" },
@@ -2646,11 +2893,12 @@ export class CenterConsoleHmiEncoder
         {
             const gr = gears[g];
             GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, gr.cmd, {
-                centerX: 196.0 + g * 52.0, centerY: 64.0, widthPx: 44.0, heightPx: 32.0,
+                centerX: 562.0 + g * 52.0, centerY: 562.0, widthPx: 44.0, heightPx: 30.0,
                 labelText: gr.lbl, filledPrimary: curGear === gr.val,
-                hoveredFocus: config.hoveredCommand === gr.cmd, accentTint: accent, textScalePx: 13.0,
+                hoveredFocus: config.hoveredCommand === gr.cmd, accentTint: warmGold, textScalePx: 13.0,
             });
         }
+
         const modes = [
             { p: 0, cmd: HmiCommand.SelectDriveComfort, lbl: "Comfort" },
             { p: 1, cmd: HmiCommand.SelectDriveSport,   lbl: "Sport" },
@@ -2662,94 +2910,21 @@ export class CenterConsoleHmiEncoder
             const md = modes[m];
             GraphicalInterfaceWidgets.appendFilterChip(
                 buf, this.hitRegions, typeface, md.cmd,
-                454.0 + m * 98.0, 64.0, 88.0, 32.0, md.lbl,
-                config.driveProfile === md.p, config.hoveredCommand === md.cmd, accent);
+                436.0 + m * 86.0, 614.0, 78.0, 28.0, md.lbl,
+                config.driveProfile === md.p, config.hoveredCommand === md.cmd, warmGold);
         }
-        const regenNames = ["Regen: Low", "Regen: Std", "Regen: 1-Pedal"];
+        const regenNames = ["Regen: Low", "Regen: Std", "1-Pedal"];
         const steerNames = ["Steer: Light", "Steer: Sport", "Steer: Track"];
         GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.DynamicsCycleRegen, {
-            centerX: 916.0, centerY: 64.0, widthPx: 142.0, heightPx: 32.0,
+            centerX: 794.0, centerY: 614.0, widthPx: 102.0, heightPx: 28.0,
             labelText: regenNames[(config.regenLevel ?? 2) % 3],
-            selectedActive: (config.regenLevel ?? 2) > 0, accentTint: accent, textScalePx: 11.5,
+            selectedActive: (config.regenLevel ?? 2) > 0, accentTint: warmGold, textScalePx: 10.5,
         });
         GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.DynamicsCycleSteerWeight, {
-            centerX: 1086.0, centerY: 64.0, widthPx: 142.0, heightPx: 32.0,
+            centerX: 902.0, centerY: 614.0, widthPx: 102.0, heightPx: 28.0,
             labelText: steerNames[(config.steeringWeightMode ?? 1) % 3],
-            selectedActive: true, accentTint: accent, textScalePx: 11.5,
+            selectedActive: true, accentTint: warmGold, textScalePx: 10.5,
         });
-
-        // 1. TOP-LEFT: Feather Crescent Speedometer + Circular Reserve Sub-Ring
-        GraphicalInterfaceWidgets.appendFeatherCrescentSpeedo(
-            buf, typeface, 224.0, 206.0, 110.0,
-            reading.speedKph ?? 0.0, 260.0, reading.fuelLevel01 ?? 0.78, accent);
-
-        // 2. BOTTOM-LEFT: Ultrasonic Parktronic Top-Down Radar
-        GraphicalInterfaceWidgets.appendUltrasonicParkRadar(
-            buf, 224.0, 492.0, 122.0, 0.34, 0.72, true, accent);
-
-        // 3. TOP-CENTER: Sculpted Seat & 15-Segment Dashed Thermal Arc Medallion
-        GraphicalInterfaceWidgets.appendSeatClimateMedallion(
-            buf, this.hitRegions, typeface, 640.0, 212.0, 84.0,
-            config.driverCabinCelsius, config.driverSeatHeatLevel, config.blowerFanLevel,
-            HmiCommand.DriverTempDown, HmiCommand.DriverTempUp, HmiCommand.ToggleSeatHeatLeft,
-            config.hoveredCommand === HmiCommand.DriverTempDown,
-            config.hoveredCommand === HmiCommand.DriverTempUp,
-            accent);
-
-        // 4. BOTTOM-CENTER: Luxury Entertainment Medallion + Symmetric 56-Bar Soundwave
-        GaugeComponents.appendText(buf, typeface, "Entertainment", 640.0, 344.0, 15.0, [0.94, 0.95, 0.98, 0.96], "center", 0.15);
-        GaugeComponents.appendText(buf, typeface, "Lossless Bluetooth Studio", 640.0, 362.0, 10.0, [0.64, 0.67, 0.74, 0.88], "center", 0.15);
-
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 640.0, centerY: 436.0, widthPx: 112.0, heightPx: 112.0, cornerRadiusPx: 56.0,
-            borderThicknessPx: 1.2, primaryColor: [0.125, 0.130, 0.145, 0.96], secondaryColor: [0.22, 0.23, 0.26, 0.65],
-        });
-        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.MediaPlayPause, 640.0, 436.0, 112.0, 112.0);
-
-        GaugeComponents.appendOrientedBar(buf, 636.0, 426.0, 636.0, 404.0, 1.5, [0.95, 0.96, 0.99, 0.95], 0.0);
-        GaugeComponents.appendOrientedBar(buf, 649.0, 423.0, 649.0, 401.0, 1.5, [0.95, 0.96, 0.99, 0.95], 0.0);
-        GaugeComponents.appendOrientedBar(buf, 636.0, 404.0, 649.0, 401.0, 2.0, [0.95, 0.96, 0.99, 0.95], 0.0);
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 632.5, centerY: 427.0, widthPx: 8.5, heightPx: 6.5, cornerRadiusPx: 3.2,
-            primaryColor: [0.95, 0.96, 0.99, 0.95], secondaryColor: [0.95, 0.96, 0.99, 0.95],
-        });
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 645.5, centerY: 424.0, widthPx: 8.5, heightPx: 6.5, cornerRadiusPx: 3.2,
-            primaryColor: [0.95, 0.96, 0.99, 0.95], secondaryColor: [0.95, 0.96, 0.99, 0.95],
-        });
-        GaugeComponents.appendText(buf, typeface, "15 Songs ( 1h : 2min )", 640.0, 456.0, 9.8, [0.78, 0.80, 0.85, 0.90], "center", 0.1);
-
-        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.MediaPrevTrack, 524.0, 468.0, 44.0, 36.0);
-        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.MediaNextTrack, 756.0, 468.0, 44.0, 36.0);
-        GaugeComponents.appendText(buf, typeface, "|<", 524.0, 468.0, 13.0, [0.90, 0.92, 0.96, 0.92], "center");
-        GaugeComponents.appendText(buf, typeface, ">|", 756.0, 468.0, 13.0, [0.90, 0.92, 0.96, 0.92], "center");
-
-        const trk = kAudioPlaylist[config.mediaTrackIndex % kAudioPlaylist.length];
-        GaugeComponents.appendText(buf, typeface, `${trk.title} - ${trk.artist}`, 640.0, 514.0, 11.5, [0.90, 0.92, 0.96, 0.94], "center", 0.15);
-        GaugeComponents.appendOrientedBar(buf, 568.0, 530.0, 712.0, 530.0, 1.0, [0.24, 0.25, 0.28, 0.85], 0.0);
-        GaugeComponents.appendOrientedBar(buf, 568.0, 530.0, 568.0 + 144.0 * (config.mediaTrackProgress01 ?? 0.38), 530.0, 1.4, [0.96, 0.97, 1.0, 0.98], 0.0);
-
-        GraphicalInterfaceWidgets.appendSymmetricSoundwaveStrip(
-            buf, 640.0, 568.0, 388.0, 42.0,
-            reading.elapsedSeconds ?? 0.0, config.mediaPlaying && !config.mediaMuted, accent);
-        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.ToggleMediaShuffle, 536.0, 622.0, 76.0, 28.0);
-        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.MediaPlayPause,     640.0, 622.0, 84.0, 28.0);
-        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.ToggleMediaRepeat,  744.0, 622.0, 76.0, 28.0);
-        GaugeComponents.appendText(
-            buf, typeface, "Shuffle", 536.0, 622.0, 10.2,
-            config.mediaShuffleEnabled ? accent : [0.56, 0.58, 0.64, 0.85], "center", 0.15);
-        GaugeComponents.appendText(
-            buf, typeface, config.mediaMuted ? "Muted" : (config.mediaPlaying ? "Playing" : "Paused"),
-            640.0, 622.0, 10.5, [0.84, 0.86, 0.92, 0.92], "center", 0.15);
-        GaugeComponents.appendText(
-            buf, typeface, "Repeat", 744.0, 622.0, 10.2,
-            config.mediaRepeatEnabled ? accent : [0.56, 0.58, 0.64, 0.85], "center", 0.15);
-
-        // 5. RIGHT COLUMN: Minimalist Ember L-Turn Corridor + Pulsing Beacon + Total Time
-        GraphicalInterfaceWidgets.appendMinimalistTurnCorridor(
-            buf, typeface, 1048.0, 368.0, 340.0, 456.0,
-            "Beethovenstr. 4", "1 min", "0h : 50min",
-            reading.elapsedSeconds ?? 0.0, accent);
     }
 
     encodeCabinClimatePage(buf, typeface, reading, config, accent)
@@ -2807,39 +2982,132 @@ export class CenterConsoleHmiEncoder
 
     encodeCameraTelemetryPage(buf, typeface, reading, config, accent)
     {
+        // Exact Full-Bleed Orbital Parktronic Radar Surround Showcase matching 3821dd9a8488ef68b1ff380fc3b472c6.jpg
+        const cx = 640.0, cy = 336.0;
+        const amberMark = [0.92, 0.48, 0.10, 0.96];
+        const hairlineSteel = [0.24, 0.26, 0.30, 0.82];
+        const hairlineAmber = [0.46, 0.31, 0.16, 0.58];
+
+        // Top Bar (subtle, transparent, zero heavy header box)
         GraphicalInterfaceWidgets.appendApplicationTopBar(
             buf, this.hitRegions, typeface, 28.0, 48.0, 1224.0,
-            "Cameras & Parktronic", "3D ControlVehicle optics & concentric ultrasonic radar",
+            "Cameras & Parktronic", "360 Orbital surround radar & live ultrasonic clearance",
             config.hoveredCommand === HmiCommand.AndroidNavigateBack, HmiCommand.AndroidNavigateBack, accent);
 
-        GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
-            centerX: 212.0, centerY: 376.0, widthPx: 368.0, heightPx: 544.0, cornerRadiusPx: 28.0,
-            primaryTint: [0.078, 0.080, 0.092, 0.98], secondaryTint: [0.050, 0.052, 0.060, 1.0],
+        // Soft matte radial halo behind the orbital vehicle
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: cx, centerY: cy, widthPx: 420.0, heightPx: 420.0, cornerRadiusPx: 210.0,
+            gradientMode: 3.0,
+            primaryColor: [0.12, 0.13, 0.16, 0.55], secondaryColor: [0.03, 0.035, 0.045, 0.0],
         });
-        GraphicalInterfaceWidgets.appendUltrasonicParkRadar(buf, 212.0, 356.0, 146.0, 0.36, 0.78, true, accent);
-        GaugeComponents.appendText(buf, typeface, "Ultrasonic clearance  |  0.6 m rear", 212.0, 598.0, 12.5, [0.84, 0.86, 0.92, 0.92], "center");
 
-        GaugeComponents.appendStudioMeshViewport(buf, 834.0, 344.0, 836.0, 456.0, 26.0, false, 0.20);
-        const steerOff = (reading.steeringNormalized ?? 0.0) * 110.0;
-        GaugeComponents.appendQuadraticBezier(
-            buf, 644.0, 546.0, 690.0 + steerOff * 0.45, 410.0, 736.0 + steerOff, 290.0,
-            3.0, accent, [0.98, 0.92, 0.82, 0.55]);
-        GaugeComponents.appendQuadraticBezier(
-            buf, 1024.0, 546.0, 978.0 + steerOff * 0.45, 410.0, 932.0 + steerOff, 290.0,
-            3.0, accent, [0.98, 0.92, 0.82, 0.55]);
+        // Outer & Inner Concentric Orbital Rings
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: cx, centerY: cy, innerRadiusPx: 238.0, outerRadiusPx: 239.4,
+            startAngleRad: 0.0, sweepAngleRad: Math.PI * 2.0,
+            startColor: hairlineSteel, endColor: hairlineSteel,
+        });
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: cx, centerY: cy, innerRadiusPx: 162.0, outerRadiusPx: 163.2,
+            startAngleRad: 0.0, sweepAngleRad: Math.PI * 2.0,
+            startColor: hairlineAmber, endColor: hairlineAmber,
+        });
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: cx, centerY: cy, innerRadiusPx: 188.0, outerRadiusPx: 189.0,
+            startAngleRad: 2.05, sweepAngleRad: 2.18,
+            startColor: [0.22, 0.24, 0.28, 0.55], endColor: [0.22, 0.24, 0.28, 0.55],
+        });
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: cx, centerY: cy, innerRadiusPx: 188.0, outerRadiusPx: 189.0,
+            startAngleRad: -1.09, sweepAngleRad: 2.18,
+            startColor: [0.22, 0.24, 0.28, 0.55], endColor: [0.22, 0.24, 0.28, 0.55],
+        });
 
+        // Horizontal Datum Axis Lines + Terminal Square Ticks (---[]      []---)
+        GaugeComponents.appendOrientedBar(buf, 118.0, cy, cx - 239.0, cy, 1.0, hairlineSteel, 0.0);
+        GaugeComponents.appendOrientedBar(buf, cx + 239.0, cy, 1162.0, cy, 1.0, hairlineSteel, 0.0);
+        for (const tx of [118.0, cx - 239.0, cx + 239.0, 1162.0])
+        {
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: tx, centerY: cy, widthPx: 5.0, heightPx: 5.0, cornerRadiusPx: 1.0,
+                primaryColor: [0.36, 0.38, 0.44, 0.90], secondaryColor: [0.36, 0.38, 0.44, 0.90],
+            });
+        }
+
+        // Seamless Alpha-Composited 3D ControlVehicle Centered Inside the Orbital HUD!
+        GaugeComponents.appendStudioMeshViewport(buf, cx, cy, 760.0, 500.0, 0.0, true, 0.0);
+
+        // Steering Trajectory Guides when in Front Wide (0) or Rear Trajectory (1)
+        const camSrc = config.cameraSource ?? 2;
+        if (camSrc === 0 || camSrc === 1)
+        {
+            const steerOff = (reading.steeringNormalized ?? 0.0) * 110.0;
+            GaugeComponents.appendQuadraticBezier(
+                buf, 490.0, 520.0, 535.0 + steerOff * 0.45, 396.0, 580.0 + steerOff, 290.0,
+                2.6, accent, [0.98, 0.92, 0.82, 0.45]);
+            GaugeComponents.appendQuadraticBezier(
+                buf, 790.0, 520.0, 745.0 + steerOff * 0.45, 396.0, 700.0 + steerOff, 290.0,
+                2.6, accent, [0.98, 0.92, 0.82, 0.45]);
+        }
+
+        // 4 Cardinal Orange Alignment Triangles (N / S / W / E) around the vehicle
+        GaugeComponents.appendChevronSignal(buf, cx, cy - 172.0, 7.0, 2.2, 4.5, Math.PI * 0.5, 1.5, amberMark);
+        GaugeComponents.appendChevronSignal(buf, cx, cy + 172.0, 7.0, 2.2, 4.5, -Math.PI * 0.5, 1.5, amberMark);
+        GaugeComponents.appendChevronSignal(buf, cx - 134.0, cy, 7.0, 2.2, 4.5, 0.0, 1.5, amberMark);
+        GaugeComponents.appendChevronSignal(buf, cx + 134.0, cy, 7.0, 2.2, 4.5, Math.PI, 1.5, amberMark);
+
+        // Left Sleek Swept Curved Crescent Wing
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: cx, centerY: cy, innerRadiusPx: 196.0, outerRadiusPx: 215.0,
+            startAngleRad: 2.38, sweepAngleRad: 1.52,
+            startColor: [0.16, 0.17, 0.20, 0.94], endColor: [0.24, 0.26, 0.30, 0.92], roundCaps: true,
+        });
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: cx, centerY: cy, innerRadiusPx: 214.0, outerRadiusPx: 215.8,
+            startAngleRad: 2.38, sweepAngleRad: 1.52,
+            startColor: [0.46, 0.49, 0.56, 0.85], endColor: [0.34, 0.37, 0.42, 0.85],
+        });
+
+        // Right Notched Curved Wing + Telemetry Callout Tab (3821dd9a...)
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: cx, centerY: cy, innerRadiusPx: 196.0, outerRadiusPx: 215.0,
+            startAngleRad: -0.76, sweepAngleRad: 1.52,
+            startColor: [0.24, 0.26, 0.30, 0.92], endColor: [0.16, 0.17, 0.20, 0.94], roundCaps: true,
+        });
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: cx, centerY: cy, innerRadiusPx: 214.0, outerRadiusPx: 215.8,
+            startAngleRad: -0.76, sweepAngleRad: 1.52,
+            startColor: [0.46, 0.49, 0.56, 0.85], endColor: [0.34, 0.37, 0.42, 0.85],
+        });
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: cx + 225.0, centerY: cy, widthPx: 42.0, heightPx: 92.0, cornerRadiusPx: 14.0,
+            borderThicknessPx: 1.2, primaryColor: [0.16, 0.17, 0.20, 0.94], secondaryColor: [0.42, 0.45, 0.52, 0.82],
+        });
+        GaugeComponents.appendText(buf, typeface, "0.6 m", cx + 225.0, cy - 12.0, 12.0, [0.95, 0.96, 0.99, 0.95], "center");
+        GaugeComponents.appendText(buf, typeface, "CLEAR", cx + 225.0, cy + 8.0, 9.0, amberMark, "center", 0.3);
+
+        // Subtle Orbital Star/Sensor Micro Dots
+        for (const [dx, dy, dr] of [[496, 108, 3.0], [824, 118, 2.2], [446, 540, 2.8], [866, 526, 3.4], [1106, 464, 3.2]])
+        {
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: dx, centerY: dy, widthPx: dr * 2.0, heightPx: dr * 2.0, cornerRadiusPx: dr,
+                primaryColor: [0.32, 0.34, 0.40, 0.72], secondaryColor: [0.32, 0.34, 0.40, 0.72],
+            });
+        }
+
+        // Clean Floating Camera Angle Pills along the bottom
         const views = [
             { src: 0, cmd: HmiCommand.CameraSourceFront,    label: "Front wide" },
             { src: 1, cmd: HmiCommand.CameraSourceRear,     label: "Rear trajectory" },
-            { src: 2, cmd: HmiCommand.CameraSourceBirdsEye, label: "360 Top-down" },
+            { src: 2, cmd: HmiCommand.CameraSourceBirdsEye, label: "360 Orbital" },
         ];
         for (let i = 0; i < 3; i++)
         {
             const v = views[i];
             GraphicalInterfaceWidgets.appendFilterChip(
                 buf, this.hitRegions, typeface, v.cmd,
-                530.0 + i * 240.0, 614.0, 212.0, 42.0, v.label,
-                config.cameraSource === v.src, config.hoveredCommand === v.cmd, accent);
+                404.0 + i * 236.0, 616.0, 206.0, 38.0, v.label,
+                camSrc === v.src, config.hoveredCommand === v.cmd, amberMark);
         }
     }
 

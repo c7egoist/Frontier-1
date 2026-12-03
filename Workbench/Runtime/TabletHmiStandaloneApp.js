@@ -58,6 +58,7 @@ class TabletHmiStandaloneApp
             clusterTheme: 4,
             activePage: HmiPageId.AppLauncherHome,
             driveProfile: 1,
+            cameraSource: 2,
             widgetLayout: 2,
             driverCabinCelsius: 20.5,
             passengerCabinCelsius: 21.5,
@@ -268,6 +269,10 @@ class TabletHmiStandaloneApp
                 return px > 416.0 && px < 1252.0 && py > 104.0 && py < 540.0;
             if (this.config.activePage === HmiPageId.TyreDiagnosticsApp)
                 return px > 360.0 && px < 920.0 && py > 116.0 && py < 556.0;
+            if (this.config.activePage === HmiPageId.CameraTelemetry)
+                return px > 240.0 && px < 1040.0 && py > 110.0 && py < 580.0;
+            if (this.config.activePage === HmiPageId.VehicleDynamics)
+                return px > 250.0 && px < 1030.0 && py > 120.0 && py < 520.0;
             return false;
         };
 

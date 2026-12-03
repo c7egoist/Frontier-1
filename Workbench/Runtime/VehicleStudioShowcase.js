@@ -1034,6 +1034,7 @@ export class VehicleStudioShowcase
         if (page === HmiPageId.AppLauncherHome && !config.launcherAllAppsOpen) return true;
         return (
             page === HmiPageId.VehicleCustomizerApp ||
+            page === HmiPageId.VehicleDynamics ||
             page === HmiPageId.CabinClimate ||
             page === HmiPageId.CameraTelemetry ||
             page === HmiPageId.ArcadeRacerApp ||
@@ -1374,6 +1375,17 @@ export class VehicleStudioShowcase
             fovDeg         = 25.0;
             viewportAspect = 640.0 / 440.0;
         }
+        else if (page === HmiPageId.VehicleDynamics)
+        {
+            floorMode      = 1; // Seamless transparent isometric stage over topographic dark contour backdrop
+            xrayCabin      = true;
+            goalYaw        = 0.74 + userYaw;
+            goalPitch      = Math.max(0.16, Math.min(1.38, 0.44 + userPitch));
+            goalDist       = 8.35;
+            goalTarget     = [0.02, 0.0, 0.68];
+            fovDeg         = 24.0;
+            viewportAspect = 820.0 / 430.0;
+        }
         else if (page === HmiPageId.CabinClimate)
         {
             floorMode      = 6;
@@ -1387,13 +1399,13 @@ export class VehicleStudioShowcase
         }
         else if (page === HmiPageId.CameraTelemetry)
         {
-            floorMode      = 4;
-            viewportAspect = 836.0 / 456.0;
-            const src = config.cameraSource ?? 1;
-            if (src === 0)      { goalYaw = 0.42;            goalPitch = 0.24; goalDist = 8.2; goalTarget = [0.6, 0.0, 0.72]; }
-            else if (src === 2) { goalYaw = Math.PI * 0.5;   goalPitch = 1.36; goalDist = 8.8; goalTarget = [0.0, 0.0, 0.60]; }
-            else                { goalYaw = Math.PI - 0.42;  goalPitch = 0.24; goalDist = 8.2; goalTarget = [-0.4, 0.0, 0.72]; }
-            fovDeg = 28.0;
+            floorMode      = 1; // Seamless matte-obsidian alpha-composited stage inside orbital radar rings
+            viewportAspect = 760.0 / 500.0;
+            const src = config.cameraSource ?? 2;
+            if (src === 0)      { goalYaw = 0.42 + userYaw;           goalPitch = Math.max(0.12, Math.min(1.42, 0.30 + userPitch)); goalDist = 8.1; goalTarget = [0.35, 0.0, 0.72]; }
+            else if (src === 1) { goalYaw = Math.PI - 0.42 + userYaw; goalPitch = Math.max(0.12, Math.min(1.42, 0.28 + userPitch)); goalDist = 8.1; goalTarget = [-0.30, 0.0, 0.72]; }
+            else                { goalYaw = Math.PI * 0.5 + userYaw;  goalPitch = Math.max(0.45, Math.min(1.52, 1.48 + userPitch)); goalDist = 8.6; goalTarget = [0.0, 0.0, 0.56]; }
+            fovDeg = 24.0;
         }
         else if (page === HmiPageId.ArcadeRacerApp)
         {

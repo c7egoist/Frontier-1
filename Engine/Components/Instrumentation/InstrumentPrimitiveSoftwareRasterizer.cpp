@@ -951,6 +951,17 @@ void RenderControlVehicleStudioRgba8(
         FovDeg     = 24.0f;
         ViewAspect = 540.0f / 420.0f;
     }
+    else if (Config.ActivePage == HmiPageCategory::VehicleDynamics)
+    {
+        FloorMode  = 1;
+        XrayCabin  = true;
+        Yaw        = 0.74f + Config.VehicleStudioYawRad;
+        Pitch      = std::clamp(0.44f + Config.VehicleStudioPitchRad, 0.16f, 1.38f);
+        Dist       = 8.35f;
+        Target     = { 0.02f, 0.0f, 0.68f };
+        FovDeg     = 24.0f;
+        ViewAspect = 740.0f / 388.0f;
+    }
     else if (Config.ActivePage == HmiPageCategory::CabinClimate)
     {
         FloorMode  = 6;
@@ -964,13 +975,30 @@ void RenderControlVehicleStudioRgba8(
     }
     else if (Config.ActivePage == HmiPageCategory::CameraTelemetry)
     {
-        FloorMode  = 4;
-        Yaw        = 3.14159265f - 0.42f;
-        Pitch      = 0.24f;
-        Dist       = 8.20f;
-        Target     = { -0.40f, 0.0f, 0.72f };
-        FovDeg     = 28.0f;
-        ViewAspect = 836.0f / 456.0f;
+        FloorMode  = 1;
+        ViewAspect = 760.0f / 500.0f;
+        if (Config.CameraSource == CameraViewpointSource::FrontSplitter)
+        {
+            Yaw    = 0.42f + Config.VehicleStudioYawRad;
+            Pitch  = std::clamp(0.30f + Config.VehicleStudioPitchRad, 0.12f, 1.42f);
+            Dist   = 8.10f;
+            Target = { 0.35f, 0.0f, 0.72f };
+        }
+        else if (Config.CameraSource == CameraViewpointSource::RearReverse)
+        {
+            Yaw    = 3.14159265f - 0.42f + Config.VehicleStudioYawRad;
+            Pitch  = std::clamp(0.28f + Config.VehicleStudioPitchRad, 0.12f, 1.42f);
+            Dist   = 8.10f;
+            Target = { -0.30f, 0.0f, 0.72f };
+        }
+        else
+        {
+            Yaw    = 1.57079633f + Config.VehicleStudioYawRad;
+            Pitch  = std::clamp(1.48f + Config.VehicleStudioPitchRad, 0.45f, 1.52f);
+            Dist   = 8.60f;
+            Target = { 0.0f, 0.0f, 0.56f };
+        }
+        FovDeg = 24.0f;
     }
     else if (Config.ActivePage == HmiPageCategory::ArcadeRacerApp)
     {
