@@ -3,6 +3,7 @@
 ============================================================================================================================================*/
 // True WebGPU WGSL PBR Renderer: 7 Robots, Real Dual-Wheel Swapping, Height/Width Paint Gantry, Water Polish Gloss & Crane Humanoid
 
+import { TyreCompoundCatalog } from "./RobotBayKinematics.js";
 import {
     BayAxleMounts,
     decodeFaceArchive,
@@ -210,25 +211,26 @@ export class WebGpuRobotBayRenderer
         ]);
 
         const bodyArch = decodeFaceArchive(bodyBytes);
-        const rimArch  = decodeFaceArchive(rimBytes);
-        const tyreArch = decodeFaceArchive(tyreBytes);
+        this.rimArch   = decodeFaceArchive(rimBytes);
+        this.tyreArch  = decodeFaceArchive(tyreBytes);
 
         const openSet   = buildVehicleBodyWithHood(bodyArch, 0.72);
         const closedSet = buildVehicleBodyWithHood(bodyArch, 0.0);
+        const initSpec  = TyreCompoundCatalog[1];
 
-        // Build local-origin wheels in BOTH styles (0 = Stock Silver, 1 = Motorsport Gold) for FL/FR/RL/RR
         this.staticStreams = {
             bayEnv: buildStaticBayEnvironmentVerts(),
             body: openSet.bodyVerts,
             hoodOpen: openSet.hoodVerts,
             hoodClosed: closedSet.hoodVerts,
-            wheelLeftStock:  buildLocalWheelVerts(rimArch, tyreArch, false, 0),
-            wheelLeftGold:   buildLocalWheelVerts(rimArch, tyreArch, false, 1),
-            wheelRightStock: buildLocalWheelVerts(rimArch, tyreArch, true, 0),
-            wheelRightGold:  buildLocalWheelVerts(rimArch, tyreArch, true, 1),
+            wheelLeftStock:  buildLocalWheelVerts(this.rimArch, this.tyreArch, false, [0.68, 0.72, 0.78], [0.14, 0.12, 0.11]),
+            wheelLeftGold:   buildLocalWheelVerts(this.rimArch, this.tyreArch, false, initSpec.rimRgb, initSpec.tyreRgb),
+            wheelRightStock: buildLocalWheelVerts(this.rimArch, this.tyreArch, true,  [0.68, 0.72, 0.78], [0.14, 0.12, 0.11]),
+            wheelRightGold:  buildLocalWheelVerts(this.rimArch, this.tyreArch, true,  initSpec.rimRgb, initSpec.tyreRgb),
         };
         this.hoodBlendScratch = new Float32Array(openSet.hoodVerts.length);
         this.lastHoodOpen = -1;
+        this.lastTyreTypeIndex = 1;
         this.geometryReady = true;
 
         if (typeof navigator !== "undefined" && navigator.gpu)
@@ -470,6 +472,29 @@ export class WebGpuRobotBayRenderer
         };
     }
 
+    _syncFreshTyreCompound(tyreIdx)
+    {
+        if (tyreIdx === this.lastTyreTypeIndex) return;
+        this.lastTyreTypeIndex = tyreIdx;
+        const spec = TyreCompoundCatalog[tyreIdx % TyreCompoundCatalog.length];
+        const leftVerts  = buildLocalWheelVerts(this.rimArch, this.tyreArch, false, spec.rimRgb, spec.tyreRgb);
+        const rightVerts = buildLocalWheelVerts(this.rimArch, this.tyreArch, true,  spec.rimRgb, spec.tyreRgb);
+
+        if (this.backendMode === "WebGPU" && this.gpuStreams)
+        {
+            this.device.queue.writeBuffer(this.gpuStreams.wheelLeftGold.buf,  0, leftVerts.buffer,  0, leftVerts.byteLength);
+            this.device.queue.writeBuffer(this.gpuStreams.wheelRightGold.buf, 0, rightVerts.buffer, 0, rightVerts.byteLength);
+        }
+        else if (this.fallbackGl && this.glStreams)
+        {
+            const gl = this.fallbackGl;
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.glStreams.wheelLeftGold.vbo);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, leftVerts);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.glStreams.wheelRightGold.vbo);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, rightVerts);
+        }
+    }
+
     _syncBlendedHood(open01)
     {
         if (Math.abs(open01 - this.lastHoodOpen) < 0.002) return false;
@@ -516,6 +541,7 @@ export class WebGpuRobotBayRenderer
 
         const r3 = kinematics.getRobot("r3");
         const r4 = kinematics.getRobot("r4");
+        this._syncFreshTyreCompound(kinematics.tyreTypeIndex);
         const robotsVerts = buildDynamicRobotsVerts(kinematics);
         const partVerts = this._buildParticleTriangles(kinematics, eye);
         const polishGloss01 = kinematics.polishPct / 100.0;

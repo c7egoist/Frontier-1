@@ -155,6 +155,9 @@ export function buildVehicleBodyWithHood(archive, openAngleRad = 0.68)
     appendBox(bodyList, 2.15,  0.38, 0.96, 0.14, 0.10, 0.05, [0.16, 0.34, 0.48, 0.26]); // Coolant reservoir
     appendBox(bodyList, 2.15, -0.38, 0.96, 0.14, 0.10, 0.05, [0.24, 0.26, 0.30, 0.28]); // Brake boost manifold
     appendBox(bodyList, 1.88,  0.00, 1.03, 0.05, 0.24, 0.015, cyanGlow); // Live 800V status strip
+    // 800V Battery Terminal Test Posts (+ Red & - Black) at X=2.24, Y=+-0.22
+    appendCylinderSegment(bodyList, [2.24,  0.22, 0.96], [2.24,  0.22, 1.06], 0.036, 0.030, 10, [0.95, 0.20, 0.18, -1.0]);
+    appendCylinderSegment(bodyList, [2.24, -0.22, 0.96], [2.24, -0.22, 1.06], 0.036, 0.030, 10, [0.24, 0.92, 0.65, -1.0]);
 
     return {
         bodyVerts: new Float32Array(bodyList),
@@ -162,14 +165,10 @@ export function buildVehicleBodyWithHood(archive, openAngleRad = 0.68)
     };
 }
 
-export function buildLocalWheelVerts(rimArchive, tyreArchive, mirror, styleIndex = 0)
+export function buildLocalWheelVerts(rimArchive, tyreArchive, mirror, rimRgb = [0.68, 0.72, 0.78], tyreRgb = [0.14, 0.12, 0.11])
 {
-    const rimCol = styleIndex === 1
-        ? [0.88, 0.66, 0.22, 0.14]  // Motorsport Gold-Bronze
-        : [0.68, 0.72, 0.78, 0.20]; // Stock Silver Alloy
-    const tyreCol = styleIndex === 1
-        ? [0.04, 0.045, 0.055, 0.68] // Fresh Jet Black Tyre
-        : [0.14, 0.12, 0.11, 0.90];  // Weathered Matte Old Tyre
+    const rimCol  = [rimRgb[0],  rimRgb[1],  rimRgb[2],  0.16];
+    const tyreCol = [tyreRgb[0], tyreRgb[1], tyreRgb[2], 0.76];
 
     const parts = [
         { archive: rimArchive, scale: RimToHubScale, color: rimCol },
@@ -329,15 +328,37 @@ export function buildStaticBayEnvironmentVerts()
     appendBox(v, 0.0,  3.20, 3.24, 3.80, 0.10, 0.12, steelLight);
     appendBox(v, 0.0, -3.20, 3.24, 3.80, 0.10, 0.12, steelLight);
 
-    // Wheel Cradle Stands
-    appendBox(v,  2.86,  2.68, 0.08, 0.24, 0.38, 0.08, steelFrame);
-    appendBox(v, -2.80, -2.68, 0.08, 0.24, 0.38, 0.08, steelFrame);
+    // Dual-Lane Electronic Tyre Conveyor Tracks (FL at X=2.5..3.9, Y=2.22 & 3.04; RR at X=-2.5..-3.9, Y=-2.22 & -3.04)
+    const rollerCol = [0.46, 0.50, 0.56, 0.24];
+    const amberLed  = [0.96, 0.58, 0.14, -1.0];
+    for (const [cx, yOut, yIn] of [[3.15, 2.22, 3.04], [-3.09, -2.22, -3.04]])
+    {
+        // Outbound Used-Tyre Conveyor Lane (amber rails)
+        appendBox(v, cx, yOut, 0.08, 0.72, 0.22, 0.08, steelFrame);
+        appendBox(v, cx, yOut + 0.20, 0.17, 0.70, 0.016, 0.014, amberLed);
+        appendBox(v, cx, yOut - 0.20, 0.17, 0.70, 0.016, 0.014, amberLed);
+        // Inbound Fresh-Tyre Electronic Lane (base frame; dynamic compound LED strips rendered in dynamic pass)
+        appendBox(v, cx, yIn, 0.08, 0.72, 0.22, 0.08, steelFrame);
+        for (let r = -0.56; r <= 0.56; r += 0.22)
+        {
+            appendCylinderSegment(v, [cx + r, yOut - 0.16, 0.155], [cx + r, yOut + 0.16, 0.155], 0.022, 0.022, 8, rollerCol);
+            appendCylinderSegment(v, [cx + r, yIn  - 0.16, 0.155], [cx + r, yIn  + 0.16, 0.155], 0.022, 0.022, 8, rollerCol);
+        }
+    }
 
-    // Equipment Stations: TIG Welder Unit (R3), 800V Cryo Chiller (R4), Water Pump (R6)
+    // R7 Front Engine-Bay Parts Tray (Fresh Parts at [3.38, -0.56] & Used Bin at [3.38, +0.56])
+    appendCylinderSegment(v, [3.38, -0.56, 0.0], [3.38, -0.56, 0.96], 0.08, 0.07, 10, steelFrame);
+    appendBox(v, 3.38, -0.56, 0.98, 0.24, 0.24, 0.03, steelLight);
+    appendBox(v, 3.38, -0.56, 1.01, 0.20, 0.015, 0.01, emeraldLed);
+    appendCylinderSegment(v, [3.38,  0.56, 0.0], [3.38,  0.56, 0.96], 0.08, 0.07, 10, steelFrame);
+    appendBox(v, 3.38,  0.56, 0.98, 0.24, 0.24, 0.03, [0.18, 0.15, 0.14, 0.40]);
+    appendBox(v, 3.38,  0.56, 1.01, 0.20, 0.015, 0.01, amberLed);
+
+    // Equipment Stations: TIG Welder Unit (R3), Dual EV/Fuel Dispenser (R4), Water Pump (R6)
     appendBox(v, 2.35, -2.68, 0.44, 0.26, 0.24, 0.44, [0.14, 0.26, 0.42, 0.38]);
     appendCylinderSegment(v, [2.35, -3.02, 0.0], [2.35, -3.02, 1.18], 0.11, 0.11, 12, [0.18, 0.32, 0.24, 0.32]);
-    appendBox(v, -2.55, 2.68, 0.55, 0.26, 0.26, 0.55, [0.13, 0.16, 0.18, 0.32]);
-    appendBox(v, -2.28, 2.68, 0.75, 0.01, 0.16, 0.04, emeraldLed);
+    appendBox(v, -2.55, 2.68, 0.62, 0.28, 0.26, 0.62, [0.13, 0.16, 0.18, 0.32]);
+    appendBox(v, -2.26, 2.68, 0.88, 0.015, 0.18, 0.09, [0.06, 0.08, 0.10, 0.22]); // Dispenser meter screen
     appendBox(v, 0.05, 3.22, 0.42, 0.28, 0.22, 0.42, [0.14, 0.22, 0.28, 0.32]);
     appendBox(v, 0.05, 2.99, 0.68, 0.18, 0.01, 0.03, cyanLed);
 
@@ -413,6 +434,28 @@ export function buildDynamicRobotsVerts(kinematics)
     const chromeCol = [0.84, 0.87, 0.92, 0.14];
     const copperCol = [0.84, 0.48, 0.20, 0.18];
 
+    // Electronic Tyre Track Active Compound LED Strips (change color with player's tyre choice!)
+    const tyreSpec = kinematics.getSelectedTyreCompound();
+    const trackLed = [tyreSpec.ledRgb[0], tyreSpec.ledRgb[1], tyreSpec.ledRgb[2], -1.0];
+    for (const [cx, yIn] of [[3.15, 3.04], [-3.09, -3.04]])
+    {
+        appendBox(v, cx, yIn + 0.20, 0.17, 0.70, 0.018, 0.016, trackLed);
+        appendBox(v, cx, yIn - 0.20, 0.17, 0.70, 0.018, 0.016, trackLed);
+    }
+
+    // R4 Dispenser Meter Status LED (Emerald for EV 800V, Amber for Fuel Pump)
+    const r4Led = kinematics.r4Mode === "fuel" ? [0.98, 0.62, 0.16, -1.0] : [0.16, 0.92, 0.64, -1.0];
+    appendBox(v, -2.25, 2.68, 0.88, 0.012, 0.15, 0.06, r4Led);
+
+    // R7 Live Movable Engine Parts (Worn Part -> Used Bin; Gleaming New 800V Inverter -> Engine Bay)
+    const op = kinematics.r7OldPartPos;
+    appendBox(v, op[0], op[1], op[2], 0.16, 0.15, 0.055, [0.26, 0.22, 0.20, 0.75]);
+    appendBox(v, op[0], op[1], op[2] + 0.06, 0.12, 0.11, 0.015, [0.88, 0.36, 0.18, 0.50]);
+
+    const np = kinematics.r7NewPartPos;
+    appendBox(v, np[0], np[1], np[2], 0.16, 0.15, 0.055, [0.78, 0.84, 0.90, 0.16]);
+    appendBox(v, np[0], np[1], np[2] + 0.06, 0.12, 0.11, 0.015, [0.18, 0.92, 0.96, -1.0]);
+
     for (const r of kinematics.robots)
     {
         const j0 = r.joints[0], j1 = r.joints[1], j2 = r.joints[2], j3 = r.joints[3];
@@ -481,16 +524,40 @@ export function buildDynamicRobotsVerts(kinematics)
                 appendCylinderSegment(v, [headPos[0] - 0.12, headPos[1], headPos[2] - 0.03], st, 0.014, 0.085, 8, [0.18, 0.95, 0.88, -1.0]);
             }
 
-            // 2 Articulated Humanoid Arms with Shoulder Joints, Elbows & Active Diagnostic Tools
-            for (const [armPts, toolGlow] of [[h.leftArm, [0.30, 0.95, 1.0, -1.0]], [h.rightArm, [0.98, 0.50, 0.18, -1.0]]])
+            // 2 Articulated Humanoid Arms with Shoulder Joints, Elbows & Phase-Specific Tools (Battery Probes / Part Grippers / Clean Wand)
+            const phase = h.phaseKind || "battery";
+            const armPairs = [
+                { arm: h.leftArm,  isLeft: true },
+                { arm: h.rightArm, isLeft: false },
+            ];
+            for (const { arm, isLeft } of armPairs)
             {
-                appendCylinderSegment(v, [armPts[0][0], armPts[0][1] - 0.04, armPts[0][2]], [armPts[0][0], armPts[0][1] + 0.04, armPts[0][2]], 0.068, 0.068, 10, jointDark);
-                appendCylinderSegment(v, armPts[0], armPts[1], 0.054, 0.044, 10, [0.76, 0.80, 0.86, 0.24]);
-                appendCylinderSegment(v, [armPts[1][0], armPts[1][1] - 0.03, armPts[1][2]], [armPts[1][0], armPts[1][1] + 0.03, armPts[1][2]], 0.055, 0.055, 10, jointDark);
-                appendCylinderSegment(v, armPts[1], armPts[2], 0.042, 0.032, 10, darkMetal);
-                // Handheld diagnostic probe + glowing inspection tip pointing into open engine bay
-                const probeTip = [armPts[2][0] - 0.16, armPts[2][1], armPts[2][2] - 0.14];
-                appendCylinderSegment(v, armPts[2], probeTip, 0.026, 0.012, 8, toolGlow);
+                appendCylinderSegment(v, [arm[0][0], arm[0][1] - 0.04, arm[0][2]], [arm[0][0], arm[0][1] + 0.04, arm[0][2]], 0.068, 0.068, 10, jointDark);
+                appendCylinderSegment(v, arm[0], arm[1], 0.054, 0.044, 10, [0.76, 0.80, 0.86, 0.24]);
+                appendCylinderSegment(v, [arm[1][0], arm[1][1] - 0.03, arm[1][2]], [arm[1][0], arm[1][1] + 0.03, arm[1][2]], 0.055, 0.055, 10, jointDark);
+                appendCylinderSegment(v, arm[1], arm[2], 0.042, 0.032, 10, darkMetal);
+
+                if (phase === "battery")
+                {
+                    // Red (+) & Black/Green (-) Multimeter Test Probes reaching directly onto 800V Battery Terminal Posts!
+                    const probeCol = isLeft ? [0.96, 0.22, 0.18, -1.0] : [0.22, 0.94, 0.62, -1.0];
+                    const tip = [2.24, isLeft ? 0.22 : -0.22, 1.07];
+                    appendCylinderSegment(v, arm[2], [tip[0] + 0.05, tip[1], tip[2] + 0.08], 0.026, 0.020, 8, probeCol);
+                    appendCylinderSegment(v, [tip[0] + 0.05, tip[1], tip[2] + 0.08], tip, 0.012, 0.006, 8, chromeCol);
+                }
+                else if (phase === "parts")
+                {
+                    // Twin Part-Gripper Claws clamping onto the engine inverter module
+                    const clawTip = [arm[2][0] - 0.06, arm[2][1] + (isLeft ? -0.08 : 0.08), arm[2][2] - 0.14];
+                    appendCylinderSegment(v, arm[2], clawTip, 0.028, 0.016, 8, [0.95, 0.65, 0.16, 0.26]);
+                }
+                else
+                {
+                    // High-Pressure Air / Vapor Cleaning Wand + Scrubber Brush
+                    const wandTip = [arm[2][0] - 0.20, arm[2][1], arm[2][2] - 0.18];
+                    const wandCol = isLeft ? [0.22, 0.88, 0.98, -1.0] : [0.85, 0.90, 0.96, 0.22];
+                    appendCylinderSegment(v, arm[2], wandTip, 0.024, 0.014, 8, wandCol);
+                }
             }
             continue;
         }
@@ -525,13 +592,20 @@ export function buildDynamicRobotsVerts(kinematics)
         }
         else if (r.id === "r4")
         {
-            // Liquid-Cooled 800V Refuel Coupling Machine
+            const isFuel = kinematics.r4Mode === "fuel";
             const bodyEnd = [j2[0] + td[0] * 0.17, j2[1] + td[1] * 0.17, j2[2] + td[2] * 0.17];
-            appendCylinderSegment(v, [j2[0] + td[0] * 0.05, j2[1] + td[1] * 0.05, j2[2] + td[2] * 0.05], bodyEnd, 0.072, 0.060, 12, [0.16, 0.22, 0.24, 0.28]);
-            appendCylinderSegment(v, bodyEnd, tTip, 0.044, 0.038, 12, darkMetal);
+            const housingCol = isFuel ? [0.85, 0.44, 0.10, 0.28] : [0.14, 0.28, 0.24, 0.28];
+            const spoutCol   = isFuel ? copperCol : darkMetal;
+            appendCylinderSegment(v, [j2[0] + td[0] * 0.05, j2[1] + td[1] * 0.05, j2[2] + td[2] * 0.05], bodyEnd, 0.072, 0.060, 12, housingCol);
+            appendCylinderSegment(v, bodyEnd, tTip, isFuel ? 0.030 : 0.046, isFuel ? 0.022 : 0.040, 12, spoutCol);
+            if (isFuel)
+            {
+                // Fuel pump trigger guard + hose arc
+                appendBox(v, j2[0] + td[0] * 0.11, j2[1] + td[1] * 0.11, j2[2] + td[2] * 0.11 - 0.06, 0.06, 0.02, 0.04, jointDark);
+            }
             if (r.toolPower > 0.1)
             {
-                appendCylinderSegment(v, [j2[0] + td[0] * 0.13, j2[1] + td[1] * 0.13, j2[2] + td[2] * 0.13], [j2[0] + td[0] * 0.15, j2[1] + td[1] * 0.15, j2[2] + td[2] * 0.15], 0.070, 0.070, 12, accentGlow);
+                appendCylinderSegment(v, [j2[0] + td[0] * 0.13, j2[1] + td[1] * 0.13, j2[2] + td[2] * 0.13], [j2[0] + td[0] * 0.15, j2[1] + td[1] * 0.15, j2[2] + td[2] * 0.15], 0.072, 0.072, 12, accentGlow);
             }
         }
         else if (r.id === "r6")

@@ -3,7 +3,7 @@
 ============================================================================================================================================*/
 // Minimal matte UI orchestration for the 5-Robot WebGPU Service Bay (Tyre Drills FL/RR, Arc Welder, Refuel Arm, Spray-Paint Gantry)
 
-import { RobotBayKinematics, PaintFinishSwatches } from "./RobotBayKinematics.js";
+import { RobotBayKinematics, PaintFinishSwatches, TyreCompoundCatalog } from "./RobotBayKinematics.js";
 import { WebGpuRobotBayRenderer } from "./WebGpuRobotBayRenderer.js";
 
 function escapeHtml(raw)
@@ -118,6 +118,24 @@ export class RobotBayApplication
                 this.kinematics.selectPaintSwatch(Number(btn.dataset.idx));
                 this._renderBottomDock();
             }
+            else if (cmd === "pick-tyre")
+            {
+                this.kinematics.selectTyreCompound(Number(btn.dataset.idx));
+                this._renderBottomDock();
+            }
+            else if (cmd === "pick-r4-mode")
+            {
+                this.kinematics.setR4Mode(btn.dataset.mode);
+                this._renderTopBar();
+                this._renderBottomDock();
+            }
+            else if (cmd === "jump-r7-task")
+            {
+                const r7 = this.kinematics.getRobot("r7");
+                r7.enabled = true;
+                r7.cycleTime = Number(btn.dataset.time);
+                this._renderBottomDock();
+            }
         });
 
         this.dockEl.addEventListener("input", (ev) => {
@@ -136,13 +154,14 @@ export class RobotBayApplication
     {
         const k = this.kinematics;
         const clrCm = Math.round(k.minClearanceM * 100);
+        const energyLbl = k.r4Mode === "fuel" ? "Fuel" : "Charge";
         this.topBarEl.innerHTML = `
             <div class="hud-cluster">
                 <span class="gpu-chip"><i class="live-dot"></i>${escapeHtml(this.backendLabel)}</span>
                 <span class="safety-chip" id="safety-readout">${k.collisionCount} Collisions · ${clrCm} cm Clearance</span>
             </div>
             <div class="hud-cluster">
-                <span class="veh-stat-chip" id="veh-stat-readout">Fuel ${Math.round(k.fuelPct)}% · Repair ${Math.round(k.repairPct)}% · Gloss ${Math.round(k.polishPct)}%</span>
+                <span class="veh-stat-chip" id="veh-stat-readout">${energyLbl} ${Math.round(k.fuelPct)}% · Repair ${Math.round(k.repairPct)}% · Gloss ${Math.round(k.polishPct)}%</span>
                 <button class="mini-btn" data-bay-cmd="all-run">Run All 7</button>
                 <button class="mini-btn" data-bay-cmd="all-park">Park All</button>
                 <button class="mini-btn" data-bay-cmd="reset-cam">Reset View</button>
@@ -154,15 +173,53 @@ export class RobotBayApplication
     {
         const k = this.kinematics;
         const sel = k.getRobot(k.selectedRobotId);
-        const paintDots = sel.id === "r5" ? `
-            <div class="paint-dots">
-                ${PaintFinishSwatches.map((sw, idx) => `
-                    <button class="p-dot ${k.paintIndex === idx ? "active" : ""}"
-                            style="background:rgb(${Math.round(sw.rgb[0] * 255)},${Math.round(sw.rgb[1] * 255)},${Math.round(sw.rgb[2] * 255)})"
-                            data-dock-cmd="pick-paint" data-idx="${idx}" title="${escapeHtml(sw.label)}"></button>
-                `).join("")}
-            </div>
-        ` : "";
+
+        let extraControls = "";
+        if (sel.id === "r5")
+        {
+            extraControls = `
+                <div class="paint-dots">
+                    ${PaintFinishSwatches.map((sw, idx) => `
+                        <button class="p-dot ${k.paintIndex === idx ? "active" : ""}"
+                                style="background:rgb(${Math.round(sw.rgb[0] * 255)},${Math.round(sw.rgb[1] * 255)},${Math.round(sw.rgb[2] * 255)})"
+                                data-dock-cmd="pick-paint" data-idx="${idx}" title="${escapeHtml(sw.label)}"></button>
+                    `).join("")}
+                </div>
+            `;
+        }
+        else if (sel.id === "r1" || sel.id === "r2")
+        {
+            extraControls = `
+                <div class="mode-pills" title="Electronic Tyre Track Compound">
+                    ${TyreCompoundCatalog.map((tc, idx) => `
+                        <button class="mini-btn ${k.tyreTypeIndex === idx ? "lit" : ""}"
+                                data-dock-cmd="pick-tyre" data-idx="${idx}">
+                            <i class="t-swatch" style="background:rgb(${Math.round(tc.rimRgb[0] * 255)},${Math.round(tc.rimRgb[1] * 255)},${Math.round(tc.rimRgb[2] * 255)})"></i>
+                            ${escapeHtml(tc.label.split(" ")[0])}
+                        </button>
+                    `).join("")}
+                </div>
+            `;
+        }
+        else if (sel.id === "r4")
+        {
+            extraControls = `
+                <div class="mode-pills">
+                    <button class="mini-btn ${k.r4Mode === "ev" ? "lit" : ""}" data-dock-cmd="pick-r4-mode" data-mode="ev">EV 800V</button>
+                    <button class="mini-btn ${k.r4Mode === "fuel" ? "lit" : ""}" data-dock-cmd="pick-r4-mode" data-mode="fuel">Fuel Pump</button>
+                </div>
+            `;
+        }
+        else if (sel.id === "r7")
+        {
+            extraControls = `
+                <div class="mode-pills">
+                    <button class="mini-btn ${k.r7PhaseKind === "battery" ? "lit" : ""}" data-dock-cmd="jump-r7-task" data-time="0.2">Battery</button>
+                    <button class="mini-btn ${k.r7PhaseKind === "parts" ? "lit" : ""}" data-dock-cmd="jump-r7-task" data-time="4.6">Parts</button>
+                    <button class="mini-btn ${k.r7PhaseKind === "clean" ? "lit" : ""}" data-dock-cmd="jump-r7-task" data-time="9.6">Clean</button>
+                </div>
+            `;
+        }
 
         this.dockEl.innerHTML = `
             <div class="robot-control-strip">
@@ -170,7 +227,7 @@ export class RobotBayApplication
                     <strong>${escapeHtml(sel.code)} · ${escapeHtml(sel.title)}</strong>
                     <span>${escapeHtml(sel.equipment)} · <em id="sel-robot-status">${escapeHtml(sel.statusText)}</em></span>
                 </div>
-                ${paintDots}
+                ${extraControls}
                 <div class="rcs-actions">
                     <label class="spd-wrap">
                         <span>Speed <b id="robot-speed-readout">${sel.speedMult.toFixed(1)}x</b></span>
@@ -216,7 +273,8 @@ export class RobotBayApplication
             const vehEl = this.topBarEl.querySelector("#veh-stat-readout");
             if (vehEl)
             {
-                vehEl.textContent = `Fuel ${Math.round(this.kinematics.fuelPct)}% · Repair ${Math.round(this.kinematics.repairPct)}% · Gloss ${Math.round(this.kinematics.polishPct)}%`;
+                const energyLbl = this.kinematics.r4Mode === "fuel" ? "Fuel" : "Charge";
+                vehEl.textContent = `${energyLbl} ${Math.round(this.kinematics.fuelPct)}% · Repair ${Math.round(this.kinematics.repairPct)}% · Gloss ${Math.round(this.kinematics.polishPct)}%`;
             }
             const stEl = this.dockEl.querySelector("#sel-robot-status");
             if (stEl)

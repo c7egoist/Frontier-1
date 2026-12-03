@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Frontier Robotics Service Bay — WebGPU 5-Robot Demo</title>
+<title>Frontier Robotics Service Bay — WebGPU 7-Robot Demo</title>
 <style>
 @font-face {
     font-family: "DM Sans";
@@ -93,6 +93,9 @@ html, body {
     cursor: pointer; transition: transform 120ms ease;
 }
 .p-dot.active { border-color: #ffffff; transform: scale(1.16); }
+.mode-pills { display: flex; align-items: center; gap: 5px; }
+.mode-pills .mini-btn { height: 24px; padding: 0 9px; font-size: 10.5px; display: inline-flex; align-items: center; gap: 5px; }
+.t-swatch { width: 8px; height: 8px; border-radius: 50%; display: inline-block; border: 1px solid rgba(255,255,255,0.35); }
 
 .rcs-actions { display: flex; align-items: center; gap: 8px; }
 .spd-wrap {
