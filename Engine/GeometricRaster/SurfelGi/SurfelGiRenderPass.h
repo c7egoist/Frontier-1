@@ -92,13 +92,14 @@ static_assert(sizeof(GpuSurfelInstanceMotion32) == 32u, "GpuSurfelInstanceMotion
 
 struct SurfelGiExternalBindings
 {
-    VkBuffer    CwbvhNodes              = VK_NULL_HANDLE;
-    VkBuffer    CwbvhTris               = VK_NULL_HANDLE;
-    VkBuffer    CwbvhTriShading         = VK_NULL_HANDLE;
-    VkBuffer    CwbvhTlasNodes          = VK_NULL_HANDLE;
-    VkBuffer    CwbvhTlasInstances      = VK_NULL_HANDLE;
-    VkBuffer    CwbvhTlasPrimIndices    = VK_NULL_HANDLE;
-    uint32_t    CwbvhTlasNodeCount      = 0u;
+    VkBuffer                    CwbvhNodes              = VK_NULL_HANDLE;
+    VkBuffer                    CwbvhTris               = VK_NULL_HANDLE;
+    VkBuffer                    CwbvhTriShading         = VK_NULL_HANDLE;
+    VkBuffer                    CwbvhTlasNodes          = VK_NULL_HANDLE;
+    VkBuffer                    CwbvhTlasInstances      = VK_NULL_HANDLE;
+    VkBuffer                    CwbvhTlasPrimIndices    = VK_NULL_HANDLE;
+    uint32_t                    CwbvhTlasNodeCount      = 0u;
+    VkAccelerationStructureKHR  HardwareTlas            = VK_NULL_HANDLE; // Non-null ONLY on verified TrueHardwareRayQuery RTX GPUs!
 
     // Optional hardware primary VisBuffer (VisBufferMode: 0=CWBVH8, 1=Phase7A, 2=LegacyFlat)
     uint32_t    VisBufferMode           = 0u;
@@ -157,9 +158,7 @@ public:
 
     void NotifySubmittedTick(uint64_t SubmittedTimelineTick) noexcept;
     void ReleaseTransientViewportTargets() noexcept;
-    // Purges pointer-keyed pyramid forests, material summaries, pose history and every rebuild signature so the
-    // next frame re-bakes from scratch. Call before the owning scene bundle is destroyed on a level switch.
-    void ResetSceneAssetCaches() noexcept;
+    void PurgeSceneResidency() noexcept;
 
     void PopulateTimingFromTimestamps(
         const uint64_t*          Timestamps,
@@ -282,8 +281,15 @@ private:
     uint32_t ProgTileFinalize       = UINT32_MAX;
     uint32_t ProgGlossyReflections  = UINT32_MAX;
     uint32_t ProgSpecularDenoise    = UINT32_MAX;
-    uint32_t ProgMatteResolve       = UINT32_MAX;
-    uint32_t ProgSpecularResolve    = UINT32_MAX;
+    uint32_t ProgMatteResolve          = UINT32_MAX;
+    uint32_t ProgSpecularResolve       = UINT32_MAX;
+
+    // Optional SPIR-V 1.4 VK_KHR_ray_query variants (registered ONLY when QueryHardwareRayQuerySupported() is true!)
+    uint32_t ProgVisibilityGBufferRtx  = UINT32_MAX;
+    uint32_t ProgRadiosityIntegrateRtx = UINT32_MAX;
+    uint32_t ProgDirectLightingRtx     = UINT32_MAX;
+    uint32_t ProgGlossyReflectionsRtx  = UINT32_MAX;
+    uint32_t ProgSpecularResolveRtx    = UINT32_MAX;
 
     // Persistent DEVICE_LOCAL Surfel GI VRAM pools
     DeviceBufferResource SurfelGeomBuffer               {}; // Capacity * 48 B

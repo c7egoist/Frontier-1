@@ -1,13 +1,10 @@
 /*============================================================================================================================================
                                                         SYSTEMHARDWAREPROFILE.H
 ============================================================================================================================================*/
-// 🧩 Cross-platform CPU core/thread topology, NVMe/SSD/HDD storage medium, RAM, and Vulkan GPU/RTX tier capability profiler
+// 🧩 Unified GPU, CPU, Storage & System RAM capability detector governing GTX/RTX acceleration paths, low-VRAM budgets,
+//    multithreaded startup baking worker pools, and SSD vs rotational HDD disk cache packing.
 
 #pragma once
-
-//------------------------------------------------------------------------------------------------------------------------
-//                                                        INCLUDES
-//------------------------------------------------------------------------------------------------------------------------
 
 #include <cstdint>
 #include <filesystem>
@@ -21,86 +18,70 @@ class VulkanInterchange;
 namespace Frontier::Configuration
 {
 
-//------------------------------------------------------------------------------------------------------------------------
-//                                                      ENUMERATIONS
-//------------------------------------------------------------------------------------------------------------------------
+enum class HardwareGpuTier : uint8_t
+{
+    SoftwareCpuIcd           = 0u, // [-] - SwiftShader / llvmpipe software ICD
+    LowEndIntegratedOrBudget = 1u, // [-] - Integrated GPU or discrete < 4.5 GiB VRAM without RT cores
+    MidRangeGtx              = 2u, // [-] - Discrete GTX / non-RT GPU or < 6 GiB adapter (software CWBVH8 path)
+    HighEndRtx               = 3u, // [-] - True hardware RT-core GPU (RTX 20+, RDNA2+, Arc) with >= 6 GiB VRAM
+};
 
-enum class StorageMediumKind : uint8_t
+enum class HardwareStorageClass : uint8_t
 {
     Unknown       = 0u,
-    RotationalHdd = 1u,
-    SataSsd       = 2u,
-    NvmeSsd       = 3u,
+    RotationalHdd = 1u, // [-] - Mechanical spinning disk (incurs seek penalty -> prefer sequential .FrontierBakePack)
+    SolidStateSsd = 2u, // [-] - SATA / AHCI / virtual non-rotational SSD
+    NvmeSsd       = 3u, // [-] - High-queue-depth PCIe NVMe SSD
 };
-
-enum class GpuCapabilityTier : uint8_t
-{
-    SoftwareOrCpu         = 0u, // [-] - CPU / SwiftShader fallback
-    IntegratedGpu         = 1u, // [-] - Shared-memory iGPU
-    DiscreteLowVramGtx    = 2u, // [-] - Discrete GPU < 6 GiB VRAM without RT cores (e.g. GTX 1650 SUPER 4 GB)
-    DiscreteMidHighGtx    = 3u, // [-] - Discrete GPU >= 6 GiB VRAM without RT cores (e.g. GTX 1070/1080/1660 Ti)
-    DiscreteHardwareRtx   = 4u, // [-] - True hardware RT cores (RTX / RDNA2+ / Arc) with < 10 GiB VRAM
-    EnthusiastHardwareRtx = 5u, // [-] - True hardware RT cores with >= 10 GiB VRAM (RTX 3080/4070Ti/4080/4090+)
-};
-
-//------------------------------------------------------------------------------------------------------------------------
-//                                                       STRUCTURES
-//------------------------------------------------------------------------------------------------------------------------
 
 struct SystemHardwareProfile
 {
-    // CPU & System Memory
-    uint32_t          PhysicalCoreCount            = 1u;   // [cores]   - Physical processor cores (excluding SMT siblings)
-    uint32_t          LogicalThreadCount           = 1u;   // [threads] - Hardware logical threads (including SMT/HT)
-    uint64_t          SystemRamBytes               = 0ull; // [B]       - Total installed physical RAM
+    // GPU capabilities
+    std::string          AdapterName                   { "Uninitialized" };
+    uint32_t             VendorId                      = 0u;
+    uint32_t             DeviceId                      = 0u;
+    uint64_t             DeviceLocalVramBytes          = 0ull;
+    HardwareGpuTier      GpuTier                       = HardwareGpuTier::SoftwareCpuIcd;
+    bool                 HardwareAcceleratedGpu        = false;
+    bool                 DriverReportsRayQuery         = false;
+    bool                 TrueHardwareRayQuery          = false; // False on Pascal GTX 10xx / Turing GTX 16xx / CPU ICD!
+    bool                 LowVramBudgetMode             = true;  // True when DeviceLocalVramBytes < 6 GiB or software ICD
 
-    // Storage Medium
-    StorageMediumKind StorageKind                  = StorageMediumKind::Unknown;
-    bool              PreferSequentialBakePack     = false; // [-] - True on HDD to avoid multi-file random seek penalties
+    // CPU capabilities
+    uint32_t             PhysicalCpuCores              = 1u;
+    uint32_t             LogicalCpuThreads             = 1u;
+    uint32_t             RecommendedBakeWorkerCount    = 1u;
 
-    // GPU & Raytracing Capabilities
-    GpuCapabilityTier GpuTier                      = GpuCapabilityTier::SoftwareOrCpu;
-    std::string       AdapterName                  {};
-    uint32_t          VendorId                     = 0u;
-    uint32_t          DeviceId                     = 0u;
-    uint64_t          DeviceLocalVramBytes         = 0ull; // [B] - Total DEVICE_LOCAL heap bytes
-    uint64_t          RebarHostVisibleVramBytes    = 0ull; // [B] - DEVICE_LOCAL | HOST_VISIBLE BAR size (ReBAR >= 256 MiB)
-    bool              HardwareGpu                  = false;
-    bool              DiscreteGpu                  = false;
-    bool              DriverExposesRayQuery        = false; // [-] - VK_KHR_acceleration_structure + VK_KHR_ray_query present
-    bool              TrueHardwareRtCores          = false; // [-] - Dedicated RT silicon (excludes emulated Pascal/GTX 16xx)
+    // System RAM & Storage capabilities
+    uint64_t             TotalSystemRamBytes           = 0ull;
+    HardwareStorageClass StorageTier                   = HardwareStorageClass::Unknown;
+    bool                 PreferSequentialBakePack      = false; // True on RotationalHdd to eliminate small-file seek storms
 
-    // Derived Automatic Scaling Budgets
-    uint32_t          RecommendedBakeWorkerThreads = 1u;   // [threads] - Parallel CPU lanes for CWBVH8 & Surfel LOD baking
-    uint32_t          RecommendedDiskIoThreads     = 1u;   // [threads] - Concurrent disk cache reader/writer lanes
-    bool              StrictVramPoolEviction       = true; // [-]       - Evict inactive engine pools on switch (< 6 GiB VRAM)
-    bool              UseCompactFp16Intermediates  = true; // [-]       - Prefer half-float / compact G-Buffer & SVGF targets
-    uint32_t          DefaultRenderEngineOrdinal   = 2u;   // [idx]     - Recommended startup WorldRenderEngine ordinal
-    uint32_t          DefaultQualityTier           = 3u;   // [1..4]    - Recommended startup quality tier
-    uint64_t          MaxSafeHighEndTracePixels    = 0ull; // [px]      - Auto internal pixel cap for High-End GI TDR safety
+    [[nodiscard]] static SystemHardwareProfile Detect(
+        const GeometricRaster::VulkanInterchange* OptionalDevice,
+        const std::filesystem::path&              WorkspaceProbePath = {});
 
-    [[nodiscard]] std::string FormatSummaryLine() const;
+    // Pure classification helper (exposed for deterministic unit testing across GTX 1650S, GTX 1080 Ti, RTX 4070, RX 7800 XT, SwiftShader)
+    [[nodiscard]] static SystemHardwareProfile ClassifySyntheticAdapter(
+        std::string_view     AdapterTitle,
+        uint32_t             VendorIdValue,
+        uint32_t             DeviceIdValue,
+        uint64_t             VramBytes,
+        bool                 IsHardwareGpu,
+        bool                 VkRayQuerySupported,
+        uint32_t             PhysCores,
+        uint32_t             LogThreads,
+        uint64_t             SysRamBytes,
+        HardwareStorageClass StorageKind);
+
+    static void                          PublishProcessProfile(const SystemHardwareProfile& Profile);
+    [[nodiscard]] static SystemHardwareProfile QueryProcessProfile();
+
+    [[nodiscard]] std::string FormatDiagnosticLine() const;
+    void                      AppendToTimingLog(const std::filesystem::path& RepoRoot) const;
 };
 
-//------------------------------------------------------------------------------------------------------------------------
-//                                                       OPERATIONS
-//------------------------------------------------------------------------------------------------------------------------
-
-[[nodiscard]] const char* QueryStorageMediumLabel(StorageMediumKind Kind) noexcept;
-[[nodiscard]] const char* QueryGpuCapabilityTierLabel(GpuCapabilityTier Tier) noexcept;
-
-// Probes OS CPU/RAM/Storage capabilities and combines them with optional Vulkan adapter capabilities.
-[[nodiscard]] SystemHardwareProfile ProbeSystemHardwareProfile(
-    const GeometricRaster::VulkanInterchange* OptionalDevice = nullptr,
-    const std::filesystem::path&              CacheProbePath = {});
-
-// Accesses or updates the process-wide cached SystemHardwareProfile singleton.
-[[nodiscard]] const SystemHardwareProfile& QueryActiveSystemHardwareProfile(
-    const GeometricRaster::VulkanInterchange* OptionalDevice = nullptr,
-    const std::filesystem::path&              CacheProbePath = {});
-
-// Resolves a deterministic, CWD-independent disk cache root directory for baked rendering artifacts (.cwbvh8, .fslh, packs).
-[[nodiscard]] std::filesystem::path ResolvePersistentRenderCacheDirectory(
-    const std::filesystem::path& HintPath = {});
+[[nodiscard]] const char* ToString(HardwareGpuTier Tier) noexcept;
+[[nodiscard]] const char* ToString(HardwareStorageClass Storage) noexcept;
 
 } // namespace Frontier::Configuration

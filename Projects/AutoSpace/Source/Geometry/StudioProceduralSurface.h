@@ -417,4 +417,12 @@ void EvaluateDynamicEmissiveOrbState(
     Frontier::Mathematics::LinearRGB& OutLinearRgb,
     float&                          OutLuminanceNits) noexcept;
 
+// Decodes an authored SolidArc B-rep container from Content/SolidArc/ProductionEquipment/ into a multi-material StudioBuiltMesh
+[[nodiscard]] StudioBuiltMesh ConstructSolidArcEquipmentSurface(
+    std::string_view               ContainerFilename,
+    const StudioMaterialPalette&   Palette,
+    float                          HeadPitchDegrees = 0.0f,
+    float                          PitchPivotZ      = 0.0f,
+    const StudioMeshBakeTransform& Transform        = {});
+
 } // namespace AutoSpace

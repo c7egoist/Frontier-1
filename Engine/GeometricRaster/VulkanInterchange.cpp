@@ -17,15 +17,7 @@
 #include <cstring>
 #include <fstream>
 
-#if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#elif defined(__unix__) || defined(__APPLE__)
+#if defined(__unix__) || defined(__APPLE__)
 #include <dlfcn.h>
 #endif
 
@@ -158,55 +150,24 @@ bool VulkanInterchange::InitializeInterchange(
     std::vector<VkPhysicalDevice> Adapters(AdapterCount);
     vkEnumeratePhysicalDevices(InstanceHandle, &AdapterCount, Adapters.data());
 
-    // Score all enumerated physical devices so Discrete RTX/GTX GPUs ALWAYS win over laptop/desktop CPU iGPUs
-    PhysicalAdapter     = Adapters.front();
-    HardwareAccelerated = false;
-    DiscreteGpu         = false;
-    uint64_t BestScore  = 0ull;
+    // Prefer discrete or integrated hardware GPU when present; otherwise select SwiftShader / CPU adapter
+    PhysicalAdapter = Adapters.front();
     for (VkPhysicalDevice Candidate : Adapters)
     {
         VkPhysicalDeviceProperties Props {};
         vkGetPhysicalDeviceProperties(Candidate, &Props);
-        VkPhysicalDeviceMemoryProperties CandMem {};
-        vkGetPhysicalDeviceMemoryProperties(Candidate, &CandMem);
-        uint64_t CandVramMiB = 0ull;
-        for (uint32_t H = 0u; H < CandMem.memoryHeapCount; ++H)
+        if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
+            Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
         {
-            if ((CandMem.memoryHeaps[H].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
-            {
-                CandVramMiB += static_cast<uint64_t>(CandMem.memoryHeaps[H].size) >> 20u;
-            }
-        }
-
-        uint64_t Score = CandVramMiB;
-        if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
-        {
-            Score += (1ull << 40u);
-        }
-        else if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU)
-        {
-            Score += (1ull << 36u);
-        }
-        else if (Props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
-        {
-            Score += (1ull << 32u);
-        }
-        if (Score > BestScore)
-        {
-            BestScore       = Score;
-            PhysicalAdapter = Candidate;
+            PhysicalAdapter     = Candidate;
+            HardwareAccelerated = true;
+            break;
         }
     }
 
     VkPhysicalDeviceProperties SelectedProps {};
     vkGetPhysicalDeviceProperties(PhysicalAdapter, &SelectedProps);
-    AdapterName         = SelectedProps.deviceName;
-    VendorId            = SelectedProps.vendorID;
-    DeviceId            = SelectedProps.deviceID;
-    DiscreteGpu         = (SelectedProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
-    HardwareAccelerated = DiscreteGpu ||
-                          (SelectedProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) ||
-                          (SelectedProps.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU);
+    AdapterName       = SelectedProps.deviceName;
     TimestampPeriodNs = (SelectedProps.limits.timestampPeriod > 0.0f) ? SelectedProps.limits.timestampPeriod : 1.0f;
 
     uint32_t QueueGroupCount = 0u;
@@ -542,9 +503,8 @@ bool VulkanInterchange::InitializeInterchange(
         return false;
     }
 
-    NextTimelineTick          = 1ull;
-    DeviceLocalVramBytes      = 0ull;
-    RebarHostVisibleVramBytes = 0ull;
+    NextTimelineTick     = 1ull;
+    DeviceLocalVramBytes = 0ull;
     if (PhysicalAdapter != VK_NULL_HANDLE)
     {
         VkPhysicalDeviceMemoryProperties MemProps {};
@@ -554,18 +514,6 @@ bool VulkanInterchange::InitializeInterchange(
             if ((MemProps.memoryHeaps[HeapIdx].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0u)
             {
                 DeviceLocalVramBytes += static_cast<uint64_t>(MemProps.memoryHeaps[HeapIdx].size);
-            }
-        }
-        for (uint32_t TypeIdx = 0u; TypeIdx < MemProps.memoryTypeCount; ++TypeIdx)
-        {
-            const VkMemoryPropertyFlags Flags = MemProps.memoryTypes[TypeIdx].propertyFlags;
-            constexpr VkMemoryPropertyFlags RebarMask =
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-            if ((Flags & RebarMask) == RebarMask && MemProps.memoryTypes[TypeIdx].heapIndex < MemProps.memoryHeapCount)
-            {
-                RebarHostVisibleVramBytes = std::max<uint64_t>(
-                    RebarHostVisibleVramBytes,
-                    static_cast<uint64_t>(MemProps.memoryHeaps[MemProps.memoryTypes[TypeIdx].heapIndex].size));
             }
         }
     }
@@ -634,24 +582,7 @@ void VulkanInterchange::InitializeSharedPipelineCache() noexcept
     CacheSpec.pInitialData    = InitialBlob.empty() ? nullptr : InitialBlob.data();
     if (vkCreatePipelineCache(LogicalDevice, &CacheSpec, nullptr, &SharedPipelineCache) != VK_SUCCESS)
     {
-        SharedPipelineCache     = VK_NULL_HANDLE;
-        LastPersistedCacheBytes = 0u;
-        WarmPipelineCacheLoaded = false;
-    }
-    else
-    {
-        LastPersistedCacheBytes = InitialBlob.size();
-        WarmPipelineCacheLoaded = (InitialBlob.size() > sizeof(VkPipelineCacheHeaderVersionOne) + 1024u);
-    }
-}
-
-void VulkanInterchange::NotifyDeviceLost(const char* OptionalContextTag) const noexcept
-{
-    LastSubmitResult.store(VK_ERROR_DEVICE_LOST, std::memory_order_relaxed);
-    const bool AlreadyLost = DeviceLostObserved.exchange(true, std::memory_order_relaxed);
-    if (!AlreadyLost && OptionalContextTag != nullptr)
-    {
-        std::fprintf(stderr, "[VulkanInterchange] ERROR: VK_ERROR_DEVICE_LOST latched (%s)\n", OptionalContextTag);
+        SharedPipelineCache = VK_NULL_HANDLE;
     }
 }
 
@@ -693,8 +624,7 @@ void VulkanInterchange::MergeExternalIsaRepository(VkPipelineCache ExternalRepos
 
 void VulkanInterchange::PersistSharedPipelineCache() const noexcept
 {
-    if (LogicalDevice == VK_NULL_HANDLE || SharedPipelineCache == VK_NULL_HANDLE || SharedPipelineCachePath.empty() ||
-        DeviceLostObserved.load(std::memory_order_relaxed))
+    if (LogicalDevice == VK_NULL_HANDLE || SharedPipelineCache == VK_NULL_HANDLE || SharedPipelineCachePath.empty())
     {
         return;
     }
@@ -702,12 +632,6 @@ void VulkanInterchange::PersistSharedPipelineCache() const noexcept
     std::size_t CacheBytes = 0u;
     if (vkGetPipelineCacheData(LogicalDevice, SharedPipelineCache, &CacheBytes, nullptr) != VK_SUCCESS ||
         CacheBytes < sizeof(VkPipelineCacheHeaderVersionOne))
-    {
-        return;
-    }
-
-    // Skip redundant synchronous multi-MB disk rewrites on warm 2nd+ launches when no new ISA binaries were added!
-    if (LastPersistedCacheBytes > 0u && CacheBytes <= LastPersistedCacheBytes + 256u)
     {
         return;
     }
@@ -733,27 +657,13 @@ void VulkanInterchange::PersistSharedPipelineCache() const noexcept
             return;
         }
     }
-#if defined(_WIN32)
-    if (MoveFileExW(TempPath.c_str(), SharedPipelineCachePath.c_str(), MOVEFILE_REPLACE_EXISTING))
-    {
-        LastPersistedCacheBytes = CacheBytes;
-        return;
-    }
-#endif
     std::filesystem::rename(TempPath, SharedPipelineCachePath, FsErr);
     if (FsErr)
     {
+        // Windows rename fails if destination already exists; fall back to copy-overwrite + remove tmp
         std::error_code CopyErr {};
         std::filesystem::copy_file(TempPath, SharedPipelineCachePath, std::filesystem::copy_options::overwrite_existing, CopyErr);
         std::filesystem::remove(TempPath, FsErr);
-        if (!CopyErr)
-        {
-            LastPersistedCacheBytes = CacheBytes;
-        }
-    }
-    else
-    {
-        LastPersistedCacheBytes = CacheBytes;
     }
 }
 
@@ -761,20 +671,17 @@ void VulkanInterchange::TeardownInterchange() noexcept
 {
     if (LogicalDevice != VK_NULL_HANDLE)
     {
-        const bool DeviceHealthy = !DeviceLostObserved.load(std::memory_order_relaxed);
-        if (DeviceHealthy)
+        if (!DeviceLostObserved.load(std::memory_order_relaxed))
         {
             vkDeviceWaitIdle(LogicalDevice);
-            PersistSharedPipelineCache();
         }
+        PersistSharedPipelineCache();
         if (SharedPipelineCache != VK_NULL_HANDLE)
         {
             vkDestroyPipelineCache(LogicalDevice, SharedPipelineCache, nullptr);
             SharedPipelineCache = VK_NULL_HANDLE;
         }
         SharedPipelineCachePath.clear();
-        LastPersistedCacheBytes = 0u;
-        WarmPipelineCacheLoaded = false;
         if (TimelineSyncHandle != VK_NULL_HANDLE)
         {
             vkDestroySemaphore(LogicalDevice, TimelineSyncHandle, nullptr);
@@ -788,11 +695,7 @@ void VulkanInterchange::TeardownInterchange() noexcept
         vkDestroyDevice(LogicalDevice, nullptr);
         LogicalDevice = VK_NULL_HANDLE;
     }
-    DeviceLocalVramBytes      = 0ull;
-    RebarHostVisibleVramBytes = 0ull;
-    VendorId                  = 0u;
-    DeviceId                  = 0u;
-    DiscreteGpu               = false;
+    DeviceLocalVramBytes = 0ull;
     DeviceLostObserved.store(false, std::memory_order_relaxed);
     LastSubmitResult.store(VK_SUCCESS, std::memory_order_relaxed);
 
@@ -910,27 +813,7 @@ DeviceBufferResource VulkanInterchange::AllocateBuffer(
         AllocSpec.pNext = &AddrFlagsInfo;
     }
 
-    VkResult AllocStatus = vkAllocateMemory(LogicalDevice, &AllocSpec, nullptr, &Result.MemoryHandle);
-    if (AllocStatus != VK_SUCCESS &&
-        (RequiredProperties & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0u &&
-        (RequiredProperties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0u)
-    {
-        // Graceful low-VRAM fallback (e.g. 4 GiB GTX 1650 SUPER under engine-switch or multi-app DWM pressure):
-        // spill storage/vertex buffers into shared host-visible PCIe memory rather than failing with VK_NULL_HANDLE.
-        uint32_t FallbackIndex = SelectMemoryTypeIndex(
-            MemReq.memoryTypeBits,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        if (FallbackIndex == UINT32_MAX)
-        {
-            FallbackIndex = SelectMemoryTypeIndex(MemReq.memoryTypeBits, 0u);
-        }
-        if (FallbackIndex != UINT32_MAX && FallbackIndex != MemIndex)
-        {
-            AllocSpec.memoryTypeIndex = FallbackIndex;
-            AllocStatus = vkAllocateMemory(LogicalDevice, &AllocSpec, nullptr, &Result.MemoryHandle);
-        }
-    }
-    if (AllocStatus != VK_SUCCESS)
+    if (vkAllocateMemory(LogicalDevice, &AllocSpec, nullptr, &Result.MemoryHandle) != VK_SUCCESS)
     {
         vkDestroyBuffer(LogicalDevice, Result.BufferHandle, nullptr);
         Result.BufferHandle = VK_NULL_HANDLE;
@@ -939,6 +822,7 @@ DeviceBufferResource VulkanInterchange::AllocateBuffer(
 
     vkBindBufferMemory(LogicalDevice, Result.BufferHandle, Result.MemoryHandle, 0u);
     Result.ByteCapacity = ByteSize;
+    TrackedAllocatedBytes.fetch_add(ByteSize, std::memory_order_relaxed);
 
     if ((RequiredProperties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0u)
     {
@@ -967,6 +851,11 @@ void VulkanInterchange::ReleaseBuffer(DeviceBufferResource& Resource) const noex
     {
         vkFreeMemory(LogicalDevice, Resource.MemoryHandle, nullptr);
         Resource.MemoryHandle = VK_NULL_HANDLE;
+        if (Resource.ByteCapacity > 0ull)
+        {
+            const uint64_t Prev = TrackedAllocatedBytes.load(std::memory_order_relaxed);
+            TrackedAllocatedBytes.store((Prev >= Resource.ByteCapacity) ? (Prev - Resource.ByteCapacity) : 0ull, std::memory_order_relaxed);
+        }
     }
     Resource.ByteCapacity = 0ull;
 }
@@ -1414,6 +1303,7 @@ bool VulkanInterchange::AllocateImage2DGroupPooled(
         }
         OutPool.MemoryBlocks.push_back(Slab);
         OutPool.TotalAllocatedBytes += static_cast<uint64_t>(Cursor);
+        TrackedAllocatedBytes.fetch_add(static_cast<uint64_t>(Cursor), std::memory_order_relaxed);
 
         for (std::size_t PIdx : List)
         {
@@ -1471,6 +1361,13 @@ void VulkanInterchange::ReleasePooledMemoryPool(PooledMemoryPool& Pool) const no
             {
                 vkFreeMemory(LogicalDevice, Slab, nullptr);
             }
+        }
+        if (Pool.TotalAllocatedBytes > 0ull)
+        {
+            const uint64_t Prev = TrackedAllocatedBytes.load(std::memory_order_relaxed);
+            TrackedAllocatedBytes.store(
+                (Prev >= Pool.TotalAllocatedBytes) ? (Prev - Pool.TotalAllocatedBytes) : 0ull,
+                std::memory_order_relaxed);
         }
     }
     Pool.MemoryBlocks.clear();
@@ -1651,6 +1548,21 @@ bool VulkanInterchange::AwaitTimelineTick(
                      static_cast<unsigned long long>(TargetTimelineTick));
     }
     return Status == VK_SUCCESS;
+}
+
+void VulkanInterchange::WaitQueueIdleSafe() const noexcept
+{
+    if (LogicalDevice == VK_NULL_HANDLE || PrimaryQueue == VK_NULL_HANDLE ||
+        DeviceLostObserved.load(std::memory_order_relaxed))
+    {
+        return;
+    }
+    const VkResult Status = vkQueueWaitIdle(PrimaryQueue);
+    if (Status == VK_ERROR_DEVICE_LOST)
+    {
+        DeviceLostObserved.store(true, std::memory_order_relaxed);
+        std::fprintf(stderr, "[VulkanInterchange] ERROR: vkQueueWaitIdle reported VK_ERROR_DEVICE_LOST\n");
+    }
 }
 
 } // namespace Frontier::GeometricRaster

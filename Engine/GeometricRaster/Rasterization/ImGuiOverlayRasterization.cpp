@@ -269,10 +269,7 @@ void ImGuiOverlayRasterization::ReleaseExternalImages() noexcept
         for (const auto& Vec : DeferredTextureRetirements)  AnyToFree |= !Vec.empty();
         if (AnyToFree)
         {
-            if (!BoundDevice->QueryDeviceLost())
-            {
-                vkDeviceWaitIdle(BoundDevice->AccessDevice());
-            }
+            vkDeviceWaitIdle(BoundDevice->AccessDevice());
             for (auto& [Key, Entry] : ExternalImages)
             {
                 (void)Key;
@@ -633,39 +630,28 @@ void ImGuiOverlayRasterization::DestroyTargetAttachments(bool PreserveSwapchainF
     {
         return;
     }
-    const VkDevice LogicalVk     = BoundDevice->AccessDevice();
-    const bool     DeviceHealthy = !BoundDevice->QueryDeviceLost();
+    const VkDevice LogicalVk = BoundDevice->AccessDevice();
     for (std::size_t Slot = 0u; Slot < kPresentSlotsInFlight; ++Slot)
     {
         if (InFlightCommandBuffers[Slot] != VK_NULL_HANDLE)
         {
-            if (DeviceHealthy && PresentSyncSignals[Slot] != VK_NULL_HANDLE)
+            if (PresentSyncSignals[Slot] != VK_NULL_HANDLE)
             {
-                const VkResult WaitSt = vkWaitForFences(LogicalVk, 1u, &PresentSyncSignals[Slot], VK_TRUE, 1000000000ull);
-                if (WaitSt == VK_ERROR_DEVICE_LOST)
-                {
-                    BoundDevice->NotifyDeviceLost("ImGuiOverlayRasterization::DestroyTargetAttachments");
-                }
-                else
-                {
-                    (void)vkResetFences(LogicalVk, 1u, &PresentSyncSignals[Slot]);
-                }
+                (void)vkWaitForFences(LogicalVk, 1u, &PresentSyncSignals[Slot], VK_TRUE, 5000000000ull);
+                (void)vkResetFences(LogicalVk, 1u, &PresentSyncSignals[Slot]);
             }
             vkFreeCommandBuffers(LogicalVk, BoundDevice->AccessCommandAllocator(), 1u, &InFlightCommandBuffers[Slot]);
             InFlightCommandBuffers[Slot] = VK_NULL_HANDLE;
         }
     }
     ImagesInFlightSignals.clear();
-    if (!BoundDevice->QueryDeviceLost())
+    if (PreserveSwapchainForHandoff)
     {
-        if (PreserveSwapchainForHandoff)
-        {
-            (void)vkQueueWaitIdle(BoundDevice->AccessQueue());
-        }
-        else
-        {
-            vkDeviceWaitIdle(LogicalVk);
-        }
+        (void)vkQueueWaitIdle(BoundDevice->AccessQueue());
+    }
+    else
+    {
+        vkDeviceWaitIdle(LogicalVk);
     }
 
     for (VkSemaphore Sem : RenderDoneSemaphores)
@@ -1303,24 +1289,14 @@ bool ImGuiOverlayRasterization::PresentImGuiBatches(
         }
         if (AcquireResult != VK_SUCCESS && AcquireResult != VK_SUBOPTIMAL_KHR)
         {
-            if (AcquireResult == VK_ERROR_DEVICE_LOST)
-            {
-                BoundDevice->NotifyDeviceLost("vkAcquireNextImageKHR");
-            }
             return ReportPresentationFailure(
                 "vkAcquireNextImageKHR failed with VkResult " + std::to_string(static_cast<int32_t>(AcquireResult)) + ".");
         }
-        if (!BoundDevice->QueryDeviceLost() &&
-            ImageIndex < ImagesInFlightSignals.size() &&
+        if (ImageIndex < ImagesInFlightSignals.size() &&
             ImagesInFlightSignals[ImageIndex] != VK_NULL_HANDLE &&
             ImagesInFlightSignals[ImageIndex] != PresentSyncSignals[PresentSlot])
         {
-            const VkResult FenceSt = vkWaitForFences(BoundDevice->AccessDevice(), 1u, &ImagesInFlightSignals[ImageIndex], VK_TRUE, 2000000000ull);
-            if (FenceSt == VK_ERROR_DEVICE_LOST)
-            {
-                BoundDevice->NotifyDeviceLost("vkWaitForFences(ImagesInFlight)");
-                return ReportPresentationFailure("vkWaitForFences failed with VK_ERROR_DEVICE_LOST.");
-            }
+            (void)vkWaitForFences(BoundDevice->AccessDevice(), 1u, &ImagesInFlightSignals[ImageIndex], VK_TRUE, 5000000000ull);
         }
     }
 
@@ -1374,10 +1350,6 @@ bool ImGuiOverlayRasterization::PresentImGuiBatches(
         const VkResult SubmitResult = vkQueueSubmit(BoundDevice->AccessQueue(), 1u, &SubmitInfo, PresentSyncSignals[PresentSlot]);
         if (SubmitResult != VK_SUCCESS)
         {
-            if (SubmitResult == VK_ERROR_DEVICE_LOST)
-            {
-                BoundDevice->NotifyDeviceLost("ImGuiOverlayRasterization::PresentImGuiBatches");
-            }
             vkFreeCommandBuffers(BoundDevice->AccessDevice(), BoundDevice->AccessCommandAllocator(), 1u, &CommandBuffer);
             return ReportPresentationFailure(
                 "vkQueueSubmit failed with VkResult " + std::to_string(static_cast<int32_t>(SubmitResult)) + ".");

@@ -218,10 +218,18 @@ struct GpuPhotometricLamp64
 [[vk::binding(34, 0)]] RWStructuredBuffer<float4>                    PingDirectDiffuse;
 [[vk::binding(35, 0)]] RWStructuredBuffer<float4>                    PongDirectDiffuse;
 [[vk::binding(36, 0)]] Sampler2D<float>                              PrimaryVisDepthTex2D;
+#ifndef FRONTIER_USE_HW_RAY_QUERY
+#define FRONTIER_USE_HW_RAY_QUERY 0
+#endif
+
 [[vk::binding(37, 0)]] StructuredBuffer<float4>                      CwbvhNodes;
 [[vk::binding(38, 0)]] StructuredBuffer<float4>                      CwbvhTris;
 [[vk::binding(39, 0)]] StructuredBuffer<GpuCwbvhTriShading64>        CwbvhTriShading;
+#if FRONTIER_USE_HW_RAY_QUERY == 1
+[[vk::binding(40, 0)]] RaytracingAccelerationStructure               CwbvhHwTlas;
+#else
 [[vk::binding(40, 0)]] StructuredBuffer<GpuCwbvhTlasNode32>          CwbvhTlasNodes;
+#endif
 [[vk::binding(41, 0)]] StructuredBuffer<GpuCwbvhTlasInstance128>     CwbvhTlasInstances;
 [[vk::binding(42, 0)]] StructuredBuffer<uint>                        CwbvhTlasPrimIndices;
 
@@ -418,15 +426,14 @@ uint QueryRawFrameSeq()
 
 uint QueryTemporalFrameSeq()
 {
-    return (WorldUniforms.DenoiseStepParams.w >> 16u) & 1023u;
+    uint EngineMode = WorldUniforms.EngineShadowReflPad.x;
+    return (EngineMode >= 4u) ? ((WorldUniforms.DenoiseStepParams.w >> 16u) & 1023u) : 0u;
 }
 
 float2 PixelR2(uint2 PixelXY)
 {
     uint   EngineMode = WorldUniforms.EngineShadowReflPad.x;
-    uint   Tick = (EngineMode >= 4u)
-        ? (WorldUniforms.EngineShadowReflPad.w & 1023u)
-        : (QueryTemporalFrameSeq() & 63u);
+    uint   Tick = (EngineMode >= 4u) ? (WorldUniforms.EngineShadowReflPad.w & 1023u) : 0u;
     uint   Rng  = (PixelXY.x * 1973u + PixelXY.y * 9277u + Tick * 26699u + 911u) | 1u;
     float  U1   = PcgFloat01(Rng);
     float  U2   = PcgFloat01(Rng);
@@ -1727,14 +1734,38 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
     Res.SeamDistMeters  = 1.0e9;
     Res.SurfaceUv       = float2(0.0, 0.0);
 
-    float3 SafeDir = select(abs(Dir) > float3(1.0e-8), Dir, float3(1.0e-8));
-    float3 InvDir  = 1.0 / SafeDir;
-
     float  BestT          = MaxT;
     float2 BestUV         = float2(0.0, 0.0);
     uint   BestLocalTri   = 0u;
     uint   BestInstIdx    = 0xFFFFFFFFu;
     float3 BestLocalGeomN = float3(0.0, 0.0, 1.0);
+
+#if FRONTIER_USE_HW_RAY_QUERY == 1
+    if (TlasNodeCount == 0u)
+    {
+        return Res;
+    }
+    RayDesc RtxDesc;
+    RtxDesc.Origin    = Origin;
+    RtxDesc.Direction = Dir;
+    RtxDesc.TMin      = MinT;
+    RtxDesc.TMax      = MaxT;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> RtxQ;
+    RtxQ.TraceRayInline(CwbvhHwTlas, RAY_FLAG_FORCE_OPAQUE, 0x01u, RtxDesc);
+    while (RtxQ.Proceed()) {}
+    if (RtxQ.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    {
+        BestT        = RtxQ.CommittedRayT();
+        BestUV       = RtxQ.CommittedTriangleBarycentrics();
+        BestLocalTri = RtxQ.CommittedPrimitiveIndex();
+        BestInstIdx  = RtxQ.CommittedInstanceID();
+        GpuCwbvhTlasInstance128 HitInst = CwbvhTlasInstances[BestInstIdx];
+        GpuCwbvhTriShading64    HitSh   = CwbvhTriShading[HitInst.BlasOffsets.z + BestLocalTri];
+        BestLocalGeomN = CwbvhUnpackOctNormal32(HitSh.MaterialClusterPack.z);
+    }
+#else
+    float3 SafeDir = select(abs(Dir) > float3(1.0e-8), Dir, float3(1.0e-8));
+    float3 InvDir  = 1.0 / SafeDir;
 
     // Quick root AABB rejection
     GpuCwbvhTlasNode32 RootNode = CwbvhTlasNodes[0u];
@@ -1837,6 +1868,7 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
             }
         }
     }
+#endif
 
     if (BestInstIdx == 0xFFFFFFFFu)
     {
@@ -1906,6 +1938,25 @@ RayHitReading TraceSceneClosestCwbvh8(float3 Origin, float3 Dir, float MinT, flo
 [noinline]
 bool TraceSceneAnyHitCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, uint TlasNodeCount)
 {
+#if FRONTIER_USE_HW_RAY_QUERY == 1
+    if (TlasNodeCount == 0u || MaxT <= MinT)
+    {
+        return false;
+    }
+    RayDesc RtxDesc;
+    RtxDesc.Origin    = Origin;
+    RtxDesc.Direction = Dir;
+    RtxDesc.TMin      = MinT;
+    RtxDesc.TMax      = MaxT;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> RtxQ;
+    RtxQ.TraceRayInline(
+        CwbvhHwTlas,
+        RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+        0x02u,
+        RtxDesc);
+    while (RtxQ.Proceed()) {}
+    return (RtxQ.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+#else
     float3 SafeDir = select(abs(Dir) > float3(1.0e-8), Dir, float3(1.0e-8));
     float3 InvDir  = 1.0 / SafeDir;
 
@@ -2009,6 +2060,7 @@ bool TraceSceneAnyHitCwbvh8(float3 Origin, float3 Dir, float MinT, float MaxT, u
         }
     }
     return false;
+#endif
 }
 
 [noinline]
@@ -2603,40 +2655,62 @@ void EvaluateAreaQuadLightSplit(
     }
     OutUnshadowedSpecHdr = RawSpecHdr;
 
-    // R2-stratified temporal-jittered CWBVH8 area visibility:
-    // Use 1 temporal-jittered ray when temporal SVGF + 5-pass A-Trous is active (cuts GTX High-End area rays 2x while SVGF filters smoothly),
-    // and 2 antipodal rotated taps for non-SVGF single-frame direct shading.
-    uint   TapCount = IsTemporalSvgfActive() ? 1u : 2u;
-    uint   TempSeq  = QueryTemporalFrameSeq();
-    float  RotAng   = frac(ShadowJitter01 + float(TempSeq) * 0.6180339887) * FrontierTau;
-    float  Ca       = cos(RotAng);
-    float  Sa       = sin(RotAng);
-    float2 R2Quad   = float2(
-        frac(float(RngSalt & 0xFFFFu) * 0.7548776662 + ShadowJitter01 + float(TempSeq) * 0.7548776662),
-        frac(float((RngSalt >> 8u) & 0xFFFFu) * 0.5698402910 + ShadowJitter01 * 0.61803399 + float(TempSeq) * 0.5698402910));
-    float3 RayOrig  = Pos + GeomN * 0.014;
-    uint   VisCnt   = 0u;
-    uint   ValidCnt = 0u;
-    [loop]
-    for (uint S = 0u; S < TapCount; ++S)
+    // Deterministic area-quad shadow visibility for EngineMode < 4u (OpenPbrDirect / SurfelGi / RealTimeGiHighEnd):
+    // Aim every light shadow ray directly at the light centre so static geometry & lights produce an invariant
+    // shadow across frames and camera motion; progressive Path Tracers (EngineMode >= 4u) retain stochastic integration.
+    float3 RayOrig    = Pos + GeomN * 0.014;
+    float  DiffVis    = 1.0;
+    uint   EngineMode = WorldUniforms.EngineShadowReflPad.x;
+    if (EngineMode < 4u)
     {
-        float  Sign   = (S == 0u) ? 1.0 : -1.0;
-        float2 JUv    = (R2Quad - float2(0.5)) * 0.90;
-        float2 Base   = float2(Sign * 0.42 + JUv.x, Sign * 0.36 + JUv.y);
-        float2 Rot    = clamp(float2(Base.x * Ca - Base.y * Sa, Base.x * Sa + Base.y * Ca), float2(-0.92), float2(0.92));
-        float3 Target = Center + HalfU * Rot.x + HalfV * Rot.y;
-        float3 ToL    = Target - RayOrig;
-        float  Dist   = length(ToL);
-        if (Dist <= 1.0e-4) continue;
-        float3 DirL   = ToL / Dist;
-        if (dot(N, DirL) <= 0.0) continue;
-        ++ValidCnt;
-        if (!TraceSceneAnyHit(RayOrig, DirL, 0.024, max(0.040, Dist - 0.035)))
+        float3 ToL  = Center - RayOrig;
+        float  Dist = length(ToL);
+        if (Dist > 1.0e-4)
         {
-            ++VisCnt;
+            float3 DirL = ToL / Dist;
+            if (dot(N, DirL) > 0.0)
+            {
+                DiffVis = TraceSceneAnyHit(RayOrig, DirL, 0.024, max(0.040, Dist - 0.035)) ? 0.0 : 1.0;
+            }
+            else
+            {
+                DiffVis = 0.0;
+            }
         }
     }
-    float DiffVis = (ValidCnt > 0u) ? (float(VisCnt) / float(ValidCnt)) : 1.0;
+    else
+    {
+        uint   TapCount = 2u;
+        uint   TempSeq  = (WorldUniforms.EngineShadowReflPad.w & 1023u);
+        float  RotAng   = frac(ShadowJitter01 + float(TempSeq) * 0.6180339887) * FrontierTau;
+        float  Ca       = cos(RotAng);
+        float  Sa       = sin(RotAng);
+        float2 R2Quad   = float2(
+            frac(float(RngSalt & 0xFFFFu) * 0.7548776662 + ShadowJitter01 + float(TempSeq) * 0.7548776662),
+            frac(float((RngSalt >> 8u) & 0xFFFFu) * 0.5698402910 + ShadowJitter01 * 0.61803399 + float(TempSeq) * 0.5698402910));
+        uint   VisCnt   = 0u;
+        uint   ValidCnt = 0u;
+        [loop]
+        for (uint S = 0u; S < TapCount; ++S)
+        {
+            float  Sign   = (S == 0u) ? 1.0 : -1.0;
+            float2 JUv    = (R2Quad - float2(0.5)) * 0.90;
+            float2 Base   = float2(Sign * 0.42 + JUv.x, Sign * 0.36 + JUv.y);
+            float2 Rot    = clamp(float2(Base.x * Ca - Base.y * Sa, Base.x * Sa + Base.y * Ca), float2(-0.92), float2(0.92));
+            float3 Target = Center + HalfU * Rot.x + HalfV * Rot.y;
+            float3 ToL    = Target - RayOrig;
+            float  Dist   = length(ToL);
+            if (Dist <= 1.0e-4) continue;
+            float3 DirL   = ToL / Dist;
+            if (dot(N, DirL) <= 0.0) continue;
+            ++ValidCnt;
+            if (!TraceSceneAnyHit(RayOrig, DirL, 0.024, max(0.040, Dist - 0.035)))
+            {
+                ++VisCnt;
+            }
+        }
+        DiffVis = (ValidCnt > 0u) ? (float(VisCnt) / float(ValidCnt)) : 1.0;
+    }
     if (DiffVis <= 1.0e-4)
     {
         return;
@@ -2917,9 +2991,10 @@ float EvaluateSolarShadow(RayHitReading Hit, float3 SunDir, uint2 PixelXY, out f
     float TermFade  = EvaluateSmoothTerminatorFade(Hit.GeomNormal, Hit.ShadingNormal, SunDir);
     if (TermFade <= 1.0e-4) return 0.0;
 
+    uint   SunEngMode  = WorldUniforms.EngineShadowReflPad.x;
     float  TanSun      = max(0.004, WorldUniforms.SunDirConeTan.w);
-    float2 R2P         = PixelR2(PixelXY);
-    float  RotPhi      = R2P.x * FrontierTau;
+    float2 R2P         = (SunEngMode >= 4u) ? PixelR2(PixelXY) : float2(0.0, 0.0);
+    float  RotPhi      = (SunEngMode >= 4u) ? (R2P.x * FrontierTau) : 0.0;
     float  SunJitter01 = EvaluateInterleavedGradientNoise01(PixelXY);
     float  GeomCosSun  = saturate(dot(Hit.GeomNormal, SunDir));
     float  SlopeLift   = 0.008 + 0.022 * (1.0 - GeomCosSun);
@@ -2940,11 +3015,18 @@ float EvaluateSolarShadow(RayHitReading Hit, float3 SunDir, uint2 PixelXY, out f
 
     if (ShadowAlg == 4u)
     {
-        float3 T, B;
-        ConstructOrthonormalBasis(SunDir, T, B);
-        float  DiscR  = sqrt(saturate(R2P.x)) * TanSun;
-        float  DiscPh = R2P.y * FrontierTau;
-        SunBvhDir = normalize(SunDir + T * (DiscR * cos(DiscPh)) + B * (DiscR * sin(DiscPh)));
+        if (SunEngMode >= 4u)
+        {
+            float3 T, B;
+            ConstructOrthonormalBasis(SunDir, T, B);
+            float  DiscR  = sqrt(saturate(R2P.x)) * TanSun;
+            float  DiscPh = R2P.y * FrontierTau;
+            SunBvhDir = normalize(SunDir + T * (DiscR * cos(DiscPh)) + B * (DiscR * sin(DiscPh)));
+        }
+        else
+        {
+            SunBvhDir = SunDir;
+        }
     }
     else if (!CascadeProjected)
     {
@@ -3215,12 +3297,21 @@ float3 ShadeSecondaryBounce(float3 RayOrigin, float3 RayDir)
     return ShadeSecondaryHitNoTrace(Hit, RayDir);
 }
 
-// Live GPU BVH dynamic shadow ray + optional soft 4-tap cone for MatCap (Engine 0):
-// Ensures dynamic moving objects (gizmo drags, vehicles, physics bodies) cast crisp real-time shadows!
-float SampleMatCapCheapShadow(float3 WorldPos, float3 GeomN, float3 ShadingN, float3 FallbackStudioKeyWorld)
+// Single-silhouette GPU BVH dynamic shadow ray for MatCap (Engine 0):
+// Contact mode (ShadowMode == 1) traces 1 AnyHit ray; Soft mode (ShadowMode == 2) traces 1 ClosestHit ray to
+// measure exact blocker distance for edge-stopping contact-hardening penumbra filtering in DenoiseCompositeEntry!
+float SampleMatCapSingleShadow(
+    float3    WorldPos,
+    float3    GeomN,
+    float3    ShadingN,
+    float3    FallbackStudioKeyWorld,
+    out float OutBlockerM,
+    out uint  OutShadowMode)
 {
     uint MatCapPacked = WorldUniforms.GiControlParams.x;
     uint ShadowMode   = (MatCapPacked >> 3u) & 0x3u;
+    OutShadowMode     = ShadowMode;
+    OutBlockerM       = 0.0;
     if (ShadowMode == 0u)
     {
         return 1.0;
@@ -3229,6 +3320,7 @@ float SampleMatCapCheapShadow(float3 WorldPos, float3 GeomN, float3 ShadingN, fl
     float3 ShadowDir = HasSun ? normalize(WorldUniforms.SunDirConeTan.xyz) : FallbackStudioKeyWorld;
     if (dot(ShadingN, ShadowDir) <= -0.04)
     {
+        OutBlockerM = 0.05;
         return 0.0;
     }
     float3 RayOrigin = WorldPos + GeomN * 0.006;
@@ -3236,43 +3328,54 @@ float SampleMatCapCheapShadow(float3 WorldPos, float3 GeomN, float3 ShadingN, fl
     {
         return TraceSceneAnyHit(RayOrigin, ShadowDir, 0.004, 250.0) ? 0.0 : 1.0;
     }
-    // Soft 4-tap deterministic cone shadow
-    float3 UpRef = (abs(ShadowDir.z) < 0.99) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
-    float3 T     = normalize(cross(UpRef, ShadowDir));
-    float3 B     = cross(ShadowDir, T);
-    float  ConeR = 0.022;
-    float  Vis   = 0.0;
-    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + ( T + B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
-    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + (-T + B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
-    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + ( T - B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
-    Vis += TraceSceneAnyHit(RayOrigin, normalize(ShadowDir + (-T - B) * ConeR), 0.004, 250.0) ? 0.0 : 0.25;
-    return Vis;
+    RayHitReading BlockerHit = TraceSceneClosest(RayOrigin, ShadowDir, 0.004, 180.0);
+    if (BlockerHit.Hit)
+    {
+        OutBlockerM = clamp(BlockerHit.Distance, 0.004, 32.0);
+        return 0.0;
+    }
+    return 1.0;
 }
 
-float EvaluateMatCapCavityFactor(RayHitReading Hit, float CavityStrength)
+// Smooth cubic-falloff ultra-short (7.5 cm max) micro-contact crevice AO (zero 0.55 m floor ghost discs/bands!)
+float EvaluateMatCapMicroContactFactor(RayHitReading Hit)
 {
     float3 N      = Hit.ShadingNormal;
     float3 UpRef  = (abs(N.z) < 0.99) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
     float3 T      = normalize(cross(UpRef, N));
     float3 B      = cross(N, T);
-    float3 Origin = Hit.Position + Hit.GeomNormal * 0.005;
+    float3 Origin = Hit.Position + Hit.GeomNormal * 0.004;
 
-    // 4 short-range crevice rays + 1 tight contact ray capture seams, panel gaps, wheel wells & floor contact
-    const float C45 = 0.70710678;
-    float Unoccluded = 0.0;
-    Unoccluded += TraceSceneAnyHit(Origin, N * C45 + T * C45, 0.004, 0.55) ? 0.0 : 1.0;
-    Unoccluded += TraceSceneAnyHit(Origin, N * C45 - T * C45, 0.004, 0.55) ? 0.0 : 1.0;
-    Unoccluded += TraceSceneAnyHit(Origin, N * C45 + B * C45, 0.004, 0.55) ? 0.0 : 1.0;
-    Unoccluded += TraceSceneAnyHit(Origin, N * C45 - B * C45, 0.004, 0.55) ? 0.0 : 1.0;
-    float TightContact = TraceSceneAnyHit(Origin, N, 0.004, 0.18) ? 0.35 : 1.0;
-    float CreviceVis   = (Unoccluded * 0.25) * TightContact;
-
-    // Analytical ridge accent from geometric-vs-smooth normal bevel curvature
-    float Ridge = saturate(1.0 - dot(Hit.GeomNormal, N));
-    return clamp(lerp(1.0, CreviceVis, saturate(0.68 * CavityStrength)) + Ridge * (0.16 * CavityStrength), 0.15, 1.30);
+    const float MaxRangeM = 0.075;
+    float OccSum = 0.0;
+    float3 Dirs[4] = {
+        normalize(N * 0.78 + T * 0.62),
+        normalize(N * 0.78 - T * 0.62),
+        normalize(N * 0.78 + B * 0.62),
+        normalize(N * 0.78 - B * 0.62)
+    };
+    [unroll]
+    for (uint K = 0u; K < 4u; ++K)
+    {
+        RayHitReading Ch = TraceSceneClosest(Origin, Dirs[K], 0.003, MaxRangeM);
+        if (Ch.Hit)
+        {
+            float Falloff = saturate(1.0 - Ch.Distance / MaxRangeM);
+            OccSum += Falloff * Falloff;
+        }
+    }
+    return 1.0 - 0.58 * (OccSum * 0.25);
 }
 
-float3 EvaluateMatCapSurface(RayHitReading Hit)
+void EvaluateMatCapSurfaceSplit(
+    RayHitReading Hit,
+    out float3    OutAmbientFillRimHdr,
+    out float3    OutKeyDirectHdr,
+    out float3    OutEmissiveHdr,
+    out float     OutRawSunVis,
+    out float     OutBlockerM,
+    out float     OutMicroContactAo,
+    out uint      OutShadowMode)
 {
     uint MatCount = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
     GpuWorldMaterial80 Mat = MaterialEntries[min(Hit.MaterialSlot, MatCount - 1u)];
@@ -3282,6 +3385,9 @@ float3 EvaluateMatCapSurface(RayHitReading Hit)
     float RimBoost     = (MatCapPacked != 0u) ? (float((MatCapPacked >> 8u) & 0xFFu) / 255.0) : 0.35;
     float CavityStr    = (MatCapPacked != 0u) ? (float((MatCapPacked >> 16u) & 0xFFu) / 127.5) : 1.0;
 
+    OutMicroContactAo = (CavityOn && CavityStr > 1.0e-3) ? EvaluateMatCapMicroContactFactor(Hit) : 1.0;
+    OutEmissiveHdr    = Mat.EmissiveRadiancePad.xyz;
+
     float3 N      = Hit.ShadingNormal;
     float3 CamR   = WorldUniforms.CameraRightTanY.xyz;
     float3 CamU   = WorldUniforms.CameraUpWidth.xyz;
@@ -3290,10 +3396,13 @@ float3 EvaluateMatCapSurface(RayHitReading Hit)
     float3 Vn = normalize(float3(dot(N, CamR), dot(N, CamU), max(0.0, dot(N, -CamFwd))));
     if (ChannelIdx == 3u)
     {
-        // View-space Normal inspection studio sphere
-        float3 NormColor = Vn * 0.5 + 0.5;
-        float  CavN = (CavityOn && CavityStr > 1.0e-3) ? EvaluateMatCapCavityFactor(Hit, CavityStr) : 1.0;
-        return NormColor * CavN;
+        OutRawSunVis          = 1.0;
+        OutBlockerM           = 0.0;
+        OutShadowMode         = 0u;
+        OutAmbientFillRimHdr  = Vn * 0.5 + 0.5;
+        OutKeyDirectHdr       = float3(0.0);
+        OutEmissiveHdr        = float3(0.0);
+        return;
     }
 
     float3 KeyDir  = normalize(float3(0.42, 0.62, 0.66));
@@ -3301,10 +3410,10 @@ float3 EvaluateMatCapSurface(RayHitReading Hit)
     float3 RimDir  = normalize(float3(0.0, 0.85, 0.52));
     float3 StudioKeyWorld = normalize(CamR * KeyDir.x + CamU * KeyDir.y - CamFwd * KeyDir.z);
 
-    float SunVis   = SampleMatCapCheapShadow(Hit.Position, Hit.GeomNormal, N, StudioKeyWorld);
-    float Rough    = clamp(Mat.SpecParams.x, 0.02, 1.0);
-    float Metal    = saturate(Mat.SpecParams.y);
-    float3 Base    = Mat.DiffuseAlbedoRoughness.xyz;
+    OutRawSunVis = SampleMatCapSingleShadow(Hit.Position, Hit.GeomNormal, N, StudioKeyWorld, OutBlockerM, OutShadowMode);
+    float Rough  = clamp(Mat.SpecParams.x, 0.02, 1.0);
+    float Metal  = saturate(Mat.SpecParams.y);
+    float3 Base  = Mat.DiffuseAlbedoRoughness.xyz;
     if (ChannelIdx == 1u) // Ceramic glaze
     {
         Rough = min(Rough, 0.14);
@@ -3316,19 +3425,24 @@ float3 EvaluateMatCapSurface(RayHitReading Hit)
         Metal = max(Metal, 0.92);
     }
 
-    float KeyDiff  = max(0.0, dot(Vn, KeyDir)) * (0.28 + 0.72 * SunVis);
-    float FillDiff = max(0.0, dot(Vn, FillDir));
-    float RimGlow  = pow(saturate(1.0 - Vn.z), 2.6) * (0.35 + 0.65 * max(0.0, dot(Vn, RimDir))) * (RimBoost / 0.35);
-    float SpecPow  = lerp(96.0, 6.0, Rough);
-    float KeySpec  = pow(max(0.0, dot(Vn, normalize(KeyDir + float3(0.0, 0.0, 1.0)))), SpecPow) * (0.22 + 0.78 * SunVis);
-    float SpecGain = lerp(1.45, 0.18, saturate(Rough));
-    float StudioL  = 0.14 + 0.88 * KeyDiff + 0.34 * FillDiff;
-    float Cavity   = (CavityOn && CavityStr > 1.0e-3) ? EvaluateMatCapCavityFactor(Hit, CavityStr) : 1.0;
+    float KeyNdotL    = max(0.0, dot(Vn, KeyDir));
+    float FillDiff    = max(0.0, dot(Vn, FillDir));
+    float RimGlow     = pow(saturate(1.0 - Vn.z), 2.6) * (0.35 + 0.65 * max(0.0, dot(Vn, RimDir))) * (RimBoost / 0.35);
+    float SpecPow     = lerp(96.0, 6.0, Rough);
+    float RawKeySpec  = pow(max(0.0, dot(Vn, normalize(KeyDir + float3(0.0, 0.0, 1.0)))), SpecPow);
+    float SpecGain    = lerp(1.45, 0.18, saturate(Rough));
+    float MatteScale  = 1.0 - Metal * 0.78;
 
-    float3 Shaded = Base * (StudioL * (1.0 - Metal * 0.78) + KeySpec * SpecGain * Metal)
-                  + float3(KeySpec * SpecGain * (1.0 - Metal))
-                  + float3(0.26, 0.28, 0.32) * RimGlow;
-    return Shaded * Cavity + Mat.EmissiveRadiancePad.xyz;
+    float AmbStudioL  = 0.14 + 0.88 * (0.28 * KeyNdotL) + 0.34 * FillDiff;
+    float KeyStudioL  = 0.88 * (0.72 * KeyNdotL);
+    float AmbSpec     = 0.22 * RawKeySpec * SpecGain;
+    float KeySpec     = 0.78 * RawKeySpec * SpecGain;
+
+    OutAmbientFillRimHdr = Base * (AmbStudioL * MatteScale + AmbSpec * Metal)
+                         + float3(AmbSpec * (1.0 - Metal))
+                         + float3(0.26, 0.28, 0.32) * RimGlow;
+    OutKeyDirectHdr      = Base * (KeyStudioL * MatteScale + KeySpec * Metal)
+                         + float3(KeySpec * (1.0 - Metal));
 }
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -3408,12 +3522,10 @@ float EvaluateExactEmissiveVisibility(
     }
     float3 DirC = ToC / DistC;
 
-    bool UseJitter = !SingleRayMode && (LightRadius > 0.03) && (EngineMode != 1u || IsTemporalSvgfActive());
+    // Aim every emissive cluster shadow ray straight at the light centre in OpenPBR/SurfelGI/HighEnd (EngineMode < 4u);
+    // keep stochastic cap/disk jitter exclusively for Path Tracers (EngineMode >= 4u).
+    bool UseJitter = (EngineMode >= 4u) && !SingleRayMode && (LightRadius > 0.03);
     uint TapCount  = 1u;
-    if (UseJitter && EngineMode >= 2u && EngineMode <= 3u && !IsTemporalSvgfActive())
-    {
-        TapCount = 2u;
-    }
 
     float3 BasisT = float3(1.0, 0.0, 0.0);
     float3 BasisB = float3(0.0, 1.0, 0.0);
@@ -5099,19 +5211,38 @@ void ComputeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         uint MatCountM = max(1u, WorldUniforms.LightGlassMaterialDebug.z);
         GpuWorldMaterial80 MatM = MaterialEntries[min(PrimaryHit.MaterialSlot, MatCountM - 1u)];
         uint DispSlotM = uint(MatM.EmissiveRadiancePad.w + 0.5);
-        float3 MatCapHdr = (DispSlotM > 0u)
-            ? EvaluateCockpitDisplayEmission(DispSlotM, PrimaryHit.Position)
-            : (EvaluateMatCapSurface(PrimaryHit) + GlassGlintHdr);
-        if (QueryNaniteWireframeEnabled())
+        float  WireMult  = QueryNaniteWireframeEnabled()
+            ? (1.0 - 0.72 * EvaluateAnalyticalWireframeAlpha(PrimaryHit, RayDir, PrimaryHit.EdgeDistMeters))
+            : 1.0;
+        float3 MatAmbHdr    = float3(0.0);
+        float3 MatKeyHdr    = float3(0.0);
+        float3 MatEmisHdr   = float3(0.0);
+        float  RawSunVisM   = 1.0;
+        float  BlockerDistM = 0.0;
+        float  MicroContAo  = 1.0;
+        uint   MatShadMode  = 0u;
+        if (DispSlotM > 0u)
         {
-            MatCapHdr *= (1.0 - 0.72 * EvaluateAnalyticalWireframeAlpha(PrimaryHit, RayDir, PrimaryHit.EdgeDistMeters));
+            MatEmisHdr = EvaluateCockpitDisplayEmission(DispSlotM, PrimaryHit.Position);
+        }
+        else
+        {
+            EvaluateMatCapSurfaceSplit(
+                PrimaryHit,
+                MatAmbHdr,
+                MatKeyHdr,
+                MatEmisHdr,
+                RawSunVisM,
+                BlockerDistM,
+                MicroContAo,
+                MatShadMode);
         }
         GBufPosMask[PixelIdx]            = float4(PrimaryHit.Position, 0.0);
         GBufNormAo[PixelIdx]             = float4(PrimaryHit.ShadingNormal, PackedInstW);
-        GBufDirectBase[PixelIdx]         = float4(MatCapHdr, HitDistForClouds);
-        GBufSunContrib[PixelIdx]         = float4(0.0, 0.0, 0.0, HitDistForFog);
-        GBufAlbedo[PixelIdx]             = float4(0.0, 0.0, 0.0, 0.0);
-        PingShadowAo[PixelIdx]           = float4(1.0, 1.0, 0.0, 1.0);
+        GBufDirectBase[PixelIdx]         = float4((MatAmbHdr + GlassGlintHdr) * WireMult, HitDistForClouds);
+        GBufSunContrib[PixelIdx]         = float4(MatKeyHdr * WireMult, HitDistForFog);
+        GBufAlbedo[PixelIdx]             = float4(MatEmisHdr * WireMult, 0.0);
+        PingShadowAo[PixelIdx]           = float4(RawSunVisM, MicroContAo, BlockerDistM, float(MatShadMode));
         PingIndirectIrradiance[PixelIdx] = float4(0.0, 0.0, 0.0, 0.0);
         PingDirectDiffuse[PixelIdx]      = float4(0.0, 0.0, 0.0, 0.0);
         return;
@@ -6183,8 +6314,9 @@ void HalfResIndirectEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
     uint HalfIdx = DispatchThreadID.y * HalfW + DispatchThreadID.x;
     uint RawSeq  = QueryRawFrameSeq();
-    uint PhaseX  = IsTemporalSvgfActive() ? (RawSeq & 1u) : 0u;
-    uint PhaseY  = IsTemporalSvgfActive() ? ((RawSeq >> 1u) & 1u) : 0u;
+    bool SubpixCycle = IsTemporalSvgfActive() && (WorldUniforms.EngineShadowReflPad.x >= 4u);
+    uint PhaseX  = SubpixCycle ? (RawSeq & 1u) : 0u;
+    uint PhaseY  = SubpixCycle ? ((RawSeq >> 1u) & 1u) : 0u;
     uint FullX   = min(DispatchThreadID.x * 2u + PhaseX, Width - 1u);
     uint FullY   = min(DispatchThreadID.y * 2u + PhaseY, Height - 1u);
     uint FullIdx = FullY * Width + FullX;
@@ -6264,8 +6396,9 @@ void HalfResHighEndGiEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
 
     uint HalfIdx = DispatchThreadID.y * HalfW + DispatchThreadID.x;
     uint RawSeq  = QueryRawFrameSeq();
-    uint PhaseX  = IsTemporalSvgfActive() ? (RawSeq & 1u) : 0u;
-    uint PhaseY  = IsTemporalSvgfActive() ? ((RawSeq >> 1u) & 1u) : 0u;
+    bool SubpixCycleH = IsTemporalSvgfActive() && (WorldUniforms.EngineShadowReflPad.x >= 4u);
+    uint PhaseX  = SubpixCycleH ? (RawSeq & 1u) : 0u;
+    uint PhaseY  = SubpixCycleH ? ((RawSeq >> 1u) & 1u) : 0u;
     uint FullX   = min(DispatchThreadID.x * 2u + PhaseX, Width - 1u);
     uint FullY   = min(DispatchThreadID.y * 2u + PhaseY, Height - 1u);
     uint FullIdx = FullY * Width + FullX;
@@ -6606,8 +6739,9 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
         uint   HalfW      = (Width + 1u) >> 1u;
         uint   HalfH      = (Height + 1u) >> 1u;
         uint   RawSeq     = QueryRawFrameSeq();
-        uint   PhaseX     = IsTemporalSvgfActive() ? (RawSeq & 1u) : 0u;
-        uint   PhaseY     = IsTemporalSvgfActive() ? ((RawSeq >> 1u) & 1u) : 0u;
+        bool   SubpixUp   = IsTemporalSvgfActive() && (WorldUniforms.EngineShadowReflPad.x >= 4u);
+        uint   PhaseX     = SubpixUp ? (RawSeq & 1u) : 0u;
+        uint   PhaseY     = SubpixUp ? ((RawSeq >> 1u) & 1u) : 0u;
         int    BaseHX     = clamp(int((int(DispatchThreadID.x) - int(PhaseX) + 1) >> 1), 0, int(HalfW) - 1);
         int    BaseHY     = clamp(int((int(DispatchThreadID.y) - int(PhaseY) + 1) >> 1), 0, int(HalfH) - 1);
         float3 CenterN    = normalize(CenterNorm.xyz);
@@ -7143,6 +7277,135 @@ void DenoiseCompositeEntry(uint3 DispatchThreadID : SV_DispatchThreadID)
             float  Shade    = 0.35 + 0.65 * saturate(dot(SurfN, normalize(float3(0.45, -0.35, 0.82))) * 0.5 + 0.5);
             FinalHdr        = TierCol * Shade * (0.55 + 0.45 * EffectiveAo);
         }
+    }
+    else if (WorldUniforms.EngineShadowReflPad.x == 0u && DebugMode == 0u)
+    {
+        // MatCap (Engine 0): Single-silhouette blocker-hardening soft shadow + Blender-style screen-space Ridge/Valley Cavity!
+        float3 CenterN      = normalize(CenterNorm.xyz);
+        float3 CamOriginM   = WorldUniforms.CameraOriginTanX.xyz;
+        float3 CamRightM    = WorldUniforms.CameraRightTanY.xyz;
+        float3 CamUpM       = WorldUniforms.CameraUpWidth.xyz;
+        float  CamDistM     = max(0.20, length(CenterPos.xyz - CamOriginM));
+        uint   MatCapPacked = WorldUniforms.GiControlParams.x;
+        bool   CavityOnM    = (MatCapPacked & 32u) != 0u;
+        float  CavityStrM   = (MatCapPacked != 0u) ? (float((MatCapPacked >> 16u) & 0xFFu) / 127.5) : 1.0;
+
+        float  FilteredVisM = InShadAo.x;
+        if (InShadAo.w > 1.5)
+        {
+            // Soft shadow mode (ShadowMode == 2): gather local blocker distance across coplanar 5x5 neighborhood
+            // so contact bases stay razor-sharp while distant shadow edges filter into a single smooth penumbra!
+            float MaxBlockM = InShadAo.z;
+            [loop]
+            for (int BY = -2; BY <= 2; BY += 2)
+            {
+                int SY = clamp(int(DispatchThreadID.y) + BY, 0, int(Height) - 1);
+                [loop]
+                for (int BX = -2; BX <= 2; BX += 2)
+                {
+                    int    SX   = clamp(int(DispatchThreadID.x) + BX, 0, int(Width) - 1);
+                    uint   SIdx = uint(SY) * Width + uint(SX);
+                    float4 SPos = GBufPosMask[SIdx];
+                    if (SPos.w < -0.5) continue;
+                    if (abs(dot(CenterN, SPos.xyz - CenterPos.xyz)) < 0.035)
+                    {
+                        MaxBlockM = max(MaxBlockM, PingShadowAo[SIdx].z);
+                    }
+                }
+            }
+            if (MaxBlockM > 1.0e-3)
+            {
+                float SigmaPx    = clamp(0.45 + MaxBlockM * (2.6 / max(0.6, CamDistM * 0.35)), 0.45, 3.1);
+                float InvTwoSig2 = 0.5 / (SigmaPx * SigmaPx);
+                float SumVis     = 0.0;
+                float SumW       = 0.0;
+                [loop]
+                for (int KY = -3; KY <= 3; ++KY)
+                {
+                    int SY = clamp(int(DispatchThreadID.y) + KY, 0, int(Height) - 1);
+                    [loop]
+                    for (int KX = -3; KX <= 3; ++KX)
+                    {
+                        int    SX   = clamp(int(DispatchThreadID.x) + KX, 0, int(Width) - 1);
+                        uint   SIdx = uint(SY) * Width + uint(SX);
+                        float4 SPos = GBufPosMask[SIdx];
+                        if (SPos.w < -0.5) continue;
+                        float3 SNrm  = normalize(GBufNormAo[SIdx].xyz);
+                        float  Plane = abs(dot(CenterN, SPos.xyz - CenterPos.xyz));
+                        float  NCos  = saturate(dot(CenterN, SNrm));
+                        float  W     = exp(-float(KX * KX + KY * KY) * InvTwoSig2) * exp(-Plane * 55.0) * (NCos * NCos * NCos);
+                        SumVis += PingShadowAo[SIdx].x * W;
+                        SumW   += W;
+                    }
+                }
+                if (SumW > 1.0e-5)
+                {
+                    FilteredVisM = SumVis / SumW;
+                }
+            }
+        }
+
+        float CavityMult = 1.0;
+        if (CavityOnM && CavityStrM > 1.0e-3)
+        {
+            float MicroContact = InShadAo.y;
+            int   X0  = int(DispatchThreadID.x);
+            int   Y0  = int(DispatchThreadID.y);
+            uint  IL  = uint(Y0) * Width + uint(max(0, X0 - 1));
+            uint  IR  = uint(Y0) * Width + uint(min(int(Width) - 1, X0 + 1));
+            uint  IU  = uint(max(0, Y0 - 1)) * Width + uint(X0);
+            uint  IDn = uint(min(int(Height) - 1, Y0 + 1)) * Width + uint(X0);
+
+            float4 PL = GBufPosMask[IL];
+            float4 PR = GBufPosMask[IR];
+            float4 PU = GBufPosMask[IU];
+            float4 PD = GBufPosMask[IDn];
+            float  DepthGate = 0.045 * CamDistM;
+
+            float CurvSum = 0.0;
+            if (PL.w > -0.25 && PR.w > -0.25 && length(PR.xyz - PL.xyz) < DepthGate * 2.4)
+            {
+                float3 NL = normalize(GBufNormAo[IL].xyz);
+                float3 NR = normalize(GBufNormAo[IR].xyz);
+                CurvSum += dot(NR - NL, CamRightM);
+            }
+            if (PU.w > -0.25 && PD.w > -0.25 && length(PD.xyz - PU.xyz) < DepthGate * 2.4)
+            {
+                float3 NU = normalize(GBufNormAo[IU].xyz);
+                float3 ND = normalize(GBufNormAo[IDn].xyz);
+                // Screen +Y points down while CamUpM points up -> NU - ND along CamUpM is positive on convex horizontal ridges!
+                CurvSum += dot(NU - ND, CamUpM);
+            }
+
+            // Screen-space horizon concavity across 2-px ring for clean contact valleys without 55 cm floor ghosts!
+            float ValleyOcc = 0.0;
+            int2 Offsets[4] = { int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2) };
+            [unroll]
+            for (uint K = 0u; K < 4u; ++K)
+            {
+                int    SX   = clamp(X0 + Offsets[K].x, 0, int(Width) - 1);
+                int    SY   = clamp(Y0 + Offsets[K].y, 0, int(Height) - 1);
+                float4 SPos = GBufPosMask[uint(SY) * Width + uint(SX)];
+                if (SPos.w < -0.25) continue;
+                float3 Diff = SPos.xyz - CenterPos.xyz;
+                float  Dist = length(Diff);
+                if (Dist > 1.0e-4 && Dist < 0.14)
+                {
+                    float Horiz = saturate(dot(Diff / Dist, CenterN) - 0.08);
+                    float Fall  = 1.0 - (Dist / 0.14);
+                    ValleyOcc  += Horiz * Fall;
+                }
+            }
+
+            float ConvexRidge   = saturate(CurvSum * 0.55);
+            float ConcaveValley = saturate(max(0.0, -CurvSum * 0.45) + ValleyOcc * 0.32 + (1.0 - MicroContact));
+            CavityMult = clamp(
+                1.0 - ConcaveValley * (0.58 * CavityStrM) + ConvexRidge * (0.28 * CavityStrM),
+                0.28,
+                1.32);
+        }
+
+        FinalHdr = (DirectBase.xyz + SunContrib.xyz * FilteredVisM) * CavityMult + AlbedoPack.xyz;
     }
 
     // When volumetric fog, local tire smoke, god rays, or lens flare are active, store linear HDR

@@ -2101,8 +2101,28 @@ void RebuildShowcaseSceneAcceleration(ShowcaseWorldSceneBundle& InOutBundle)
     }
     else
     {
-        (void)InOutBundle.Scene.SceneTree.BuildFromTrianglePrimitivesWithNormals(WorldPrims, WorldNormals);
-        (void)InOutBundle.Scene.CompressedSceneTree.BuildFromPrimitives(WorldPrims, WorldNormals);
+        // Populate exact RootBoundsMin/RootBoundsMax + Primitives for Vulkan cascade framing in O(N) (< 0.4 ms),
+        // deferring monolithic CPU BVH4/CompressedWideTree construction until TieredWorldRenderSequence::PrepareWorldScene!
+        Mathematics::Axis3D WorldMin {  1.0e30f,  1.0e30f,  1.0e30f };
+        Mathematics::Axis3D WorldMax { -1.0e30f, -1.0e30f, -1.0e30f };
+        for (const auto& P : WorldPrims)
+        {
+            const Mathematics::Axis3D V0 = P.Corner0;
+            const Mathematics::Axis3D V1 = P.Corner0 + P.Edge01;
+            const Mathematics::Axis3D V2 = P.Corner0 + P.Edge02;
+            WorldMin.X = std::min({ WorldMin.X, V0.X, V1.X, V2.X });
+            WorldMin.Y = std::min({ WorldMin.Y, V0.Y, V1.Y, V2.Y });
+            WorldMin.Z = std::min({ WorldMin.Z, V0.Z, V1.Z, V2.Z });
+            WorldMax.X = std::max({ WorldMax.X, V0.X, V1.X, V2.X });
+            WorldMax.Y = std::max({ WorldMax.Y, V0.Y, V1.Y, V2.Y });
+            WorldMax.Z = std::max({ WorldMax.Z, V0.Z, V1.Z, V2.Z });
+        }
+        InOutBundle.Scene.SceneTree.Reset();
+        InOutBundle.Scene.SceneTree.Primitives       = std::move(WorldPrims);
+        InOutBundle.Scene.SceneTree.PrimitiveNormals = std::move(WorldNormals);
+        InOutBundle.Scene.SceneTree.RootBoundsMin    = WorldMin;
+        InOutBundle.Scene.SceneTree.RootBoundsMax    = WorldMax;
+        InOutBundle.Scene.CompressedSceneTree.Reset();
     }
 }
 

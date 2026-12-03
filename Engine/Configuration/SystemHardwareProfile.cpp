@@ -1,11 +1,6 @@
 /*============================================================================================================================================
-                                                        SYSTEMHARDWAREPROFILE.CPP
+                                                       SYSTEMHARDWAREPROFILE.CPP
 ============================================================================================================================================*/
-// 🧩 Cross-platform CPU core/thread topology, NVMe/SSD/HDD storage medium, RAM, and Vulkan GPU/RTX tier capability profiler
-
-//------------------------------------------------------------------------------------------------------------------------
-//                                                        INCLUDES
-//------------------------------------------------------------------------------------------------------------------------
 
 #include "Engine/Configuration/SystemHardwareProfile.h"
 #include "Engine/GeometricRaster/VulkanInterchange.h"
@@ -13,28 +8,25 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <set>
-#include <string>
+#include <sstream>
 #include <thread>
-#include <vector>
+#include <utility>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
 #include <windows.h>
 #include <winioctl.h>
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>
 #elif defined(__linux__)
 #include <sys/stat.h>
-#include <sys/sysinfo.h>
 #include <sys/sysmacros.h>
+#include <sys/sysinfo.h>
 #include <unistd.h>
 #endif
 
@@ -44,7 +36,11 @@ namespace Frontier::Configuration
 namespace
 {
 
-[[nodiscard]] std::string UppercaseAscii(std::string_view Input)
+std::mutex            GProcessProfileMutex {};
+SystemHardwareProfile GProcessProfile      {};
+bool                  GProcessProfileValid = false;
+
+[[nodiscard]] std::string ToUpperAscii(std::string_view Input)
 {
     std::string Out(Input);
     for (char& Ch : Out)
@@ -54,525 +50,397 @@ namespace
     return Out;
 }
 
-[[nodiscard]] bool ContainsToken(std::string_view HaystackUpper, std::string_view NeedleUpper) noexcept
+[[nodiscard]] bool IsNvidiaPascalOrNonRtGtx(uint32_t VendorId, uint32_t DeviceId, std::string_view UpperName) noexcept
 {
-    return HaystackUpper.find(NeedleUpper) != std::string_view::npos;
-}
-
-// Distinguishes dedicated RT hardware (NVIDIA RTX / Ada / Ampere / Turing-RTX / Workstation RTX, AMD RDNA2+, Intel Arc)
-// from NVIDIA's driver-emulated VK_KHR_ray_query on GTX 10-series (Pascal 6GB+) and GTX 16-series (TU116/TU117).
-[[nodiscard]] bool EvaluateTrueHardwareRtSupport(
-    bool             DriverRayQuerySupported,
-    bool             HardwareGpu,
-    uint32_t         VendorId,
-    std::string_view AdapterName)
-{
-    if (const char* OverrideEnv = std::getenv("FRONTIER_FORCE_RAY_BACKEND"))
+    if (UpperName.find("GTX ") != std::string_view::npos ||
+        UpperName.find("GEFORCE GTX") != std::string_view::npos ||
+        UpperName.find("GT 10") != std::string_view::npos ||
+        UpperName.find("QUADRO P") != std::string_view::npos ||
+        UpperName.find("TESLA P") != std::string_view::npos ||
+        UpperName.find("TITAN X") != std::string_view::npos ||
+        UpperName.find("TITAN XP") != std::string_view::npos)
     {
-        const std::string Mode = UppercaseAscii(OverrideEnv);
-        if (Mode == "CWBVH" || Mode == "CWBVH8" || Mode == "GTX" || Mode == "0" || Mode == "OFF")
-        {
-            return false;
-        }
-        if ((Mode == "RTX" || Mode == "HWRT" || Mode == "1" || Mode == "ON") && DriverRayQuerySupported)
+        return true;
+    }
+    // NVIDIA PCI vendor 0x10DE: Pascal GP10x (0x1B80..0x1D81) & Turing TU116/TU117 GTX 16xx (0x1F82..0x21D1)
+    if (VendorId == 0x10DEu)
+    {
+        if ((DeviceId >= 0x1B80u && DeviceId <= 0x1D81u) ||
+            (DeviceId >= 0x2182u && DeviceId <= 0x21D1u))
         {
             return true;
         }
     }
-
-    if (!DriverRayQuerySupported || !HardwareGpu)
-    {
-        return false;
-    }
-
-    const std::string NameUpper = UppercaseAscii(AdapterName);
-    if (ContainsToken(NameUpper, "SWIFTSHADER") || ContainsToken(NameUpper, "LLVMPPIPE") || ContainsToken(NameUpper, "LAVAPIPE"))
-    {
-        return false;
-    }
-
-    // NVIDIA (0x10DE): GeForce GTX / GT / MX / Pascal Quadro P* / Titan X/Xp have NO RT cores even when driver exposes RayQuery.
-    if (VendorId == 0x10DEu || ContainsToken(NameUpper, "NVIDIA") || ContainsToken(NameUpper, "GEFORCE"))
-    {
-        if (ContainsToken(NameUpper, "GTX ") ||
-            ContainsToken(NameUpper, "GTX1") ||
-            ContainsToken(NameUpper, "GEFORCE GT ") ||
-            ContainsToken(NameUpper, "GEFORCE MX") ||
-            ContainsToken(NameUpper, "QUADRO P") ||
-            ContainsToken(NameUpper, "QUADRO M") ||
-            ContainsToken(NameUpper, "QUADRO K") ||
-            ContainsToken(NameUpper, "TESLA P") ||
-            ContainsToken(NameUpper, "TESLA V100") ||
-            ContainsToken(NameUpper, "TITAN V") ||
-            ContainsToken(NameUpper, "TITAN X"))
-        {
-            return false;
-        }
-        return true;
-    }
-
-    // AMD (RDNA2+ RX 6000/7000/9000+), Intel (Arc Alchemist/Battlemage+), Apple/Qualcomm:
-    // VK_KHR_ray_query is only exposed when hardware ray-box / ray-tri units are present.
-    return true;
+    return false;
 }
 
-void ProbeCpuAndMemory(uint32_t& OutPhysicalCores, uint32_t& OutLogicalThreads, uint64_t& OutSystemRamBytes) noexcept
+void DetectHostCpuTopology(uint32_t& OutPhysicalCores, uint32_t& OutLogicalThreads) noexcept
 {
-    OutLogicalThreads = std::max(1u, std::thread::hardware_concurrency());
-    OutPhysicalCores  = OutLogicalThreads;
-    OutSystemRamBytes = 0ull;
+    const uint32_t HwConc = std::max(1u, std::thread::hardware_concurrency());
+    OutLogicalThreads     = HwConc;
+    OutPhysicalCores      = HwConc;
 
 #if defined(_WIN32)
-    MEMORYSTATUSEX MemStatus {};
-    MemStatus.dwLength = sizeof(MemStatus);
-    if (GlobalMemoryStatusEx(&MemStatus) != 0)
+    DWORD ByteLength = 0;
+    (void)GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &ByteLength);
+    if (ByteLength > 0)
     {
-        OutSystemRamBytes = static_cast<uint64_t>(MemStatus.ullTotalPhys);
-    }
-
-    DWORD BufBytes = 0;
-    (void)GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &BufBytes);
-    if (BufBytes > 0)
-    {
-        std::vector<uint8_t> Raw(BufBytes);
-        auto* InfoPtr = reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(Raw.data());
-        if (GetLogicalProcessorInformationEx(RelationProcessorCore, InfoPtr, &BufBytes) != 0)
+        std::string Buffer(ByteLength, '\0');
+        auto* Ptr = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(Buffer.data());
+        if (GetLogicalProcessorInformationEx(RelationProcessorCore, Ptr, &ByteLength))
         {
-            uint32_t CoreCount = 0u;
-            std::size_t Offset = 0u;
-            while (Offset < BufBytes)
+            uint32_t PhysCount = 0u;
+            DWORD    Offset    = 0;
+            while (Offset < ByteLength)
             {
-                const auto* Entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(Raw.data() + Offset);
-                if (Entry->Size == 0u)
-                {
-                    break;
-                }
+                const auto* Entry = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(Buffer.data() + Offset);
                 if (Entry->Relationship == RelationProcessorCore)
                 {
-                    ++CoreCount;
+                    ++PhysCount;
                 }
+                if (Entry->Size == 0) break;
                 Offset += Entry->Size;
             }
-            if (CoreCount > 0u)
+            if (PhysCount > 0u)
             {
-                OutPhysicalCores = std::min(CoreCount, OutLogicalThreads);
+                OutPhysicalCores = PhysCount;
             }
         }
     }
-#elif defined(__linux__)
-    struct sysinfo SysInfo {};
-    if (sysinfo(&SysInfo) == 0)
+#elif defined(__APPLE__)
+    int32_t Phys = 0;
+    size_t  Len  = sizeof(Phys);
+    if (sysctlbyname("hw.physicalcpu", &Phys, &Len, nullptr, 0) == 0 && Phys > 0)
     {
-        OutSystemRamBytes = static_cast<uint64_t>(SysInfo.totalram) * static_cast<uint64_t>(std::max<unsigned long>(1ul, SysInfo.mem_unit));
+        OutPhysicalCores = static_cast<uint32_t>(Phys);
     }
-
-    std::error_code Ec {};
-    const std::filesystem::path CpuRoot("/sys/devices/system/cpu");
-    if (std::filesystem::exists(CpuRoot, Ec))
+#elif defined(__linux__)
+    std::ifstream CpuInfo("/proc/cpuinfo");
+    if (CpuInfo.is_open())
     {
-        std::set<std::string> UniqueCoreLists {};
-        for (const auto& Entry : std::filesystem::directory_iterator(CpuRoot, Ec))
+        std::set<std::pair<int, int>> UniqueCores {};
+        int CurPkg  = 0;
+        int CurCore = -1;
+        std::string Line {};
+        while (std::getline(CpuInfo, Line))
         {
-            if (Ec)
+            if (Line.empty())
             {
-                break;
-            }
-            const std::string Name = Entry.path().filename().string();
-            if (Name.size() < 4u || Name.compare(0u, 3u, "cpu") != 0 || !std::isdigit(static_cast<unsigned char>(Name[3])))
-            {
+                if (CurCore >= 0)
+                {
+                    UniqueCores.emplace(CurPkg, CurCore);
+                }
+                CurPkg  = 0;
+                CurCore = -1;
                 continue;
             }
-            std::filesystem::path SiblingFile = Entry.path() / "topology" / "core_cpus_list";
-            if (!std::filesystem::exists(SiblingFile, Ec))
+            const auto Colon = Line.find(':');
+            if (Colon == std::string::npos) continue;
+            if (Line.rfind("physical id", 0u) == 0u)
             {
-                SiblingFile = Entry.path() / "topology" / "thread_siblings_list";
+                CurPkg = std::atoi(Line.c_str() + Colon + 1u);
             }
-            std::ifstream In(SiblingFile);
-            std::string Line {};
-            if (In && std::getline(In, Line) && !Line.empty())
+            else if (Line.rfind("core id", 0u) == 0u)
             {
-                UniqueCoreLists.insert(Line);
+                CurCore = std::atoi(Line.c_str() + Colon + 1u);
             }
         }
-        if (!UniqueCoreLists.empty())
+        if (CurCore >= 0)
         {
-            OutPhysicalCores = std::min<uint32_t>(static_cast<uint32_t>(UniqueCoreLists.size()), OutLogicalThreads);
+            UniqueCores.emplace(CurPkg, CurCore);
+        }
+        if (!UniqueCores.empty())
+        {
+            OutPhysicalCores = static_cast<uint32_t>(UniqueCores.size());
         }
     }
 #endif
+    OutPhysicalCores = std::clamp(OutPhysicalCores, 1u, OutLogicalThreads);
 }
 
-[[nodiscard]] StorageMediumKind ProbeStorageMedium(const std::filesystem::path& ProbePath) noexcept
+[[nodiscard]] uint64_t DetectHostSystemRamBytes() noexcept
 {
-    if (const char* OverrideEnv = std::getenv("FRONTIER_FORCE_STORAGE_KIND"))
-    {
-        const std::string Val = UppercaseAscii(OverrideEnv);
-        if (Val == "HDD" || Val == "ROTATIONAL") return StorageMediumKind::RotationalHdd;
-        if (Val == "SSD" || Val == "SATA")       return StorageMediumKind::SataSsd;
-        if (Val == "NVME")                       return StorageMediumKind::NvmeSsd;
-    }
-
-    std::error_code Ec {};
-    std::filesystem::path Resolved = ProbePath.empty() ? std::filesystem::current_path(Ec) : ProbePath;
-    if (!std::filesystem::exists(Resolved, Ec))
-    {
-        Resolved = std::filesystem::current_path(Ec);
-    }
-
 #if defined(_WIN32)
-    const std::filesystem::path Abs = std::filesystem::weakly_canonical(Resolved, Ec);
-    const std::wstring RootName     = Abs.root_name().wstring(); // e.g. L"C:"
-    if (RootName.size() >= 2u && RootName[1] == L':')
+    MEMORYSTATUSEX Mem {};
+    Mem.dwLength = sizeof(Mem);
+    if (GlobalMemoryStatusEx(&Mem))
     {
-        const std::wstring VolumeDevice = L"\\\\.\\" + RootName.substr(0u, 2u);
-        HANDLE VolHandle = CreateFileW(
-            VolumeDevice.c_str(),
-            0, // Zero access rights required for IOCTL_STORAGE_QUERY_PROPERTY (works unprivileged!)
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            nullptr,
-            OPEN_EXISTING,
-            0,
-            nullptr);
-        if (VolHandle != INVALID_HANDLE_VALUE)
-        {
-            bool IsNvme       = false;
-            bool KnownPenalty = false;
-            bool HasPenalty   = false;
-
-            STORAGE_PROPERTY_QUERY AdapterQuery {};
-            AdapterQuery.PropertyId = StorageAdapterProperty;
-            AdapterQuery.QueryType  = PropertyStandardQuery;
-            uint8_t AdapterBuf[512] {};
-            DWORD   BytesReturned = 0;
-            if (DeviceIoControl(VolHandle, IOCTL_STORAGE_QUERY_PROPERTY, &AdapterQuery, sizeof(AdapterQuery), AdapterBuf, sizeof(AdapterBuf), &BytesReturned, nullptr) != 0)
-            {
-                const auto* Desc = reinterpret_cast<const STORAGE_ADAPTER_DESCRIPTOR*>(AdapterBuf);
-                if (Desc->BusType == BusTypeNvme)
-                {
-                    IsNvme = true;
-                }
-            }
-
-            STORAGE_PROPERTY_QUERY SeekQuery {};
-            SeekQuery.PropertyId = StorageDeviceSeekPenaltyProperty;
-            SeekQuery.QueryType  = PropertyStandardQuery;
-            DEVICE_SEEK_PENALTY_DESCRIPTOR SeekDesc {};
-            BytesReturned = 0;
-            if (DeviceIoControl(VolHandle, IOCTL_STORAGE_QUERY_PROPERTY, &SeekQuery, sizeof(SeekQuery), &SeekDesc, sizeof(SeekDesc), &BytesReturned, nullptr) != 0 &&
-                BytesReturned >= sizeof(DEVICE_SEEK_PENALTY_DESCRIPTOR))
-            {
-                KnownPenalty = true;
-                HasPenalty   = (SeekDesc.IncursSeekPenalty != FALSE);
-            }
-
-            CloseHandle(VolHandle);
-            if (IsNvme)
-            {
-                return StorageMediumKind::NvmeSsd;
-            }
-            if (KnownPenalty)
-            {
-                return HasPenalty ? StorageMediumKind::RotationalHdd : StorageMediumKind::SataSsd;
-            }
-        }
+        return static_cast<uint64_t>(Mem.ullTotalPhys);
     }
-    return StorageMediumKind::SataSsd;
-#elif defined(__linux__)
-    struct stat St {};
-    if (stat(Resolved.c_str(), &St) == 0)
+#elif defined(__APPLE__)
+    uint64_t MemBytes = 0ull;
+    size_t   Len      = sizeof(MemBytes);
+    if (sysctlbyname("hw.memsize", &MemBytes, &Len, nullptr, 0) == 0)
     {
-        char SysDevPath[128] {};
-        std::snprintf(SysDevPath, sizeof(SysDevPath), "/sys/dev/block/%u:%u", major(St.st_dev), minor(St.st_dev));
-        std::filesystem::path RealBlock = std::filesystem::weakly_canonical(SysDevPath, Ec);
+        return MemBytes;
+    }
+#elif defined(__linux__)
+    struct sysinfo Info {};
+    if (sysinfo(&Info) == 0 && Info.totalram > 0)
+    {
+        return static_cast<uint64_t>(Info.totalram) * static_cast<uint64_t>(std::max(1u, Info.mem_unit));
+    }
+#endif
+    return 8ull * 1024ull * 1024ull * 1024ull;
+}
+
+[[nodiscard]] HardwareStorageClass DetectWorkspaceStorageClass(const std::filesystem::path& ProbePath) noexcept
+{
+    std::error_code Ec {};
+    const std::filesystem::path Target = ProbePath.empty() ? std::filesystem::current_path(Ec) : ProbePath;
+#if defined(__linux__)
+    struct stat St {};
+    if (::stat(Target.c_str(), &St) == 0)
+    {
+        const unsigned int Maj = major(St.st_dev);
+        const unsigned int Min = minor(St.st_dev);
+        const std::filesystem::path SysDev = "/sys/dev/block/" + std::to_string(Maj) + ":" + std::to_string(Min);
+        std::filesystem::path RealBlock = std::filesystem::canonical(SysDev, Ec);
         if (!Ec && !RealBlock.empty())
         {
-            // Walk up from partition (e.g. nvme0n1p1) to parent block device (nvme0n1) if needed
-            std::filesystem::path QueueRot = RealBlock / "queue" / "rotational";
-            std::filesystem::path DevNode  = RealBlock;
-            if (!std::filesystem::exists(QueueRot, Ec) && RealBlock.has_parent_path())
+            // Climb from partition (e.g., nvme0n1p1 / sda1) to parent block device if queue/rotational lives on parent
+            std::filesystem::path RotFile = RealBlock / "queue" / "rotational";
+            std::filesystem::path DevNode = RealBlock;
+            if (!std::filesystem::exists(RotFile, Ec) && RealBlock.has_parent_path())
             {
-                DevNode  = RealBlock.parent_path();
-                QueueRot = DevNode / "queue" / "rotational";
+                const auto ParentRot = RealBlock.parent_path() / "queue" / "rotational";
+                if (std::filesystem::exists(ParentRot, Ec))
+                {
+                    RotFile = ParentRot;
+                    DevNode = RealBlock.parent_path();
+                }
             }
-            const std::string DevName = DevNode.filename().string();
-            if (DevName.rfind("nvme", 0u) == 0u)
-            {
-                return StorageMediumKind::NvmeSsd;
-            }
-            std::ifstream RotIn(QueueRot);
+            std::ifstream In(RotFile);
             int Rotational = -1;
-            if (RotIn && (RotIn >> Rotational))
+            if (In >> Rotational)
             {
-                return (Rotational == 0) ? StorageMediumKind::SataSsd : StorageMediumKind::RotationalHdd;
+                if (Rotational > 0)
+                {
+                    return HardwareStorageClass::RotationalHdd;
+                }
+                const std::string DevName = DevNode.filename().string();
+                if (DevName.rfind("nvme", 0u) == 0u)
+                {
+                    return HardwareStorageClass::NvmeSsd;
+                }
+                return HardwareStorageClass::SolidStateSsd;
+            }
+        }
+        // Virtual / overlayfs / tmpfs inside cloud sandboxes have zero mechanical seek penalty
+        return HardwareStorageClass::SolidStateSsd;
+    }
+#elif defined(_WIN32)
+    std::wstring AbsW = std::filesystem::absolute(Target, Ec).wstring();
+    if (AbsW.size() >= 2u && AbsW[1] == L':')
+    {
+        std::wstring DrivePath = L"\\\\.\\";
+        DrivePath.push_back(AbsW[0]);
+        DrivePath.push_back(L':');
+        HANDLE Vol = CreateFileW(DrivePath.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (Vol != INVALID_HANDLE_VALUE)
+        {
+            STORAGE_PROPERTY_QUERY Query {};
+            Query.PropertyId = StorageDeviceSeekPenaltyProperty;
+            Query.QueryType  = PropertyStandardQuery;
+            DEVICE_SEEK_PENALTY_DESCRIPTOR Desc {};
+            DWORD BytesRet = 0;
+            const BOOL Ok = DeviceIoControl(Vol, IOCTL_STORAGE_QUERY_PROPERTY, &Query, sizeof(Query), &Desc, sizeof(Desc), &BytesRet, nullptr);
+            CloseHandle(Vol);
+            if (Ok)
+            {
+                return Desc.IncursSeekPenalty ? HardwareStorageClass::RotationalHdd : HardwareStorageClass::SolidStateSsd;
             }
         }
     }
-    return StorageMediumKind::SataSsd;
 #else
-    return StorageMediumKind::SataSsd;
+    (void)Target;
 #endif
+    return HardwareStorageClass::SolidStateSsd;
 }
 
 } // namespace
 
-//------------------------------------------------------------------------------------------------------------------------
-//                                                    PUBLIC OPERATIONS
-//------------------------------------------------------------------------------------------------------------------------
-
-const char* QueryStorageMediumLabel(StorageMediumKind Kind) noexcept
-{
-    switch (Kind)
-    {
-        case StorageMediumKind::RotationalHdd: return "HDD (Sequential Pack)";
-        case StorageMediumKind::SataSsd:       return "SSD";
-        case StorageMediumKind::NvmeSsd:       return "NVMe SSD";
-        case StorageMediumKind::Unknown:
-        default:                               return "Storage-Auto";
-    }
-}
-
-const char* QueryGpuCapabilityTierLabel(GpuCapabilityTier Tier) noexcept
+const char* ToString(HardwareGpuTier Tier) noexcept
 {
     switch (Tier)
     {
-        case GpuCapabilityTier::EnthusiastHardwareRtx: return "Tier5-EnthusiastRTX";
-        case GpuCapabilityTier::DiscreteHardwareRtx:   return "Tier4-HardwareRTX";
-        case GpuCapabilityTier::DiscreteMidHighGtx:    return "Tier3-MidHighGTX";
-        case GpuCapabilityTier::DiscreteLowVramGtx:    return "Tier2-LowVramGTX";
-        case GpuCapabilityTier::IntegratedGpu:         return "Tier1-IntegratedGPU";
-        case GpuCapabilityTier::SoftwareOrCpu:
-        default:                                       return "Tier0-SoftwareCPU";
+        case HardwareGpuTier::SoftwareCpuIcd:           return "SoftwareCpuIcd";
+        case HardwareGpuTier::LowEndIntegratedOrBudget: return "LowEndIntegratedOrBudget";
+        case HardwareGpuTier::MidRangeGtx:              return "MidRangeGtx";
+        case HardwareGpuTier::HighEndRtx:               return "HighEndRtx";
     }
+    return "Unknown";
 }
 
-std::filesystem::path ResolvePersistentRenderCacheDirectory(const std::filesystem::path& HintPath)
+const char* ToString(HardwareStorageClass Storage) noexcept
 {
-    std::error_code Ec {};
-    auto FindRepoRoot = [&](std::filesystem::path Cursor) -> std::filesystem::path
+    switch (Storage)
     {
-        for (int Depth = 0; Depth < 8 && !Cursor.empty(); ++Depth)
-        {
-            if (std::filesystem::exists(Cursor / "EngineContent", Ec) ||
-                std::filesystem::exists(Cursor / "Projects" / "AutoSpace", Ec))
-            {
-                return Cursor;
-            }
-            if (!Cursor.has_parent_path() || Cursor == Cursor.parent_path())
-            {
-                break;
-            }
-            Cursor = Cursor.parent_path();
-        }
-        return {};
-    };
-
-    std::filesystem::path Root = !HintPath.empty() ? FindRepoRoot(HintPath) : std::filesystem::path {};
-    if (Root.empty())
-    {
-        std::filesystem::path ExeDir {};
-#if defined(_WIN32)
-        wchar_t ModuleBuf[MAX_PATH * 4] {};
-        const DWORD Len = GetModuleFileNameW(nullptr, ModuleBuf, static_cast<DWORD>(sizeof(ModuleBuf) / sizeof(wchar_t)));
-        if (Len > 0u && Len < (sizeof(ModuleBuf) / sizeof(wchar_t)))
-        {
-            ExeDir = std::filesystem::path(ModuleBuf).parent_path();
-        }
-#elif defined(__linux__)
-        const std::filesystem::path ExeLink = std::filesystem::read_symlink("/proc/self/exe", Ec);
-        if (!Ec && !ExeLink.empty())
-        {
-            ExeDir = ExeLink.parent_path();
-        }
-#endif
-        if (!ExeDir.empty())
-        {
-            Root = FindRepoRoot(ExeDir);
-        }
+        case HardwareStorageClass::Unknown:       return "Unknown";
+        case HardwareStorageClass::RotationalHdd: return "RotationalHdd";
+        case HardwareStorageClass::SolidStateSsd: return "SolidStateSsd";
+        case HardwareStorageClass::NvmeSsd:       return "NvmeSsd";
     }
-    if (Root.empty())
-    {
-        Root = FindRepoRoot(std::filesystem::current_path(Ec));
-    }
-#ifdef FRONTIER_REPO_ROOT_DIR
-    if (Root.empty())
-    {
-        Root = FindRepoRoot(std::filesystem::path(FRONTIER_REPO_ROOT_DIR));
-    }
-#endif
-    if (!Root.empty())
-    {
-        return Root / ".cache";
-    }
-    return std::filesystem::current_path(Ec) / ".cache";
+    return "Unknown";
 }
 
-SystemHardwareProfile ProbeSystemHardwareProfile(
-    const GeometricRaster::VulkanInterchange* OptionalDevice,
-    const std::filesystem::path&              CacheProbePath)
+SystemHardwareProfile SystemHardwareProfile::ClassifySyntheticAdapter(
+    std::string_view     AdapterTitle,
+    uint32_t             VendorIdValue,
+    uint32_t             DeviceIdValue,
+    uint64_t             VramBytes,
+    bool                 IsHardwareGpu,
+    bool                 VkRayQuerySupported,
+    uint32_t             PhysCores,
+    uint32_t             LogThreads,
+    uint64_t             SysRamBytes,
+    HardwareStorageClass StorageKind)
 {
-    SystemHardwareProfile Profile {};
-    ProbeCpuAndMemory(Profile.PhysicalCoreCount, Profile.LogicalThreadCount, Profile.SystemRamBytes);
+    SystemHardwareProfile P {};
+    P.AdapterName            = std::string(AdapterTitle);
+    P.VendorId               = VendorIdValue;
+    P.DeviceId               = DeviceIdValue;
+    P.DeviceLocalVramBytes   = VramBytes;
+    P.HardwareAcceleratedGpu = IsHardwareGpu;
+    P.DriverReportsRayQuery  = VkRayQuerySupported;
+    P.PhysicalCpuCores       = std::max(1u, PhysCores);
+    P.LogicalCpuThreads      = std::max(P.PhysicalCpuCores, LogThreads);
+    P.TotalSystemRamBytes    = SysRamBytes;
+    P.StorageTier            = StorageKind;
+    P.PreferSequentialBakePack = (StorageKind == HardwareStorageClass::RotationalHdd);
 
-    const std::filesystem::path EffectiveProbePath = CacheProbePath.empty()
-        ? ResolvePersistentRenderCacheDirectory()
-        : CacheProbePath;
-    Profile.StorageKind              = ProbeStorageMedium(EffectiveProbePath);
-    Profile.PreferSequentialBakePack = (Profile.StorageKind == StorageMediumKind::RotationalHdd);
+    // Reserve 1 physical core for UI/OS responsiveness when >= 2 cores exist, capped at 24 workers
+    P.RecommendedBakeWorkerCount = std::clamp((P.PhysicalCpuCores > 1u) ? (P.PhysicalCpuCores - 1u) : 1u, 1u, 24u);
 
-    // Scale parallel CPU worker lanes to physical core & logical thread counts without starving OS/window responsiveness:
-    // - <= 2 cores: 2 lanes max
-    // - 3..4 physical cores (low-end quad-core): reserve 1 thread for UI/DWM event pump (3..7 lanes)
-    // - 6..8 physical cores (mid-range): Logical - 2 lanes
-    // - 12+ physical cores (high-end desktop/workstation): up to 28 lanes
-    if (Profile.PhysicalCoreCount <= 2u)
+    const std::string Upper = ToUpperAscii(AdapterTitle);
+    const bool SoftwareIcd  = !IsHardwareGpu ||
+                              Upper.find("SWIFTSHADER") != std::string::npos ||
+                              Upper.find("LLVMPIPE") != std::string::npos ||
+                              Upper.find("LAVAPIPE") != std::string::npos;
+
+    constexpr uint64_t kSixGiB      = 6ull * 1024ull * 1024ull * 1024ull;
+    constexpr uint64_t kFourHalfGiB = (9ull * 1024ull * 1024ull * 1024ull) / 2ull;
+
+    if (SoftwareIcd)
     {
-        Profile.RecommendedBakeWorkerThreads = std::min(2u, Profile.LogicalThreadCount);
+        P.TrueHardwareRayQuery = false;
+        P.LowVramBudgetMode    = true;
+        P.GpuTier              = HardwareGpuTier::SoftwareCpuIcd;
+        return P;
     }
-    else if (Profile.PhysicalCoreCount <= 4u)
+
+    const bool NonRtGtxOrPascal = IsNvidiaPascalOrNonRtGtx(VendorIdValue, DeviceIdValue, Upper);
+    P.TrueHardwareRayQuery      = VkRayQuerySupported && !NonRtGtxOrPascal;
+    P.LowVramBudgetMode         = (VramBytes < kSixGiB);
+
+    if (P.TrueHardwareRayQuery && VramBytes >= kSixGiB)
     {
-        Profile.RecommendedBakeWorkerThreads = std::clamp(
-            Profile.LogicalThreadCount > 1u ? Profile.LogicalThreadCount - 1u : 1u,
-            2u,
-            6u);
+        P.GpuTier = HardwareGpuTier::HighEndRtx;
+    }
+    else if (VramBytes >= kFourHalfGiB || Upper.find("GTX 16") != std::string::npos || Upper.find("GTX 10") != std::string::npos)
+    {
+        P.GpuTier = HardwareGpuTier::MidRangeGtx;
     }
     else
     {
-        Profile.RecommendedBakeWorkerThreads = std::clamp(
-            Profile.LogicalThreadCount > 2u ? Profile.LogicalThreadCount - 2u : Profile.LogicalThreadCount,
-            4u,
-            28u);
+        P.GpuTier = HardwareGpuTier::LowEndIntegratedOrBudget;
     }
+    return P;
+}
 
-    switch (Profile.StorageKind)
-    {
-        case StorageMediumKind::RotationalHdd:
-            Profile.RecommendedDiskIoThreads = 1u;
-            break;
-        case StorageMediumKind::NvmeSsd:
-            Profile.RecommendedDiskIoThreads = std::min(8u, Profile.RecommendedBakeWorkerThreads);
-            break;
-        case StorageMediumKind::SataSsd:
-        case StorageMediumKind::Unknown:
-        default:
-            Profile.RecommendedDiskIoThreads = std::min(4u, Profile.RecommendedBakeWorkerThreads);
-            break;
-    }
+SystemHardwareProfile SystemHardwareProfile::Detect(
+    const GeometricRaster::VulkanInterchange* OptionalDevice,
+    const std::filesystem::path&              WorkspaceProbePath)
+{
+    uint32_t PhysCores = 1u;
+    uint32_t LogThreads = 1u;
+    DetectHostCpuTopology(PhysCores, LogThreads);
+    const uint64_t             RamBytes = DetectHostSystemRamBytes();
+    const HardwareStorageClass Storage  = DetectWorkspaceStorageClass(WorkspaceProbePath);
+
+    std::string AdapterName = "CPU/Headless";
+    uint32_t    VendorId    = 0u;
+    uint32_t    DeviceId    = 0u;
+    uint64_t    VramBytes   = 0ull;
+    bool        HwGpu       = false;
+    bool        VkRayQuery  = false;
 
     if (OptionalDevice != nullptr && OptionalDevice->Ready())
     {
-        Profile.AdapterName               = std::string(OptionalDevice->QueryAdapterName());
-        Profile.VendorId                  = OptionalDevice->QueryVendorId();
-        Profile.DeviceId                  = OptionalDevice->QueryDeviceId();
-        Profile.HardwareGpu               = OptionalDevice->QueryHardwareAccelerated();
-        Profile.DiscreteGpu               = OptionalDevice->QueryIsDiscreteGpu();
-        Profile.DeviceLocalVramBytes      = OptionalDevice->QueryDeviceLocalVramBytes();
-        Profile.RebarHostVisibleVramBytes = OptionalDevice->QueryRebarHostVisibleVramBytes();
-        Profile.DriverExposesRayQuery     = OptionalDevice->QueryHardwareRayQuerySupported();
-        Profile.TrueHardwareRtCores       = EvaluateTrueHardwareRtSupport(
-            Profile.DriverExposesRayQuery,
-            Profile.HardwareGpu,
-            Profile.VendorId,
-            Profile.AdapterName);
-
-        constexpr uint64_t SixGiB = 6ull * 1024ull * 1024ull * 1024ull;
-        constexpr uint64_t TenGiB = 10ull * 1024ull * 1024ull * 1024ull;
-
-        if (!Profile.HardwareGpu)
+        AdapterName = std::string(OptionalDevice->QueryAdapterName());
+        VramBytes   = OptionalDevice->QueryDeviceLocalVramBytes();
+        HwGpu       = OptionalDevice->QueryHardwareAccelerated();
+        VkRayQuery  = OptionalDevice->QueryHardwareRayQuerySupported();
+        if (VkPhysicalDevice Phys = OptionalDevice->AccessPhysicalDevice(); Phys != VK_NULL_HANDLE)
         {
-            Profile.GpuTier                     = GpuCapabilityTier::SoftwareOrCpu;
-            Profile.StrictVramPoolEviction      = true;
-            Profile.UseCompactFp16Intermediates = true;
-            Profile.DefaultRenderEngineOrdinal  = 1u; // OpenPbrDirect
-            Profile.DefaultQualityTier          = 2u;
-            Profile.MaxSafeHighEndTracePixels   = 640ull * 384ull;
-        }
-        else if (!Profile.DiscreteGpu && !Profile.TrueHardwareRtCores)
-        {
-            Profile.GpuTier                     = GpuCapabilityTier::IntegratedGpu;
-            Profile.StrictVramPoolEviction      = true;
-            Profile.UseCompactFp16Intermediates = true;
-            Profile.DefaultRenderEngineOrdinal  = 1u; // OpenPbrDirect
-            Profile.DefaultQualityTier          = 2u;
-            Profile.MaxSafeHighEndTracePixels   = 960ull * 540ull;
-        }
-        else if (Profile.TrueHardwareRtCores)
-        {
-            const bool Enthusiast = (Profile.DeviceLocalVramBytes >= TenGiB);
-            Profile.GpuTier                     = Enthusiast
-                ? GpuCapabilityTier::EnthusiastHardwareRtx
-                : GpuCapabilityTier::DiscreteHardwareRtx;
-            Profile.StrictVramPoolEviction      = (Profile.DeviceLocalVramBytes < SixGiB);
-            Profile.UseCompactFp16Intermediates = !Enthusiast;
-            Profile.DefaultRenderEngineOrdinal  = 2u; // SurfelGi (with RTX RayQuery active!)
-            Profile.DefaultQualityTier          = Enthusiast ? 4u : 3u;
-            Profile.MaxSafeHighEndTracePixels   = Enthusiast ? (3840ull * 2160ull) : (2560ull * 1440ull);
-        }
-        else if (Profile.DeviceLocalVramBytes < SixGiB)
-        {
-            // GTX 1650 SUPER (4 GB) / GTX 1650 / RX 570 4GB / etc.
-            Profile.GpuTier                     = GpuCapabilityTier::DiscreteLowVramGtx;
-            Profile.StrictVramPoolEviction      = true;
-            Profile.UseCompactFp16Intermediates = true;
-            Profile.DefaultRenderEngineOrdinal  = 2u; // 3D Surfel GI
-            Profile.DefaultQualityTier          = 3u;
-            Profile.MaxSafeHighEndTracePixels   = 1152ull * 648ull; // Safe ~746k px TDR & VRAM ceiling on 4 GB GTX
-        }
-        else
-        {
-            // GTX 1070 / 1080 / 1080 Ti / 1660 SUPER / 1660 Ti (6..11 GB VRAM, no RT cores)
-            Profile.GpuTier                     = GpuCapabilityTier::DiscreteMidHighGtx;
-            Profile.StrictVramPoolEviction      = false;
-            Profile.UseCompactFp16Intermediates = true;
-            Profile.DefaultRenderEngineOrdinal  = 2u;
-            Profile.DefaultQualityTier          = 3u;
-            Profile.MaxSafeHighEndTracePixels   = 1920ull * 1080ull;
+            VkPhysicalDeviceProperties Props {};
+            vkGetPhysicalDeviceProperties(Phys, &Props);
+            VendorId = Props.vendorID;
+            DeviceId = Props.deviceID;
         }
     }
 
-    return Profile;
+    SystemHardwareProfile Detected = ClassifySyntheticAdapter(
+        AdapterName,
+        VendorId,
+        DeviceId,
+        VramBytes,
+        HwGpu,
+        VkRayQuery,
+        PhysCores,
+        LogThreads,
+        RamBytes,
+        Storage);
+    PublishProcessProfile(Detected);
+    return Detected;
 }
 
-const SystemHardwareProfile& QueryActiveSystemHardwareProfile(
-    const GeometricRaster::VulkanInterchange* OptionalDevice,
-    const std::filesystem::path&              CacheProbePath)
+void SystemHardwareProfile::PublishProcessProfile(const SystemHardwareProfile& Profile)
 {
-    static std::mutex            Guard {};
-    static SystemHardwareProfile ActiveProfile {};
-    static bool                  Initialized = false;
-    static bool                  HasGpuInfo  = false;
+    std::scoped_lock Lock(GProcessProfileMutex);
+    GProcessProfile      = Profile;
+    GProcessProfileValid = true;
+}
 
-    std::lock_guard<std::mutex> Lock(Guard);
-    const bool DeviceProvided = (OptionalDevice != nullptr && OptionalDevice->Ready());
-    if (!Initialized || (DeviceProvided && !HasGpuInfo))
+SystemHardwareProfile SystemHardwareProfile::QueryProcessProfile()
+{
     {
-        ActiveProfile = ProbeSystemHardwareProfile(OptionalDevice, CacheProbePath);
-        Initialized   = true;
-        HasGpuInfo    = DeviceProvided;
+        std::scoped_lock Lock(GProcessProfileMutex);
+        if (GProcessProfileValid)
+        {
+            return GProcessProfile;
+        }
     }
-    return ActiveProfile;
+    return Detect(nullptr);
 }
 
-std::string SystemHardwareProfile::FormatSummaryLine() const
+std::string SystemHardwareProfile::FormatDiagnosticLine() const
 {
-    const double VramGiB = static_cast<double>(DeviceLocalVramBytes) / (1024.0 * 1024.0 * 1024.0);
-    const double RamGiB  = static_cast<double>(SystemRamBytes)       / (1024.0 * 1024.0 * 1024.0);
-    char Buffer[512] {};
-    std::snprintf(
-        Buffer,
-        sizeof(Buffer),
-        "%s | GPU: %s (%.2f GiB VRAM, TrueRT=%s, RayQueryExt=%s) | CPU: %uC/%uT (BakeLanes=%u) | RAM: %.1f GiB | Storage: %s (IOLanes=%u)",
-        QueryGpuCapabilityTierLabel(GpuTier),
-        AdapterName.empty() ? "CPU" : AdapterName.c_str(),
-        VramGiB,
-        TrueHardwareRtCores ? "YES" : "NO",
-        DriverExposesRayQuery ? "YES" : "NO",
-        PhysicalCoreCount,
-        LogicalThreadCount,
-        RecommendedBakeWorkerThreads,
-        RamGiB,
-        QueryStorageMediumLabel(StorageKind),
-        RecommendedDiskIoThreads);
-    return std::string(Buffer);
+    std::ostringstream Os {};
+    Os << "[SystemHardwareProfile] GPU='" << AdapterName
+       << "' Tier=" << ToString(GpuTier)
+       << " VRAM=" << (DeviceLocalVramBytes / (1024ull * 1024ull)) << "MiB"
+       << " LowVRAM=" << (LowVramBudgetMode ? "YES" : "NO")
+       << " TrueHWRayQuery=" << (TrueHardwareRayQuery ? "YES" : "NO")
+       << " (DriverRQ=" << (DriverReportsRayQuery ? "YES" : "NO") << ")"
+       << " | CPU=" << PhysicalCpuCores << "C/" << LogicalCpuThreads << "T"
+       << " (BakeWorkers=" << RecommendedBakeWorkerCount << ")"
+       << " | RAM=" << (TotalSystemRamBytes / (1024ull * 1024ull)) << "MiB"
+       << " | Storage=" << ToString(StorageTier)
+       << " (BakePack=" << (PreferSequentialBakePack ? "YES" : "NO") << ")";
+    return Os.str();
+}
+
+void SystemHardwareProfile::AppendToTimingLog(const std::filesystem::path& RepoRoot) const
+{
+    std::error_code Ec {};
+    const std::filesystem::path LogDir = RepoRoot.empty() ? std::filesystem::path("Logs") : (RepoRoot / "Logs");
+    std::filesystem::create_directories(LogDir, Ec);
+    std::ofstream Out(LogDir / "FrontierTiming.log", std::ios::app);
+    if (Out.is_open())
+    {
+        Out << FormatDiagnosticLine() << "\n";
+    }
 }
 
 } // namespace Frontier::Configuration

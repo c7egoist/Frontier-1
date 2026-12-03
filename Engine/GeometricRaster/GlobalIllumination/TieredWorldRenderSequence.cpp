@@ -532,6 +532,13 @@ void TieredWorldRenderSequence::PrepareWorldScene(WorldSceneSpecification& InOut
     SynchronizeWorldAtmosphere(InOutScene);
     CompileBounceSummaries(InOutScene);
 
+    if (InOutScene.SceneTree.WideEntries.empty() && !InOutScene.SceneTree.Primitives.empty())
+    {
+        std::vector<SpatialAcceleration::RayTrianglePrimitive>  PrimsCopy   = std::move(InOutScene.SceneTree.Primitives);
+        std::vector<SpatialAcceleration::TriangleSmoothNormals> NormalsCopy = std::move(InOutScene.SceneTree.PrimitiveNormals);
+        (void)InOutScene.SceneTree.BuildFromTrianglePrimitivesWithNormals(PrimsCopy, NormalsCopy);
+    }
+
     if (InOutScene.CompressedSceneTree.WideEntries.empty() && !InOutScene.SceneTree.Primitives.empty())
     {
         (void)InOutScene.CompressedSceneTree.BuildFromPrimitives(
@@ -781,31 +788,47 @@ WorldRenderOutput TieredWorldRenderSequence::RenderWorldFrameWithEngine(
                     float CavityFactor = 1.0f;
                     if (Config.MatcapCavityEnabled && Config.MatcapCavityStrength > 1.0e-3f && Config.DebugChannel == 0u)
                     {
-                        float Unoccluded = 0.0f;
-                        const Mathematics::Axis3D CavOrigin = Hit.WorldPosition + Hit.TangentFrame.NormalZ * 0.005f;
+                        float OccSum = 0.0f;
+                        constexpr float MaxRangeM = 0.075f;
+                        const Mathematics::Axis3D CavOrigin = Hit.WorldPosition + Hit.TangentFrame.NormalZ * 0.004f;
                         constexpr std::array<Mathematics::Axis3D, 4u> LocalDirs {{
-                            {  0.70710678f,  0.0f,         0.70710678f },
-                            { -0.70710678f,  0.0f,         0.70710678f },
-                            {  0.0f,         0.70710678f,  0.70710678f },
-                            {  0.0f,        -0.70710678f,  0.70710678f },
+                            {  0.62f,  0.0f,  0.7846018f },
+                            { -0.62f,  0.0f,  0.7846018f },
+                            {  0.0f,   0.62f, 0.7846018f },
+                            {  0.0f,  -0.62f, 0.7846018f },
                         }};
                         for (const auto& LDir : LocalDirs)
                         {
                             SpatialAcceleration::RaySegmentQuery CavQ {};
                             CavQ.Origin          = CavOrigin;
                             CavQ.UnitDirection   = Hit.TangentFrame.LocalToWorld(LDir);
-                            CavQ.MinimumDistance = 0.004f;
-                            CavQ.MaximumDistance = 0.55f;
-                            Unoccluded += PreparedScene.SceneTree.TraceClosestRay(CavQ, true).HitConfirmed ? 0.0f : 1.0f;
+                            CavQ.MinimumDistance = 0.003f;
+                            CavQ.MaximumDistance = MaxRangeM;
+                            const auto CavHit = PreparedScene.SceneTree.TraceClosestRay(CavQ, false);
+                            if (CavHit.HitConfirmed)
+                            {
+                                const float Fall = std::clamp(1.0f - CavHit.HitDistanceMeters / MaxRangeM, 0.0f, 1.0f);
+                                OccSum += Fall * Fall;
+                            }
                         }
-                        const float CreviceVis = Unoccluded * 0.25f;
-                        float Ridge = 0.0f;
-                        if (PX + 1u < Result.WidthPx && PrimarySamples[Off + 1u].ValidHit)
+                        const float MicroOcc = 0.58f * (OccSum * 0.25f);
+
+                        // Screen-space signed curvature ridge & valley cavity across 4-connected neighbors (zero 0.55 m floor ghost discs!)
+                        float CurvSum = 0.0f;
+                        if (PX > 0u && PX + 1u < Result.WidthPx && PrimarySamples[Off - 1u].ValidHit && PrimarySamples[Off + 1u].ValidHit)
                         {
-                            Ridge += std::clamp(1.0f - Mathematics::EvaluateDot(Hit.TangentFrame.NormalZ, PrimarySamples[Off + 1u].TangentFrame.NormalZ), 0.0f, 1.0f);
+                            const auto dN = PrimarySamples[Off + 1u].TangentFrame.NormalZ - PrimarySamples[Off - 1u].TangentFrame.NormalZ;
+                            CurvSum += Mathematics::EvaluateDot(dN, CurBasis.RightAxis);
                         }
-                        const float CavS = std::clamp(Config.MatcapCavityStrength, 0.0f, 2.0f);
-                        CavityFactor = std::clamp(std::lerp(1.0f, CreviceVis, std::min(1.0f, 0.68f * CavS)) + Ridge * 0.18f * CavS, 0.15f, 1.30f);
+                        if (PY > 0u && PY + 1u < Result.HeightPx && PrimarySamples[Off - Result.WidthPx].ValidHit && PrimarySamples[Off + Result.WidthPx].ValidHit)
+                        {
+                            const auto dN = PrimarySamples[Off - Result.WidthPx].TangentFrame.NormalZ - PrimarySamples[Off + Result.WidthPx].TangentFrame.NormalZ;
+                            CurvSum += Mathematics::EvaluateDot(dN, CurBasis.UpAxis);
+                        }
+                        const float ConvexRidge   = std::clamp(CurvSum * 0.55f, 0.0f, 1.0f);
+                        const float ConcaveValley = std::clamp(std::max(0.0f, -CurvSum * 0.45f) + MicroOcc, 0.0f, 1.0f);
+                        const float CavS          = std::clamp(Config.MatcapCavityStrength, 0.0f, 2.0f);
+                        CavityFactor = std::clamp(1.0f - ConcaveValley * (0.58f * CavS) + ConvexRidge * (0.28f * CavS), 0.28f, 1.32f);
                     }
                     OutHdr = (Config.DebugChannel != 0u)
                         ? EvaluateDebugChannelColor(Config.DebugChannel, CurBasis.CameraOrigin, Hit, Mat, ResolveHitLodLevel(PreparedScene, Hit), Hit.InstanceOrdinal * 4096u + Hit.ClusterOrdinal)

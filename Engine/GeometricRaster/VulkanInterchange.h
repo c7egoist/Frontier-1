@@ -92,12 +92,8 @@ public:
     [[nodiscard]] VkCommandPool    AccessCommandAllocator() const noexcept    { return PrimaryCommandAllocator; }
     [[nodiscard]] VkSemaphore      AccessTimelineSemaphore() const noexcept { return TimelineSyncHandle; }
     [[nodiscard]] std::string_view QueryAdapterName() const noexcept     { return AdapterName; }
-    [[nodiscard]] uint32_t         QueryVendorId() const noexcept        { return VendorId; }
-    [[nodiscard]] uint32_t         QueryDeviceId() const noexcept        { return DeviceId; }
     [[nodiscard]] bool             QueryHardwareAccelerated() const noexcept { return HardwareAccelerated; }
-    [[nodiscard]] bool             QueryIsDiscreteGpu() const noexcept   { return DiscreteGpu; }
     [[nodiscard]] uint64_t         QueryDeviceLocalVramBytes() const noexcept { return DeviceLocalVramBytes; }
-    [[nodiscard]] uint64_t         QueryRebarHostVisibleVramBytes() const noexcept { return RebarHostVisibleVramBytes; }
     [[nodiscard]] bool             QueryHardwareRayQuerySupported() const noexcept { return HardwareRayQuerySupported; }
     [[nodiscard]] bool             QueryUsesKhrDynamicRendering() const noexcept { return DynamicRenderingEnabled; }
     [[nodiscard]] bool             QueryUsesKhrSynchronization2() const noexcept { return Synchronization2Enabled; }
@@ -179,11 +175,11 @@ public:
     [[nodiscard]] uint64_t        DispatchCommandBufferAsync(VkCommandBuffer CmdBuffer);
     [[nodiscard]] bool            QueryTimelineReached(uint64_t TargetTimelineTick) const noexcept;
     [[nodiscard]] bool            AwaitTimelineTick(uint64_t TargetTimelineTick, uint64_t TimeoutNanoseconds = 5000000000ull) const noexcept;
+    void                          WaitQueueIdleSafe() const noexcept;
     [[nodiscard]] uint64_t        QueryCurrentTimelineTick() const noexcept { return (NextTimelineTick > 1ull) ? (NextTimelineTick - 1ull) : 0ull; }
+    [[nodiscard]] uint64_t        QueryTrackedAllocatedBytes() const noexcept { return TrackedAllocatedBytes.load(std::memory_order_relaxed); }
     [[nodiscard]] bool            QueryDeviceLost() const noexcept { return DeviceLostObserved.load(std::memory_order_relaxed); }
-    void                          NotifyDeviceLost(const char* OptionalContextTag = nullptr) const noexcept;
     [[nodiscard]] VkResult        QueryLastSubmitResult() const noexcept { return LastSubmitResult.load(std::memory_order_relaxed); }
-    [[nodiscard]] bool            QueryWarmPipelineCacheLoaded() const noexcept { return WarmPipelineCacheLoaded; }
 
     [[nodiscard]] VkPipelineCache      AccessSharedPipelineCache() const noexcept { return SharedPipelineCache; }
     [[nodiscard]] std::vector<uint8_t> ExportSharedIsaRepositoryBytes() const;
@@ -203,13 +199,9 @@ private:
     VkSemaphore      TimelineSyncHandle             = VK_NULL_HANDLE; // [-]     - Monotonic Vulkan Timeline Semaphore
     VkPipelineCache  SharedPipelineCache            = VK_NULL_HANDLE; // [-]     - Single device-wide persistent ISA pipeline cache
     std::filesystem::path SharedPipelineCachePath   {};               // [-]     - Driver-UUID validated cache path in OS temp directory
-    mutable std::size_t   LastPersistedCacheBytes   = 0u;             // [B]     - Last persisted pipeline cache size (skips redundant HDD writes)
-    bool             WarmPipelineCacheLoaded        = false;          // [-]     - True when disk ISA pipeline cache loaded on startup
     uint64_t         NextTimelineTick               = 1ull;           // [count] - Next timeline signal counter
     uint64_t         DeviceLocalVramBytes           = 0ull;           // [B]     - Sum of VK_MEMORY_HEAP_DEVICE_LOCAL_BIT heaps
-    uint64_t         RebarHostVisibleVramBytes      = 0ull;           // [B]     - Largest DEVICE_LOCAL | HOST_VISIBLE BAR heap (ReBAR)
-    uint32_t         VendorId                       = 0u;             // [-]     - PCI vendor ID
-    uint32_t         DeviceId                       = 0u;             // [-]     - PCI device ID
+    mutable std::atomic<uint64_t> TrackedAllocatedBytes { 0ull };     // [B]     - Live sum of allocated buffer + pooled image bytes
     mutable std::atomic<bool>     DeviceLostObserved { false };       // [-]     - Latched true on VK_ERROR_DEVICE_LOST
     mutable std::atomic<VkResult> LastSubmitResult   { VK_SUCCESS };  // [-]     - Most recent vkQueueSubmit VkResult
     uint32_t         QueueOrdinal                   = 0u;             // [idx]   - Selected queue family index
@@ -218,7 +210,6 @@ private:
     uint32_t         TimestampValidBits             = 0u;             // [bits]  - Queue timestamp valid bit width
     bool             UseKhrTimelineEntry            = false;          // [-]     - True when KHR extension entry points are active
     bool             HardwareAccelerated            = false;          // [-]     - True when discrete/integrated GPU is active
-    bool             DiscreteGpu                    = false;          // [-]     - True when VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
     bool             HardwareRayQuerySupported      = false;          // [-]     - True when VK_KHR_acceleration_structure + VK_KHR_ray_query active
     bool             DynamicRenderingEnabled        = false;          // [-]     - True when VK_KHR_dynamic_rendering is active
     bool             Synchronization2Enabled        = false;          // [-]     - True when VK_KHR_synchronization2 is active

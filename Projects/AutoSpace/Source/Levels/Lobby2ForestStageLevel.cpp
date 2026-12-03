@@ -114,9 +114,9 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
     {
         const InstanceToken SbParent = Ctx.AppendSurfaceEntity(
             "rig-softbox-fixture", "Overhead Softbox Bank",
-            "Procedural studio.light_fixture · overhead silk softbox",
-            BuildLightFixtureSurface({ "Overhead Softbox", 6.4f, 3.8f, 0.30f, 0.0f, 40.0f, 16u, 2.68f }, Palette),
-            ConvertHtmlPositionToWorldZUp(0.0f, 4.42f, -0.45f),
+            "SolidArc B-rep CAD OverheadSoftboxBank.solidarc · overhead silk softbox",
+            ConstructSolidArcEquipmentSurface("OverheadSoftboxBank.solidarc", Palette, 0.0f, 0.0f, { 0.89f, 0.0f, 0.0f, 0.0f }),
+            ConvertHtmlPositionToWorldZUp(0.0f, 4.18f, -0.45f),
             Palette.Resolve(StudioMaterialCode::DarkMetal), LightFolder, false);
         const Axis3D SbLightPos = ConvertHtmlPositionToWorldZUp(0.0f, 4.18f, -0.45f);
         const auto SbQuad = MakeAimedAreaQuadLight(SbLightPos, HeroAimZUp, 6.4f, 3.8f, { 1.10f, 1.15f, 1.22f });
@@ -145,8 +145,27 @@ void BuildLobby2ForestStageLevel(IStudioLobbySceneBuilderContext& Ctx, const Lob
     }
 
     // 5. Camera Rigs & Crew Props
-    const InstanceToken CamFolder = Ctx.CreateFolderEntry("Camera Rigs", "Editor camera & foreground tripod rigs", {});
+    const InstanceToken CamFolder = Ctx.CreateFolderEntry("Camera Rigs", "Editor camera & foreground SolidArc cinema tripod rig", {});
     (void)Ctx.AppendCameraEntity("Editor Camera", "Unrestricted 3D editor navigation camera", ConvertHtmlPositionToWorldZUp(5.45f, 2.05f, 7.15f), { 35.0f, 36.0f, 0.1f, 2500.0f, true }, CamFolder, true);
+    if (Policy.EnableCameraRigs)
+    {
+        const Axis3D ForestCamHtml { -3.35f, 0.0f, 5.45f };
+        constexpr float MountH     = 1.38f;
+        const HtmlAimAngles CamAim = ComputeHtmlAimAngles({ ForestCamHtml.X, MountH, ForestCamHtml.Z }, HeroAimHtml);
+        const Axis3D CamEuler      = ConvertHtmlBakeRotationToWorldEulerDegrees({ 1.0f, CamAim.YawDeg, 0.0f, 0.0f });
+        const InstanceToken ForestTripodTok = Ctx.AppendSurfaceEntity(
+            "rig-forest-cam-tripod", "Soundstage Cinema Tripod",
+            "SolidArc B-rep CAD FluidHeadTripod.solidarc · twin-tube carbon tripod & fluid head",
+            ConstructSolidArcEquipmentSurface("FluidHeadTripod.solidarc", Palette),
+            ConvertHtmlPositionToWorldZUp(ForestCamHtml.X, ForestCamHtml.Y, ForestCamHtml.Z),
+            Palette.Resolve(StudioMaterialCode::DarkMetal), CamFolder, true, CamEuler);
+        (void)Ctx.AppendSurfaceEntity(
+            "rig-forest-cam-body", "Soundstage Cinema Camera",
+            "SolidArc B-rep CAD CinemaCamera.solidarc · CNC cinema production camera",
+            ConstructSolidArcEquipmentSurface("CinemaCamera.solidarc", Palette, CamAim.PitchDeg, 0.0f),
+            ConvertHtmlPositionToWorldZUp(ForestCamHtml.X, MountH, ForestCamHtml.Z),
+            Palette.Resolve(StudioMaterialCode::DarkMetal), ForestTripodTok, true, CamEuler);
+    }
 
     if (Policy.EnableCrewProps)
     {

@@ -696,6 +696,63 @@ int main(int ArgumentCount, char** ArgumentVector)
 
     auto PreviousClock = std::chrono::steady_clock::now();
 
+    auto ResolveLobbyThumbnailPath = [&](AutoSpace::StudioLobbyId Lobby) -> std::filesystem::path
+    {
+        uint32_t LobbyIdx = 0u;
+        switch (Lobby)
+        {
+            case AutoSpace::StudioLobbyId::StudioLobby1Cyclorama:      LobbyIdx = 0u; break;
+            case AutoSpace::StudioLobbyId::StudioLobby2ForestStage:    LobbyIdx = 1u; break;
+            case AutoSpace::StudioLobbyId::StudioLobby3RacingGarage:   LobbyIdx = 2u; break;
+            case AutoSpace::StudioLobbyId::StudioLobby4TrainingGround: LobbyIdx = 3u; break;
+            default:                                                   LobbyIdx = 0u; break;
+        }
+        return RepositoryRoot / "Projects" / "AutoSpace" / "Saved" / "Screenshots" /
+               ("Level_" + std::to_string(LobbyIdx) + ".png");
+    };
+
+    auto SavePresentedThumbnailTo = [&](const std::filesystem::path& TargetPngPath) -> bool
+    {
+        if (TargetPngPath.empty())
+        {
+            return false;
+        }
+        std::vector<uint8_t> CaptureRgba {};
+        uint32_t             CaptureW = 0u;
+        uint32_t             CaptureH = 0u;
+        bool                 Captured = false;
+        if (PresenterReady)
+        {
+            Captured = SwapchainPresenter.CapturePresentedRgba8(CaptureRgba, CaptureW, CaptureH);
+        }
+        else if (!LastCpuRgba8.empty() && LastCpuWidthPx > 0u && LastCpuHeightPx > 0u)
+        {
+            CaptureRgba = LastCpuRgba8;
+            CaptureW    = LastCpuWidthPx;
+            CaptureH    = LastCpuHeightPx;
+            Captured    = true;
+        }
+        if (!Captured || CaptureW == 0u || CaptureH == 0u)
+        {
+            return false;
+        }
+        if (TargetPngPath.has_parent_path())
+        {
+            std::error_code DirEc {};
+            std::filesystem::create_directories(TargetPngPath.parent_path(), DirEc);
+        }
+        return Frontier::GeometricRaster::ComponentEditor::ComponentViewportRenderer::WritePngFile(
+            TargetPngPath, CaptureW, CaptureH, CaptureRgba);
+    };
+
+    bool PendingLobbyInitialThumb = false;
+    uint32_t ActiveLobbyPresentedFrames = 0u;
+    if (ScreenshotPath.empty())
+    {
+        std::error_code ExistEc {};
+        PendingLobbyInitialThumb = !std::filesystem::exists(ResolveLobbyThumbnailPath(ActiveLobby), ExistEc);
+    }
+
     while (RuntimeLoop.QueryRunning())
     {
         const auto   NowClock = std::chrono::steady_clock::now();
@@ -719,17 +776,32 @@ int main(int ArgumentCount, char** ArgumentVector)
             break;
         }
 
-        // Studio Lobby hot-switching (keys 1 / 2 / 3)
+        // Studio Lobby hot-switching (keys 1 / 2 / 3 / 4)
         auto TrySwitchLobby = [&](AutoSpace::StudioLobbyId RequestedLobby)
         {
             if (RequestedLobby == ActiveLobby)
             {
                 return;
             }
+            if (ScreenshotPath.empty() && ActiveLobbyPresentedFrames > 0u)
+            {
+                (void)SavePresentedThumbnailTo(ResolveLobbyThumbnailPath(ActiveLobby));
+            }
+            if (GpuWorldReady)
+            {
+                GpuRenderer.PurgeSceneResidencyForLevelSwitch();
+            }
+            VulkanDevice.WaitQueueIdleSafe();
             std::string SwitchDiag {};
             if (Session.SelectStudioLobby(RequestedLobby, SwitchDiag))
             {
-                ActiveLobby       = RequestedLobby;
+                ActiveLobby                = RequestedLobby;
+                ActiveLobbyPresentedFrames = 0u;
+                if (ScreenshotPath.empty())
+                {
+                    std::error_code ExistEc {};
+                    PendingLobbyInitialThumb = !std::filesystem::exists(ResolveLobbyThumbnailPath(ActiveLobby), ExistEc);
+                }
                 CameraPresetIndex = 0u;
                 SeedCameraFromActivePreset();
                 SceneGpuDirty    = true;
@@ -1403,7 +1475,17 @@ int main(int ArgumentCount, char** ArgumentVector)
         if (CyclePresented)
         {
             ++PresentedCycles;
+            ++ActiveLobbyPresentedFrames;
             FailedPresentRuns = 0u;
+            if (PendingLobbyInitialThumb &&
+                ActiveLobbyPresentedFrames >= 2u &&
+                !(GpuWorldReady && GpuRenderer.QueryNeedsTemporalSettleFrame()))
+            {
+                if (SavePresentedThumbnailTo(ResolveLobbyThumbnailPath(ActiveLobby)))
+                {
+                    PendingLobbyInitialThumb = false;
+                }
+            }
         }
         else
         {
@@ -1420,6 +1502,11 @@ int main(int ArgumentCount, char** ArgumentVector)
         {
             break;
         }
+    }
+
+    if (ScreenshotPath.empty() && PresentedCycles > 0u)
+    {
+        (void)SavePresentedThumbnailTo(ResolveLobbyThumbnailPath(ActiveLobby));
     }
 
     if (!ScreenshotPath.empty())

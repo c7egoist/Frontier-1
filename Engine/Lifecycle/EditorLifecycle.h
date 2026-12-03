@@ -129,12 +129,18 @@ public:
     void               ConfigureActiveProjectTitle(std::string_view ProjectTitle);
     void               PopulateShowcaseGallerySession(uint32_t RenderWidthPx = 640u, uint32_t RenderHeightPx = 384u);
     void               PopulateBlankPlaneSkySession(uint32_t RenderWidthPx = 640u, uint32_t RenderHeightPx = 384u);
+    void               OpenBlankProjectSpaceSession(
+        const std::filesystem::path& ProjectSpaceFile,
+        uint32_t                     RenderWidthPx  = 640u,
+        uint32_t                     RenderHeightPx = 384u);
     void               PopulateApocalypticCitySession(uint32_t RenderWidthPx = 1280u, uint32_t RenderHeightPx = 720u);
     void               OpenProjectSpaceSession(
         const std::filesystem::path& ProjectSpaceFile,
         uint32_t                     RenderWidthPx     = 640u,
         uint32_t                     RenderHeightPx    = 384u,
         uint32_t                     SceneVariantIndex = 0u);
+    bool               CaptureAndSaveActiveLevelScreenshot();
+    [[nodiscard]] std::filesystem::path QueryActiveLevelScreenshotPath() const noexcept { return ActiveLevelScreenshotPath; }
     void               RefreshShowcaseViewportRaster();
     void               FrameShowcaseCameraSelection() noexcept;
 
@@ -239,6 +245,9 @@ private:
     void SynchronizeShowcaseRendererAfterEdit(bool RebuildGeometry = false);
     void HandleContentDropOnViewport(const ContentRepositoryEntry& Entry, Point2D DropLogicalPos, Rectangle2D ViewportDropBounds);
     void HandleContentDropOnOutliner(const ContentRepositoryEntry& Entry, Point2D DropLogicalPos, Rectangle2D OutlinerDropBounds);
+    [[nodiscard]] std::filesystem::path ResolveActiveLevelScreenshotPath() const;
+    [[nodiscard]] GeometricRaster::WorldRenderConfiguration BuildViewportWorldRenderConfiguration(
+        const WorkspaceSessionPanes& Panes) const noexcept;
 
     EditorStartupConfiguration                 StartupConfig          {};     // [-]     - Applied editor startup settings
     Components::HeadlessWorkspaceDockContainer DockContainer          {};     // [-]     - Intra-app trapezoidal docking container
@@ -368,9 +377,13 @@ private:
     std::function<void()>                                            ReturnToBrowserCallback {};
     std::string                                                      ActiveProjectTitle   {};
     std::string                                                      ActiveProjectVariantTitle {};
-    const ProjectEditorSceneAdapter*                                 ActiveProjectSceneAdapter = nullptr;
-    uint32_t                                                         ActiveProjectSceneVariant = 0u;
-    double                                                           ProjectSceneSimSeconds    = 0.0;
+    const ProjectEditorSceneAdapter*                                 ActiveProjectSceneAdapter     = nullptr;
+    uint32_t                                                         ActiveProjectSceneVariant     = 0u;
+    double                                                           ProjectSceneSimSeconds        = 0.0;
+    std::filesystem::path                                            ActiveLevelScreenshotPath     {};
+    bool                                                             PendingInitialLevelScreenshot = false;
+    uint32_t                                                         ActiveLevelRenderedFrames     = 0u;
+    uint32_t                                                         LastCapturedScreenshotFrame   = 0u;
     std::vector<ComponentClass::ComponentClassDefinition> ComponentDefinitions {}; // [-] - Loaded .ComponentSpace definitions
     ComponentClass::ComponentWorldPlacementRegister     WorldPlacements     {};   // [-]  - Placed ComponentClass instances
     std::vector<OutlinerPlacementLink>                  PlacementLinks      {};   // [-]  - Outliner slot <-> ComponentWorldPlacement map

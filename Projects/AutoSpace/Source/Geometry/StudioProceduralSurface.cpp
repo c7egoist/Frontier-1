@@ -9,15 +9,21 @@
 
 #include "Source/Geometry/StudioProceduralSurface.h"
 
+#include "Engine/Codecs/SolidArcContainerCodec.h"
 #include "Engine/ColourSpace/TransferFunction.h"
 #include "Engine/Constants/MathConstants.h"
 #include "Engine/GeometrySpace/Primitives/AnalyticPrimitives.h"
 #include "Engine/Mathematics/CoordinateSpace.h"
+#include "Engine/Workspaces/ParametricSketcher/Document/SketcherDocumentCodec.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 
 namespace AutoSpace
 {
@@ -3264,6 +3270,342 @@ StudioBuiltMesh BuildTrainingFlatPlaneSurface(
     }
 
     return B.Finish();
+}
+
+//------------------------------------------------------------------------------------------------------------------------
+//                                  SOLIDARC B-REP PRODUCTION EQUIPMENT CONTAINER LOADER
+//------------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+struct CachedSolidArcEquipmentEntry
+{
+    Frontier::Codecs::SolidArcRuntimeDocument Runtime {};
+    std::vector<StudioMaterialCode>           GroupMaterials {};
+    std::vector<bool>                         GroupStationaryBase {};
+    bool                                      ValidCondition = false;
+};
+
+[[nodiscard]] StudioMaterialCode ResolveMaterialCodeFromMatcap(std::string_view MatcapName) noexcept
+{
+    if (MatcapName == "Ceramic" || MatcapName == "RipstopNylon")
+    {
+        return StudioMaterialCode::EmissiveDiffuser;
+    }
+    if (MatcapName == "ClassAChrome" || MatcapName == "CncAluminium" || MatcapName == "TurnedBrass")
+    {
+        return StudioMaterialCode::ChromeMetal;
+    }
+    if (MatcapName == "BrushedSteel")
+    {
+        return StudioMaterialCode::UmbrellaSilver;
+    }
+    if (MatcapName == "VulcanRubber")
+    {
+        return StudioMaterialCode::RubberMat;
+    }
+    if (MatcapName == "SteelBlue")
+    {
+        return StudioMaterialCode::VehicleGlass;
+    }
+    if (MatcapName == "CarFlakeBlue")
+    {
+        return StudioMaterialCode::TetherScreen;
+    }
+    if (MatcapName == "CarFlakeRuby")
+    {
+        return StudioMaterialCode::VehicleTaillightOptic;
+    }
+    if (MatcapName == "SatinPlastic")
+    {
+        return StudioMaterialCode::PelicanCase;
+    }
+    if (MatcapName == "CarbonFibre")
+    {
+        return StudioMaterialCode::CockpitCarbonTrim;
+    }
+    return StudioMaterialCode::DarkMetal;
+}
+
+[[nodiscard]] std::filesystem::path LocateSolidArcEquipmentPath(std::string_view ContainerFilename)
+{
+    std::error_code Ec {};
+#ifdef AUTOSPACE_PROJECT_ROOT_DIR
+    {
+        const std::filesystem::path Candidate =
+            std::filesystem::path(AUTOSPACE_PROJECT_ROOT_DIR).parent_path().parent_path() /
+            "Content" / "SolidArc" / "ProductionEquipment" / std::string(ContainerFilename);
+        if (std::filesystem::exists(Candidate, Ec))
+        {
+            return Candidate;
+        }
+    }
+#endif
+    std::filesystem::path Cursor = std::filesystem::current_path(Ec);
+    for (int Depth = 0; Depth < 8; ++Depth)
+    {
+        const std::filesystem::path Candidate =
+            Cursor / "Content" / "SolidArc" / "ProductionEquipment" / std::string(ContainerFilename);
+        if (std::filesystem::exists(Candidate, Ec))
+        {
+            return Candidate;
+        }
+        if (!Cursor.has_parent_path() || Cursor.parent_path() == Cursor)
+        {
+            break;
+        }
+        Cursor = Cursor.parent_path();
+    }
+    return std::filesystem::path("Content") / "SolidArc" / "ProductionEquipment" / std::string(ContainerFilename);
+}
+
+[[nodiscard]] const CachedSolidArcEquipmentEntry& RetrieveCachedSolidArcEquipment(std::string_view ContainerFilename)
+{
+    static std::mutex CacheMutex {};
+    static std::unordered_map<std::string, CachedSolidArcEquipmentEntry> Cache {};
+
+    std::lock_guard<std::mutex> Lock(CacheMutex);
+    const std::string Key(ContainerFilename);
+    const auto Existing = Cache.find(Key);
+    if (Existing != Cache.end())
+    {
+        return Existing->second;
+    }
+
+    CachedSolidArcEquipmentEntry Loaded {};
+    const std::filesystem::path SourcePath = LocateSolidArcEquipmentPath(ContainerFilename);
+    std::string Diag {};
+    if (Frontier::Codecs::SolidArcContainerDecoder::DecodeFromFile(SourcePath, Loaded.Runtime, Diag) &&
+        Loaded.Runtime.GeometryPresent && !Loaded.Runtime.Geometry.Network.Faces.empty())
+    {
+        // Parse the plain-UTF8 authoring TOML prefix up to the binary boundary marker for [Appearance.BodyMatcaps] & [Captions]
+        std::string TomlPrefix {};
+        {
+            std::ifstream File(SourcePath, std::ios::binary);
+            if (File)
+            {
+                std::string Chunk(65536u, '\0');
+                while (File.read(Chunk.data(), static_cast<std::streamsize>(Chunk.size())) || File.gcount() > 0)
+                {
+                    TomlPrefix.append(Chunk.data(), static_cast<std::size_t>(File.gcount()));
+                    const std::size_t BoundaryPos = TomlPrefix.find("\n# === FRONTIER_BINARY_BOUNDARY ===\n");
+                    if (BoundaryPos != std::string::npos)
+                    {
+                        TomlPrefix.resize(BoundaryPos);
+                        break;
+                    }
+                    if (TomlPrefix.size() > 2u * 1024u * 1024u)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        const Frontier::Workspaces::Sketcher::SketcherDocumentFile ParsedDoc =
+            Frontier::Workspaces::Sketcher::DecodeSketcherDocument(TomlPrefix);
+
+        const std::size_t SlotCount = Loaded.Runtime.Geometry.SurfaceSlots.size();
+        Loaded.GroupMaterials.assign(std::max<std::size_t>(SlotCount, 1u), StudioMaterialCode::DarkMetal);
+        Loaded.GroupStationaryBase.assign(std::max<std::size_t>(SlotCount, 1u), false);
+
+        for (std::size_t SlotIdx = 0u; SlotIdx < SlotCount; ++SlotIdx)
+        {
+            const std::string& BodyKey = Loaded.Runtime.Geometry.SurfaceSlots[SlotIdx].SlotTitle;
+            const auto FoundMatcap     = ParsedDoc.Appearance.BodyMatcaps.find(BodyKey);
+            const std::string& Matcap  = (FoundMatcap != ParsedDoc.Appearance.BodyMatcaps.end())
+                                           ? FoundMatcap->second
+                                           : ParsedDoc.Appearance.BodyMatcap;
+            Loaded.GroupMaterials[SlotIdx] = ResolveMaterialCodeFromMatcap(Matcap);
+
+            const auto FoundCaption = ParsedDoc.Captions.find(BodyKey);
+            if (FoundCaption != ParsedDoc.Captions.end())
+            {
+                const std::string& Cap = FoundCaption->second;
+                if (Cap.find("Yoke") != std::string::npos ||
+                    Cap.find("TiltMount") != std::string::npos ||
+                    Cap.find("SwivelBracket") != std::string::npos ||
+                    Cap.find("DmxController") != std::string::npos ||
+                    Cap.find("RatchetLock") != std::string::npos)
+                {
+                    Loaded.GroupStationaryBase[SlotIdx] = true;
+                }
+            }
+        }
+        Loaded.ValidCondition = true;
+    }
+
+    auto [InsertedIt, _] = Cache.emplace(Key, std::move(Loaded));
+    return InsertedIt->second;
+}
+
+[[nodiscard]] Axis3D RotateZUpEquipmentVector(
+    Axis3D Pt,
+    float  PitchRad,
+    float  RollRad,
+    float  YawRad) noexcept
+{
+    float X = Pt.X;
+    float Y = Pt.Y;
+    float Z = Pt.Z;
+
+    // Roll around optical axis -Y
+    if (std::fabs(RollRad) > 1.0e-6f)
+    {
+        const float Cr = std::cos(RollRad);
+        const float Sr = std::sin(RollRad);
+        const float Nx = X * Cr - Z * Sr;
+        const float Nz = X * Sr + Z * Cr;
+        X = Nx;
+        Z = Nz;
+    }
+    // Positive Pitch tilts local -Y optical axis downward toward -Z (around +X)
+    if (std::fabs(PitchRad) > 1.0e-6f)
+    {
+        const float Cp = std::cos(PitchRad);
+        const float Sp = std::sin(PitchRad);
+        const float Ny = Y * Cp - Z * Sp;
+        const float Nz = Y * Sp + Z * Cp;
+        Y = Ny;
+        Z = Nz;
+    }
+    // Yaw around +Z matching ConvertHtmlBakeRotationToWorldEulerDegrees
+    if (std::fabs(YawRad) > 1.0e-6f)
+    {
+        const float Cy = std::cos(YawRad);
+        const float Sy = std::sin(YawRad);
+        const float Nx = X * Cy + Y * Sy;
+        const float Ny = -X * Sy + Y * Cy;
+        X = Nx;
+        Y = Ny;
+    }
+    return { X, Y, Z };
+}
+
+} // namespace
+
+StudioBuiltMesh ConstructSolidArcEquipmentSurface(
+    std::string_view               ContainerFilename,
+    const StudioMaterialPalette&   Palette,
+    float                          HeadPitchDegrees,
+    float                          PitchPivotZ,
+    const StudioMeshBakeTransform& Transform)
+{
+    StudioBuiltMesh Built {};
+    const CachedSolidArcEquipmentEntry& Entry = RetrieveCachedSolidArcEquipment(ContainerFilename);
+    if (!Entry.ValidCondition)
+    {
+        return Built;
+    }
+
+    Built.Network               = Entry.Runtime.Geometry.Network;
+    Built.AuthoredCornerNormals = Entry.Runtime.Geometry.FaceCornerNormals;
+
+    const float HeadPitchRad = HeadPitchDegrees * Frontier::Constants::DegToRadFloat;
+    const float BakePitchRad = Transform.PitchDegrees * Frontier::Constants::DegToRadFloat;
+    const float BakeRollRad  = Transform.RollDegrees * Frontier::Constants::DegToRadFloat;
+    const float BakeYawRad   = Transform.YawDegrees * Frontier::Constants::DegToRadFloat;
+    const float Scale        = (Transform.UniformScale > 1.0e-5f) ? Transform.UniformScale : 1.0f;
+    const bool  UsePivotTilt = (std::fabs(HeadPitchRad) > 1.0e-5f);
+
+    // Track which vertices belong exclusively to tilting head bodies vs stationary yoke/spigot bodies
+    std::vector<uint8_t> VertexTilts(Built.Network.Vertices.size(), UsePivotTilt ? 1u : 0u);
+    if (UsePivotTilt && PitchPivotZ > 0.01f)
+    {
+        VertexTilts.assign(Built.Network.Vertices.size(), 0u);
+        for (const auto& Face : Built.Network.Faces)
+        {
+            const std::size_t Grp = std::min<std::size_t>(Face.PartGroupOrdinal, Entry.GroupStationaryBase.size() - 1u);
+            if (!Entry.GroupStationaryBase[Grp])
+            {
+                uint32_t EdgeIdx = Face.BoundaryLoopEdgeIndex;
+                for (uint16_t K = 0u; K < Face.CornerCount && EdgeIdx < Built.Network.Edges.size(); ++K)
+                {
+                    const uint32_t VIdx = Built.Network.Edges[EdgeIdx].OriginVertexIndex;
+                    if (VIdx < VertexTilts.size())
+                    {
+                        VertexTilts[VIdx] = 1u;
+                    }
+                    EdgeIdx = Built.Network.Edges[EdgeIdx].NextEdgeIndex;
+                }
+            }
+        }
+    }
+
+    const float CosHead = std::cos(HeadPitchRad);
+    const float SinHead = std::sin(HeadPitchRad);
+
+    for (std::size_t VIdx = 0u; VIdx < Built.Network.Vertices.size(); ++VIdx)
+    {
+        Axis3D Pos = Built.Network.Vertices[VIdx].Axes;
+        Axis3D Nrm = Built.Network.Vertices[VIdx].Normal;
+        if (VIdx < VertexTilts.size() && VertexTilts[VIdx] != 0u)
+        {
+            const float Dy = Pos.Y;
+            const float Dz = Pos.Z - PitchPivotZ;
+            Pos.Y = Dy * CosHead - Dz * SinHead;
+            Pos.Z = PitchPivotZ + Dy * SinHead + Dz * CosHead;
+
+            const float Ny = Nrm.Y;
+            const float Nz = Nrm.Z;
+            Nrm.Y = Ny * CosHead - Nz * SinHead;
+            Nrm.Z = Ny * SinHead + Nz * CosHead;
+        }
+        Pos = RotateZUpEquipmentVector(Pos * Scale, BakePitchRad, BakeRollRad, BakeYawRad);
+        Nrm = Frontier::Mathematics::NormalizeAxis(
+            RotateZUpEquipmentVector(Nrm, BakePitchRad, BakeRollRad, BakeYawRad),
+            { 0.0f, 0.0f, 1.0f });
+        Built.Network.Vertices[VIdx].Axes   = Pos;
+        Built.Network.Vertices[VIdx].Normal = Nrm;
+    }
+
+    const std::size_t FaceCount = Built.Network.Faces.size();
+    for (std::size_t FIdx = 0u; FIdx < FaceCount; ++FIdx)
+    {
+        auto& Face = Built.Network.Faces[FIdx];
+        const std::size_t Grp = std::min<std::size_t>(Face.PartGroupOrdinal, Entry.GroupMaterials.size() - 1u);
+        const bool TiltFace   = UsePivotTilt && (PitchPivotZ <= 0.01f || !Entry.GroupStationaryBase[Grp]);
+        Face.PartGroupOrdinal = Palette.Resolve(Entry.GroupMaterials[Grp]);
+        if (TiltFace)
+        {
+            const float Ny = Face.GeometricNormal.Y;
+            const float Nz = Face.GeometricNormal.Z;
+            Face.GeometricNormal.Y = Ny * CosHead - Nz * SinHead;
+            Face.GeometricNormal.Z = Ny * SinHead + Nz * CosHead;
+        }
+        Face.GeometricNormal = Frontier::Mathematics::NormalizeAxis(
+            RotateZUpEquipmentVector(Face.GeometricNormal, BakePitchRad, BakeRollRad, BakeYawRad),
+            { 0.0f, 0.0f, 1.0f });
+
+        const std::size_t CornerBase = FIdx * 9u;
+        if (CornerBase + 9u <= Built.AuthoredCornerNormals.size())
+        {
+            for (std::size_t C = 0u; C < 3u; ++C)
+            {
+                Axis3D Cn {
+                    Built.AuthoredCornerNormals[CornerBase + C * 3u + 0u],
+                    Built.AuthoredCornerNormals[CornerBase + C * 3u + 1u],
+                    Built.AuthoredCornerNormals[CornerBase + C * 3u + 2u],
+                };
+                if (TiltFace)
+                {
+                    const float Ny = Cn.Y;
+                    const float Nz = Cn.Z;
+                    Cn.Y = Ny * CosHead - Nz * SinHead;
+                    Cn.Z = Ny * SinHead + Nz * CosHead;
+                }
+                Cn = Frontier::Mathematics::NormalizeAxis(
+                    RotateZUpEquipmentVector(Cn, BakePitchRad, BakeRollRad, BakeYawRad),
+                    { 0.0f, 0.0f, 1.0f });
+                Built.AuthoredCornerNormals[CornerBase + C * 3u + 0u] = Cn.X;
+                Built.AuthoredCornerNormals[CornerBase + C * 3u + 1u] = Cn.Y;
+                Built.AuthoredCornerNormals[CornerBase + C * 3u + 2u] = Cn.Z;
+            }
+        }
+    }
+
+    return Built;
 }
 
 } // namespace AutoSpace

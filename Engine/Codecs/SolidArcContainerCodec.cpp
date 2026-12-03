@@ -313,7 +313,7 @@ bool SolidArcContainerEncoder::EncodeDocumentToBytes(
     }
 
     // Section 3: Embedded .DistanceField ('BSDF' exact GPU-ready std430 CAD B-Rep SDF)
-    if (!Compiled.SurfaceField.EmptyCondition())
+    if (CompileSettings.BakeSurfaceDistanceField && !Compiled.SurfaceField.EmptyCondition())
     {
         std::vector<std::byte> SdfBytes;
         if (!DistanceFieldSpace::EncodeCompiledSurfaceFieldBinary(Compiled.SurfaceField, SdfBytes, OutDiagnostic))

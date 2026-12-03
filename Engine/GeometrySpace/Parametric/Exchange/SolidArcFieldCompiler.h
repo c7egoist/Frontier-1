@@ -39,8 +39,9 @@ struct SolidArcCompileSettings
     uint32_t TargetMacroGridBudget  = 8000u;  // [cells] - Target narrow-band macro-cell count (e.g. 20x20x20 or 28x16x16)
     uint32_t TargetVoxelBudget      = 65536u; // [vox]   - Target fp16 LocalSignedDistanceVolume voxel budget (e.g. 40^3 or 56x36x32)
     uint32_t AuditSampleCount       = 512u;   // [cnt]   - Validation samples against exact Generalized Winding Number
-    bool     BuildSpatialStructures = true;   // [-]     - Build WideBoundingTree (BVH4) and ClusterPyramid on PolygonNetwork
-    bool     BakeVoxelVolume        = true;   // [-]     - Bake ready-to-use fp16 LocalSignedDistanceVolume ('VSDF')
+    bool     BuildSpatialStructures   = true;   // [-]     - Build WideBoundingTree (BVH4) and ClusterPyramid on PolygonNetwork
+    bool     BakeSurfaceDistanceField = true;   // [-]     - Embed exact std430 CAD B-rep surface field ('BSDF') in container
+    bool     BakeVoxelVolume          = true;   // [-]     - Bake ready-to-use fp16 LocalSignedDistanceVolume ('VSDF')
 };
 
 struct SolidArcFieldAuditMetrics

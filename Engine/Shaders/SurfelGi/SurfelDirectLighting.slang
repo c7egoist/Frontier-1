@@ -18,7 +18,7 @@
 [[vk::binding(0, 0)]]  ConstantBuffer<GpuSurfelGiFrameUniforms>   uFrame;
 [[vk::binding(1, 0)]]  StructuredBuffer<float4>                   CwbvhNodes;
 [[vk::binding(2, 0)]]  StructuredBuffer<float4>                   CwbvhTris;
-[[vk::binding(3, 0)]]  StructuredBuffer<GpuCwbvhTlasNode32>       TlasNodes;
+[[vk::binding(3, 0)]]  SurfelTlasAccelResource                    TlasNodes;
 [[vk::binding(4, 0)]]  StructuredBuffer<GpuCwbvhTlasInstance128>  TlasInstances;
 [[vk::binding(5, 0)]]  StructuredBuffer<uint>                     TlasPrimIndices;
 [[vk::binding(6, 0)]]  StructuredBuffer<GpuSurfelMaterial80>      Materials;
@@ -96,16 +96,16 @@ float3 UnpackRgb9e5(uint P)
         float((P >> 18u) & 511u)) * Scale;
 }
 
-// Deterministic spatial-temporal low-discrepancy jitter (16-frame R2 with 64x64 STBN stratification)
+// Deterministic luminaire centroid shadow coordinates (zero temporal jumping or multi-shadow stacking on large area quads;
+// contact-hardening softness is driven analytically via FirstBlockerT -> LocalPenumbraM in 3-step Joint SVGF!)
 float2 ComputeDeterministicShadowXi(uint2 Px, uint FrameIdx, uint RayOrdinal, bool LockDeterministicCenter, bool FastMotionCycle)
 {
-    if (LockDeterministicCenter)
-    {
-        return float2(0.5, 0.5);
-    }
-    uint CycleMask = FastMotionCycle ? 3u : 15u;
-    uint Phase     = (FrameIdx & CycleMask) * 5u + (RayOrdinal & 7u);
-    return SurfelSampleBlueNoise2D(sBlueNoise, Px, Phase);
+    (void)Px;
+    (void)FrameIdx;
+    (void)RayOrdinal;
+    (void)LockDeterministicCenter;
+    (void)FastMotionCycle;
+    return float2(0.5, 0.5);
 }
 
 // Single-site zero-spill shadow traversal backed by on-chip groupshared SRAM stacks
@@ -127,6 +127,12 @@ SurfelShadowHit TraceDirectShadowSharedSram(
         return Out;
     }
 
+#if FRONTIER_USE_HW_RAY_QUERY == 1
+    (void)GroupIdx;
+    return TraceSurfelShadowTransmittance(
+        CwbvhNodes, CwbvhTris, TlasNodes, TlasInstances, TlasPrimIndices,
+        TlasNodeCount, Origin, Dir, TMin, TMax, HeroGlassMode);
+#else
     float3 SafeWorldD   = select(abs(Dir) > float3(1.0e-10), Dir, float3(1.0e-10));
     float3 InvWorldD    = 1.0 / SafeWorldD;
     float  ClosestMaxT  = TMax;
@@ -378,6 +384,7 @@ SurfelShadowHit TraceDirectShadowSharedSram(
         Out.Transmittance = GlassTrans;
     }
     return Out;
+#endif
 }
 
 // Exact 3D G-Buffer contact-tube check: seals the 4-18 mm CWBVH normal-offset gap under tyres, tripod feet,
@@ -893,17 +900,8 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
             }
             else
             {
-                bool   LockSunCenter = SunMoved || GeomMoved || ShadowSettle;
-                float2 XiSun         = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, 0u, LockSunCenter, false);
-                float  AngR          = clamp(uFrame.SunDirAndRadius.w * SoftnessScale, 0.004, 0.25);
-                if (!LockSunCenter && AngR > 0.005)
-                {
-                    float3 T, B;
-                    SurfelBuildOrthonormalBasis(SunDirNorm, T, B);
-                    float R   = sqrt(XiSun.x) * AngR;
-                    float Phi = kSurfelTau * XiSun.y;
-                    RayDir    = normalize(SunDirNorm + (T * cos(Phi) + B * sin(Phi)) * R);
-                }
+                // Aim sun shadow ray strictly along SunDirNorm (zero temporal or polar-disc angle offset).
+                RayDir    = SunDirNorm;
                 HeroGlass = true;
                 DoTrace   = true;
             }
@@ -926,8 +924,7 @@ void ComputeEntry(uint3 Tid : SV_DispatchThreadID, uint GroupIdx : SV_GroupIndex
                 if (ShouldTrace)
                 {
                     GpuSurfelLuminaire64 LumS = Luminaires[Li];
-                    float2 Xi = ComputeDeterministicShadowXi(Tid.xy, FrameIdx, Slot + 1u, false, MotionActive);
-                    SurfelEmitterSample Sp = SampleSurfelLuminaireShadowRay(LumS, ShadowOrig, Xi, SoftnessScale);
+                    SurfelEmitterSample  Sp   = SampleSurfelLuminaireCenterShadowRay(LumS, ShadowOrig, SoftnessScale);
                     RayDir       = Sp.RayDir;
                     RayMaxT      = Sp.RayDist;
                     SourceRadius = Sp.SourceRadius;

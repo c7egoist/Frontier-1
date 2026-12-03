@@ -70,14 +70,14 @@ VolumetricCloudsEnabled = false
 ['.WorldReferences']
 AreaLuminaireCount = 3
 EnvironmentVolumetricPath = ''
-GeometryPlacementCount = 28
+GeometryPlacementCount = 30
 MeasuredLuminaireCount = 2
 RenderSettingsPath = ''
 SolarPhotometryPath = 'Content/Photometry/StudioLobby2ForestStage_Solar.PhotometrySpace'
 
 [['.SectionDirectory']]
-ByteLength = 896
-ChecksumFnv1a64 = '0x0F12A76F31AB2FC0'
+ByteLength = 960
+ChecksumFnv1a64 = '0x406EB38800667D7C'
 RelativeAlignedOffset = 0
 SectionIdentifier = 'WorldPlacementTransforms'
 SubFormatTag = '.WorldPlacement'
@@ -606,9 +606,9 @@ VisibilityEnabled = true
 AnalyticalShapeCode = 0
 AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
 CastShadows = false
-CenterWorld = [ 0.0, 0.44999998807907104, 4.4200000762939453 ]
-DimensionsMeters = [ 6.6599998474121094, 4.059999942779541, 2.9850003719329834 ]
-GeometrySpacePath = 'Content/Geometry/Overhead_Softbox_Bank_9ecb73e3.GeometrySpace'
+CenterWorld = [ 0.0, 0.44999998807907104, 4.179999828338623 ]
+DimensionsMeters = [ 6.4079995155334473, 3.5609560012817383, 1.2415498495101929 ]
+GeometrySpacePath = 'Content/Geometry/Overhead_Softbox_Bank_f810bb8f.GeometrySpace'
 GlassShell = false
 NonUniformScale = [ 1.0, 1.0, 1.0 ]
 PlacementTitle = 'Overhead Softbox Bank'
@@ -619,7 +619,50 @@ RotationYDegrees = 0.0
 RotationZDegrees = 0.0
 SphericalPrimitive = false
 StableIdentifier = 'rig-softbox-fixture'
-Subtitle = 'Procedural studio.light_fixture Â· overhead silk softbox'
+Subtitle = 'SolidArc B-rep CAD OverheadSoftboxBank.solidarc Â· overhead silk softbox'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -3.3499999046325684, -5.4499998092651367, 0.0 ]
+DimensionsMeters = [ 1.1350463628768921, 0.99316108226776123, 1.4135820865631104 ]
+GeometrySpacePath = 'Content/Geometry/Soundstage_Cinema_Tripod_f048437f.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Soundstage Cinema Tripod'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 149.98983764648438
+SphericalPrimitive = false
+StableIdentifier = 'rig-forest-cam-tripod'
+Subtitle = 'SolidArc B-rep CAD FluidHeadTripod.solidarc Â· twin-tube carbon tripod & fluid head'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -3.3499999046325684, -5.4499998092651367, 1.3799999952316284 ]
+DimensionsMeters = [ 0.3542235791683197, 0.66124391555786133, 0.33578988909721375 ]
+GeometrySpacePath = 'Content/Geometry/Soundstage_Cinema_Camera_d751bdb5.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-forest-cam-tripod'
+PlacementTitle = 'Soundstage Cinema Camera'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 149.98983764648438
+SphericalPrimitive = false
+StableIdentifier = 'rig-forest-cam-body'
+Subtitle = 'SolidArc B-rep CAD CinemaCamera.solidarc Â· CNC cinema production camera'
 UniformScale = 1.0
 VisibilityEnabled = true
 
@@ -724,6 +767,5 @@ RadiusMeters = 0.11999999731779099
 RangeMeters = 22.0
 ZeroAzimuthAxis = [ 0.35213875770568848, -0.93594777584075928, 0.0 ]
 # === FRONTIER_BINARY_BOUNDARY ===
-             33³>    ÿÿ¯ÁuA›@âù?B‚‘?   ”Ç?˜Q?´Ë>ÿÿ¯Á¶K?ž>´K?   œtq?\Ši¿´Ë>ÿÿ¯Á¶K?ž>´K?   *“f¿,Ì?´Ë>ÿÿ¯Á·K?ž>´K?   Û£Á¿´á£=´Ë>ÿÿ¯Á·K?ž>´K?   ÍÌ<Áff†À      ÀÁ;K“@–Ãì?ýŠ?   R%Á©`€Ài®À>  ÀÁm®@?øô•>i®@?   )/Áv²­Ài®À>  ÀÁm®@?øô•>i®@?   ÒÍIÁ|V?Ài®À>  ÀÁl®@?øô•>i®@?   ŒäSÁýŒÀi®À>  ÀÁl®@?øô•>i®@?   ÍÌ<Aff†À      Ã;K“@–Ãì?ýŠ?   )/Av²­Ài®À>  Ãm®@?øô•>i®@?   R%A¨`€Ài®À>  Ãm®@?øô•>i®@?   ŒäSAýŒÀi®À>  Ãl®@?øô•>i®@?   ÒÍIA|V?Ài®À>  Ãl®@?øô•>i®@?   ÍÌ,AffÁ    ÿÿ	Ã;K“@–Ãì?ýŠ?   Pæ%AAM-Ái®À>ÿÿ	Ãm®@?øô•>i®@?   jMA`ÞÁi®À>ÿÿ	Ãm®@?øô•>i®@?   ÏÇCAžeÁi®À>ÿÿ	Ãl®@?øô•>i®@?   é.3AzíÿÀi®À>ÿÿ	Ãl®@?øô•>i®@?       ÍÌ´@        ìQ¤AÃõø@  è@         À¿        ÿÿ7B   BÍÌL=       ÍÌL?          ÐA  °AÂ5?     ¨À33Ó¿    yµÝBÃõ¨?òË?«†ç?       ffæ>¤p@    ¸Õ@…ë@?
-?@   ÍÌÌ@33ÛÀ    ÿÿßÁ\wR@ýn? ˆ?   š™ÙÀš™ÑÀ    ÿÿ¯A´|·?F?ƒÀ
+                     33³>    ÿÿ¯ÁuA›@âù?B‚‘?   ”Ç?˜Q?´Ë>ÿÿ¯Á¶K?ž>´K?   œtq?\Ši¿´Ë>ÿÿ¯Á¶K?ž>´K?   *“f¿,Ì?´Ë>ÿÿ¯Á·K?ž>´K?   Û£Á¿´á£=´Ë>ÿÿ¯Á·K?ž>´K?   ÍÌ<Áff†À      ÀÁ;K“@–Ãì?ýŠ?   R%Á©`€Ài®À>  ÀÁm®@?øô•>i®@?   )/Áv²­Ài®À>  ÀÁm®@?øô•>i®@?   ÒÍIÁ|V?Ài®À>  ÀÁl®@?øô•>i®@?   ŒäSÁýŒÀi®À>  ÀÁl®@?øô•>i®@?   ÍÌ<Aff†À      Ã;K“@–Ãì?ýŠ?   )/Av²­Ài®À>  Ãm®@?øô•>i®@?   R%A¨`€Ài®À>  Ãm®@?øô•>i®@?   ŒäSAýŒÀi®À>  Ãl®@?øô•>i®@?   ÒÍIA|V?Ài®À>  Ãl®@?øô•>i®@?   ÍÌ,AffÁ    ÿÿ	Ã;K“@–Ãì?ýŠ?   Pæ%AAM-Ái®À>ÿÿ	Ãm®@?øô•>i®@?   jMA`ÞÁi®À>ÿÿ	Ãm®@?øô•>i®@?   ÏÇCAžeÁi®À>ÿÿ	Ãl®@?øô•>i®@?   é.3AzíÿÀi®À>ÿÿ	Ãl®@?øô•>i®@?       ÍÌ´@        ìQ¤AÃõø@  è@         À¿        ÿÿ7B   BÍÌL=       ÍÌL?          ÐA  °AÂ5?     ¨À33Ó¿    yµÝBÃõ¨?òË?«†ç?       ffæ>Â…@    UÍ@´æc@ëž?   ffVÀff®À    fýC3I‘?Î?~?Bð´?   ffVÀff®À×£°?fýCË\µ>HG)?§ì«>   ÍÌÌ@33ÛÀ    ÿÿßÁ\wR@ýn? ˆ?   š™ÙÀš™ÑÀ    ÿÿ¯A´|·?F?ƒÀ
 ?   l`y¿£w?oš?    Âõ>Âõ>Âõ>   

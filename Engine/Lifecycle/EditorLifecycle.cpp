@@ -20,6 +20,18 @@
 
 #include <imgui.h>
 
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -359,6 +371,11 @@ void EditorLifecycle::ConfigureActiveProjectTitle(std::string_view ProjectTitle)
 
 void EditorLifecycle::PopulateShowcaseGallerySession(uint32_t RenderWidthPx, uint32_t RenderHeightPx)
 {
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u &&
+        LastCapturedScreenshotFrame != ActiveLevelRenderedFrames)
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+    }
     BlankPlaneSkySessionActive   = false;
     ApocalypticCitySessionActive = false;
     ApocalypticCitySim           = {};
@@ -367,6 +384,33 @@ void EditorLifecycle::PopulateShowcaseGallerySession(uint32_t RenderWidthPx, uin
 
 void EditorLifecycle::PopulateBlankPlaneSkySession(uint32_t RenderWidthPx, uint32_t RenderHeightPx)
 {
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u &&
+        LastCapturedScreenshotFrame != ActiveLevelRenderedFrames)
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+    }
+    BlankPlaneSkySessionActive   = true;
+    ApocalypticCitySessionActive = false;
+    ApocalypticCitySim           = {};
+    PopulateWorldSceneSession(RenderWidthPx, RenderHeightPx);
+}
+
+void EditorLifecycle::OpenBlankProjectSpaceSession(
+    const std::filesystem::path& ProjectSpaceFile,
+    uint32_t                     RenderWidthPx,
+    uint32_t                     RenderHeightPx)
+{
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u &&
+        LastCapturedScreenshotFrame != ActiveLevelRenderedFrames)
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+    }
+    StartupConfig.ProjectSpacePath         = ProjectSpaceFile;
+    StartupConfig.ProjectSceneVariantIndex = 0u;
+    if (!ProjectSpaceFile.empty())
+    {
+        (void)ControlCentre.AttachProjectSpace(ProjectSpaceFile);
+    }
     BlankPlaneSkySessionActive   = true;
     ApocalypticCitySessionActive = false;
     ApocalypticCitySim           = {};
@@ -375,6 +419,11 @@ void EditorLifecycle::PopulateBlankPlaneSkySession(uint32_t RenderWidthPx, uint3
 
 void EditorLifecycle::PopulateApocalypticCitySession(uint32_t RenderWidthPx, uint32_t RenderHeightPx)
 {
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u &&
+        LastCapturedScreenshotFrame != ActiveLevelRenderedFrames)
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+    }
     BlankPlaneSkySessionActive   = false;
     ApocalypticCitySessionActive = true;
     PopulateWorldSceneSession(RenderWidthPx, RenderHeightPx);
@@ -386,6 +435,11 @@ void EditorLifecycle::OpenProjectSpaceSession(
     uint32_t                     RenderHeightPx,
     uint32_t                     SceneVariantIndex)
 {
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u &&
+        LastCapturedScreenshotFrame != ActiveLevelRenderedFrames)
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+    }
     StartupConfig.ProjectSpacePath         = ProjectSpaceFile;
     StartupConfig.ProjectSceneVariantIndex = SceneVariantIndex;
     if (!ProjectSpaceFile.empty())
@@ -406,6 +460,17 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
         return;
     }
 
+    // Persist a fresh screenshot of the outgoing active level BEFORE tearing down its scene resources.
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u &&
+        LastCapturedScreenshotFrame != ActiveLevelRenderedFrames)
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+    }
+    PendingInitialLevelScreenshot = false;
+    ActiveLevelRenderedFrames     = 0u;
+    LastCapturedScreenshotFrame   = 0u;
+    ActiveProjectSceneVariant     = StartupConfig.ProjectSceneVariantIndex;
+
     // Stop any live Play/Simulate 120 Hz Jolt physics thread BEFORE tearing down ShowcaseBundle & Outliner!
     SimulationAdapter.StopActiveSession(WorldSimulation, nullptr, nullptr, false);
     Panes->Viewport.ConfigureExecutionMode(ViewportExecutionMode::Edit, false);
@@ -415,6 +480,17 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
     }
     LastGizmoSlot = {};
 
+    // Drain in-flight GPU compute + swapchain presentation work and purge ClusterPyramid*-keyed caches
+    // BEFORE freeing the prior ShowcaseBundle so heap-reused pyramid pointers can never collide!
+    if (GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady())
+    {
+        GpuWorldRenderer->PurgeSceneResidencyForLevelSwitch();
+    }
+    if (StartupConfig.VulkanDevice != nullptr)
+    {
+        StartupConfig.VulkanDevice->WaitQueueIdleSafe();
+    }
+
     // Destroy prior scene's RAII handles, Outliner/Inspector bindings & stale per-entry state before loading the new scene!
     EnvironmentRegistry.Reset();
     EnvironmentRegistry.BindWorldRegister(nullptr);
@@ -423,13 +499,6 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
     WorldRegister.ClearAll();
     Inspectors.AccessInstances().Clear();
     LastOutlinerVisibilitySig = 0ull;
-
-    // Drain in-flight GPU work and purge pointer-keyed BVH8 / cluster-tree / surfel caches BEFORE destroying the
-    // outgoing ShowcaseBundle, so a recycled ClusterPyramid* address can never alias a stale cache entry.
-    if (GpuWorldRenderer != nullptr)
-    {
-        GpuWorldRenderer->ResetSceneAssetCaches();
-    }
 
     ShowcaseBundle     = std::make_unique<GeometricRaster::ShowcaseWorldSceneBundle>();
     ShowcaseRenderer   = std::make_unique<GeometricRaster::TieredWorldRenderSequence>();
@@ -1162,6 +1231,17 @@ void EditorLifecycle::PopulateWorldSceneSession(uint32_t RenderWidthPx, uint32_t
 
     SynchronizeShowcaseGizmoAnchor();
     RefreshShowcaseViewportRaster();
+
+    ActiveLevelScreenshotPath = ResolveActiveLevelScreenshotPath();
+    std::error_code ExistEc {};
+    PendingInitialLevelScreenshot =
+        !ActiveLevelScreenshotPath.empty() && !std::filesystem::exists(ActiveLevelScreenshotPath, ExistEc);
+    if (PendingInitialLevelScreenshot &&
+        !(GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady() && GpuWorldRenderer->QueryNeedsTemporalSettleFrame()))
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
+        PendingInitialLevelScreenshot = false;
+    }
 }
 
 void EditorLifecycle::SynchronizeShowcaseGizmoAnchor() noexcept
@@ -3505,6 +3585,114 @@ void EditorLifecycle::RefreshShowcaseViewportRaster()
 
         Panes->Viewport.AssignCanvasRasterImage(CleanWorldRgba.data(), OutWidthPx, OutHeightPx);
     }
+
+    if (++ActiveLevelRenderedFrames == 0u)
+    {
+        ActiveLevelRenderedFrames = 1u;
+    }
+}
+
+GeometricRaster::WorldRenderConfiguration EditorLifecycle::BuildViewportWorldRenderConfiguration(
+    const WorkspaceSessionPanes& Panes) const noexcept
+{
+    const auto& DisplayCfg = Panes.Viewport.QueryDisplaySettings();
+    const uint32_t QTier   = std::min(4u, DisplayCfg.QualityTier);
+
+    GeometricRaster::WorldRenderConfiguration RenderConfig {};
+    RenderConfig.Engine           = static_cast<GeometricRaster::WorldRenderEngine>(std::min(5u, DisplayCfg.RenderEngineIndex));
+    RenderConfig.ShadowAlgorithm  = (RenderConfig.Engine == GeometricRaster::WorldRenderEngine::RealTimeGiHighEnd)
+        ? GeometricRaster::SolarShadowAlgorithm::WideTreeRayQuery
+        : static_cast<GeometricRaster::SolarShadowAlgorithm>(std::min(4u, DisplayCfg.ShadowAlgorithmIndex));
+    RenderConfig.SurfelGiTier     = static_cast<GeometricRaster::SurfelGiQualityTier>(std::min(2u, DisplayCfg.SurfelGiTierIndex));
+    RenderConfig.ReflectionSource = (DisplayCfg.ReflectionsEnabled && DisplayCfg.RaytracingEnabled && DisplayCfg.ReflectionSourceIndex == 0u)
+        ? GeometricRaster::SpecularReflectionSource::WideTreeRaytrace
+        : GeometricRaster::SpecularReflectionSource::SkyEnvironment;
+    RenderConfig.SurfelReflectionMethod =
+        static_cast<GeometricRaster::SurfelReflectionMode>(DisplayCfg.SurfelReflectionMethodIndex % 3u);
+    RenderConfig.SurfelDirectLighting =
+        static_cast<GeometricRaster::SurfelDirectLightingMode>(DisplayCfg.SurfelDirectLightingIndex % 3u);
+    RenderConfig.DebugChannel           = std::min(37u, DisplayCfg.DebugChannelIndex);
+    RenderConfig.GiCandidate            = (DisplayCfg.GiCandidateIndex == 0u)
+        ? GeometricRaster::RealTimeGiCandidate::StokesContour
+        : GeometricRaster::RealTimeGiCandidate::SurfelRadiosity;
+    RenderConfig.HiZGtaoEnabled         = DisplayCfg.HiZGtaoEnabled;
+    RenderConfig.HiZGtaoStrength        = DisplayCfg.HiZGtaoStrength;
+    RenderConfig.HiZGtaoSliceCount      = std::clamp(DisplayCfg.HiZGtaoSliceCount, 2u, 8u);
+    RenderConfig.HiZGtaoStepsPerSide    = std::clamp(DisplayCfg.HiZGtaoStepsPerSide, 2u, 8u);
+    RenderConfig.HiZGtaoSearchRadiusM   = std::clamp(DisplayCfg.HiZGtaoSearchRadiusM, 0.25f, 3.0f);
+    RenderConfig.SurfelGiIntensity        = std::clamp(DisplayCfg.SurfelGiIntensity, 0.0f, 2.5f);
+    RenderConfig.SurfelMaxTraceDistanceM  = std::clamp(DisplayCfg.SurfelMaxTraceDistanceM, 4.0f, 64.0f);
+    RenderConfig.SurfelGiRenderMode       = std::min<uint32_t>(DisplayCfg.SurfelGiRenderMode, 8u);
+    RenderConfig.SurfelFreezeRadiosity    = DisplayCfg.SurfelFreezeRadiosity;
+    RenderConfig.SurfelContactRayEnabled  = DisplayCfg.SurfelContactRayEnabled;
+    RenderConfig.SurfelContactRayRangeM   = std::clamp(DisplayCfg.SurfelContactRayRangeM, 0.0f, 1.5f);
+    RenderConfig.SurfelDynamicSceneMode   = DisplayCfg.SurfelDynamicSceneMode;
+    RenderConfig.SurfelReflectionStrength = std::clamp(DisplayCfg.SurfelReflectionStrength, 0.0f, 2.0f);
+    RenderConfig.SurfelShadowSoftness     = std::clamp(DisplayCfg.SurfelShadowSoftness, 0.2f, 2.5f);
+    RenderConfig.SurfelSplitRatio         = std::clamp(DisplayCfg.SurfelSplitRatio, 0.05f, 0.95f);
+    RenderConfig.SurfelLodDetail          = std::clamp(DisplayCfg.SurfelLodDetail, 0.25f, 2.0f);
+    RenderConfig.SurfelBaseSpacingM       = std::clamp(DisplayCfg.SurfelBaseSpacingM, 0.10f, 0.60f);
+    RenderConfig.EmissiveShadowRayBudget  = std::clamp(DisplayCfg.EmissiveShadowRayBudget, 1u, 8u);
+    RenderConfig.MatcapChannelIndex       = std::min(3u, DisplayCfg.MatcapChannelIndex);
+    RenderConfig.MatcapShadowIndex        = std::min(2u, DisplayCfg.MatcapShadowIndex);
+    RenderConfig.MatcapCavityEnabled      = DisplayCfg.MatcapCavityEnabled;
+    RenderConfig.MatcapCavityStrength     = std::clamp(DisplayCfg.MatcapCavityStrength, 0.0f, 2.0f);
+    RenderConfig.MatcapRimGain            = std::clamp(DisplayCfg.MatcapRimGain, 0.0f, 1.0f);
+    RenderConfig.PathTraceSamples         = std::clamp(DisplayCfg.PathTraceBatchSpp, 1u, 8u);
+    RenderConfig.PathTraceTargetSpp       = DisplayCfg.PathTraceTargetSpp;
+    RenderConfig.PathTraceMaxBounces      = std::clamp(DisplayCfg.PathTraceMaxBounces, 1u, 8u);
+    RenderConfig.SmrtShadowRays           = std::clamp(DisplayCfg.SmrtShadowRays, 1u, 8u);
+    RenderConfig.SmrtMarchSteps           = std::clamp(DisplayCfg.SmrtMarchSteps, 4u, 16u);
+    RenderConfig.SkyFillGain              = std::clamp(DisplayCfg.SkyFillGain, 0.0f, 3.0f);
+    RenderConfig.ExposureGain             = std::clamp(DisplayCfg.ExposureGain, 0.0625f, 16.0f);
+    RenderConfig.PostProcessSaturation    = std::clamp(DisplayCfg.PostProcessSaturation, 0.0f, 2.0f);
+    RenderConfig.PostProcessContrast      = std::clamp(DisplayCfg.PostProcessContrast, 0.5f, 2.0f);
+    RenderConfig.PostProcessVignette      = std::clamp(DisplayCfg.PostProcessVignette, 0.0f, 1.0f);
+    RenderConfig.PostProcessBloomIntensity = std::clamp(DisplayCfg.PostProcessBloomIntensity, 0.0f, 2.0f);
+    RenderConfig.ChromaticAberrationAmount = std::clamp(DisplayCfg.ChromaticAberrationAmount, 0.0f, 1.0f);
+    RenderConfig.ChromaticRadialFalloff    = DisplayCfg.ChromaticRadialFalloff;
+    RenderConfig.FilmGrainAmount           = std::clamp(DisplayCfg.FilmGrainAmount, 0.0f, 1.0f);
+    RenderConfig.FilmGrainSize             = std::clamp(DisplayCfg.FilmGrainSize, 0.5f, 3.0f);
+    RenderConfig.FilmGrainColor            = DisplayCfg.FilmGrainColor;
+    RenderConfig.FilmGrainLumaWeight       = std::clamp(DisplayCfg.FilmGrainLumaWeight, 0.0f, 1.0f);
+    RenderConfig.LensDistortionK1          = std::clamp(DisplayCfg.LensDistortionK1, -0.5f, 0.5f);
+    RenderConfig.LensDistortionScale       = std::clamp(DisplayCfg.LensDistortionScale, 0.5f, 1.5f);
+    RenderConfig.ScanlinesAmount           = std::clamp(DisplayCfg.ScanlinesAmount, 0.0f, 1.0f);
+    RenderConfig.ScanlinesDensity          = std::clamp(DisplayCfg.ScanlinesDensity, 0.25f, 4.0f);
+    RenderConfig.SharpenAmount             = std::clamp(DisplayCfg.SharpenAmount, 0.0f, 2.0f);
+    RenderConfig.SharpenRadius             = std::clamp(DisplayCfg.SharpenRadius, 0.5f, 3.0f);
+    RenderConfig.SharpenThreshold          = std::clamp(DisplayCfg.SharpenThreshold, 0.0f, 0.25f);
+    RenderConfig.HeatShimmerAmount         = std::clamp(DisplayCfg.HeatShimmerAmount, 0.0f, 1.0f);
+    RenderConfig.HeatShimmerSpeed          = std::clamp(DisplayCfg.HeatShimmerSpeed, 0.0f, 5.0f);
+    RenderConfig.HeatShimmerScale          = std::clamp(DisplayCfg.HeatShimmerScale, 0.2f, 4.0f);
+    RenderConfig.GlitchAmount              = std::clamp(DisplayCfg.GlitchAmount, 0.0f, 1.0f);
+    RenderConfig.GlitchBlockSize           = std::clamp(DisplayCfg.GlitchBlockSize, 2.0f, 64.0f);
+    RenderConfig.GlitchColorSplit          = std::clamp(DisplayCfg.GlitchColorSplit, 0.0f, 1.0f);
+    RenderConfig.RainbowIntensity          = std::clamp(DisplayCfg.RainbowIntensity, 0.0f, 2.0f);
+    RenderConfig.RainbowPrimaryRadiusDeg   = std::clamp(DisplayCfg.RainbowPrimaryRadiusDeg, 36.0f, 48.0f);
+    RenderConfig.RainbowSecondaryStrength  = std::clamp(DisplayCfg.RainbowSecondaryStrength, 0.0f, 1.0f);
+    RenderConfig.MotionBlurEnabled         = DisplayCfg.MotionBlurEnabled;
+    RenderConfig.MotionBlurStyleIndex      = std::min(2u, DisplayCfg.MotionBlurStyleIndex);
+    RenderConfig.MotionBlurShutterAngleDeg = std::clamp(DisplayCfg.MotionBlurShutterAngleDeg, 1.0f, 360.0f);
+    RenderConfig.MotionBlurIntensity       = std::clamp(DisplayCfg.MotionBlurIntensity, 0.0f, 2.5f);
+    RenderConfig.MotionBlurSampleCount     = std::clamp(DisplayCfg.MotionBlurSampleCount, 4u, 16u);
+    RenderConfig.MotionBlurDirectionalAngleRad = DisplayCfg.MotionBlurDirectionalAngleRad;
+    RenderConfig.NaniteLodEnabled          = DisplayCfg.ClusterLodEnabled;
+    RenderConfig.NanitePixelError          = DisplayCfg.ClusterLodPixelError;
+    RenderConfig.NaniteForcedLodLevel      = DisplayCfg.ClusterForcedLodLevel;
+    RenderConfig.NaniteWireframeOverlay    = DisplayCfg.ClusterWireframeOverlay;
+    RenderConfig.QualityTier               = QTier;
+    RenderConfig.LightingMode              = ActiveSceneLightingMode;
+    if (ActiveSceneSkipStaticClipmapBake)
+    {
+        RenderConfig.AutoBakeStaticClipmap = false;
+    }
+    RenderConfig.ReflectionsEnabled            = DisplayCfg.ReflectionsEnabled;
+    RenderConfig.RaytracingEnabled             = DisplayCfg.RaytracingEnabled;
+    RenderConfig.SelectedClusterInstanceIndex  = UINT32_MAX;
+    RenderConfig.SelectionOutlineColor         = { 1.00f, 0.58f, 0.08f };
+    RenderConfig.SelectionOutlineWidthPx       = 2.0f;
+    return RenderConfig;
 }
 
 void EditorLifecycle::RefreshOutlinerFooterTelemetry() noexcept
@@ -4290,10 +4478,18 @@ bool EditorLifecycle::ExecuteExternalDesktopTick(double Δt)
             const bool TemporalSettlePending =
                 GpuReady && GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryNeedsTemporalSettleFrame();
             if (InteractionWorldRefresh || SceneMutated || WorldSimStepped || DisplayChanged ||
-                SelectionOutlineChanged || ProgressiveOrder3Active || DiagnosticsLiveActive || TemporalSettlePending)
+                SelectionOutlineChanged || ProgressiveOrder3Active || DiagnosticsLiveActive ||
+                TemporalSettlePending || PendingInitialLevelScreenshot)
             {
                 FRONTIER_THOUGHT_SCOPE("Editor.ViewportRaster");
                 RefreshShowcaseViewportRaster();
+                if (PendingInitialLevelScreenshot &&
+                    ActiveLevelRenderedFrames >= 2u &&
+                    !(GpuReady && GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryNeedsTemporalSettleFrame()))
+                {
+                    (void)CaptureAndSaveActiveLevelScreenshot();
+                    PendingInitialLevelScreenshot = false;
+                }
                 if (PathTracerEngineActive && GpuWorldRenderer != nullptr)
                 {
                     char PtReadout[96] {};
@@ -4330,7 +4526,8 @@ bool EditorLifecycle::QueryRequiresContinuousRefresh() noexcept
         return false;
     }
     if (CameraInteractiveDrag || CameraLagSettling || RightMouseFlyActive ||
-        PendingInteractionWorldRefresh || PendingInteractionGizmoRefresh || PendingInteractionSceneSync)
+        PendingInteractionWorldRefresh || PendingInteractionGizmoRefresh ||
+        PendingInteractionSceneSync || PendingInitialLevelScreenshot)
     {
         return true;
     }
@@ -4682,6 +4879,7 @@ void EditorLifecycle::PresentPrimaryEditorImGui(double Δt)
             Desc.PaddingX = 12.0f;
             if (CapsuleButton::Construct(TopOverlay, BtnBounds, Desc, Ptr).Pressed)
             {
+                (void)CaptureAndSaveActiveLevelScreenshot();
                 ReturnToBrowserCallback();
             }
         }
@@ -4723,12 +4921,153 @@ void EditorLifecycle::RequestTermination() noexcept
     TerminationRequested = true;
 }
 
+std::filesystem::path EditorLifecycle::ResolveActiveLevelScreenshotPath() const
+{
+    if (!StartupConfig.ProjectSpacePath.empty())
+    {
+        const std::filesystem::path ProjectDir = StartupConfig.ProjectSpacePath.parent_path();
+        if (!ProjectDir.empty())
+        {
+            return ProjectDir / "Saved" / "Screenshots" /
+                   ("Level_" + std::to_string(ActiveProjectSceneVariant) + ".png");
+        }
+    }
+
+    std::string SafeName = ActiveProjectTitle.empty()
+        ? (ApocalypticCitySessionActive ? "ApocalypticCity"
+                                        : (BlankPlaneSkySessionActive ? "BlankScene" : "ShowcaseGallery"))
+        : ActiveProjectTitle;
+    for (char& Ch : SafeName)
+    {
+        if (!((Ch >= 'A' && Ch <= 'Z') || (Ch >= 'a' && Ch <= 'z') || (Ch >= '0' && Ch <= '9') || Ch == '_'))
+        {
+            Ch = '_';
+        }
+    }
+    return std::filesystem::path("Saved") / "Screenshots" /
+           (SafeName + "_Level_" + std::to_string(ActiveProjectSceneVariant) + ".png");
+}
+
+bool EditorLifecycle::CaptureAndSaveActiveLevelScreenshot()
+{
+    if (!Initialized || ShowcaseBundle == nullptr || ShowcaseRenderer == nullptr)
+    {
+        return false;
+    }
+
+    const std::filesystem::path TargetPath = ActiveLevelScreenshotPath.empty()
+        ? ResolveActiveLevelScreenshotPath()
+        : ActiveLevelScreenshotPath;
+    if (TargetPath.empty())
+    {
+        return false;
+    }
+
+    WorkspaceSessionPanes* Panes = Workspaces.AccessActivePanes();
+    if (Panes == nullptr)
+    {
+        return false;
+    }
+
+    constexpr uint32_t ThumbW = 640u;
+    constexpr uint32_t ThumbH = 360u;
+
+    GeometricRaster::PerspectiveCameraBasis ThumbCam = ShowcaseBundle->EditorCamera;
+    ThumbCam.ViewportWidthPx  = ThumbW;
+    ThumbCam.ViewportHeightPx = ThumbH;
+
+    const GeometricRaster::WorldRenderConfiguration RenderConfig = BuildViewportWorldRenderConfiguration(*Panes);
+
+    std::vector<uint8_t> ShotRgba {};
+    uint32_t             OutW     = ThumbW;
+    uint32_t             OutH     = ThumbH;
+    bool                 Captured = false;
+
+    if (GpuWorldRenderer != nullptr && GpuWorldRenderer->QueryReady() &&
+        (StartupConfig.VulkanDevice == nullptr || !StartupConfig.VulkanDevice->QueryDeviceLost()))
+    {
+        const uint32_t ShotFrameNum = std::max(1u, WorldViewportFrameCounter);
+        if (++WorldViewportFrameCounter == 0u)
+        {
+            WorldViewportFrameCounter = 1u;
+        }
+        Captured = GpuWorldRenderer->RenderWorldViewportWithEngine(
+            RenderConfig,
+            ShotFrameNum,
+            ThumbCam,
+            ShowcaseBundle->Scene,
+            ShotRgba);
+        if (Captured && !TerminationRequested &&
+            (ShowcaseBundle->EditorCamera.ViewportWidthPx != ThumbW ||
+             ShowcaseBundle->EditorCamera.ViewportHeightPx != ThumbH))
+        {
+            PendingInteractionWorldRefresh = true;
+        }
+    }
+
+    if (!Captured && !CachedWorldRgba8.empty() &&
+        CachedWorldWidthPx > 0u && CachedWorldHeightPx > 0u &&
+        CachedWorldRgba8.size() >= static_cast<std::size_t>(CachedWorldWidthPx) * CachedWorldHeightPx * 4u)
+    {
+        ShotRgba = CachedWorldRgba8;
+        OutW     = CachedWorldWidthPx;
+        OutH     = CachedWorldHeightPx;
+        Captured = true;
+    }
+
+    if (!Captured)
+    {
+        auto CpuOut = ShowcaseRenderer->RenderWorldFrameWithEngine(
+            RenderConfig,
+            ThumbCam,
+            ThumbCam,
+            ShowcaseBundle->Scene);
+        OutW     = CpuOut.WidthPx;
+        OutH     = CpuOut.HeightPx;
+        ShotRgba = std::move(CpuOut.DisplayRgba8);
+        Captured = !ShotRgba.empty() && OutW > 0u && OutH > 0u;
+    }
+
+    if (!Captured || ShotRgba.size() < static_cast<std::size_t>(OutW) * static_cast<std::size_t>(OutH) * 4u)
+    {
+        return false;
+    }
+
+    std::error_code DirEc {};
+    if (TargetPath.has_parent_path())
+    {
+        std::filesystem::create_directories(TargetPath.parent_path(), DirEc);
+    }
+
+    const std::string PathUtf8 = TargetPath.string();
+    const bool WrotePng = stbi_write_png(
+        PathUtf8.c_str(),
+        static_cast<int>(OutW),
+        static_cast<int>(OutH),
+        4,
+        ShotRgba.data(),
+        static_cast<int>(OutW * 4u)) != 0;
+    if (WrotePng)
+    {
+        LastCapturedScreenshotFrame = ActiveLevelRenderedFrames;
+    }
+    return WrotePng;
+}
+
 void EditorLifecycle::Finalize() noexcept
 {
     if (!Initialized)
     {
         EditorSequence.Finalize();
         return;
+    }
+
+    // Persist a fresh screenshot of the active scene on close before tearing down Vulkan & scene state.
+    if (ShowcaseBundle != nullptr && ActiveLevelRenderedFrames > 0u &&
+        LastCapturedScreenshotFrame != ActiveLevelRenderedFrames &&
+        (StartupConfig.VulkanDevice == nullptr || !StartupConfig.VulkanDevice->QueryDeviceLost()))
+    {
+        (void)CaptureAndSaveActiveLevelScreenshot();
     }
 
     // 🔴 CRITICAL: Flush RAM-buffered viewport timing telemetry to disk on editor exit before tearing down subsystems.
