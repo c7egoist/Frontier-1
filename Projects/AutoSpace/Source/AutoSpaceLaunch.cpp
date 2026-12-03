@@ -662,6 +662,9 @@ int main(int ArgumentCount, char** ArgumentVector)
             else if (InitialHmiPage == "storage")     CockpitUi.SetHmiPage(HmiPageCategory::TelemetryStorageApp);
             else if (InitialHmiPage == "recents")     CockpitUi.SetHmiPage(HmiPageCategory::RecentAppsOverview);
             else if (InitialHmiPage == "messenger")   CockpitUi.SetHmiPage(HmiPageCategory::MessagingChatApp);
+            else if (InitialHmiPage == "sensors")     CockpitUi.SetHmiPage(HmiPageCategory::VehicleSensorsApp);
+            else if (InitialHmiPage == "tyres")       CockpitUi.SetHmiPage(HmiPageCategory::TyreDiagnosticsApp);
+            else if (InitialHmiPage == "settings")    CockpitUi.SetHmiPage(HmiPageCategory::OsSettingsApp);
         }
     }
     const AutoSpace::VehicleCockpitAnchorLayout CockpitLayout = AutoSpace::QueryControlVehicleCockpitLayout();

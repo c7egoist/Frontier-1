@@ -538,6 +538,9 @@ const char* VehicleCockpitInstrumentation::HmiPageShortLabel(
         case HmiPageCategory::TelemetryStorageApp:  return "FILES";
         case HmiPageCategory::RecentAppsOverview:   return "RECENTS";
         case HmiPageCategory::MessagingChatApp:     return "MESSENGER";
+        case HmiPageCategory::VehicleSensorsApp:    return "SENSORS";
+        case HmiPageCategory::TyreDiagnosticsApp:   return "TYRES";
+        case HmiPageCategory::OsSettingsApp:        return "OS";
         default:                                    return "HOME";
     }
 }
@@ -835,14 +838,17 @@ void VehicleCockpitInstrumentation::SetHmiPage(
 void VehicleCockpitInstrumentation::CycleQuickHmiPage() noexcept
 {
     using Frontier::Components::Instrumentation::HmiPageCategory;
-    static constexpr std::array<HmiPageCategory, 7u> kQuickCycle {{
+    static constexpr std::array<HmiPageCategory, 10u> kQuickCycle {{
         HmiPageCategory::AppLauncherHome,
-        HmiPageCategory::MessagingChatApp,
         HmiPageCategory::VehicleCustomizerApp,
+        HmiPageCategory::VehicleSensorsApp,
+        HmiPageCategory::TyreDiagnosticsApp,
+        HmiPageCategory::MessagingChatApp,
         HmiPageCategory::ArcadeRacerApp,
         HmiPageCategory::AppearanceThemeApp,
         HmiPageCategory::CameraTelemetry,
         HmiPageCategory::RouteNavigation,
+        HmiPageCategory::OsSettingsApp,
     }};
     for (std::size_t I = 0u; I < kQuickCycle.size(); ++I)
     {

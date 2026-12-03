@@ -18,6 +18,17 @@ const RimToHubScale        = 0.34460 / 0.344818;
 const BodyCreaseCosine     = Math.cos(38.0 * Math.PI / 180.0);
 const CornerNormalsPresent = 1;
 
+export const VehiclePaintPresets = Object.freeze([
+    { id: 0, label: "Liquid Cobalt",    rgb: [0.44, 0.50, 0.58], rough: 0.13, hex: "#708094" },
+    { id: 1, label: "Alpine Pearl",     rgb: [0.89, 0.91, 0.94], rough: 0.11, hex: "#e3e8f0" },
+    { id: 2, label: "Midnight Sapphire",rgb: [0.10, 0.27, 0.72], rough: 0.12, hex: "#1a45b8" },
+    { id: 3, label: "Signal Ember",     rgb: [0.94, 0.33, 0.09], rough: 0.14, hex: "#f05417" },
+    { id: 4, label: "Corsa Crimson",    rgb: [0.82, 0.10, 0.14], rough: 0.12, hex: "#d11924" },
+    { id: 5, label: "Racing Emerald",   rgb: [0.08, 0.38, 0.23], rough: 0.15, hex: "#14613b" },
+    { id: 6, label: "Obsidian Matte",   rgb: [0.10, 0.11, 0.14], rough: 0.34, hex: "#1a1c24" },
+    { id: 7, label: "Champagne Gold",   rgb: [0.78, 0.65, 0.42], rough: 0.16, hex: "#c7a66b" },
+]);
+
 const StudioAxleMounts = [
     { mount: [ 1.7274,  1.0475, 0.0914 - VehicleHeightRebase + VehicleGroundLift], mirror: false, front: true  },
     { mount: [ 1.7274, -1.0475, 0.0914 - VehicleHeightRebase + VehicleGroundLift], mirror: true,  front: true  },
@@ -177,6 +188,17 @@ uniform float uPlayerY;
 uniform vec2  uPlayerPos;
 uniform int   uTargetZone;
 uniform float uBoostGlow;
+uniform vec3  uPrevPaintColor;
+uniform float uPrevPaintRoughness;
+uniform vec3  uNewPaintColor;
+uniform float uNewPaintRoughness;
+uniform vec3  uPaintWaveOrigin;
+uniform float uPaintWaveRadius;
+uniform float uPaintWaveActive;
+uniform float uScanlineActive;
+uniform float uScanlinePosX;
+uniform float uWheelHighlightMask; // Bitmask (1,2,4,8) or float flag >0.5 for TPMS wheel glow
+uniform float uTimeSec;
 
 out vec4 oFragColor;
 
@@ -409,6 +431,33 @@ void main()
             return;
         }
 
+        if (uFloorMode == 9 || uFloorMode == 10)
+        {
+            // Mode 9 = Sensors & Parktronic Ultrasonic Concentric Radar; Mode 10 = Top-Down TPMS Thermal Stage
+            vec3 col = mix(vec3(0.025, 0.028, 0.036), vec3(0.055, 0.062, 0.078), exp(-radial * 0.22));
+            col *= (1.0 - shadow * 0.85);
+            float dist = length(p * vec2(0.76, 1.0));
+            for (int rIdx = 1; rIdx <= 4; rIdx++)
+            {
+                float rr = 2.0 + float(rIdx) * 0.72;
+                float ringMask = 1.0 - smoothstep(0.012, 0.045, abs(dist - rr));
+                vec3 rCol = (uFloorMode == 9 && rIdx == 1) ? vec3(1.0, 0.34, 0.20) : uAccentRgb;
+                col += rCol * ringMask * (0.55 - float(rIdx) * 0.09);
+            }
+            if (uFloorMode == 10)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    float wr = abs(length(p - mounts[i]) - 0.60);
+                    float wGlow = (1.0 - smoothstep(0.01, 0.06, wr)) * 0.75;
+                    col += vec3(1.0, 0.56, 0.16) * wGlow;
+                }
+            }
+            float edgeFade = exp(-radial * 0.12);
+            oFragColor = vec4(mix(vec3(0.022, 0.025, 0.032), col, edgeFade), 1.0);
+            return;
+        }
+
         // Studio cyclorama floor (Modes 2, 3, 4, 6) — Matte-Obsidian Vignette Studio
         vec3 baseFloor = mix(vec3(0.044, 0.046, 0.055), vec3(0.092, 0.096, 0.112), exp(-radial * 0.36));
 
@@ -485,19 +534,29 @@ void main()
 
     vec3 albedo = vColorRoughness.rgb;
     float rough = clamp(vColorRoughness.a, 0.04, 1.0);
+    float paintWaveEdge = 0.0;
 
     if (fam == 6)
     {
-        // Metallic Liquid Silver-Cobalt Clearcoat (or per-car override in Arcade mode)
+        // Metallic Clearcoat + Drag-and-Drop Expanding Circle Paint Transition Wave!
         if (uPaintOverride.r >= 0.0)
         {
             albedo = uPaintOverride;
+            rough  = 0.13;
+        }
+        else if (uPaintWaveActive > 0.5)
+        {
+            float wDist = length(vWorldPos - uPaintWaveOrigin);
+            float wMask = smoothstep(uPaintWaveRadius - 0.14, uPaintWaveRadius + 0.04, wDist);
+            albedo = mix(uNewPaintColor, uPrevPaintColor, wMask);
+            rough  = mix(uNewPaintRoughness, uPrevPaintRoughness, wMask);
+            paintWaveEdge = exp(-pow((wDist - uPaintWaveRadius) / 0.095, 2.0));
         }
         else
         {
-            albedo = mix(vec3(0.42, 0.48, 0.57), uAccentRgb * 0.62 + vec3(0.24, 0.28, 0.34), 0.22);
+            albedo = uNewPaintColor;
+            rough  = uNewPaintRoughness;
         }
-        rough = 0.13;
     }
     else if (fam == 7 || fam == 9)
     {
@@ -537,8 +596,37 @@ void main()
              + vec3(0.94, 0.97, 1.00) * (spec1 + softboxBand * 0.82)
              + mix(vec3(0.80, 0.90, 1.00), uAccentRgb, 0.35) * (spec2 + fresnel * 0.65);
 
+    if (paintWaveEdge > 0.01)
+    {
+        vec3 waveGlow = mix(uNewPaintColor * 1.45 + vec3(0.35), vec3(1.0), 0.38);
+        lit += waveGlow * paintWaveEdge * 1.65;
+    }
+
+    if (uWheelHighlightMask > 0.5 && (fam == 8 || fam == 10 || fam == 12))
+    {
+        float pulse = 0.65 + 0.35 * sin(uTimeSec * 5.2);
+        lit += vec3(1.00, 0.54, 0.14) * (0.42 + fresnel * 0.95) * pulse;
+    }
+
     // Tone-map highlights smoothly so metallic reflections stay silky
     lit = lit / (vec3(1.0) + lit * 0.24);
+
+    if (uScanlineActive > 0.5 && (fam == 6 || fam == 7 || fam == 9))
+    {
+        float scanBand = exp(-pow((vWorldPos.x - uScanlinePosX) / 0.085, 2.0));
+        float gridX = 1.0 - smoothstep(0.0, 0.025, abs(fract(vWorldPos.x * 4.0) - 0.5));
+        float gridY = 1.0 - smoothstep(0.0, 0.025, abs(fract(vWorldPos.y * 4.0) - 0.5));
+        float wireGrid = max(gridX, gridY);
+        if (vWorldPos.x < uScanlinePosX)
+        {
+            float xrayA = clamp(0.18 + fresnel * 0.55 + wireGrid * 0.28, 0.12, 0.78);
+            vec3 scanTint = mix(lit * 0.45, vec3(0.18, 0.78, 1.00), 0.52 + wireGrid * 0.35);
+            scanTint += vec3(0.32, 0.92, 1.00) * scanBand * 1.65;
+            oFragColor = vec4(scanTint * xrayA, xrayA);
+            return;
+        }
+        lit += vec3(0.28, 0.90, 1.00) * scanBand * 1.50;
+    }
 
     if (uMeshAlpha < 0.999)
     {
@@ -941,20 +1029,74 @@ export class VehicleStudioShowcase
 
     static requiresStudioViewport(config)
     {
+        if (config.osLifecycleMode === "screensaver") return true;
         const page = config.activePage;
         if (page === HmiPageId.AppLauncherHome && !config.launcherAllAppsOpen) return true;
         return (
             page === HmiPageId.VehicleCustomizerApp ||
             page === HmiPageId.CabinClimate ||
             page === HmiPageId.CameraTelemetry ||
-            page === HmiPageId.ArcadeRacerApp
+            page === HmiPageId.ArcadeRacerApp ||
+            page === HmiPageId.VehicleSensorsApp ||
+            page === HmiPageId.TyreDiagnosticsApp
         );
+    }
+
+    projectViewportDropToVehicle3D(vpNormU, vpNormV)
+    {
+        if (!this.lastEye || !this.lastTarget) return [0.35, 0.45, 0.92];
+        const eye = this.lastEye;
+        const tgt = this.lastTarget;
+        const fwd = normalize3([tgt[0] - eye[0], tgt[1] - eye[1], tgt[2] - eye[2]]);
+        const right = normalize3(cross3(fwd, [0, 0, 1]));
+        const up = cross3(right, fwd);
+        const halfH = Math.tan((this.lastFovRad ?? 0.45) * 0.5);
+        const halfW = halfH * (this.lastAspect ?? 1.77);
+        const ndcX = (vpNormU * 2.0) - 1.0;
+        const ndcY = 1.0 - (vpNormV * 2.0);
+        const dir = normalize3([
+            fwd[0] + right[0] * ndcX * halfW + up[0] * ndcY * halfH,
+            fwd[1] + right[1] * ndcX * halfW + up[1] * ndcY * halfH,
+            fwd[2] + right[2] * ndcX * halfW + up[2] * ndcY * halfH,
+        ]);
+
+        // Ray-AABB intersection against ControlVehicle body envelope
+        const bMin = [-2.42, -1.08, 0.25 + this.bodyRideZ];
+        const bMax = [ 2.42,  1.08, 1.44 + this.bodyRideZ];
+        let tNear = -1e9;
+        let tFar  =  1e9;
+        for (let k = 0; k < 3; k++)
+        {
+            const invD = Math.abs(dir[k]) > 1e-6 ? (1.0 / dir[k]) : 1e6;
+            let t0 = (bMin[k] - eye[k]) * invD;
+            let t1 = (bMax[k] - eye[k]) * invD;
+            if (t0 > t1) { const tmp = t0; t0 = t1; t1 = tmp; }
+            tNear = Math.max(tNear, t0);
+            tFar  = Math.min(tFar, t1);
+        }
+        if (tNear <= tFar && tFar > 0.1)
+        {
+            const tHit = tNear > 0.1 ? tNear : tFar;
+            return [
+                Math.max(-2.35, Math.min(2.35, eye[0] + dir[0] * tHit)),
+                Math.max(-1.05, Math.min(1.05, eye[1] + dir[1] * tHit)),
+                Math.max(0.28,  Math.min(1.42, eye[2] + dir[2] * tHit)),
+            ];
+        }
+        // Fallback: intersect Z = 0.85 plane
+        const tZ = Math.abs(dir[2]) > 1e-4 ? (0.85 - eye[2]) / dir[2] : this.camDist;
+        return [
+            Math.max(-2.2, Math.min(2.2, eye[0] + dir[0] * tZ)),
+            Math.max(-1.0, Math.min(1.0, eye[1] + dir[1] * tZ)),
+            0.88,
+        ];
     }
 
     drawVehicleInstance(
         uModelLoc, uPaintLoc, uAlphaLoc,
         pos, yawRad, rollRad, bodyLiftZ, wheelSpin, paintOverride, xrayShell,
-        pitchRad = 0.0, frontSteerRad = 0.0, showSuspensionStruts = false)
+        pitchRad = 0.0, frontSteerRad = 0.0, showSuspensionStruts = false,
+        rearSteerRad = 0.0, highlightWheelIndex = -1, uWheelHighlightLoc = null)
     {
         const gl = this.gl;
         const wheelGroundBase = mat4Multiply(mat4Translate(pos[0], pos[1], pos[2]), mat4RotateZ(yawRad));
@@ -962,17 +1104,23 @@ export class VehicleStudioShowcase
         // 4 Sculpted 3D Wheels (ControlVehicleRim + ControlVehicleTyre) stay planted on road Z = 0!
         gl.uniform3fv(uPaintLoc, [-1, -1, -1]);
         gl.uniform1f(uAlphaLoc, 1.0);
-        for (const axle of StudioAxleMounts)
+        for (let wi = 0; wi < StudioAxleMounts.length; wi++)
         {
+            const axle = StudioAxleMounts[wi];
+            if (uWheelHighlightLoc)
+                gl.uniform1f(uWheelHighlightLoc, (highlightWheelIndex === wi) ? 1.0 : 0.0);
             let wm = mat4Multiply(wheelGroundBase, mat4Translate(axle.mount[0], axle.mount[1], axle.mount[2]));
             if (axle.front && Math.abs(frontSteerRad) > 1e-4)
                 wm = mat4Multiply(wm, mat4RotateZ(frontSteerRad));
+            else if (!axle.front && Math.abs(rearSteerRad) > 1e-4)
+                wm = mat4Multiply(wm, mat4RotateZ(rearSteerRad));
             wm = mat4Multiply(wm, mat4RotateY(wheelSpin));
             gl.uniformMatrix4fv(uModelLoc, false, wm);
             const wMesh = axle.mirror ? this.meshes.wheelRight : this.meshes.wheelLeft;
             gl.bindVertexArray(wMesh.vao);
             gl.drawArrays(gl.TRIANGLES, 0, wMesh.vertexCount);
         }
+        if (uWheelHighlightLoc) gl.uniform1f(uWheelHighlightLoc, 0.0);
 
         // Optional 3D Telescoping Pneumatic Air-Spring Struts + Live Sill Clearance Laser Datum
         if (showSuspensionStruts)
@@ -1142,15 +1290,26 @@ export class VehicleStudioShowcase
         const userYaw   = config.vehicleStudioYawRad ?? 0.0;
         const userPitch = config.vehicleStudioPitchRad ?? 0.0;
 
-        if (page === HmiPageId.AppLauncherHome)
+        if (config.osLifecycleMode === "screensaver")
+        {
+            floorMode      = 1; // Transparent dark OLED ambient slow-orbit silhouette
+            goalYaw        = ((reading.elapsedSeconds ?? 0.0) * 0.14) % (Math.PI * 2.0);
+            goalPitch      = 1.24;
+            goalDist       = 8.85;
+            goalTarget     = [0.0, 0.0, 0.55];
+            fovDeg         = 24.0;
+            viewportAspect = 1280.0 / 640.0;
+        }
+        else if (page === HmiPageId.AppLauncherHome)
         {
             floorMode      = 1; // Transparent alpha-composited Android Home centerpiece
-            goalYaw        = 0.58 + userYaw;
-            goalPitch      = Math.max(0.05, Math.min(0.68, 0.18 + userPitch));
-            goalDist       = 8.65;
+            const hp       = config.homePageIndex ?? 0;
+            goalYaw        = (hp === 2 ? 0.76 : 0.58) + userYaw;
+            goalPitch      = Math.max(0.05, Math.min(0.68, (hp === 2 ? 0.22 : 0.18) + userPitch));
+            goalDist       = (hp === 2) ? 8.35 : 8.65;
             goalTarget     = [0.06, 0.0, 0.74];
             fovDeg         = 25.0;
-            viewportAspect = 1060.0 / 424.0;
+            viewportAspect = (hp === 2) ? (620.0 / 340.0) : (1060.0 / 424.0);
         }
         else if (page === HmiPageId.VehicleCustomizerApp)
         {
@@ -1174,7 +1333,7 @@ export class VehicleStudioShowcase
                 goalTarget = [0.04, 0.0, 0.78];
                 fovDeg     = 21.0;
             }
-            else
+            else if (sec === 2)
             {
                 floorMode  = 6; // Cabin Seating X-Ray Cutaway
                 xrayCabin  = true;
@@ -1184,6 +1343,36 @@ export class VehicleStudioShowcase
                 goalTarget = [-0.08, 0.0, 0.82];
                 fovDeg     = 22.5;
             }
+            else
+            {
+                floorMode      = 2; // Paint & Material Drag-and-Drop Studio
+                viewportAspect = 952.0 / 336.0;
+                goalYaw        = 0.62 + userYaw;
+                goalPitch      = Math.max(0.06, Math.min(0.82, 0.25 + userPitch));
+                goalDist       = 8.20;
+                goalTarget     = [0.08, 0.0, 0.76];
+                fovDeg         = 22.0;
+            }
+        }
+        else if (page === HmiPageId.VehicleSensorsApp)
+        {
+            floorMode      = 9; // Sensors, Doors, Parktronic & X-Ray Scanline Cutaway
+            goalYaw        = (config.sensorXrayActive ? 0.85 : 0.72) + userYaw;
+            goalPitch      = Math.max(0.12, Math.min(1.42, (config.sensorOverheadMode ? 1.32 : 0.42) + userPitch));
+            goalDist       = 8.35;
+            goalTarget     = [0.0, 0.0, 0.68];
+            fovDeg         = 24.0;
+            viewportAspect = 836.0 / 436.0;
+        }
+        else if (page === HmiPageId.TyreDiagnosticsApp)
+        {
+            floorMode      = 10; // Top-down / elevated TPMS 4-Wheel Diagnostic Stage
+            goalYaw        = Math.PI * 0.5 + userYaw;
+            goalPitch      = Math.max(0.25, Math.min(1.46, 1.38 + userPitch));
+            goalDist       = 8.10;
+            goalTarget     = [0.0, 0.0, 0.60];
+            fovDeg         = 25.0;
+            viewportAspect = 640.0 / 440.0;
         }
         else if (page === HmiPageId.CabinClimate)
         {
@@ -1281,6 +1470,21 @@ export class VehicleStudioShowcase
         gl.uniform2f(uPlayerPosLoc, 0.0, 0.0);
         gl.uniform1i(uTargetZoneLoc, config.arcadeDriftTargetZone ?? 0);
 
+        const prevPaint = VehiclePaintPresets[config.prevPaintPresetIndex ?? 0] ?? VehiclePaintPresets[0];
+        const newPaint  = VehiclePaintPresets[config.vehiclePaintPresetIndex ?? 0] ?? VehiclePaintPresets[0];
+        gl.uniform3fv(gl.getUniformLocation(this.prog, "uPrevPaintColor"), prevPaint.rgb);
+        gl.uniform1f(gl.getUniformLocation(this.prog, "uPrevPaintRoughness"), prevPaint.rough);
+        gl.uniform3fv(gl.getUniformLocation(this.prog, "uNewPaintColor"), newPaint.rgb);
+        gl.uniform1f(gl.getUniformLocation(this.prog, "uNewPaintRoughness"), newPaint.rough);
+        gl.uniform3fv(gl.getUniformLocation(this.prog, "uPaintWaveOrigin"), config.paintWaveOrigin ?? [0.2, 0.4, 0.85]);
+        gl.uniform1f(gl.getUniformLocation(this.prog, "uPaintWaveRadius"), config.paintWaveRadius ?? 6.5);
+        gl.uniform1f(gl.getUniformLocation(this.prog, "uPaintWaveActive"), config.paintWaveActive ? 1.0 : 0.0);
+        gl.uniform1f(gl.getUniformLocation(this.prog, "uScanlineActive"), config.sensorXrayActive ? 1.0 : 0.0);
+        gl.uniform1f(gl.getUniformLocation(this.prog, "uScanlinePosX"), config.sensorScanlineX ?? 0.0);
+        const uWheelHighlightLoc = gl.getUniformLocation(this.prog, "uWheelHighlightMask");
+        gl.uniform1f(uWheelHighlightLoc, 0.0);
+        gl.uniform1f(gl.getUniformLocation(this.prog, "uTimeSec"), reading.elapsedSeconds ?? 0.0);
+
         if (floorMode === 5)
         {
             // --- GAME 0: WANGAN OUTRUN GT (3D HIGHWAY NIGHT WEAVER + TWIN NITRO PLUMES) ---
@@ -1313,7 +1517,7 @@ export class VehicleStudioShowcase
             this.drawVehicleInstance(
                 uModelLoc, uPaintLoc, uAlphaLoc,
                 [0.0, this.arcadeSmoothY, 0.0], playerYaw, playerRoll, -0.04, arcadeSpin,
-                [0.82, 0.84, 0.88], false, boostActive ? -0.022 : 0.0, playerYaw * 0.85, false);
+                null, false, boostActive ? -0.022 : 0.0, playerYaw * 0.85, false);
 
             // 3D Twin Nitro Exhaust Flame Plumes when boosting!
             if (boostActive)
@@ -1417,7 +1621,7 @@ export class VehicleStudioShowcase
             this.drawVehicleInstance(
                 uModelLoc, uPaintLoc, uAlphaLoc,
                 [px, py, 0.0], heading, 0.075, -0.05, spin,
-                [0.95, 0.35, 0.16], false, -0.015, -0.52, false);
+                null, false, -0.015, -0.52, false);
         }
         else if (floorMode === 8)
         {
@@ -1481,7 +1685,7 @@ export class VehicleStudioShowcase
             this.drawVehicleInstance(
                 uModelLoc, uPaintLoc, uAlphaLoc,
                 [px, py, 0.0], heading, 0.0, 0.0, slalomSpin,
-                [0.78, 0.82, 0.88], false, 0.0, steer, false);
+                null, false, 0.0, steer, false);
         }
         else
         {
@@ -1496,6 +1700,11 @@ export class VehicleStudioShowcase
             const vp = mat4Multiply(
                 mat4Perspective(fovDeg * Math.PI / 180.0, viewportAspect, 0.25, 80.0),
                 mat4LookAt(eye, this.camTarget, [0, 0, 1]));
+
+            this.lastEye     = [...eye];
+            this.lastTarget  = [...this.camTarget];
+            this.lastFovRad  = fovDeg * Math.PI / 180.0;
+            this.lastAspect  = viewportAspect;
 
             gl.uniformMatrix4fv(uViewProjLoc, false, vp);
             gl.uniform3fv(uCamPosLoc, eye);
@@ -1529,11 +1738,15 @@ export class VehicleStudioShowcase
             {
                 this.drawArticulatedCabinInterior(uModelLoc, uPaintLoc, uAlphaLoc, this.bodyRideZ, config);
             }
-            const showStruts = (floorMode === 3);
+            const showStruts     = (floorMode === 3);
+            const frontSteerRad  = (config.studioFrontSteerDegrees ?? 0.0) * (Math.PI / 180.0);
+            const rearSteerRad   = (config.studioRearSteerDegrees ?? 0.0) * (Math.PI / 180.0);
+            const highlightWheel = (floorMode === 10) ? (config.selectedTyreIndex ?? 0) : -1;
             this.drawVehicleInstance(
                 uModelLoc, uPaintLoc, uAlphaLoc,
                 [0.0, 0.0, 0.0], 0.0, 0.0, this.bodyRideZ, this.wheelSpinRad,
-                null, xrayCabin, bodyPitch, 0.0, showStruts);
+                null, xrayCabin, bodyPitch, frontSteerRad, showStruts,
+                rearSteerRad, highlightWheel, uWheelHighlightLoc);
         }
 
         // Resolve 4x MSAA renderbuffer -> outputTex

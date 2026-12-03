@@ -269,11 +269,11 @@ int main()
         }
     }
 
-    // Verify opening All-Apps Drawer from Android Home Dock (900, 616) -> tapping Climate squircle (190, 412) activates CabinClimate
+    // Verify opening All-Apps Drawer from Android Home Dock (900, 616) -> tapping Climate squircle (140, 336) activates CabinClimate
     const HmiTouchCommand OpenAllAppsBtn = HmiEncoder.ResolveTouchCommand(900.0f / 1280.0f, 616.0f / 720.0f);
     CenterConsoleHmiEncoder::ApplyTouchCommand(OpenAllAppsBtn, Config);
     HmiEncoder.EncodeSurface(HmiBuffer, Typeface, Reading, Config);
-    const HmiTouchCommand ClimateBtn = HmiEncoder.ResolveTouchCommand(190.0f / 1280.0f, 412.0f / 720.0f);
+    const HmiTouchCommand ClimateBtn = HmiEncoder.ResolveTouchCommand(140.0f / 1280.0f, 336.0f / 720.0f);
     CenterConsoleHmiEncoder::ApplyTouchCommand(ClimateBtn, Config);
     if (Config.ActivePage != HmiPageCategory::CabinClimate)
     {
@@ -1234,6 +1234,58 @@ int main()
                   << StartupCountsAtMidpoint[0] << ", " << StartupCountsAtMidpoint[1] << ", "
                   << StartupCountsAtMidpoint[2] << ", " << StartupCountsAtMidpoint[3] << ", "
                   << StartupCountsAtMidpoint[4] << " startup primitives).\n";
+    }
+
+    // 7. Verify Android 14 Vehicle OS & Configurator Expansion (Paint Wave, Sensors/X-Ray, Tyre TPMS, OS Settings, Control Shade)
+    {
+        HmiInteractiveConfiguration OsCfg {};
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::LaunchPaintFinishApp, OsCfg);
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::SelectPaintPreset2, OsCfg);
+        if (OsCfg.ActivePage != HmiPageCategory::VehicleCustomizerApp ||
+            OsCfg.CustomizerSection != VehicleCustomizerSection::ExteriorPaintFinish ||
+            !OsCfg.PaintWaveActive || OsCfg.PaintFinishIndex != 2u)
+        {
+            std::cerr << "[FAIL] Paint Finish configurator & expanding-circle paint wave failed!\n";
+            return 1;
+        }
+        CenterConsoleHmiEncoder::AdvanceApplicationTimeline(0.25f, OsCfg);
+        HmiEncoder.EncodeSurface(HmiBuffer, Typeface, Reading, OsCfg);
+        if (HmiBuffer.QueryInstanceCount() < 50u)
+        {
+            std::cerr << "[FAIL] Paint Finish surface encoding produced too few primitives!\n";
+            return 1;
+        }
+
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::LaunchVehicleSensorsApp, OsCfg);
+        HmiEncoder.EncodeSurface(HmiBuffer, Typeface, Reading, OsCfg);
+        if (OsCfg.ActivePage != HmiPageCategory::VehicleSensorsApp || HmiBuffer.QueryInstanceCount() < 30u)
+        {
+            std::cerr << "[FAIL] VehicleSensorsApp verification failed!\n";
+            return 1;
+        }
+
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::LaunchTyreDiagnosticsApp, OsCfg);
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::TyreSelectCorner2, OsCfg);
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::TyrePressureIncrease, OsCfg);
+        HmiEncoder.EncodeSurface(HmiBuffer, Typeface, Reading, OsCfg);
+        if (OsCfg.ActivePage != HmiPageCategory::TyreDiagnosticsApp || OsCfg.SelectedTyreCorner != 2u)
+        {
+            std::cerr << "[FAIL] TyreDiagnosticsApp verification failed!\n";
+            return 1;
+        }
+
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::SystemOpenOsSettings, OsCfg);
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::SystemCycleWallpaper, OsCfg);
+        CenterConsoleHmiEncoder::ApplyTouchCommand(HmiTouchCommand::SystemToggleControlShade, OsCfg);
+        CenterConsoleHmiEncoder::AdvanceApplicationTimeline(0.30f, OsCfg);
+        HmiEncoder.EncodeSurface(HmiBuffer, Typeface, Reading, OsCfg);
+        if (OsCfg.ActivePage != HmiPageCategory::OsSettingsApp || OsCfg.OsWallpaperIndex != 1u || !OsCfg.ControlShadeOpen)
+        {
+            std::cerr << "[FAIL] OsSettingsApp & Control Shade verification failed!\n";
+            return 1;
+        }
+
+        std::cout << "[PASS] Android 14 Vehicle OS Expansion (Paint Wave, Sensors/X-Ray, Tyre TPMS, OS Settings, Shade) verified.\n";
     }
 
     std::cout << "[PASS] Emitted 16 deterministic PNG renders in " << OutDir.string() << "\n";

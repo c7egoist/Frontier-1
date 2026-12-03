@@ -909,7 +909,7 @@ void RenderControlVehicleStudioRgba8(
             Target    = { 0.04f, 0.0f, 0.78f };
             FovDeg    = 21.0f;
         }
-        else
+        else if (Config.CustomizerSection == VehicleCustomizerSection::CabinSeatingLayout)
         {
             FloorMode = 6;
             XrayCabin = true;
@@ -919,6 +919,37 @@ void RenderControlVehicleStudioRgba8(
             Target    = { -0.08f, 0.0f, 0.82f };
             FovDeg    = 22.5f;
         }
+        else
+        {
+            FloorMode  = 2;
+            Yaw        = 0.68f + Config.VehicleStudioYawRad;
+            Pitch      = std::clamp(0.24f + Config.VehicleStudioPitchRad, 0.08f, 0.72f);
+            Dist       = 8.10f;
+            Target     = { 0.08f, 0.0f, 0.72f };
+            FovDeg     = 22.0f;
+            ViewAspect = 952.0f / 336.0f;
+        }
+    }
+    else if (Config.ActivePage == HmiPageCategory::VehicleSensorsApp)
+    {
+        FloorMode  = 9;
+        XrayCabin  = Config.SensorXrayActive;
+        Yaw        = Config.SensorOverheadActive ? 0.01f : (0.64f + Config.VehicleStudioYawRad);
+        Pitch      = Config.SensorOverheadActive ? 1.44f : std::clamp(0.34f + Config.VehicleStudioPitchRad, 0.08f, 0.85f);
+        Dist       = Config.SensorOverheadActive ? 9.60f : 8.85f;
+        Target     = { 0.0f, 0.0f, 0.72f };
+        FovDeg     = 24.0f;
+        ViewAspect = 836.0f / 428.0f;
+    }
+    else if (Config.ActivePage == HmiPageCategory::TyreDiagnosticsApp)
+    {
+        FloorMode  = 10;
+        Yaw        = 0.78f + Config.VehicleStudioYawRad;
+        Pitch      = std::clamp(0.32f + Config.VehicleStudioPitchRad, 0.10f, 0.85f);
+        Dist       = 8.40f;
+        Target     = { 0.0f, 0.0f, 0.65f };
+        FovDeg     = 24.0f;
+        ViewAspect = 540.0f / 420.0f;
     }
     else if (Config.ActivePage == HmiPageCategory::CabinClimate)
     {
@@ -1309,10 +1340,54 @@ void RenderControlVehicleStudioRgba8(
                     float Coat  = 0.85f;
                     Vec3f Emiss {};
 
-                    if (Fam == 6u) // Liquid Titanium-Sapphire Body Coat
+                    if (Fam == 6u) // 8-Material Paint Finish + Expanding-Circle Wave + X-Ray Scanline
                     {
-                        Albedo = UseBodyOverride ? BodyPaintOverride : Vec3f { 0.16f, 0.29f, 0.48f };
-                        Rough  = 0.16f; Metal = 0.78f; Coat = 1.0f;
+                        struct PaintSpec { Vec3f Albedo; float Rough; float Metal; float Coat; };
+                        static constexpr std::array<PaintSpec, 8u> kPaints {{
+                            { { 0.10f, 0.11f, 0.13f }, 0.42f, 0.60f, 0.35f }, // 0: Obsidian Stealth Matte
+                            { { 0.72f, 0.77f, 0.84f }, 0.14f, 0.86f, 1.00f }, // 1: Glacier Silver
+                            { { 0.74f, 0.07f, 0.10f }, 0.12f, 0.55f, 1.00f }, // 2: Monza Crimson
+                            { { 0.08f, 0.25f, 0.72f }, 0.14f, 0.74f, 1.00f }, // 3: Cobalt Sapphire
+                            { { 0.05f, 0.27f, 0.18f }, 0.15f, 0.68f, 1.00f }, // 4: British Emerald
+                            { { 0.78f, 0.27f, 0.09f }, 0.16f, 0.76f, 1.00f }, // 5: Solar Copper
+                            { { 0.76f, 0.75f, 0.71f }, 0.18f, 0.18f, 0.96f }, // 6: Chalk Ceramic
+                            { { 0.34f, 0.14f, 0.62f }, 0.13f, 0.78f, 1.00f }, // 7: Ultraviolet Chroma
+                        }};
+                        const PaintSpec& Cur = kPaints[Config.PaintFinishIndex % 8u];
+                        if (UseBodyOverride)
+                        {
+                            Albedo = BodyPaintOverride;
+                            Rough  = 0.16f; Metal = 0.78f; Coat = 1.0f;
+                        }
+                        else if (Config.PaintWaveActive)
+                        {
+                            const PaintSpec& Prev = kPaints[Config.PreviousPaintFinishIndex % 8u];
+                            const float WaveDist  = std::hypot(
+                                std::hypot(WorldP.X - Config.PaintWaveOriginMeters[0], WorldP.Y - Config.PaintWaveOriginMeters[1]),
+                                WorldP.Z - Config.PaintWaveOriginMeters[2]);
+                            const float Mask = std::clamp(1.0f - (WaveDist - Config.PaintWaveRadiusMeters) / 0.22f, 0.0f, 1.0f);
+                            Albedo = {
+                                Prev.Albedo.X + (Cur.Albedo.X - Prev.Albedo.X) * Mask,
+                                Prev.Albedo.Y + (Cur.Albedo.Y - Prev.Albedo.Y) * Mask,
+                                Prev.Albedo.Z + (Cur.Albedo.Z - Prev.Albedo.Z) * Mask,
+                            };
+                            Rough = Prev.Rough + (Cur.Rough - Prev.Rough) * Mask;
+                            Metal = Prev.Metal + (Cur.Metal - Prev.Metal) * Mask;
+                            Coat  = Prev.Coat  + (Cur.Coat  - Prev.Coat)  * Mask;
+                            const float Ring = std::exp(-std::pow((WaveDist - Config.PaintWaveRadiusMeters) / 0.11f, 2.0f));
+                            Emiss = Scale3(Add3(Cur.Albedo, { 0.35f, 0.35f, 0.45f }), Ring * 1.1f);
+                        }
+                        else
+                        {
+                            Albedo = Cur.Albedo;
+                            Rough  = Cur.Rough; Metal = Cur.Metal; Coat = Cur.Coat;
+                        }
+                        if (Config.ActivePage == HmiPageCategory::VehicleSensorsApp && Config.SensorXrayActive)
+                        {
+                            const float ScanDist = std::fabs(WorldP.X - Config.SensorScanlineX);
+                            const float ScanLine = std::exp(-std::pow(ScanDist / 0.08f, 2.0f));
+                            Emiss = Add3(Emiss, Scale3({ 0.28f, 0.88f, 1.00f }, ScanLine * 1.4f));
+                        }
                     }
                     else if (Fam == 7u) // Smoked Acoustic Glass Canopy
                     {

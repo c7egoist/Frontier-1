@@ -25,7 +25,7 @@ struct IconGradientPair
     RgbaColor BottomRightTint {};
 };
 
-constexpr std::array<IconGradientPair, 18u> kApplicationIconGradients {{
+constexpr std::array<IconGradientPair, 21u> kApplicationIconGradients {{
     // 0: RoutePin (Emerald-Teal Google Maps inspired)
     { { 0.12f, 0.72f, 0.56f, 1.0f }, { 0.08f, 0.42f, 0.68f, 1.0f } },
     // 1: VehicleSliders (Slate-Cobalt Car Settings)
@@ -56,12 +56,18 @@ constexpr std::array<IconGradientPair, 18u> kApplicationIconGradients {{
     { { 0.88f, 0.18f, 0.42f, 1.0f }, { 0.42f, 0.08f, 0.28f, 1.0f } },
     // 14: ChargingBolt (Mint-Emerald EV Route)
     { { 0.16f, 0.86f, 0.54f, 1.0f }, { 0.06f, 0.52f, 0.34f, 1.0f } },
-    // 15: RadarShield (Cobalt-Teal V2X Shield)
-    { { 0.18f, 0.64f, 0.92f, 1.0f }, { 0.08f, 0.30f, 0.62f, 1.0f } },
+    // 15: RadarShield (Cobalt-Teal V2X Shield / Sensors)
+    { { 0.14f, 0.68f, 0.94f, 1.0f }, { 0.06f, 0.28f, 0.62f, 1.0f } },
     // 16: AppDrawerDots (Frosted Slate-Indigo Android All-Apps Drawer)
     { { 0.20f, 0.25f, 0.36f, 0.96f }, { 0.12f, 0.15f, 0.24f, 0.98f } },
     // 17: MessengerBubble (Signature Vibrant Azure-Sky Messenger)
     { { 0.04f, 0.64f, 1.00f, 1.0f }, { 0.00f, 0.42f, 0.98f, 1.0f } },
+    // 18: PaintPalette (Copper-Coral Bespoke Paint & Material)
+    { { 0.96f, 0.42f, 0.24f, 1.0f }, { 0.58f, 0.18f, 0.34f, 1.0f } },
+    // 19: TyreDiagnostic (Titanium-Lime TPMS & Grip)
+    { { 0.26f, 0.30f, 0.38f, 1.0f }, { 0.11f, 0.13f, 0.19f, 1.0f } },
+    // 20: SettingsGear (Indigo-Slate Android OS Settings)
+    { { 0.36f, 0.48f, 0.68f, 1.0f }, { 0.16f, 0.22f, 0.34f, 1.0f } },
 }};
 
 void AppendFilledDisc(
@@ -173,8 +179,32 @@ void GraphicalInterfaceWidgets::AppendAuroraSilkWallpaper(
     float                      OriginY,
     float                      WidthPx,
     float                      HeightPx,
-    RgbaColor                  AccentTint)
+    RgbaColor                  AccentTint,
+    uint32_t                   WallpaperIndex)
 {
+    struct WallpaperTones
+    {
+        RgbaColor TopTint;
+        RgbaColor BotTint;
+        RgbaColor CoreTint;
+        RgbaColor SilkTint;
+    };
+    static constexpr std::array<WallpaperTones, 4u> kPalettes {{
+        // 0: Obsidian Silk
+        { { 0.088f, 0.092f, 0.106f, 1.0f }, { 0.044f, 0.046f, 0.056f, 1.0f },
+          { 0.145f, 0.152f, 0.172f, 0.52f }, { 0.24f, 0.26f, 0.32f, 0.14f } },
+        // 1: Sapphire Mist
+        { { 0.058f, 0.094f, 0.168f, 1.0f }, { 0.026f, 0.042f, 0.084f, 1.0f },
+          { 0.120f, 0.220f, 0.420f, 0.48f }, { 0.26f, 0.56f, 0.98f, 0.18f } },
+        // 2: Copper Dusk
+        { { 0.145f, 0.072f, 0.068f, 1.0f }, { 0.055f, 0.032f, 0.040f, 1.0f },
+          { 0.360f, 0.140f, 0.090f, 0.46f }, { 0.96f, 0.46f, 0.24f, 0.16f } },
+        // 3: Emerald Night
+        { { 0.046f, 0.118f, 0.102f, 1.0f }, { 0.022f, 0.048f, 0.046f, 1.0f },
+          { 0.080f, 0.280f, 0.220f, 0.48f }, { 0.20f, 0.86f, 0.62f, 0.16f } },
+    }};
+    const WallpaperTones& Pal = kPalettes[WallpaperIndex % 4u];
+
     PanelBoxParameters BaseCanvas {};
     BaseCanvas.CenterX        = OriginX + 0.5f * WidthPx;
     BaseCanvas.CenterY        = OriginY + 0.5f * HeightPx;
@@ -182,23 +212,23 @@ void GraphicalInterfaceWidgets::AppendAuroraSilkWallpaper(
     BaseCanvas.HeightPx       = HeightPx;
     BaseCanvas.CornerRadiusPx = 20.0f;
     BaseCanvas.Gradient       = BoxGradientDirection::VerticalLinear;
-    BaseCanvas.PrimaryColor   = { 0.088f, 0.092f, 0.106f, 1.0f };
-    BaseCanvas.SecondaryColor = { 0.044f, 0.046f, 0.056f, 1.0f };
+    BaseCanvas.PrimaryColor   = Pal.TopTint;
+    BaseCanvas.SecondaryColor = Pal.BotTint;
     ModularGaugeComponents::AppendRoundedPanel(OutBuffer, BaseCanvas);
 
-    // Matte-obsidian radial studio spotlight + subtle warm accent atmosphere
-    PanelBoxParameters StudioCoreGlow {};
-    StudioCoreGlow.CenterX        = OriginX + WidthPx * 0.48f;
-    StudioCoreGlow.CenterY        = OriginY + HeightPx * 0.44f;
-    StudioCoreGlow.WidthPx        = WidthPx * 0.88f;
-    StudioCoreGlow.HeightPx       = HeightPx * 0.88f;
-    StudioCoreGlow.CornerRadiusPx = HeightPx * 0.44f;
-    StudioCoreGlow.Gradient       = BoxGradientDirection::RadialCenter;
-    StudioCoreGlow.PrimaryColor   = { 0.145f, 0.152f, 0.172f, 0.52f };
-    StudioCoreGlow.SecondaryColor = { 0.035f, 0.037f, 0.045f, 0.0f };
-    ModularGaugeComponents::AppendRoundedPanel(OutBuffer, StudioCoreGlow);
+    // Matte-obsidian radial spotlight + accent atmosphere
+    PanelBoxParameters SpotlightGlow {};
+    SpotlightGlow.CenterX        = OriginX + WidthPx * 0.48f;
+    SpotlightGlow.CenterY        = OriginY + HeightPx * 0.44f;
+    SpotlightGlow.WidthPx        = WidthPx * 0.88f;
+    SpotlightGlow.HeightPx       = HeightPx * 0.88f;
+    SpotlightGlow.CornerRadiusPx = HeightPx * 0.44f;
+    SpotlightGlow.Gradient       = BoxGradientDirection::RadialCenter;
+    SpotlightGlow.PrimaryColor   = Pal.CoreTint;
+    SpotlightGlow.SecondaryColor = { 0.035f, 0.037f, 0.045f, 0.0f };
+    ModularGaugeComponents::AppendRoundedPanel(OutBuffer, SpotlightGlow);
 
-    PanelBoxParameters RightAuroraGlow = StudioCoreGlow;
+    PanelBoxParameters RightAuroraGlow = SpotlightGlow;
     RightAuroraGlow.CenterX      = OriginX + WidthPx * 0.72f;
     RightAuroraGlow.CenterY      = OriginY + HeightPx * 0.62f;
     RightAuroraGlow.WidthPx      = WidthPx * 0.66f;
@@ -212,7 +242,7 @@ void GraphicalInterfaceWidgets::AppendAuroraSilkWallpaper(
         OriginX + 20.0f, OriginY + HeightPx * 0.74f,
         OriginX + WidthPx * 0.44f, OriginY + HeightPx * 0.22f,
         OriginX + WidthPx - 20.0f, OriginY + HeightPx * 0.48f,
-        18.0f, { 0.24f, 0.26f, 0.32f, 0.14f }, { AccentTint.Red, AccentTint.Green, AccentTint.Blue, 0.09f });
+        18.0f, Pal.SilkTint, { AccentTint.Red, AccentTint.Green, AccentTint.Blue, 0.09f });
     ModularGaugeComponents::AppendQuadraticBezier(
         OutBuffer,
         OriginX + 60.0f, OriginY + HeightPx * 0.88f,
@@ -1228,21 +1258,86 @@ void GraphicalInterfaceWidgets::AppendSquircleApplicationIcon(
                 OutBuffer, Cx + 2.2f * S, Cy + 1.5f * S, Cx + 10.8f * S, Cy - 4.8f * S, 2.8f * S, BoltTint, 0.8f);
             break;
         }
+        case ApplicationIconMotif::PaintPalette:
+        {
+            const std::array<RgbaColor, 3u> Swatches {{
+                { 0.99f, 0.82f, 0.36f, 1.0f },
+                { 0.42f, 0.88f, 0.98f, 1.0f },
+                { 0.98f, 0.46f, 0.72f, 1.0f },
+            }};
+            for (uint32_t k = 0u; k < 3u; ++k)
+            {
+                const float Ang = -2.2f + static_cast<float>(k) * 0.95f;
+                AppendFilledDisc(
+                    OutBuffer, Cx + std::cos(Ang) * 9.5f * S, Cy + std::sin(Ang) * 9.5f * S,
+                    4.2f * S, Swatches[k]);
+            }
+            ModularGaugeComponents::AppendOrientedBar(
+                OutBuffer, Cx - 4.0f * S, Cy + 12.0f * S, Cx + 10.0f * S, Cy - 4.0f * S, 2.8f * S, PureWhite, 0.8f);
+            AppendFilledDisc(OutBuffer, Cx + 11.0f * S, Cy - 5.0f * S, 3.2f * S, SoftWhite);
+            break;
+        }
+        case ApplicationIconMotif::TyreDiagnostic:
+        {
+            RadialArcParameters TyreOuter {};
+            TyreOuter.CenterX       = Cx;
+            TyreOuter.CenterY       = Cy;
+            TyreOuter.InnerRadiusPx = 11.5f * S;
+            TyreOuter.OuterRadiusPx = 18.0f * S;
+            TyreOuter.StartAngleRad = 0.0f;
+            TyreOuter.SweepAngleRad = 2.0f * PiConst;
+            TyreOuter.StartColor    = { 0.88f, 0.92f, 0.98f, 1.0f };
+            TyreOuter.EndColor      = { 0.88f, 0.92f, 0.98f, 1.0f };
+            ModularGaugeComponents::AppendRadialArc(OutBuffer, TyreOuter);
+            for (uint32_t k = 0u; k < 5u; ++k)
+            {
+                const float A = static_cast<float>(k) * (2.0f * PiConst / 5.0f);
+                ModularGaugeComponents::AppendOrientedBar(
+                    OutBuffer, Cx, Cy, Cx + std::cos(A) * 11.0f * S, Cy + std::sin(A) * 11.0f * S,
+                    1.8f * S, { 0.34f, 0.88f, 0.62f, 1.0f }, 0.6f);
+            }
+            AppendFilledDisc(OutBuffer, Cx, Cy, 3.4f * S, { 0.34f, 0.88f, 0.62f, 1.0f });
+            break;
+        }
+        case ApplicationIconMotif::SettingsGear:
+        {
+            for (uint32_t k = 0u; k < 8u; ++k)
+            {
+                const float A = static_cast<float>(k) * (PiConst / 4.0f);
+                ModularGaugeComponents::AppendOrientedBar(
+                    OutBuffer, Cx + std::cos(A) * 11.0f * S, Cy + std::sin(A) * 11.0f * S,
+                    Cx + std::cos(A) * 16.5f * S, Cy + std::sin(A) * 16.5f * S,
+                    3.0f * S, PureWhite, 0.6f);
+            }
+            RadialArcParameters GearRing {};
+            GearRing.CenterX       = Cx;
+            GearRing.CenterY       = Cy;
+            GearRing.InnerRadiusPx = 6.5f * S;
+            GearRing.OuterRadiusPx = 12.2f * S;
+            GearRing.StartAngleRad = 0.0f;
+            GearRing.SweepAngleRad = 2.0f * PiConst;
+            GearRing.StartColor    = PureWhite;
+            GearRing.EndColor      = SoftWhite;
+            ModularGaugeComponents::AppendRadialArc(OutBuffer, GearRing);
+            break;
+        }
         case ApplicationIconMotif::RadarShield:
         default:
         {
-            RadialArcParameters Pulse {};
-            Pulse.CenterX          = Cx;
-            Pulse.CenterY          = Cy;
-            Pulse.InnerRadiusPx    = 13.0f * S;
-            Pulse.OuterRadiusPx    = 17.5f * S;
-            Pulse.StartAngleRad    = 0.0f;
-            Pulse.SweepAngleRad    = 2.0f * PiConst;
-            Pulse.RoundCapsEnabled = false;
-            Pulse.StartColor       = SoftWhite;
-            Pulse.EndColor         = SoftWhite;
-            ModularGaugeComponents::AppendRadialArc(OutBuffer, Pulse);
-            AppendCheckmarkSymbol(OutBuffer, Cx, Cy, 1.15f * S, PureWhite);
+            for (uint32_t k = 0u; k < 3u; ++k)
+            {
+                RadialArcParameters Wave {};
+                Wave.CenterX       = Cx;
+                Wave.CenterY       = Cy + 9.0f * S;
+                Wave.InnerRadiusPx = (6.0f + static_cast<float>(k) * 5.6f) * S;
+                Wave.OuterRadiusPx = (8.4f + static_cast<float>(k) * 5.6f) * S;
+                Wave.StartAngleRad = -2.35f;
+                Wave.SweepAngleRad = 1.56f;
+                Wave.StartColor    = PureWhite;
+                Wave.EndColor      = SoftWhite;
+                ModularGaugeComponents::AppendRadialArc(OutBuffer, Wave);
+            }
+            AppendFilledDisc(OutBuffer, Cx, Cy + 10.5f * S, 3.2f * S, { 0.42f, 0.94f, 0.98f, 1.0f });
             break;
         }
     }

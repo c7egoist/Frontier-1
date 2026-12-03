@@ -6,6 +6,7 @@
 
 import { GaugeComponents, SpringDamperSolver } from "../Runtime/ModularGaugeComponents.js";
 import { ApplicationIconMotif, GraphicalInterfaceWidgets } from "../Runtime/GraphicalInterfaceWidgets.js";
+import { VehiclePaintPresets } from "../Runtime/VehicleStudioShowcase.js";
 
 const kPi = Math.PI;
 
@@ -25,6 +26,9 @@ export const HmiPageId = Object.freeze({
     TelemetryStorageApp:  11,
     RecentAppsOverview:   12,
     MessagingChatApp:     13,
+    VehicleSensorsApp:    14,
+    TyreDiagnosticsApp:   15,
+    OsSettingsApp:        16,
 });
 
 export const HmiCommand = Object.freeze({
@@ -177,6 +181,67 @@ export const HmiCommand = Object.freeze({
     MessengerToggleVoiceCall:   138,
     MessengerToggleVideoCall:   139,
     MessengerCyclePhotoOffset:  140,
+    // Android OS Lifecycle, Gestures, Control Centre & OS Settings
+    SystemUnlockScreen:         141,
+    SystemWakeFromScreensaver:  142,
+    SystemReplayBoot:           143,
+    SystemToggleControlCentre:  144,
+    SystemCloseControlCentre:   145,
+    SystemSelectHomePage0:      146,
+    SystemSelectHomePage1:      147,
+    SystemSelectHomePage2:      148,
+    SystemOpenOsSettings:       149,
+    SystemCycleAnimSpeed:       150,
+    SystemToggleMicroAnim:      151,
+    SystemCycleWallpaper:       152,
+    SystemCycleScreensaverTime: 153,
+    SystemTriggerScreensaver:   154,
+    SystemLockScreenNow:        155,
+    SystemToggleWifi:           156,
+    SystemToggleBluetooth:      157,
+    SystemToggleDnd:            158,
+    SystemToggleAutoHold:       159,
+    SystemSliderBrightness:     160,
+    SystemSliderMediaVol:       161,
+    SystemDismissNotif0:        162,
+    SystemDismissNotif1:        163,
+    // Car Configurator: Paint Studio (Drag & Drop Expanding Circle)
+    SelectCustomizerPaint:      164,
+    SelectPaintPreset0:         165,
+    SelectPaintPreset1:         166,
+    SelectPaintPreset2:         167,
+    SelectPaintPreset3:         168,
+    SelectPaintPreset4:         169,
+    SelectPaintPreset5:         170,
+    SelectPaintPreset6:         171,
+    SelectPaintPreset7:         172,
+    LaunchPaintStudioApp:       173,
+    // Car Configurator: Sensors, Doors, Parktronic & X-Ray Scanline
+    LaunchVehicleSensorsApp:    174,
+    SensorsToggleLocks:         175,
+    SensorsToggleHood:          176,
+    SensorsToggleTrunk:         177,
+    SensorsToggleXrayScanline:  178,
+    SensorsToggleOverheadCam:   179,
+    SensorsSliderFrontSteer:    180,
+    SensorsSliderRearSteer:     181,
+    SensorsCycleParkAlert:      182,
+    // Car Configurator: Tyre Condition & TPMS Diagnostics
+    LaunchTyreDiagnosticsApp:   183,
+    TyreSelectFL:               184,
+    TyreSelectFR:               185,
+    TyreSelectRL:               186,
+    TyreSelectRR:               187,
+    TyreAdjustPressureDown:     188,
+    TyreAdjustPressureUp:       189,
+    TyreResetCalibration:       190,
+    // Car Configurator: Powertrain Gears & Chassis
+    DynamicsSelectGearP:        191,
+    DynamicsSelectGearR:        192,
+    DynamicsSelectGearN:        193,
+    DynamicsSelectGearD:        194,
+    DynamicsCycleRegen:         195,
+    DynamicsCycleSteerWeight:   196,
 });
 
 const kEditorialArticles = [
@@ -424,6 +489,59 @@ export class CenterConsoleHmiEncoder
         if (config.messengerCallTimerSec === undefined)      config.messengerCallTimerSec = 0.0;
         if (config.messengerDraftText === undefined)         config.messengerDraftText = "";
         if (config.messengerLastSentText === undefined)      config.messengerLastSentText = "";
+
+        // Android OS Lifecycle, Gestures, Control Centre & Personalization
+        if (config.osLifecycleMode === undefined)            config.osLifecycleMode = "boot"; // "boot" | "lock" | "active" | "screensaver"
+        if (config.bootElapsedSec === undefined)             config.bootElapsedSec = 0.0;
+        if (config.lockSwipeProgress01 === undefined)        config.lockSwipeProgress01 = 0.0;
+        if (config.osWallpaperIndex === undefined)           config.osWallpaperIndex = 0;
+        if (config.osAnimSpeedMode === undefined)            config.osAnimSpeedMode = 1; // 0=Off, 1=1.0x, 2=1.6x, 3=0.6x
+        if (config.osMicroAnimEnabled === undefined)         config.osMicroAnimEnabled = true;
+        if (config.osScreensaverTimeoutMode === undefined)   config.osScreensaverTimeoutMode = 1; // 0=Off, 1=30s, 2=120s
+        if (config.osIdleSeconds === undefined)              config.osIdleSeconds = 0.0;
+        if (config.controlCentreOpen === undefined)          config.controlCentreOpen = false;
+        if (config.controlCentreSlide01 === undefined)       config.controlCentreSlide01 = 0.0;
+        if (config.osBrightness01 === undefined)             config.osBrightness01 = 0.94;
+        if (config.osMediaVolume01 === undefined)            config.osMediaVolume01 = 0.74;
+        if (config.osWifiEnabled === undefined)              config.osWifiEnabled = true;
+        if (config.osBluetoothEnabled === undefined)         config.osBluetoothEnabled = true;
+        if (config.osDndEnabled === undefined)               config.osDndEnabled = false;
+        if (config.osAutoHoldEnabled === undefined)          config.osAutoHoldEnabled = true;
+        if (config.homePageIndex === undefined)              config.homePageIndex = 0; // 0=Hero 3D, 1=All Apps, 2=Split Widgets
+        if (config.homeSlideVisual === undefined)            config.homeSlideVisual = 0.0;
+        if (config.edgeBackGestureProgress01 === undefined)  config.edgeBackGestureProgress01 = 0.0;
+        if (config.edgeBackGestureSide === undefined)        config.edgeBackGestureSide = 0;
+        if (config.unreadNotificationMask === undefined)     config.unreadNotificationMask = 0x03;
+
+        // Paint & Material Drag-and-Drop Expanding Circle
+        if (config.vehiclePaintPresetIndex === undefined)    config.vehiclePaintPresetIndex = 0;
+        if (config.prevPaintPresetIndex === undefined)       config.prevPaintPresetIndex = 0;
+        if (!Array.isArray(config.paintWaveOrigin))          config.paintWaveOrigin = [0.25, 0.45, 0.86];
+        if (config.paintWaveRadius === undefined)            config.paintWaveRadius = 6.5;
+        if (config.paintWaveActive === undefined)            config.paintWaveActive = false;
+        if (config.paintDragActive === undefined)            config.paintDragActive = false;
+        if (config.paintDragPresetIndex === undefined)       config.paintDragPresetIndex = 0;
+        if (config.paintDragPx === undefined)                config.paintDragPx = 0.0;
+        if (config.paintDragPy === undefined)                config.paintDragPy = 0.0;
+        if (config.paintDragOverCar === undefined)           config.paintDragOverCar = false;
+
+        // Sensors, Doors, Parktronic & Tyre TPMS
+        if (config.doorsLocked === undefined)                config.doorsLocked = true;
+        if (config.hoodOpen === undefined)                   config.hoodOpen = false;
+        if (config.tailgateOpen === undefined)               config.tailgateOpen = false;
+        if (config.sensorXrayActive === undefined)           config.sensorXrayActive = false;
+        if (config.sensorOverheadMode === undefined)         config.sensorOverheadMode = false;
+        if (config.sensorScanlineX === undefined)            config.sensorScanlineX = -2.4;
+        if (config.studioFrontSteerDegrees === undefined)    config.studioFrontSteerDegrees = 0.0;
+        if (config.studioRearSteerDegrees === undefined)     config.studioRearSteerDegrees = 0.0;
+        if (config.parkAlertSensitivity === undefined)       config.parkAlertSensitivity = 1;
+        if (config.selectedTyreIndex === undefined)          config.selectedTyreIndex = 0;
+        if (!Array.isArray(config.tyrePressuresBar))         config.tyrePressuresBar = [2.5, 2.5, 2.4, 2.4];
+        if (!Array.isArray(config.tyreTempsC))               config.tyreTempsC = [41, 42, 39, 40];
+        if (!Array.isArray(config.tyreTreadMm))              config.tyreTreadMm = [6.8, 6.7, 6.4, 6.5];
+        if (config.selectedGearOverride === undefined)       config.selectedGearOverride = 0; // 0=P, -1=R, 1=D, 2=N
+        if (config.regenLevel === undefined)                 config.regenLevel = 2;
+        if (config.steeringWeightMode === undefined)         config.steeringWeightMode = 1;
     }
 
     advanceWaveformSamples(reading)
@@ -481,10 +599,89 @@ export class CenterConsoleHmiEncoder
         return { command: HmiCommand.None, u: normU, v: normV, px, py, localU: 0.5, localV: 0.5 };
     }
 
+    static triggerPaintWave(config, presetIndex, origin = null)
+    {
+        const idx = ((presetIndex >>> 0) % VehiclePaintPresets.length);
+        config.prevPaintPresetIndex    = config.vehiclePaintPresetIndex ?? 0;
+        config.vehiclePaintPresetIndex = idx;
+        config.paintWaveOrigin         = origin ? [...origin] : [0.35, 0.55, 0.88];
+        config.paintWaveRadius         = 0.05;
+        config.paintWaveActive         = true;
+        if (config.osAnimSpeedMode === 0)
+        {
+            config.paintWaveRadius = 6.5;
+            config.paintWaveActive = false;
+            config.prevPaintPresetIndex = idx;
+        }
+    }
+
     static advanceApplicationTimeline(dt, config)
     {
         this.ensureAppConfigDefaults(config);
         const clampedDt = Math.max(0.0, Math.min(0.1, dt));
+        const animSpeedLookup = [0.0, 1.0, 1.65, 0.55];
+        const animScale = animSpeedLookup[config.osAnimSpeedMode ?? 1] ?? 1.0;
+
+        // OS Boot Sequence -> Wallpaper Lock Screen
+        if (config.osLifecycleMode === "boot")
+        {
+            const stepDt = clampedDt * (animScale > 0.05 ? animScale : 3.5);
+            config.bootElapsedSec += stepDt;
+            if (config.bootElapsedSec >= 2.65)
+            {
+                config.osLifecycleMode     = "lock";
+                config.lockSwipeProgress01 = 0.0;
+                config.osIdleSeconds       = 0.0;
+            }
+        }
+        else if (config.osLifecycleMode === "active")
+        {
+            const timeouts = [0.0, 30.0, 120.0];
+            const limitSec = timeouts[config.osScreensaverTimeoutMode ?? 1] ?? 30.0;
+            if (limitSec > 0.0)
+            {
+                config.osIdleSeconds += clampedDt;
+                if (config.osIdleSeconds >= limitSec)
+                {
+                    config.osLifecycleMode   = "screensaver";
+                    config.controlCentreOpen = false;
+                }
+            }
+        }
+
+        // Control Centre Shade smooth spring slide
+        const targetShade = config.controlCentreOpen ? 1.0 : 0.0;
+        if (animScale <= 0.01)
+            config.controlCentreSlide01 = targetShade;
+        else
+            config.controlCentreSlide01 += (targetShade - config.controlCentreSlide01) * Math.min(1.0, clampedDt * 12.0 * animScale);
+
+        // Home Page horizontal smooth slide indicator
+        const targetHome = config.launcherAllAppsOpen ? 1.0 : (config.homePageIndex ?? 0);
+        if (animScale <= 0.01)
+            config.homeSlideVisual = targetHome;
+        else
+            config.homeSlideVisual += (targetHome - config.homeSlideVisual) * Math.min(1.0, clampedDt * 11.0 * animScale);
+
+        // 3D ControlVehicle Expanding-Circle Paint Wave Transition
+        if (config.paintWaveActive)
+        {
+            const waveRate = 4.6 * Math.max(0.5, animScale);
+            config.paintWaveRadius += clampedDt * waveRate;
+            if (config.paintWaveRadius >= 5.85)
+            {
+                config.paintWaveActive      = false;
+                config.paintWaveRadius      = 6.5;
+                config.prevPaintPresetIndex = config.vehiclePaintPresetIndex;
+            }
+        }
+
+        // X-Ray Cutaway Scanline Sweep across ControlVehicle
+        if (config.sensorXrayActive)
+        {
+            const t = (performance.now() * 0.001) * Math.max(0.4, animScale);
+            config.sensorScanlineX = Math.sin(t * 1.15) * 2.45;
+        }
 
         if (config.mediaPlaying)
         {
@@ -762,10 +959,14 @@ export class CenterConsoleHmiEncoder
             case HmiCommand.OpenAppLauncherGrid:
             case HmiCommand.OpenAndroidHomeScreen:
                 config.launcherAllAppsOpen = false;
+                config.homePageIndex       = 0;
+                config.controlCentreOpen   = false;
                 navigateToPage(config, HmiPageId.AppLauncherHome);
                 break;
             case HmiCommand.OpenAllAppsDrawer:
                 config.launcherAllAppsOpen = true;
+                config.homePageIndex       = 1;
+                config.controlCentreOpen   = false;
                 navigateToPage(config, HmiPageId.AppLauncherHome);
                 break;
             case HmiCommand.OpenRecentAppsOverview:   navigateToPage(config, HmiPageId.RecentAppsOverview); break;
@@ -843,6 +1044,21 @@ export class CenterConsoleHmiEncoder
             case HmiCommand.SelectCustomizerLighting:   config.customizerSection = 0; break;
             case HmiCommand.SelectCustomizerSuspension: config.customizerSection = 1; break;
             case HmiCommand.SelectCustomizerSeating:    config.customizerSection = 2; break;
+            case HmiCommand.SelectCustomizerPaint:      config.customizerSection = 3; break;
+            case HmiCommand.LaunchPaintStudioApp:
+                config.customizerSection = 3;
+                navigateToPage(config, HmiPageId.VehicleCustomizerApp);
+                break;
+            case HmiCommand.SelectPaintPreset0:
+            case HmiCommand.SelectPaintPreset1:
+            case HmiCommand.SelectPaintPreset2:
+            case HmiCommand.SelectPaintPreset3:
+            case HmiCommand.SelectPaintPreset4:
+            case HmiCommand.SelectPaintPreset5:
+            case HmiCommand.SelectPaintPreset6:
+            case HmiCommand.SelectPaintPreset7:
+                this.triggerPaintWave(config, cmd - HmiCommand.SelectPaintPreset0);
+                break;
 
             case HmiCommand.CycleHeadlampMode:          config.headlampMode = (config.headlampMode + 1) % 4; break;
             case HmiCommand.SelectHeadlampOff:          config.headlampMode = 0; break;
@@ -1098,6 +1314,162 @@ export class CenterConsoleHmiEncoder
             case HmiCommand.MessengerCyclePhotoOffset:
                 config.messengerPhotoPageOffset = ((config.messengerPhotoPageOffset ?? 0) + 1) % 3;
                 break;
+
+            // --- Android OS Lifecycle, Control Centre, Gestures & Settings ---
+            case HmiCommand.SystemUnlockScreen:
+                config.osLifecycleMode     = "active";
+                config.lockSwipeProgress01 = 0.0;
+                config.osIdleSeconds       = 0.0;
+                break;
+            case HmiCommand.SystemWakeFromScreensaver:
+                config.osLifecycleMode     = "lock";
+                config.lockSwipeProgress01 = 0.0;
+                config.osIdleSeconds       = 0.0;
+                break;
+            case HmiCommand.SystemReplayBoot:
+                config.osLifecycleMode     = "boot";
+                config.bootElapsedSec      = 0.0;
+                config.controlCentreOpen   = false;
+                break;
+            case HmiCommand.SystemToggleControlCentre:
+                config.controlCentreOpen = !config.controlCentreOpen;
+                break;
+            case HmiCommand.SystemCloseControlCentre:
+                config.controlCentreOpen = false;
+                break;
+            case HmiCommand.SystemSelectHomePage0:
+                config.homePageIndex       = 0;
+                config.launcherAllAppsOpen = false;
+                navigateToPage(config, HmiPageId.AppLauncherHome);
+                break;
+            case HmiCommand.SystemSelectHomePage1:
+                config.homePageIndex       = 1;
+                config.launcherAllAppsOpen = true;
+                navigateToPage(config, HmiPageId.AppLauncherHome);
+                break;
+            case HmiCommand.SystemSelectHomePage2:
+                config.homePageIndex       = 2;
+                config.launcherAllAppsOpen = false;
+                navigateToPage(config, HmiPageId.AppLauncherHome);
+                break;
+            case HmiCommand.SystemOpenOsSettings:
+                config.controlCentreOpen = false;
+                navigateToPage(config, HmiPageId.OsSettingsApp);
+                break;
+            case HmiCommand.SystemCycleAnimSpeed:
+                config.osAnimSpeedMode = ((config.osAnimSpeedMode ?? 1) + 1) % 4;
+                break;
+            case HmiCommand.SystemToggleMicroAnim:
+                config.osMicroAnimEnabled = !config.osMicroAnimEnabled;
+                break;
+            case HmiCommand.SystemCycleWallpaper:
+                config.osWallpaperIndex = ((config.osWallpaperIndex ?? 0) + 1) % 4;
+                break;
+            case HmiCommand.SystemCycleScreensaverTime:
+                config.osScreensaverTimeoutMode = ((config.osScreensaverTimeoutMode ?? 1) + 1) % 3;
+                break;
+            case HmiCommand.SystemTriggerScreensaver:
+                config.osLifecycleMode   = "screensaver";
+                config.controlCentreOpen = false;
+                break;
+            case HmiCommand.SystemLockScreenNow:
+                config.osLifecycleMode     = "lock";
+                config.lockSwipeProgress01 = 0.0;
+                config.controlCentreOpen   = false;
+                break;
+            case HmiCommand.SystemToggleWifi:
+                config.osWifiEnabled = !config.osWifiEnabled;
+                break;
+            case HmiCommand.SystemToggleBluetooth:
+                config.osBluetoothEnabled = !config.osBluetoothEnabled;
+                break;
+            case HmiCommand.SystemToggleDnd:
+                config.osDndEnabled = !config.osDndEnabled;
+                break;
+            case HmiCommand.SystemToggleAutoHold:
+                config.osAutoHoldEnabled = !config.osAutoHoldEnabled;
+                break;
+            case HmiCommand.SystemSliderBrightness:
+                config.osBrightness01 = Math.max(0.25, Math.min(1.0, localU));
+                break;
+            case HmiCommand.SystemSliderMediaVol:
+                config.osMediaVolume01 = Math.max(0.0, Math.min(1.0, localU));
+                break;
+            case HmiCommand.SystemDismissNotif0:
+                config.unreadNotificationMask &= ~0x01;
+                break;
+            case HmiCommand.SystemDismissNotif1:
+                config.unreadNotificationMask &= ~0x02;
+                break;
+
+            // --- Car Configurator: Sensors, Doors, Parktronic & X-Ray ---
+            case HmiCommand.LaunchVehicleSensorsApp:
+                config.controlCentreOpen = false;
+                navigateToPage(config, HmiPageId.VehicleSensorsApp);
+                break;
+            case HmiCommand.SensorsToggleLocks:
+                config.doorsLocked = !config.doorsLocked;
+                break;
+            case HmiCommand.SensorsToggleHood:
+                config.hoodOpen = !config.hoodOpen;
+                break;
+            case HmiCommand.SensorsToggleTrunk:
+                config.tailgateOpen = !config.tailgateOpen;
+                break;
+            case HmiCommand.SensorsToggleXrayScanline:
+                config.sensorXrayActive = !config.sensorXrayActive;
+                break;
+            case HmiCommand.SensorsToggleOverheadCam:
+                config.sensorOverheadMode = !config.sensorOverheadMode;
+                break;
+            case HmiCommand.SensorsSliderFrontSteer:
+                config.studioFrontSteerDegrees = -32.0 + Math.max(0.0, Math.min(1.0, localU)) * 64.0;
+                break;
+            case HmiCommand.SensorsSliderRearSteer:
+                config.studioRearSteerDegrees = -12.0 + Math.max(0.0, Math.min(1.0, localU)) * 24.0;
+                break;
+            case HmiCommand.SensorsCycleParkAlert:
+                config.parkAlertSensitivity = ((config.parkAlertSensitivity ?? 1) + 1) % 3;
+                break;
+
+            // --- Car Configurator: Tyre Condition & TPMS ---
+            case HmiCommand.LaunchTyreDiagnosticsApp:
+                config.controlCentreOpen = false;
+                navigateToPage(config, HmiPageId.TyreDiagnosticsApp);
+                break;
+            case HmiCommand.TyreSelectFL: config.selectedTyreIndex = 0; break;
+            case HmiCommand.TyreSelectFR: config.selectedTyreIndex = 1; break;
+            case HmiCommand.TyreSelectRL: config.selectedTyreIndex = 2; break;
+            case HmiCommand.TyreSelectRR: config.selectedTyreIndex = 3; break;
+            case HmiCommand.TyreAdjustPressureDown:
+            {
+                const idx = (config.selectedTyreIndex ?? 0) % 4;
+                config.tyrePressuresBar[idx] = Math.max(1.6, Number((config.tyrePressuresBar[idx] - 0.1).toFixed(1)));
+                break;
+            }
+            case HmiCommand.TyreAdjustPressureUp:
+            {
+                const idx = (config.selectedTyreIndex ?? 0) % 4;
+                config.tyrePressuresBar[idx] = Math.min(3.4, Number((config.tyrePressuresBar[idx] + 0.1).toFixed(1)));
+                break;
+            }
+            case HmiCommand.TyreResetCalibration:
+                config.tyrePressuresBar = [2.5, 2.5, 2.4, 2.4];
+                config.tyreTempsC       = [41, 42, 39, 40];
+                break;
+
+            // --- Car Configurator: Powertrain Gears & Chassis ---
+            case HmiCommand.DynamicsSelectGearP: config.selectedGearOverride = 0; break;
+            case HmiCommand.DynamicsSelectGearR: config.selectedGearOverride = -1; break;
+            case HmiCommand.DynamicsSelectGearN: config.selectedGearOverride = 2; break;
+            case HmiCommand.DynamicsSelectGearD: config.selectedGearOverride = 1; break;
+            case HmiCommand.DynamicsCycleRegen:
+                config.regenLevel = ((config.regenLevel ?? 2) + 1) % 3;
+                break;
+            case HmiCommand.DynamicsCycleSteerWeight:
+                config.steeringWeightMode = ((config.steeringWeightMode ?? 1) + 1) % 3;
+                break;
+
             default: break;
         }
     }
@@ -1112,9 +1484,23 @@ export class CenterConsoleHmiEncoder
         const dt = Math.max(0.001, Math.min(0.1, reading.deltaSeconds ?? (1.0 / 60.0)));
         this.arcadeLaneSpring.advance(config.arcadePlayerLane, dt);
 
+        // 0A. Android Boot Sequence
+        if (config.osLifecycleMode === "boot")
+        {
+            this.encodeBootSequenceOverlay(buf, typeface, config, accent);
+            return;
+        }
+
+        // 0B. Ambient OLED Screensaver (3D overhead silhouette + dim telemetry)
+        if (config.osLifecycleMode === "screensaver")
+        {
+            this.encodeScreensaverOverlay(buf, typeface, reading, config, accent);
+            return;
+        }
+
         // 1. Full-bleed Matte-Obsidian Vignette or Home Aurora Silk Wallpaper
         if (config.activePage === HmiPageId.AppLauncherHome || config.activePage === HmiPageId.RecentAppsOverview)
-            GraphicalInterfaceWidgets.appendAuroraSilkWallpaper(buf, 0.0, 0.0, 1280.0, 720.0, accent);
+            GraphicalInterfaceWidgets.appendAuroraSilkWallpaper(buf, 0.0, 0.0, 1280.0, 720.0, accent, config.osWallpaperIndex ?? 0);
         else
             GraphicalInterfaceWidgets.appendObsidianVignetteCanvas(buf, 0.0, 0.0, 1280.0, 720.0, accent);
 
@@ -1135,16 +1521,19 @@ export class CenterConsoleHmiEncoder
             case HmiPageId.AppearanceThemeApp:   this.encodeAppearanceThemePage(buf, typeface, config, accent); break;
             case HmiPageId.TelemetryStorageApp:  this.encodeTelemetryStoragePage(buf, typeface, reading, config, accent); break;
             case HmiPageId.MessagingChatApp:     this.encodeMessagingChatPage(buf, typeface, reading, config); break;
+            case HmiPageId.VehicleSensorsApp:    this.encodeVehicleSensorsPage(buf, typeface, reading, config, accent); break;
+            case HmiPageId.TyreDiagnosticsApp:   this.encodeTyreDiagnosticsPage(buf, typeface, reading, config, accent); break;
+            case HmiPageId.OsSettingsApp:        this.encodeOsSettingsPage(buf, typeface, config, accent); break;
             default:                             this.encodeAndroidHomeLauncher(buf, typeface, reading, config, accent); break;
         }
 
-        // 3. Top Android 14 System Status Bar
+        // 3. Top Android 14 System Status Bar (tap or swipe down for Control Centre!)
         const speedKph = reading.speedKph ?? 0.0;
-        const gear     = reading.activeGear ?? 0;
-        let centerPill = "Parked  |  Neutral";
-        if (speedKph >= 0.5 || gear !== 0)
+        const effGear  = (speedKph >= 0.5) ? (reading.activeGear ?? 0) : (config.selectedGearOverride ?? 0);
+        let centerPill = effGear < 0 ? "0 km/h  |  Reverse" : (effGear === 1 ? "0 km/h  |  Drive" : (effGear === 2 ? "0 km/h  |  Neutral" : "Parked  |  P"));
+        if (speedKph >= 0.5)
         {
-            const gearStr = gear < 0 ? "R" : (gear === 0 ? "N" : `D${gear}`);
+            const gearStr = effGear < 0 ? "R" : (effGear === 0 ? "N" : `D${effGear}`);
             centerPill = `${Math.round(speedKph)} km/h  |  ${gearStr}`;
         }
         GraphicalInterfaceWidgets.appendTopStatusHeaderBar(buf, typeface, {
@@ -1153,8 +1542,9 @@ export class CenterConsoleHmiEncoder
             dateText: "Mon, Nov 30",
             centerStatusText: centerPill,
             batteryPercent: Math.round(Math.max(5.0, Math.min(100.0, (reading.fuelLevel01 ?? 0.84) * 100.0))),
-            wifiConnected: true,
+            wirelessConnected: config.osWifiEnabled !== false,
         });
+        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SystemToggleControlCentre, 640.0, 17.0, 1280.0, 34.0);
 
         // 4. Bottom Android 14 Taskbar & 3-Button System Navigation (◁ ○ ▢)
         GraphicalInterfaceWidgets.appendBottomNavigationDockBar(buf, this.hitRegions, typeface, {
@@ -1174,43 +1564,118 @@ export class CenterConsoleHmiEncoder
             fanHovered: config.hoveredCommand === HmiCommand.FanSpeedStep,
             accentTint: accent,
         }, HmiCommand);
+
+        // 5. Brightness Dimmer Layer (live Control Centre brightness slider!)
+        const bright = config.osBrightness01 ?? 0.94;
+        if (bright < 0.98)
+        {
+            const dimA = Math.max(0.0, Math.min(0.62, (1.0 - bright) * 0.72));
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: 640.0, centerY: 360.0, widthPx: 1280.0, heightPx: 720.0, cornerRadiusPx: 0.0,
+                primaryColor: [0.0, 0.0, 0.0, dimA], secondaryColor: [0.0, 0.0, 0.0, dimA],
+            });
+        }
+
+        // 6. Floating Paint Swatch Drag Orb (overlaid smoothly across UI during drag-and-drop!)
+        if (config.paintDragActive)
+        {
+            const preset = VehiclePaintPresets[(config.paintDragPresetIndex ?? 0) % VehiclePaintPresets.length];
+            const ox = config.paintDragPx ?? 640.0;
+            const oy = config.paintDragPy ?? 360.0;
+            const overCar = Boolean(config.paintDragOverCar);
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: ox, centerY: oy, widthPx: overCar ? 74.0 : 58.0, heightPx: overCar ? 74.0 : 58.0,
+                cornerRadiusPx: overCar ? 37.0 : 29.0, haloRadiusPx: overCar ? 18.0 : 8.0,
+                borderThicknessPx: 2.5,
+                primaryColor: [preset.rgb[0], preset.rgb[1], preset.rgb[2], 0.96],
+                secondaryColor: overCar ? [0.98, 0.99, 1.0, 1.0] : accent,
+            });
+            GaugeComponents.appendText(
+                buf, typeface, overCar ? `Drop on car: ${preset.label}` : preset.label,
+                ox, oy - 48.0, 12.5, [0.98, 0.99, 1.0, 0.98], "center", 0.3);
+        }
+
+        // 7. Android Control Centre & Notification Shade Overlay (slides down from top!)
+        if ((config.controlCentreSlide01 ?? 0.0) > 0.02)
+        {
+            this.encodeControlCentreShade(buf, typeface, reading, config, accent);
+        }
+
+        // 8. Android Edge Predictive Back Swipe Pill
+        if ((config.edgeBackGestureProgress01 ?? 0.0) > 0.02)
+        {
+            const p = Math.min(1.0, config.edgeBackGestureProgress01);
+            const fromRight = config.edgeBackGestureSide === 1;
+            const pillX = fromRight ? (1280.0 - p * 34.0) : (p * 34.0);
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: pillX, centerY: 360.0, widthPx: 44.0, heightPx: 92.0, cornerRadiusPx: 22.0,
+                primaryColor: [0.14, 0.18, 0.26, 0.92 * p], secondaryColor: accent, borderThicknessPx: 1.5,
+            });
+            GaugeComponents.appendChevronSignal(buf, pillX, 360.0, 8.0, 2.5, 5.5, fromRight ? kPi : 0.0, 0.0, [1.0, 1.0, 1.0, p]);
+        }
+
+        // 9. Wallpaper Lock Screen (slides smoothly upward on swipe-up unlock!)
+        if (config.osLifecycleMode === "lock")
+        {
+            this.encodeWallpaperLockScreen(buf, typeface, reading, config, accent);
+        }
     }
 
     encodeAndroidHomeLauncher(buf, typeface, reading, config, accent)
     {
+        const unreadMsg = ((config.unreadNotificationMask ?? 0) & 0x01) !== 0;
         const homeApps = [
+            { motif: ApplicationIconMotif.PaintPalette,       cmd: HmiCommand.LaunchPaintStudioApp,    label: "Paint studio",    notify: false },
             { motif: ApplicationIconMotif.VehicleSliders,     cmd: HmiCommand.LaunchCarCustomizerApp,  label: "Car settings",    notify: false },
+            { motif: ApplicationIconMotif.RadarShield,        cmd: HmiCommand.LaunchVehicleSensorsApp, label: "Sensors & doors", notify: false },
+            { motif: ApplicationIconMotif.TyreDiagnostic,     cmd: HmiCommand.LaunchTyreDiagnosticsApp,label: "Tyre TPMS",       notify: false },
+            { motif: ApplicationIconMotif.ClimateBreeze,      cmd: HmiCommand.SelectPageClimate,       label: "Climate",         notify: false },
+            { motif: ApplicationIconMotif.ChronoGauge,        cmd: HmiCommand.SelectPageDynamics,      label: "Powertrain",      notify: false },
+            { motif: ApplicationIconMotif.AppearanceSwatches, cmd: HmiCommand.LaunchAppearanceApp,     label: "Cluster & HUD",   notify: false },
             { motif: ApplicationIconMotif.RoutePin,           cmd: HmiCommand.SelectPageNavigation,    label: "Maps",            notify: false },
             { motif: ApplicationIconMotif.PrismMarket,        cmd: HmiCommand.LaunchApplicationMarket, label: "Play Store",      notify: false },
-            { motif: ApplicationIconMotif.EditorialLayers,    cmd: HmiCommand.LaunchEditorialFeedApp,  label: "Discover",        notify: true  },
             { motif: ApplicationIconMotif.ArcadeGamepad,      cmd: HmiCommand.LaunchArcadeGameApp,     label: "Game center",     notify: false },
+            { motif: ApplicationIconMotif.MessengerBubble,    cmd: HmiCommand.LaunchMessagingApp,      label: "Messenger",       notify: unreadMsg },
             { motif: ApplicationIconMotif.HeadphoneAudio,     cmd: HmiCommand.SelectPageMedia,         label: "Bluetooth music", notify: false },
-            { motif: ApplicationIconMotif.ClimateBreeze,      cmd: HmiCommand.SelectPageClimate,       label: "Climate",         notify: false },
-            { motif: ApplicationIconMotif.MessengerBubble,    cmd: HmiCommand.LaunchMessagingApp,      label: "Messenger",       notify: true  },
-            { motif: ApplicationIconMotif.AppearanceSwatches, cmd: HmiCommand.LaunchAppearanceApp,     label: "Themes",          notify: false },
+            { motif: ApplicationIconMotif.CameraAperture,     cmd: HmiCommand.SelectPageCamera,        label: "360 Cameras",     notify: false },
+            { motif: ApplicationIconMotif.EditorialLayers,    cmd: HmiCommand.LaunchEditorialFeedApp,  label: "Discover",        notify: false },
             { motif: ApplicationIconMotif.FolderDirectory,    cmd: HmiCommand.LaunchStorageFilesApp,   label: "Files",           notify: false },
-            { motif: ApplicationIconMotif.CameraAperture,     cmd: HmiCommand.SelectPageCamera,        label: "Cameras",         notify: false },
-            { motif: ApplicationIconMotif.ChronoGauge,        cmd: HmiCommand.SelectPageDynamics,      label: "Performance",     notify: false },
+            { motif: ApplicationIconMotif.SettingsGear,       cmd: HmiCommand.SystemOpenOsSettings,    label: "OS settings",     notify: false },
         ];
 
-        if (!config.launcherAllAppsOpen)
+        const activeHp = config.launcherAllAppsOpen ? 1 : (config.homePageIndex ?? 0);
+
+        const appendHomePaginationDots = (dotY) => {
+            const dotCmds = [HmiCommand.SystemSelectHomePage0, HmiCommand.SystemSelectHomePage1, HmiCommand.SystemSelectHomePage2];
+            for (let d = 0; d < 3; d++)
+            {
+                const dx = 612.0 + d * 28.0;
+                const activeDot = (activeHp === d);
+                GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, dotCmds[d], dx, dotY, 26.0, 24.0);
+                GaugeComponents.appendRoundedPanel(buf, {
+                    centerX: dx, centerY: dotY,
+                    widthPx: activeDot ? 22.0 : 8.0, heightPx: 7.0, cornerRadiusPx: 3.5,
+                    primaryColor: activeDot ? [0.95, 0.98, 1.0, 0.96] : [0.52, 0.62, 0.78, 0.72],
+                    secondaryColor: activeDot ? accent : [0.52, 0.62, 0.78, 0.72],
+                });
+            }
+        };
+
+        if (activeHp === 0)
         {
-            // --- SCREEN A: CLEAN, UNCLUTTERED ANDROID HOME SCREEN WITH 3D CONTROLVEHICLE CENTERPIECE ---
+            // --- PAGE 0: CLEAN ANDROID HOME HERO STAGE WITH 3D CONTROLVEHICLE CENTERPIECE ---
             GaugeComponents.appendStudioMeshViewport(buf, 640.0, 294.0, 1060.0, 424.0, 0.0, true, 0.0);
 
-            // Floating Android 14 "At a Glance" typography (upper-left, zero card clutter)
             GaugeComponents.appendText(buf, typeface, "10:24", 56.0, 84.0, 52.0, [0.98, 0.99, 1.0, 1.0], "left", 0.4);
             GaugeComponents.appendText(
-                buf, typeface, "Monday, Nov 30  |  22.0 deg Clear sky",
-                58.0, 130.0, 14.0, [0.76, 0.84, 0.95, 0.92], "left", 0.2);
+                buf, typeface, "Monday, Nov 30  |  22.0 deg Clear sky  |  Swipe left/right",
+                58.0, 130.0, 13.5, [0.76, 0.84, 0.95, 0.92], "left", 0.2);
 
-            // Minimal floating Google Search capsule (upper-right)
             GraphicalInterfaceWidgets.appendSearchFieldCapsule(
                 buf, this.hitRegions, typeface, HmiCommand.OpenAllAppsDrawer,
                 1068.0, 82.0, 316.0, 42.0, "Search apps & vehicle",
                 config.hoveredCommand === HmiCommand.OpenAllAppsDrawer);
 
-            // Minimal single-line quick pills + live 3D vehicle status below the 3D ControlVehicle stage
             const beamShort = ["Lights: Off", "Lights: Low", "Lights: Matrix", "Lights: Laser"];
             GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.CycleHeadlampMode, {
                 centerX: 248.0, centerY: 496.0, widthPx: 168.0, heightPx: 36.0,
@@ -1220,10 +1685,11 @@ export class CenterConsoleHmiEncoder
                 accentTint: accent, textScalePx: 12.5,
             });
 
+            const paintLabel = VehiclePaintPresets[(config.vehiclePaintPresetIndex ?? 0) % VehiclePaintPresets.length].label;
             const speedKph = reading.speedKph ?? 0.0;
             const gear     = reading.activeGear ?? 0;
             const stageCaption = (speedKph < 0.5 && gear === 0)
-                ? "ControlVehicle GT  |  0 km/h  |  Neutral  |  Drag 360 deg"
+                ? `ControlVehicle GT  |  ${paintLabel}  |  Drag 360 deg`
                 : `ControlVehicle GT  |  ${Math.round(speedKph)} km/h  |  ${Math.round(reading.engineRpm ?? 0)} rpm`;
             GaugeComponents.appendText(buf, typeface, stageCaption, 640.0, 496.0, 13.0, [0.74, 0.82, 0.94, 0.90], "center", 0.2);
 
@@ -1236,17 +1702,7 @@ export class CenterConsoleHmiEncoder
                 accentTint: [0.76, 0.62, 1.00, 1.0], textScalePx: 12.0,
             });
 
-            // Interactive Home / All-Apps pagination dots
-            GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.OpenAndroidHomeScreen, 624.0, 538.0, 32.0, 24.0);
-            GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.OpenAllAppsDrawer, 656.0, 538.0, 32.0, 24.0);
-            GaugeComponents.appendRoundedPanel(buf, {
-                centerX: 628.0, centerY: 538.0, widthPx: 22.0, heightPx: 6.0, cornerRadiusPx: 3.0,
-                primaryColor: [0.94, 0.97, 1.0, 0.96], secondaryColor: [0.94, 0.97, 1.0, 0.96],
-            });
-            GaugeComponents.appendRoundedPanel(buf, {
-                centerX: 652.0, centerY: 538.0, widthPx: 7.0, heightPx: 7.0, cornerRadiusPx: 3.5,
-                primaryColor: [0.52, 0.62, 0.78, 0.72], secondaryColor: [0.52, 0.62, 0.78, 0.72],
-            });
+            appendHomePaginationDots(538.0);
 
             // Floating Frosted Android Favorites Dock (5 favorite apps + 9-dot All Apps launcher button)
             GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
@@ -1258,9 +1714,9 @@ export class CenterConsoleHmiEncoder
 
             const dockItems = [
                 { motif: ApplicationIconMotif.RoutePin,        cmd: HmiCommand.SelectPageNavigation,    cx: 392.0, notify: false },
-                { motif: ApplicationIconMotif.VehicleSliders,  cmd: HmiCommand.LaunchCarCustomizerApp,  cx: 482.0, notify: false },
+                { motif: ApplicationIconMotif.PaintPalette,    cmd: HmiCommand.LaunchPaintStudioApp,    cx: 482.0, notify: false },
                 { motif: ApplicationIconMotif.PrismMarket,     cmd: HmiCommand.LaunchApplicationMarket, cx: 572.0, notify: false },
-                { motif: ApplicationIconMotif.MessengerBubble, cmd: HmiCommand.LaunchMessagingApp,      cx: 662.0, notify: true  },
+                { motif: ApplicationIconMotif.MessengerBubble, cmd: HmiCommand.LaunchMessagingApp,      cx: 662.0, notify: unreadMsg },
                 { motif: ApplicationIconMotif.HeadphoneAudio,  cmd: HmiCommand.SelectPageMedia,         cx: 752.0, notify: false },
                 { motif: ApplicationIconMotif.AppDrawerDots,   cmd: HmiCommand.OpenAllAppsDrawer,       cx: 876.0, notify: false },
             ];
@@ -1276,10 +1732,96 @@ export class CenterConsoleHmiEncoder
             return;
         }
 
-        // --- SCREEN B: UNCLUTTERED FULL-SCREEN ANDROID ALL-APPS DRAWER GRID ---
+        if (activeHp === 2)
+        {
+            // --- PAGE 2: SPLIT TELEMETRY & ANDROID WIDGET STACK DASHBOARD ---
+            // Left Hero Card: Live 3D ControlVehicle + Quick Vehicle Actions
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: 342.0, centerY: 326.0, widthPx: 620.0, heightPx: 530.0, cornerRadiusPx: 28.0,
+                primaryTint: [0.082, 0.098, 0.138, 0.90], secondaryTint: [0.054, 0.064, 0.092, 0.96],
+            });
+            GaugeComponents.appendStudioMeshViewport(buf, 342.0, 250.0, 588.0, 326.0, 22.0, true, 0.0);
+            GaugeComponents.appendText(buf, typeface, "ControlVehicle GT  |  Live Telemetry", 56.0, 88.0, 16.0, [0.96, 0.98, 1.0, 1.0], "left", 0.2);
+            GaugeComponents.appendText(
+                buf, typeface,
+                `${config.doorsLocked ? "Doors Locked" : "Doors Unlocked"}  |  Range ${Math.round(reading.estimatedRangeKm ?? 390)} km`,
+                56.0, 112.0, 12.0, accent, "left", 0.15);
+
+            const avgBar = ((config.tyrePressuresBar[0] + config.tyrePressuresBar[1] + config.tyrePressuresBar[2] + config.tyrePressuresBar[3]) * 0.25).toFixed(1);
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SensorsToggleLocks, {
+                centerX: 146.0, centerY: 468.0, widthPx: 170.0, heightPx: 42.0,
+                labelText: config.doorsLocked ? "Unlock Doors" : "Lock Doors",
+                selectedActive: !config.doorsLocked, accentTint: accent, textScalePx: 12.5,
+            });
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.LaunchPaintStudioApp, {
+                centerX: 342.0, centerY: 468.0, widthPx: 184.0, heightPx: 42.0,
+                labelText: "Paint & Wrap", filledPrimary: true, accentTint: accent, textScalePx: 12.5,
+            });
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.LaunchTyreDiagnosticsApp, {
+                centerX: 538.0, centerY: 468.0, widthPx: 170.0, heightPx: 42.0,
+                labelText: `Tyres ${avgBar} bar`, accentTint: accent, textScalePx: 12.5,
+            });
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.LaunchVehicleSensorsApp, {
+                centerX: 244.0, centerY: 530.0, widthPx: 266.0, heightPx: 40.0,
+                labelText: "Sensors & X-Ray Cutaway", accentTint: accent, textScalePx: 12.5,
+            });
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SelectPageDynamics, {
+                centerX: 520.0, centerY: 530.0, widthPx: 236.0, heightPx: 40.0,
+                labelText: "Gears & Powertrain", accentTint: accent, textScalePx: 12.5,
+            });
+
+            // Right Top Card: Navigation Quick Widget
+            GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SelectPageNavigation, 960.0, 168.0, 560.0, 210.0);
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: 960.0, centerY: 168.0, widthPx: 560.0, heightPx: 210.0, cornerRadiusPx: 26.0,
+                primaryTint: [0.088, 0.104, 0.146, 0.94], secondaryTint: [0.060, 0.072, 0.104, 0.96],
+            });
+            GaugeComponents.appendText(buf, typeface, "Navigation  |  Alpine Pass E35", 704.0, 96.0, 15.5, [0.96, 0.98, 1.0, 1.0], "left", 0.2);
+            GaugeComponents.appendText(buf, typeface, "Turn right in 420 m  |  14 min ETA", 704.0, 122.0, 12.5, accent, "left", 0.15);
+            GaugeComponents.appendQuadraticBezier(buf, 720.0, 232.0, 860.0, 170.0, 1180.0, 146.0, 4.0, accent, [0.4, 0.85, 1.0, 0.9]);
+            GaugeComponents.appendChevronSignal(buf, 840.0, 194.0, 9.0, 2.5, 6.0, -0.35, 0.0, [1.0, 1.0, 1.0, 0.95]);
+
+            // Right Middle Card: Audio & Waveform Widget
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: 960.0, centerY: 368.0, widthPx: 560.0, heightPx: 154.0, cornerRadiusPx: 24.0,
+                primaryTint: [0.088, 0.104, 0.146, 0.94], secondaryTint: [0.060, 0.072, 0.104, 0.96],
+            });
+            const trk = kAudioPlaylist[(config.mediaTrackIndex ?? 0) % kAudioPlaylist.length];
+            GaugeComponents.appendText(buf, typeface, `${trk.title}  -  ${trk.artist}`, 704.0, 318.0, 14.5, [0.96, 0.98, 1.0, 1.0], "left", 0.15);
+            GraphicalInterfaceWidgets.appendSymmetricSoundwaveStrip(buf, 892.0, 374.0, 372.0, 42.0, reading.elapsedSeconds ?? 0.0, config.mediaPlaying && !config.mediaMuted, accent);
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.MediaPlayPause, {
+                centerX: 1164.0, centerY: 374.0, widthPx: 110.0, heightPx: 40.0,
+                labelText: config.mediaPlaying ? "Pause" : "Play", filledPrimary: true, accentTint: accent, textScalePx: 13.0,
+            });
+
+            // Right Bottom Card: Quick Apps & System Shortcuts
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: 960.0, centerY: 526.0, widthPx: 560.0, heightPx: 128.0, cornerRadiusPx: 24.0,
+                primaryTint: [0.088, 0.104, 0.146, 0.94], secondaryTint: [0.060, 0.072, 0.104, 0.96],
+            });
+            const quickWidgets = [
+                { motif: ApplicationIconMotif.ArcadeGamepad,   cmd: HmiCommand.LaunchArcadeGameApp,     cx: 744.0 },
+                { motif: ApplicationIconMotif.MessengerBubble, cmd: HmiCommand.LaunchMessagingApp,      cx: 852.0 },
+                { motif: ApplicationIconMotif.PrismMarket,     cmd: HmiCommand.LaunchApplicationMarket, cx: 960.0 },
+                { motif: ApplicationIconMotif.ClimateBreeze,   cmd: HmiCommand.SelectPageClimate,       cx: 1068.0 },
+                { motif: ApplicationIconMotif.SettingsGear,    cmd: HmiCommand.SystemOpenOsSettings,    cx: 1176.0 },
+            ];
+            for (const qw of quickWidgets)
+            {
+                GraphicalInterfaceWidgets.appendSquircleApplicationIcon(buf, this.hitRegions, typeface, qw.cmd, {
+                    centerX: qw.cx, centerY: 526.0, dimensionPx: 64.0, motif: qw.motif,
+                    hoveredFocus: config.hoveredCommand === qw.cmd,
+                });
+            }
+
+            appendHomePaginationDots(620.0);
+            return;
+        }
+
+        // --- PAGE 1: FULL-SCREEN ANDROID ALL-APPS DRAWER GRID (16 Apps in 6x3) ---
         GraphicalInterfaceWidgets.appendSearchFieldCapsule(
             buf, this.hitRegions, typeface, HmiCommand.LaunchApplicationMarket,
-            640.0, 84.0, 440.0, 44.0, "Search applications",
+            640.0, 76.0, 460.0, 40.0, "Search apps, vehicle settings & Play Store",
             config.hoveredCommand === HmiCommand.LaunchApplicationMarket);
 
         for (let i = 0; i < homeApps.length; i++)
@@ -1289,8 +1831,8 @@ export class CenterConsoleHmiEncoder
             const app = homeApps[i];
             GraphicalInterfaceWidgets.appendSquircleApplicationIcon(buf, this.hitRegions, typeface, app.cmd, {
                 centerX: 140.0 + col * 200.0,
-                centerY: 236.0 + row * 200.0,
-                dimensionPx: 84.0,
+                centerY: 170.0 + row * 158.0,
+                dimensionPx: 74.0,
                 motif: app.motif,
                 captionText: app.label,
                 hoveredFocus: config.hoveredCommand === app.cmd,
@@ -1298,17 +1840,7 @@ export class CenterConsoleHmiEncoder
             });
         }
 
-        // Interactive pagination dots (left dot returns to Android Home)
-        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.OpenAndroidHomeScreen, 624.0, 616.0, 32.0, 24.0);
-        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.OpenAllAppsDrawer, 656.0, 616.0, 32.0, 24.0);
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 626.0, centerY: 616.0, widthPx: 7.0, heightPx: 7.0, cornerRadiusPx: 3.5,
-            primaryColor: [0.52, 0.62, 0.78, 0.72], secondaryColor: [0.52, 0.62, 0.78, 0.72],
-        });
-        GaugeComponents.appendRoundedPanel(buf, {
-            centerX: 650.0, centerY: 616.0, widthPx: 22.0, heightPx: 6.0, cornerRadiusPx: 3.0,
-            primaryColor: [0.94, 0.97, 1.0, 0.96], secondaryColor: [0.94, 0.97, 1.0, 0.96],
-        });
+        appendHomePaginationDots(624.0);
     }
 
     encodeVehicleCustomizerPage(buf, typeface, reading, config, accent)
@@ -1323,6 +1855,7 @@ export class CenterConsoleHmiEncoder
             config.hoveredCommand === HmiCommand.AndroidNavigateBack, HmiCommand.AndroidNavigateBack);
 
         const drawerTabs = [
+            { sec: 3, cmd: HmiCommand.SelectCustomizerPaint,      label: "Paint & material" },
             { sec: 0, cmd: HmiCommand.SelectCustomizerLighting,   label: "Lights & ambient" },
             { sec: 1, cmd: HmiCommand.SelectCustomizerSuspension, label: "Air suspension" },
             { sec: 2, cmd: HmiCommand.SelectCustomizerSeating,    label: "Seats & cabin" },
@@ -1331,13 +1864,24 @@ export class CenterConsoleHmiEncoder
         {
             const tab = drawerTabs[i];
             GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, tab.cmd, {
-                centerX: 154.0, centerY: 152.0 + i * 58.0, widthPx: 228.0, heightPx: 48.0,
+                centerX: 154.0, centerY: 142.0 + i * 52.0, widthPx: 228.0, heightPx: 44.0,
                 labelText: tab.label,
                 selectedActive: config.customizerSection === tab.sec,
                 hoveredFocus: config.hoveredCommand === tab.cmd,
-                accentTint: accent, textScalePx: 14.0,
+                accentTint: accent, textScalePx: 13.5,
             });
         }
+
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.LaunchVehicleSensorsApp, {
+            centerX: 154.0, centerY: 364.0, widthPx: 228.0, heightPx: 38.0,
+            labelText: "Sensors & X-Ray ->", hoveredFocus: config.hoveredCommand === HmiCommand.LaunchVehicleSensorsApp,
+            accentTint: [0.36, 0.84, 1.0, 1.0], textScalePx: 12.2,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.LaunchTyreDiagnosticsApp, {
+            centerX: 154.0, centerY: 410.0, widthPx: 228.0, heightPx: 38.0,
+            labelText: "Tyres & TPMS ->", hoveredFocus: config.hoveredCommand === HmiCommand.LaunchTyreDiagnosticsApp,
+            accentTint: [0.34, 0.92, 0.66, 1.0], textScalePx: 12.2,
+        });
 
         // Vehicle Summary Box at bottom of left drawer
         GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
@@ -1365,7 +1909,58 @@ export class CenterConsoleHmiEncoder
         const rightCx = 780.0;
         const rightW  = 952.0;
 
-        if (config.customizerSection === 0)
+        if (config.customizerSection === 3)
+        {
+            // --- PAINT & MATERIAL STUDIO: DRAG-AND-DROP EXPANDING CIRCLE SURFACE FILL ---
+            GaugeComponents.appendStudioMeshViewport(buf, rightCx, 214.0, rightW, 336.0, 24.0, false, 0.14);
+            const activePaint = VehiclePaintPresets[(config.vehiclePaintPresetIndex ?? 0) % VehiclePaintPresets.length];
+            GaugeComponents.appendText(
+                buf, typeface, `3D ControlVehicle Paint  |  ${activePaint.label}`,
+                332.0, 74.0, 13.5, [0.94, 0.96, 1.0, 0.95], "left", 0.2);
+            GaugeComponents.appendText(
+                buf, typeface, config.paintWaveActive ? "Filling surface wave..." : "Drag any swatch onto the 3D car (or tap)",
+                1228.0, 74.0, 12.0, accent, "right", 0.2);
+
+            appendRowSettingContainer(buf, typeface, rightCx, 514.0, rightW, 248.0, "", "");
+            GaugeComponents.appendText(
+                buf, typeface, "Exterior Paint & Clearcoat Swatches",
+                334.0, 418.0, 16.0, [0.96, 0.98, 1.0, 1.0], "left", 0.2);
+            GaugeComponents.appendText(
+                buf, typeface, "Drop a swatch anywhere on the 3D ControlVehicle to radiate a surface fill from the drop point",
+                334.0, 442.0, 12.0, [0.68, 0.74, 0.84, 0.90], "left", 0.15);
+
+            for (let p = 0; p < VehiclePaintPresets.length; p++)
+            {
+                const col = p % 4;
+                const row = Math.floor(p / 4);
+                const cx = 426.0 + col * 236.0;
+                const cy = 502.0 + row * 82.0;
+                const preset = VehiclePaintPresets[p];
+                const cmd = HmiCommand.SelectPaintPreset0 + p;
+                const sel = (config.vehiclePaintPresetIndex ?? 0) === p;
+                const hov = config.hoveredCommand === cmd;
+
+                GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, cmd, cx, cy, 214.0, 68.0);
+                GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                    centerX: cx, centerY: cy, widthPx: 214.0, heightPx: 68.0, cornerRadiusPx: 20.0,
+                    outlineThicknessPx: sel ? 2.0 : (hov ? 1.2 : 0.0),
+                    primaryTint: sel ? [0.14, 0.17, 0.24, 0.98] : [0.10, 0.12, 0.16, 0.96],
+                    secondaryTint: sel ? accent : [0.08, 0.095, 0.13, 0.96],
+                    elevatedShadow: false,
+                });
+                GaugeComponents.appendRoundedPanel(buf, {
+                    centerX: cx - 68.0, centerY: cy, widthPx: 42.0, heightPx: 42.0, cornerRadiusPx: 21.0,
+                    borderThicknessPx: 1.5,
+                    primaryColor: [preset.rgb[0], preset.rgb[1], preset.rgb[2], 1.0],
+                    secondaryColor: [0.95, 0.97, 1.0, 0.75],
+                });
+                GaugeComponents.appendText(buf, typeface, preset.label, cx - 36.0, cy - 8.0, 12.5, [0.96, 0.98, 1.0, 0.98], "left", 0.15);
+                GaugeComponents.appendText(
+                    buf, typeface, preset.rough > 0.25 ? "Satin Matte" : "Metallic Clear",
+                    cx - 36.0, cy + 11.0, 10.5, sel ? accent : [0.64, 0.70, 0.80, 0.88], "left", 0.1);
+            }
+        }
+        else if (config.customizerSection === 0)
         {
             GaugeComponents.appendStudioMeshViewport(buf, rightCx, 198.0, rightW, 304.0, 24.0, false, 0.14);
             const lightingNames = [
@@ -2028,11 +2623,59 @@ export class CenterConsoleHmiEncoder
 
     encodeVehicleDynamicsPage(buf, typeface, reading, config, accent)
     {
-        // Luxury 5-Zone Matte-Obsidian & Ember Cockpit Studio Overview
+        // Luxury 5-Zone Matte-Obsidian & Ember Cockpit Studio Overview + Interactive P/R/N/D Gear & Powertrain Bar
         GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.AndroidNavigateBack, {
-            centerX: 78.0, centerY: 58.0, widthPx: 92.0, heightPx: 32.0,
+            centerX: 78.0, centerY: 64.0, widthPx: 92.0, heightPx: 34.0,
             labelText: "<  Home", hoveredFocus: config.hoveredCommand === HmiCommand.AndroidNavigateBack,
             accentTint: accent, textScalePx: 12.0,
+        });
+
+        // Interactive Powertrain P / R / N / D Gear Selector + Drive Profile + Regen
+        GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+            centerX: 690.0, centerY: 64.0, widthPx: 1096.0, heightPx: 46.0, cornerRadiusPx: 23.0,
+            primaryTint: [0.092, 0.106, 0.145, 0.94], secondaryTint: [0.068, 0.080, 0.112, 0.96], elevatedShadow: false,
+        });
+        const gears = [
+            { val: 0,  cmd: HmiCommand.DynamicsSelectGearP, lbl: "P" },
+            { val: -1, cmd: HmiCommand.DynamicsSelectGearR, lbl: "R" },
+            { val: 2,  cmd: HmiCommand.DynamicsSelectGearN, lbl: "N" },
+            { val: 1,  cmd: HmiCommand.DynamicsSelectGearD, lbl: "D" },
+        ];
+        const curGear = config.selectedGearOverride ?? 0;
+        for (let g = 0; g < gears.length; g++)
+        {
+            const gr = gears[g];
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, gr.cmd, {
+                centerX: 196.0 + g * 52.0, centerY: 64.0, widthPx: 44.0, heightPx: 32.0,
+                labelText: gr.lbl, filledPrimary: curGear === gr.val,
+                hoveredFocus: config.hoveredCommand === gr.cmd, accentTint: accent, textScalePx: 13.0,
+            });
+        }
+        const modes = [
+            { p: 0, cmd: HmiCommand.SelectDriveComfort, lbl: "Comfort" },
+            { p: 1, cmd: HmiCommand.SelectDriveSport,   lbl: "Sport" },
+            { p: 2, cmd: HmiCommand.SelectDriveTrack,   lbl: "Track" },
+            { p: 3, cmd: HmiCommand.SelectDriveDrift,   lbl: "Drift" },
+        ];
+        for (let m = 0; m < modes.length; m++)
+        {
+            const md = modes[m];
+            GraphicalInterfaceWidgets.appendFilterChip(
+                buf, this.hitRegions, typeface, md.cmd,
+                454.0 + m * 98.0, 64.0, 88.0, 32.0, md.lbl,
+                config.driveProfile === md.p, config.hoveredCommand === md.cmd, accent);
+        }
+        const regenNames = ["Regen: Low", "Regen: Std", "Regen: 1-Pedal"];
+        const steerNames = ["Steer: Light", "Steer: Sport", "Steer: Track"];
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.DynamicsCycleRegen, {
+            centerX: 916.0, centerY: 64.0, widthPx: 142.0, heightPx: 32.0,
+            labelText: regenNames[(config.regenLevel ?? 2) % 3],
+            selectedActive: (config.regenLevel ?? 2) > 0, accentTint: accent, textScalePx: 11.5,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.DynamicsCycleSteerWeight, {
+            centerX: 1086.0, centerY: 64.0, widthPx: 142.0, heightPx: 32.0,
+            labelText: steerNames[(config.steeringWeightMode ?? 1) % 3],
+            selectedActive: true, accentTint: accent, textScalePx: 11.5,
         });
 
         // 1. TOP-LEFT: Feather Crescent Speedometer + Circular Reserve Sub-Ring
@@ -2298,55 +2941,83 @@ export class CenterConsoleHmiEncoder
     {
         GraphicalInterfaceWidgets.appendApplicationTopBar(
             buf, this.hitRegions, typeface, 28.0, 48.0, 1224.0,
-            "Wallpaper & style", "Material You dynamic palette & instrument cluster dial",
+            "Cluster & HUD Studio", "Instrument cluster dial style, HUD projection, Material You palette & wallpaper",
             config.hoveredCommand === HmiCommand.AndroidNavigateBack, HmiCommand.AndroidNavigateBack, accent);
 
         const clusterNames = ["Sport Chrono", "Apex Ribbon", "Luxury Filigree", "Cobalt Dual-Dial", "Grand Tourer"];
+        const clusterColors = [
+            [0.95, 0.35, 0.16, 1.0],
+            [0.24, 0.86, 0.72, 1.0],
+            [0.98, 0.78, 0.34, 1.0],
+            [0.32, 0.66, 1.00, 1.0],
+            [0.78, 0.56, 1.00, 1.0],
+        ];
         for (let i = 0; i < 5; i++)
         {
             const cmd = HmiCommand.ThemeSelectCluster0 + i;
             const cx  = 164.0 + i * 238.0;
             const sel = config.clusterTheme === i;
-            GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, cmd, cx, 260.0, 220.0, 240.0);
+            const cCol = clusterColors[i];
+            GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, cmd, cx, 246.0, 220.0, 214.0);
             GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
-                centerX: cx, centerY: 260.0, widthPx: 220.0, heightPx: 240.0, cornerRadiusPx: 24.0,
+                centerX: cx, centerY: 246.0, widthPx: 220.0, heightPx: 214.0, cornerRadiusPx: 24.0,
                 outlineThicknessPx: sel ? 2.0 : 0.0,
                 primaryTint: sel ? [0.14, 0.19, 0.29, 0.98] : [0.095, 0.115, 0.16, 0.96],
                 secondaryTint: sel ? accent : [0.08, 0.095, 0.135, 0.96],
             });
-            GraphicalInterfaceWidgets.appendSquircleApplicationIcon(buf, null, typeface, HmiCommand.None, {
-                centerX: cx, centerY: 218.0, dimensionPx: 68.0, motif: ApplicationIconMotif.ChronoGauge,
+            // Miniature live vector Cluster Dial preview
+            GaugeComponents.appendCircularArc(buf, {
+                centerX: cx, centerY: 204.0, innerRadiusPx: 34.0, outerRadiusPx: 41.0,
+                startAngleRad: 135.0 * Math.PI / 180.0, sweepAngleRad: 270.0 * Math.PI / 180.0,
+                roundCaps: true, startColor: [0.22, 0.26, 0.34, 0.85], endColor: [0.22, 0.26, 0.34, 0.85],
             });
-            GaugeComponents.appendText(buf, typeface, clusterNames[i], cx, 296.0, 14.5, [0.96, 0.98, 1.0, 1.0], "center", 0.2);
+            GaugeComponents.appendCircularArc(buf, {
+                centerX: cx, centerY: 204.0, innerRadiusPx: 34.0, outerRadiusPx: 41.0,
+                startAngleRad: 135.0 * Math.PI / 180.0, sweepAngleRad: (145.0 + i * 22.0) * Math.PI / 180.0,
+                roundCaps: true, startColor: cCol, endColor: [1.0, 1.0, 1.0, 0.95],
+            });
+            GaugeComponents.appendText(buf, typeface, `${110 + i * 18}`, cx, 204.0, 18.0, [0.97, 0.98, 1.0, 1.0], "center", 0.2);
+            GaugeComponents.appendText(buf, typeface, clusterNames[i], cx, 282.0, 14.5, [0.96, 0.98, 1.0, 1.0], "center", 0.2);
             GaugeComponents.appendText(
                 buf, typeface, sel ? "Active cluster" : "Tap to apply",
-                cx, 326.0, 12.5, sel ? accent : [0.60, 0.68, 0.80, 0.9], "center", 0.2);
+                cx, 312.0, 12.0, sel ? accent : [0.60, 0.68, 0.80, 0.9], "center", 0.2);
         }
 
-        appendRowSettingContainer(buf, typeface, 640.0, 468.0, 1224.0, 92.0, "Material You dynamic color", "Applies across Android status pills, switches, sliders & cabin LEDs");
+        appendRowSettingContainer(buf, typeface, 640.0, 444.0, 1224.0, 92.0, "Material You dynamic color", "Applies across Android status pills, switches, sliders & cabin LEDs");
         for (let sw = 0; sw < 5; sw++)
         {
             const swCmd  = HmiCommand.SelectAmbientSwatch0 + sw;
             const swTint = GraphicalInterfaceWidgets.queryAmbientAccentTint(sw);
             const swCx   = 920.0 + sw * 68.0;
-            GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, swCmd, swCx, 468.0, 54.0, 54.0);
+            GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, swCmd, swCx, 444.0, 54.0, 54.0);
             if (config.cabinAmbientColorIndex === sw)
             {
                 GaugeComponents.appendCircularArc(buf, {
-                    centerX: swCx, centerY: 468.0, innerRadiusPx: 21.0, outerRadiusPx: 24.0,
+                    centerX: swCx, centerY: 444.0, innerRadiusPx: 21.0, outerRadiusPx: 24.0,
                     startAngleRad: 0.0, sweepAngleRad: 2.0 * kPi, roundCaps: false,
                     startColor: [0.97, 0.99, 1.0, 1.0], endColor: [0.97, 0.99, 1.0, 1.0],
                 });
             }
             GaugeComponents.appendRoundedPanel(buf, {
-                centerX: swCx, centerY: 468.0, widthPx: 36.0, heightPx: 36.0, cornerRadiusPx: 18.0,
+                centerX: swCx, centerY: 444.0, widthPx: 36.0, heightPx: 36.0, cornerRadiusPx: 18.0,
                 primaryColor: swTint, secondaryColor: swTint,
             });
         }
 
+        const wallNames = ["Aurora Obsidian", "Cobalt Silk", "Ember Sunset", "Emerald Slate"];
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.ToggleWindshieldHud, {
+            centerX: 256.0, centerY: 572.0, widthPx: 340.0, heightPx: 46.0,
+            labelText: config.windshieldHudEnabled ? "AR Windshield HUD: Enabled" : "AR Windshield HUD: Off",
+            selectedActive: config.windshieldHudEnabled, accentTint: accent,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemCycleWallpaper, {
+            centerX: 640.0, centerY: 572.0, widthPx: 340.0, heightPx: 46.0,
+            labelText: `Wallpaper: ${wallNames[(config.osWallpaperIndex ?? 0) % 4]}`,
+            hoveredFocus: config.hoveredCommand === HmiCommand.SystemCycleWallpaper, accentTint: accent,
+        });
         GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.ThemeCycleDashWidgets, {
-            centerX: 640.0, centerY: 598.0, widthPx: 320.0, heightPx: 46.0,
-            labelText: "Cycle passenger dashboard complication",
+            centerX: 1024.0, centerY: 572.0, widthPx: 340.0, heightPx: 46.0,
+            labelText: `Dashboard Widget Layout #${(config.widgetLayout ?? 0) + 1}`,
             hoveredFocus: config.hoveredCommand === HmiCommand.ThemeCycleDashWidgets, accentTint: accent,
         });
     }
@@ -2839,5 +3510,474 @@ export class CenterConsoleHmiEncoder
         GaugeComponents.appendText(buf, typeface, "Privacy & Support", 1002.0, 636.0, 8.8, subtleText, "left", 0.08);
 
         buf.popClipRegion();
+    }
+
+    // ============================================================================================================
+    //                      ANDROID OS LIFECYCLE (BOOT, LOCK SCREEN, SCREENSAVER, CONTROL CENTRE)
+    // ============================================================================================================
+
+    encodeBootSequenceOverlay(buf, typeface, config, accent)
+    {
+        const t = Math.max(0.0, Math.min(2.65, config.bootElapsedSec ?? 0.0));
+        const prog01 = Math.min(1.0, t / 2.35);
+        const fadeOut = (t > 2.25) ? Math.max(0.0, 1.0 - (t - 2.25) / 0.40) : 1.0;
+
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 360.0, widthPx: 1280.0, heightPx: 720.0, cornerRadiusPx: 0.0,
+            primaryColor: [0.018, 0.020, 0.028, 1.0], secondaryColor: [0.010, 0.012, 0.018, 1.0],
+        });
+
+        // Expanding glowing Automotive OS emblem rings
+        const ringPulse = Math.min(1.0, t * 1.4);
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: 640.0, centerY: 286.0, innerRadiusPx: 42.0 * ringPulse, outerRadiusPx: 48.0 * ringPulse,
+            startAngleRad: (t * 2.2), sweepAngleRad: Math.PI * 1.45, roundCaps: true,
+            haloRadiusPx: 14.0, startColor: accent, endColor: [0.36, 0.84, 1.0, fadeOut],
+        });
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: 640.0, centerY: 286.0, innerRadiusPx: 24.0 * ringPulse, outerRadiusPx: 28.0 * ringPulse,
+            startAngleRad: (-t * 2.8), sweepAngleRad: Math.PI * 1.2, roundCaps: true,
+            startColor: [0.96, 0.98, 1.0, 0.9 * fadeOut], endColor: accent,
+        });
+
+        GaugeComponents.appendText(buf, typeface, "FRONTIER", 640.0, 384.0, 34.0, [0.96, 0.98, 1.0, fadeOut], "center", 0.5);
+        GaugeComponents.appendText(buf, typeface, "ANDROID AUTOMOTIVE OS  |  CONTROLVEHICLE CORE 14", 640.0, 422.0, 12.0, [accent[0], accent[1], accent[2], 0.92 * fadeOut], "center", 0.3);
+
+        // Animated progress bar
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 472.0, widthPx: 280.0, heightPx: 6.0, cornerRadiusPx: 3.0,
+            primaryColor: [0.14, 0.16, 0.22, 0.9], secondaryColor: [0.14, 0.16, 0.22, 0.9],
+        });
+        const fillW = Math.max(12.0, 280.0 * prog01);
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 500.0 + 0.5 * fillW, centerY: 472.0, widthPx: fillW, heightPx: 6.0, cornerRadiusPx: 3.0,
+            haloRadiusPx: 6.0, primaryColor: accent, secondaryColor: [0.40, 0.86, 1.0, fadeOut],
+        });
+        GaugeComponents.appendText(buf, typeface, "Initializing 3D Chassis Telemetry & Cockpit Slang Pipeline...", 640.0, 504.0, 11.5, [0.58, 0.65, 0.76, 0.85 * fadeOut], "center", 0.15);
+
+        // Tap anywhere to skip boot
+        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SystemWakeFromScreensaver, 640.0, 360.0, 1280.0, 720.0);
+    }
+
+    encodeWallpaperLockScreen(buf, typeface, reading, config, accent)
+    {
+        const swipeOffY = -(Math.max(0.0, Math.min(1.0, config.lockSwipeProgress01 ?? 0.0)) * 720.0);
+        const alphaScale = Math.max(0.1, 1.0 - (config.lockSwipeProgress01 ?? 0.0) * 0.85);
+
+        GraphicalInterfaceWidgets.appendAuroraSilkWallpaper(buf, 0.0, swipeOffY, 1280.0, 720.0, accent, config.osWallpaperIndex ?? 0);
+
+        // Top Lock Status & Padlock Emblem
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 68.0 + swipeOffY, widthPx: 22.0, heightPx: 18.0, cornerRadiusPx: 5.0,
+            borderThicknessPx: 2.0, primaryColor: [0.1, 0.12, 0.16, 0.4], secondaryColor: [0.95, 0.97, 1.0, alphaScale],
+        });
+        GaugeComponents.appendCircularArc(buf, {
+            centerX: 640.0, centerY: 59.0 + swipeOffY, innerRadiusPx: 5.5, outerRadiusPx: 7.5,
+            startAngleRad: -Math.PI, sweepAngleRad: Math.PI, roundCaps: true,
+            startColor: [0.95, 0.97, 1.0, alphaScale], endColor: [0.95, 0.97, 1.0, alphaScale],
+        });
+
+        // Large Centered Android 14 Lock Clock
+        GaugeComponents.appendText(buf, typeface, "10:24", 640.0, 152.0 + swipeOffY, 84.0, [0.98, 0.99, 1.0, alphaScale], "center", 0.5);
+        GaugeComponents.appendText(
+            buf, typeface,
+            `Mon, Nov 30  |  22 deg Clear  |  ${config.doorsLocked ? "Vehicle Locked" : "Vehicle Unlocked"}`,
+            640.0, 218.0 + swipeOffY, 15.0, [0.80, 0.88, 0.98, 0.92 * alphaScale], "center", 0.2);
+
+        // Synced Live Lock Screen Notification Cards
+        const mask = config.unreadNotificationMask ?? 0x03;
+        let cardY = 304.0 + swipeOffY;
+        if ((mask & 0x01) !== 0)
+        {
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: 640.0, centerY: cardY, widthPx: 520.0, heightPx: 74.0, cornerRadiusPx: 22.0,
+                primaryTint: [0.10, 0.12, 0.17, 0.86 * alphaScale], secondaryTint: [0.08, 0.095, 0.14, 0.92 * alphaScale],
+            });
+            GraphicalInterfaceWidgets.appendMessengerBrandSymbol(buf, 418.0, cardY, 14.0, [0.0, 0.52, 1.0, alphaScale]);
+            GaugeComponents.appendText(buf, typeface, "Messenger  |  Alamos Apartment", 452.0, cardY - 12.0, 13.5, [0.96, 0.98, 1.0, alphaScale], "left", 0.15);
+            GaugeComponents.appendText(buf, typeface, "Door's unlocked, come right up as soon as you park!", 452.0, cardY + 12.0, 11.5, [0.72, 0.78, 0.88, 0.9 * alphaScale], "left", 0.1);
+            cardY += 88.0;
+        }
+        if ((mask & 0x02) !== 0)
+        {
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: 640.0, centerY: cardY, widthPx: 520.0, heightPx: 74.0, cornerRadiusPx: 22.0,
+                primaryTint: [0.10, 0.12, 0.17, 0.86 * alphaScale], secondaryTint: [0.08, 0.095, 0.14, 0.92 * alphaScale],
+            });
+            GaugeComponents.appendRoundedPanel(buf, {
+                centerX: 418.0, centerY: cardY, widthPx: 28.0, heightPx: 28.0, cornerRadiusPx: 14.0,
+                primaryColor: [0.16, 0.82, 0.52, alphaScale], secondaryColor: [0.16, 0.82, 0.52, alphaScale],
+            });
+            GaugeComponents.appendText(
+                buf, typeface, `Frontier Vehicle Telemetry  |  ${Math.round(reading.estimatedRangeKm ?? 390)} km Range`,
+                452.0, cardY - 12.0, 13.5, [0.96, 0.98, 1.0, alphaScale], "left", 0.15);
+            GaugeComponents.appendText(
+                buf, typeface, `Tyres Nominal (2.5 bar)  |  Cabin ${config.driverCabinCelsius.toFixed(1)} deg C`,
+                452.0, cardY + 12.0, 11.5, [0.72, 0.78, 0.88, 0.9 * alphaScale], "left", 0.1);
+        }
+
+        // Swipe-Up Unlock Capsule & Bottom Gesture Handle
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemUnlockScreen, {
+            centerX: 640.0, centerY: 626.0 + swipeOffY, widthPx: 264.0, heightPx: 46.0,
+            labelText: "^  Swipe up or tap to unlock", filledPrimary: true,
+            hoveredFocus: config.hoveredCommand === HmiCommand.SystemUnlockScreen,
+            accentTint: accent, textScalePx: 13.0,
+        });
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 688.0 + swipeOffY, widthPx: 180.0, heightPx: 5.5, cornerRadiusPx: 2.75,
+            primaryColor: [0.95, 0.97, 1.0, 0.75 * alphaScale], secondaryColor: [0.95, 0.97, 1.0, 0.75 * alphaScale],
+        });
+    }
+
+    encodeScreensaverOverlay(buf, typeface, reading, config, accent)
+    {
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 360.0, widthPx: 1280.0, heightPx: 720.0, cornerRadiusPx: 0.0,
+            primaryColor: [0.006, 0.008, 0.012, 1.0], secondaryColor: [0.004, 0.005, 0.008, 1.0],
+        });
+        GaugeComponents.appendStudioMeshViewport(buf, 640.0, 390.0, 1080.0, 440.0, 0.0, true, 0.0);
+
+        GaugeComponents.appendText(buf, typeface, "10:24", 640.0, 112.0, 62.0, [0.84, 0.88, 0.96, 0.72], "center", 0.4);
+        GaugeComponents.appendText(
+            buf, typeface,
+            `Ambient OLED Standby  |  ${Math.round(reading.estimatedRangeKm ?? 390)} km Range  |  ${config.doorsLocked ? "Locked" : "Unlocked"}`,
+            640.0, 166.0, 13.0, [accent[0], accent[1], accent[2], 0.76], "center", 0.2);
+
+        GaugeComponents.appendText(buf, typeface, "Touch anywhere to wake", 640.0, 656.0, 13.0, [0.64, 0.72, 0.84, 0.65], "center", 0.2);
+        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SystemWakeFromScreensaver, 640.0, 360.0, 1280.0, 720.0);
+    }
+
+    encodeControlCentreShade(buf, typeface, reading, config, accent)
+    {
+        const s = Math.max(0.0, Math.min(1.0, config.controlCentreSlide01 ?? 1.0));
+        const shiftY = -(1.0 - s) * 620.0;
+
+        // Dimmed backdrop behind Control Centre (tap outside to close)
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 360.0, widthPx: 1280.0, heightPx: 720.0, cornerRadiusPx: 0.0,
+            primaryColor: [0.01, 0.014, 0.022, 0.68 * s], secondaryColor: [0.01, 0.014, 0.022, 0.68 * s],
+        });
+        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SystemCloseControlCentre, 640.0, 650.0, 1280.0, 140.0);
+
+        // Main Frosted Control Centre Sheet
+        GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+            centerX: 640.0, centerY: 304.0 + shiftY, widthPx: 1216.0, heightPx: 572.0, cornerRadiusPx: 30.0,
+            outlineThicknessPx: 1.2,
+            primaryTint: [0.075, 0.088, 0.124, 0.96], secondaryTint: [0.052, 0.062, 0.090, 0.98],
+        });
+
+        GaugeComponents.appendText(buf, typeface, "10:24  |  Mon, Nov 30", 72.0, 64.0 + shiftY, 17.5, [0.96, 0.98, 1.0, 1.0], "left", 0.2);
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemOpenOsSettings, {
+            centerX: 936.0, centerY: 64.0 + shiftY, widthPx: 146.0, heightPx: 34.0,
+            labelText: "OS Settings", accentTint: accent, textScalePx: 12.0,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemCloseControlCentre, {
+            centerX: 1106.0, centerY: 64.0 + shiftY, widthPx: 132.0, heightPx: 34.0,
+            labelText: "Close ^", filledPrimary: true, accentTint: accent, textScalePx: 12.0,
+        });
+
+        // Left Panel: Brightness & Media Volume Sliders + 6 Android Quick Tiles
+        appendRowSettingContainer(buf, typeface, 344.0, 140.0 + shiftY, 560.0, 70.0, "Display Brightness", `${Math.round((config.osBrightness01 ?? 0.94) * 100)}%`);
+        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SystemSliderBrightness, 464.0, 140.0 + shiftY, 270.0, 44.0);
+        GraphicalInterfaceWidgets.appendContinuousSlider(buf, {
+            centerX: 464.0, centerY: 140.0 + shiftY, trackWidthPx: 256.0,
+            normalizedFraction01: config.osBrightness01 ?? 0.94, activeTrackTint: [1.0, 0.84, 0.36, 1.0],
+        });
+
+        appendRowSettingContainer(buf, typeface, 344.0, 224.0 + shiftY, 560.0, 70.0, "Media & Cabin Audio", `${Math.round((config.osMediaVolume01 ?? 0.74) * 100)}%`);
+        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SystemSliderMediaVol, 464.0, 224.0 + shiftY, 270.0, 44.0);
+        GraphicalInterfaceWidgets.appendContinuousSlider(buf, {
+            centerX: 464.0, centerY: 224.0 + shiftY, trackWidthPx: 256.0,
+            normalizedFraction01: config.osMediaVolume01 ?? 0.74, activeTrackTint: accent,
+        });
+
+        const tiles = [
+            { cmd: HmiCommand.SystemToggleWifi,        lbl: config.osWifiEnabled ? "Wi-Fi: Frontier 5G" : "Wi-Fi: Off",   on: config.osWifiEnabled },
+            { cmd: HmiCommand.SystemToggleBluetooth,   lbl: config.osBluetoothEnabled ? "Bluetooth: Connected" : "BT Off", on: config.osBluetoothEnabled },
+            { cmd: HmiCommand.CycleHeadlampMode,       lbl: ["Lights: Off", "Lights: Low", "Lights: Matrix", "Lights: Laser"][(config.headlampMode ?? 2) % 4], on: (config.headlampMode ?? 2) > 0 },
+            { cmd: HmiCommand.SensorsToggleLocks,      lbl: config.doorsLocked ? "Doors: Locked" : "Doors: Unlocked",    on: !config.doorsLocked },
+            { cmd: HmiCommand.SystemTriggerScreensaver,lbl: "Sleep / Screensaver",                                        on: false },
+            { cmd: HmiCommand.SystemLockScreenNow,     lbl: "Lock Screen",                                                on: false },
+        ];
+        for (let i = 0; i < tiles.length; i++)
+        {
+            const col = i % 2;
+            const row = Math.floor(i / 2);
+            const t = tiles[i];
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, t.cmd, {
+                centerX: 200.0 + col * 288.0, centerY: 312.0 + row * 68.0 + shiftY,
+                widthPx: 272.0, heightPx: 54.0, labelText: t.lbl,
+                filledPrimary: t.on, accentTint: accent, textScalePx: 13.0,
+            });
+        }
+
+        // Right Panel: Now Playing + Live Notifications
+        const trk = kAudioPlaylist[(config.mediaTrackIndex ?? 0) % kAudioPlaylist.length];
+        GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+            centerX: 932.0, centerY: 176.0 + shiftY, widthPx: 556.0, heightPx: 142.0, cornerRadiusPx: 24.0,
+            primaryTint: [0.11, 0.13, 0.18, 0.96], secondaryTint: [0.08, 0.095, 0.14, 0.96], elevatedShadow: false,
+        });
+        GaugeComponents.appendText(buf, typeface, `${trk.title}  -  ${trk.artist}`, 682.0, 140.0 + shiftY, 15.0, [0.97, 0.98, 1.0, 1.0], "left", 0.2);
+        GraphicalInterfaceWidgets.appendSymmetricSoundwaveStrip(buf, 830.0, 196.0 + shiftY, 290.0, 36.0, reading.elapsedSeconds ?? 0.0, config.mediaPlaying && !config.mediaMuted, accent);
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.MediaPlayPause, {
+            centerX: 1054.0, centerY: 196.0 + shiftY, widthPx: 94.0, heightPx: 38.0,
+            labelText: config.mediaPlaying ? "Pause" : "Play", filledPrimary: true, accentTint: accent, textScalePx: 12.5,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.MediaNextTrack, {
+            centerX: 1152.0, centerY: 196.0 + shiftY, widthPx: 72.0, heightPx: 38.0,
+            labelText: ">|", accentTint: accent, textScalePx: 13.0,
+        });
+
+        // Notifications Stack
+        GaugeComponents.appendText(buf, typeface, "Notifications", 666.0, 274.0 + shiftY, 14.0, [0.76, 0.82, 0.92, 0.92], "left", 0.15);
+        const mask = config.unreadNotificationMask ?? 0x03;
+        let ny = 338.0 + shiftY;
+        if ((mask & 0x01) !== 0)
+        {
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: 932.0, centerY: ny, widthPx: 556.0, heightPx: 82.0, cornerRadiusPx: 22.0,
+                primaryTint: [0.11, 0.13, 0.18, 0.95], secondaryTint: [0.09, 0.105, 0.145, 0.95], elevatedShadow: false,
+            });
+            GraphicalInterfaceWidgets.appendMessengerBrandSymbol(buf, 696.0, ny, 14.0, [0.0, 0.52, 1.0, 1.0]);
+            GaugeComponents.appendText(buf, typeface, "Messenger: Alamos Apartment", 728.0, ny - 12.0, 13.5, [0.96, 0.98, 1.0, 1.0], "left", 0.15);
+            GaugeComponents.appendText(buf, typeface, "Door's unlocked, come right up as soon as you park!", 728.0, ny + 12.0, 11.2, [0.70, 0.76, 0.86, 0.9], "left", 0.1);
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemDismissNotif0, {
+                centerX: 1164.0, centerY: ny, widthPx: 68.0, heightPx: 32.0, labelText: "Clear", accentTint: accent, textScalePx: 11.0,
+            });
+            ny += 96.0;
+        }
+        if ((mask & 0x02) !== 0)
+        {
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: 932.0, centerY: ny, widthPx: 556.0, heightPx: 82.0, cornerRadiusPx: 22.0,
+                primaryTint: [0.11, 0.13, 0.18, 0.95], secondaryTint: [0.09, 0.105, 0.145, 0.95], elevatedShadow: false,
+            });
+            GaugeComponents.appendText(buf, typeface, "Vehicle Status: Paint & Firmware Ready", 682.0, ny - 12.0, 13.5, [0.96, 0.98, 1.0, 1.0], "left", 0.15);
+            GaugeComponents.appendText(buf, typeface, "All 4 TPMS sensors calibrated  |  800V Pack Ready", 682.0, ny + 12.0, 11.2, [0.70, 0.76, 0.86, 0.9], "left", 0.1);
+            GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemDismissNotif1, {
+                centerX: 1164.0, centerY: ny, widthPx: 68.0, heightPx: 32.0, labelText: "Clear", accentTint: accent, textScalePx: 11.0,
+            });
+        }
+        if (mask === 0)
+        {
+            GaugeComponents.appendText(buf, typeface, "No unread notifications", 932.0, 360.0 + shiftY, 13.5, [0.58, 0.64, 0.74, 0.85], "center", 0.15);
+        }
+
+        // Bottom Shade Handle Pill
+        GaugeComponents.appendRoundedPanel(buf, {
+            centerX: 640.0, centerY: 570.0 + shiftY, widthPx: 110.0, heightPx: 5.0, cornerRadiusPx: 2.5,
+            primaryColor: [0.78, 0.84, 0.94, 0.65], secondaryColor: [0.78, 0.84, 0.94, 0.65],
+        });
+    }
+
+    // ============================================================================================================
+    //                        SPECIALIZED CAR CONFIGURATOR APPS & ANDROID OS SETTINGS
+    // ============================================================================================================
+
+    encodeVehicleSensorsPage(buf, typeface, reading, config, accent)
+    {
+        GraphicalInterfaceWidgets.appendApplicationTopBar(
+            buf, this.hitRegions, typeface, 28.0, 48.0, 1224.0,
+            "Sensors, Doors & X-Ray Telemetry", "Ultrasonic Parktronic, door/latch locks, axle steering & cutaway scanline",
+            config.hoveredCommand === HmiCommand.AndroidNavigateBack, HmiCommand.AndroidNavigateBack, accent);
+
+        // Left Column: Door/Hood/Trunk Locks + X-Ray Scanline + Steer Controls
+        GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+            centerX: 214.0, centerY: 376.0, widthPx: 372.0, heightPx: 544.0, cornerRadiusPx: 26.0,
+            primaryTint: [0.086, 0.100, 0.138, 0.98], secondaryTint: [0.064, 0.074, 0.102, 0.98],
+        });
+
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SensorsToggleLocks, {
+            centerX: 214.0, centerY: 146.0, widthPx: 324.0, heightPx: 46.0,
+            labelText: config.doorsLocked ? "Central Locks: LOCKED" : "Central Locks: UNLOCKED",
+            filledPrimary: !config.doorsLocked, accentTint: accent, textScalePx: 13.5,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SensorsToggleHood, {
+            centerX: 130.0, centerY: 206.0, widthPx: 156.0, heightPx: 42.0,
+            labelText: config.hoodOpen ? "Frunk: Open" : "Frunk: Closed",
+            selectedActive: config.hoodOpen, accentTint: accent, textScalePx: 12.5,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SensorsToggleTrunk, {
+            centerX: 298.0, centerY: 206.0, widthPx: 156.0, heightPx: 42.0,
+            labelText: config.tailgateOpen ? "Tailgate: Open" : "Tailgate: Closed",
+            selectedActive: config.tailgateOpen, accentTint: accent, textScalePx: 12.5,
+        });
+
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SensorsToggleXrayScanline, {
+            centerX: 214.0, centerY: 266.0, widthPx: 324.0, heightPx: 44.0,
+            labelText: config.sensorXrayActive ? "X-Ray Cutaway Scanline: ACTIVE" : "Enable X-Ray Cutaway Scanline",
+            filledPrimary: config.sensorXrayActive, accentTint: [0.24, 0.84, 1.0, 1.0], textScalePx: 13.0,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SensorsToggleOverheadCam, {
+            centerX: 214.0, centerY: 322.0, widthPx: 324.0, heightPx: 40.0,
+            labelText: config.sensorOverheadMode ? "View: Overhead Radar" : "View: 3/4 Sensor Stage",
+            selectedActive: config.sensorOverheadMode, accentTint: accent, textScalePx: 12.5,
+        });
+
+        // Front & Rear Wheel Steering Sliders (physically turns 3D wheels on ControlVehicle!)
+        GaugeComponents.appendText(
+            buf, typeface, `Front Axle Steer: ${Math.round(config.studioFrontSteerDegrees ?? 0)} deg`,
+            54.0, 380.0, 13.0, [0.94, 0.96, 1.0, 0.96], "left", 0.15);
+        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SensorsSliderFrontSteer, 214.0, 412.0, 324.0, 40.0);
+        GraphicalInterfaceWidgets.appendContinuousSlider(buf, {
+            centerX: 214.0, centerY: 412.0, trackWidthPx: 312.0,
+            normalizedFraction01: ((config.studioFrontSteerDegrees ?? 0.0) + 32.0) / 64.0,
+            activeTrackTint: accent,
+        });
+
+        GaugeComponents.appendText(
+            buf, typeface, `Rear-Wheel Steer: ${Math.round(config.studioRearSteerDegrees ?? 0)} deg`,
+            54.0, 456.0, 13.0, [0.94, 0.96, 1.0, 0.96], "left", 0.15);
+        GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, HmiCommand.SensorsSliderRearSteer, 214.0, 488.0, 324.0, 40.0);
+        GraphicalInterfaceWidgets.appendContinuousSlider(buf, {
+            centerX: 214.0, centerY: 488.0, trackWidthPx: 312.0,
+            normalizedFraction01: ((config.studioRearSteerDegrees ?? 0.0) + 12.0) / 24.0,
+            activeTrackTint: [0.34, 0.88, 1.0, 1.0],
+        });
+
+        const alertModes = ["Park Alert: Quiet", "Park Alert: Balanced", "Park Alert: Sensitive"];
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SensorsCycleParkAlert, {
+            centerX: 214.0, centerY: 558.0, widthPx: 324.0, heightPx: 42.0,
+            labelText: alertModes[(config.parkAlertSensitivity ?? 1) % 3],
+            accentTint: accent, textScalePx: 12.5,
+        });
+        GaugeComponents.appendText(
+            buf, typeface, `Pitch ${(reading.pitchDegrees ?? 0.4).toFixed(1)} deg   |   Roll ${(reading.rollDegrees ?? -0.2).toFixed(1)} deg`,
+            214.0, 614.0, 12.5, [0.68, 0.76, 0.86, 0.92], "center", 0.15);
+
+        // Right 3D ControlVehicle Sensor & Ultrasonic Viewport
+        GaugeComponents.appendStudioMeshViewport(buf, 834.0, 322.0, 836.0, 436.0, 26.0, false, 0.14);
+        GaugeComponents.appendText(
+            buf, typeface, "3D ControlVehicle Ultrasonic Envelope  |  Drag 360 deg",
+            442.0, 128.0, 13.0, [0.92, 0.95, 1.0, 0.92], "left", 0.2);
+
+        // Bottom Telemetry Summary Strip
+        appendRowSettingContainer(buf, typeface, 834.0, 598.0, 836.0, 96.0, "Active ADAS & Ultrasonic Ring", "12 Ultrasonic Sonars + 4 Corner Radar + 360 Surround LiDAR Online");
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.LaunchTyreDiagnosticsApp, {
+            centerX: 1126.0, centerY: 598.0, widthPx: 212.0, heightPx: 42.0,
+            labelText: "Open Tyre TPMS ->", filledPrimary: true, accentTint: accent, textScalePx: 12.5,
+        });
+    }
+
+    encodeTyreDiagnosticsPage(buf, typeface, reading, config, accent)
+    {
+        GraphicalInterfaceWidgets.appendApplicationTopBar(
+            buf, this.hitRegions, typeface, 28.0, 48.0, 1224.0,
+            "Tyre Condition & TPMS Diagnostics", "Top-down 3D ControlVehicle wheel telemetry, carcass temp & tread depth",
+            config.hoveredCommand === HmiCommand.AndroidNavigateBack, HmiCommand.AndroidNavigateBack, accent);
+
+        // Center Top-Down 3D ControlVehicle Stage
+        GaugeComponents.appendStudioMeshViewport(buf, 640.0, 336.0, 560.0, 440.0, 28.0, false, 0.12);
+
+        const corners = [
+            { idx: 0, cmd: HmiCommand.TyreSelectFL, title: "Front Left",  cx: 186.0, cy: 222.0 },
+            { idx: 1, cmd: HmiCommand.TyreSelectFR, title: "Front Right", cx: 1094.0, cy: 222.0 },
+            { idx: 2, cmd: HmiCommand.TyreSelectRL, title: "Rear Left",   cx: 186.0, cy: 452.0 },
+            { idx: 3, cmd: HmiCommand.TyreSelectRR, title: "Rear Right",  cx: 1094.0, cy: 452.0 },
+        ];
+        const selIdx = (config.selectedTyreIndex ?? 0) % 4;
+        for (const c of corners)
+        {
+            const sel = selIdx === c.idx;
+            const bar = (config.tyrePressuresBar?.[c.idx] ?? 2.5);
+            const psi = Math.round(bar * 14.5038);
+            const tmp = Math.round(config.tyreTempsC?.[c.idx] ?? 40);
+            const trd = (config.tyreTreadMm?.[c.idx] ?? 6.6).toFixed(1);
+            const warn = bar < 2.1 || bar > 2.9;
+
+            GraphicalInterfaceWidgets.registerInteractiveZone(this.hitRegions, c.cmd, c.cx, c.cy, 308.0, 200.0);
+            GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+                centerX: c.cx, centerY: c.cy, widthPx: 308.0, heightPx: 200.0, cornerRadiusPx: 24.0,
+                outlineThicknessPx: sel ? 2.2 : 0.0,
+                primaryTint: sel ? [0.14, 0.18, 0.25, 0.98] : [0.09, 0.105, 0.145, 0.96],
+                secondaryTint: sel ? (warn ? [1.0, 0.38, 0.20, 1.0] : accent) : [0.075, 0.09, 0.125, 0.96],
+            });
+            GaugeComponents.appendText(buf, typeface, c.title, c.cx - 126.0, c.cy - 68.0, 15.0, [0.96, 0.98, 1.0, 1.0], "left", 0.2);
+            GaugeComponents.appendText(
+                buf, typeface, `${bar.toFixed(1)} bar`,
+                c.cx - 126.0, c.cy - 20.0, 32.0, warn ? [1.0, 0.44, 0.24, 1.0] : accent, "left", 0.3);
+            GaugeComponents.appendText(
+                buf, typeface, `${psi} PSI   |   ${tmp} deg C`,
+                c.cx - 126.0, c.cy + 26.0, 13.5, [0.80, 0.86, 0.94, 0.94], "left", 0.15);
+            GaugeComponents.appendText(
+                buf, typeface, `Tread ${trd} mm  |  ${warn ? "Check Pressure" : "Grip Optimal"}`,
+                c.cx - 126.0, c.cy + 62.0, 12.0, warn ? [1.0, 0.56, 0.32, 1.0] : [0.36, 0.92, 0.66, 0.95], "left", 0.15);
+        }
+
+        // Bottom TPMS Pressure Adjustment & Calibration Dock
+        const selTitle = corners[selIdx].title;
+        GraphicalInterfaceWidgets.appendSurfaceContainer(buf, {
+            centerX: 640.0, centerY: 604.0, widthPx: 1216.0, heightPx: 76.0, cornerRadiusPx: 24.0,
+            primaryTint: [0.092, 0.108, 0.146, 0.98], secondaryTint: [0.068, 0.080, 0.112, 0.98],
+        });
+        GaugeComponents.appendText(
+            buf, typeface, `Selected Corner: ${selTitle} (${config.tyrePressuresBar[selIdx].toFixed(1)} bar)`,
+            64.0, 604.0, 14.5, [0.96, 0.98, 1.0, 1.0], "left", 0.2);
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.TyreAdjustPressureDown, {
+            centerX: 688.0, centerY: 604.0, widthPx: 148.0, heightPx: 42.0,
+            labelText: "- 0.1 bar", accentTint: accent, textScalePx: 13.0,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.TyreAdjustPressureUp, {
+            centerX: 856.0, centerY: 604.0, widthPx: 148.0, heightPx: 42.0,
+            labelText: "+ 0.1 bar", accentTint: accent, textScalePx: 13.0,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.TyreResetCalibration, {
+            centerX: 1086.0, centerY: 604.0, widthPx: 236.0, heightPx: 42.0,
+            labelText: "Calibrate All TPMS", filledPrimary: true, accentTint: accent, textScalePx: 13.0,
+        });
+    }
+
+    encodeOsSettingsPage(buf, typeface, config, accent)
+    {
+        GraphicalInterfaceWidgets.appendApplicationTopBar(
+            buf, this.hitRegions, typeface, 28.0, 48.0, 1224.0,
+            "Android OS Settings", "Animations, micro-interactions, wallpapers, screensaver & boot sequence",
+            config.hoveredCommand === HmiCommand.AndroidNavigateBack, HmiCommand.AndroidNavigateBack, accent);
+
+        const animLabels = ["Off (Instant)", "1.0x Normal", "1.6x Snappy", "0.6x Cinematic"];
+        appendRowSettingContainer(buf, typeface, 640.0, 152.0, 1224.0, 82.0, "Window & Transition Animation Scale", "Controls spring velocity for Control Centre, Home pages & Paint wave");
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemCycleAnimSpeed, {
+            centerX: 1086.0, centerY: 152.0, widthPx: 260.0, heightPx: 44.0,
+            labelText: animLabels[(config.osAnimSpeedMode ?? 1) % 4],
+            filledPrimary: true, accentTint: accent, textScalePx: 13.5,
+        });
+
+        appendRowSettingContainer(buf, typeface, 640.0, 248.0, 1224.0, 82.0, "Micro-Animations & Spring Physics", "Interactive capsule overshoot, icon hover scale & soundwave ripple");
+        GraphicalInterfaceWidgets.appendToggleSwitch(buf, this.hitRegions, HmiCommand.SystemToggleMicroAnim, {
+            centerX: 1176.0, centerY: 248.0,
+            engagedActive: config.osMicroAnimEnabled !== false,
+            hoveredFocus: config.hoveredCommand === HmiCommand.SystemToggleMicroAnim,
+            activeTrackTint: accent,
+        });
+
+        const wallNames = ["Aurora Obsidian", "Cobalt Silk", "Ember Sunset", "Emerald Slate"];
+        appendRowSettingContainer(buf, typeface, 640.0, 344.0, 1224.0, 82.0, "Lock Screen & Home Wallpaper", "Applies across Lock Screen, Home Hero Stage & App Drawer");
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemCycleWallpaper, {
+            centerX: 1086.0, centerY: 344.0, widthPx: 260.0, heightPx: 44.0,
+            labelText: wallNames[(config.osWallpaperIndex ?? 0) % 4],
+            selectedActive: true, accentTint: accent, textScalePx: 13.5,
+        });
+
+        const saverLabels = ["Never", "30 Seconds", "2 Minutes"];
+        appendRowSettingContainer(buf, typeface, 640.0, 440.0, 1224.0, 82.0, "Ambient OLED Screensaver Timeout", "Enters low-power 3D overhead silhouette mode after inactivity");
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemCycleScreensaverTime, {
+            centerX: 1086.0, centerY: 440.0, widthPx: 260.0, heightPx: 44.0,
+            labelText: saverLabels[(config.osScreensaverTimeoutMode ?? 1) % 3],
+            selectedActive: (config.osScreensaverTimeoutMode ?? 1) > 0, accentTint: accent, textScalePx: 13.5,
+        });
+
+        // Quick Lifecycle Action Buttons
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemTriggerScreensaver, {
+            centerX: 232.0, centerY: 560.0, widthPx: 360.0, heightPx: 50.0,
+            labelText: "Start Screensaver Now", accentTint: accent, textScalePx: 14.0,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemLockScreenNow, {
+            centerX: 640.0, centerY: 560.0, widthPx: 360.0, heightPx: 50.0,
+            labelText: "Show Wallpaper Lock Screen", accentTint: accent, textScalePx: 14.0,
+        });
+        GraphicalInterfaceWidgets.appendCommandCapsule(buf, this.hitRegions, typeface, HmiCommand.SystemReplayBoot, {
+            centerX: 1048.0, centerY: 560.0, widthPx: 360.0, heightPx: 50.0,
+            labelText: "Replay OS Boot Sequence", filledPrimary: true, accentTint: accent, textScalePx: 14.0,
+        });
     }
 }

@@ -33,8 +33,8 @@ enum class HmiPageCategory : uint8_t
     CabinClimate          = 2u,  // Dual-zone cabin temperature, animated Bezier cabin air streams, seat heat & HUD setup
     CameraTelemetry       = 3u,  // Zero-readback GPU camera viewport + Ackermann Bezier guidelines + 4-ch oscilloscope
     MediaAcoustics        = 4u,  // Spinning vinyl LP, FM/DAB radio tuner, 24-band spectrum & 2D cabin soundstage
-    AppLauncherHome       = 5u,  // Full-bleed Android Material You tablet home screen, widgets & 12 squircle apps
-    VehicleCustomizerApp  = 6u,  // Interactive Android Car Settings: Lights, Air Suspension & Seating Arrangement
+    AppLauncherHome       = 5u,  // Full-bleed Android Material You tablet home screen, widgets & 16 squircle apps
+    VehicleCustomizerApp  = 6u,  // Interactive Android Car Settings: Lights, Air Suspension, Seating & Paint Finish
     EditorialFeedApp      = 7u,  // Interactive Android Discover Magazine & Feed reader with direct story selection
     ApplicationMarketApp  = 8u,  // Interactive Android Play Market with live animated download/install progress
     ArcadeRacerApp        = 9u,  // Playable 60-FPS 3-lane Apex GT Rush game with direct lane & nitro touch controls
@@ -42,7 +42,19 @@ enum class HmiPageCategory : uint8_t
     TelemetryStorageApp   = 11u, // Android Files browser for Drive Recorder, ECU Dyno Logs & Lossless Media
     RecentAppsOverview    = 12u, // Android Recents multitasking app switcher overview
     MessagingChatApp      = 13u, // 3-Column Messenger Conversation, Group Call & Shared Gallery App
-    Count                 = 14u,
+    VehicleSensorsApp     = 14u, // X-Ray Chassis Scanner, Radar Cones, Doors/Trunk & 4-Wheel Steer Angles
+    TyreDiagnosticsApp    = 15u, // 4-Corner Tyre TPMS, Tread Thermal Readout, PSI Calibration & 3D Wheel Focus
+    OsSettingsApp         = 16u, // Android 14 Vehicle OS Display, Sound, Wallpaper, Screensaver & Security
+    Count                 = 17u,
+};
+
+enum class OsLifecyclePhase : uint8_t
+{
+    Boot        = 0u,
+    LockScreen  = 1u,
+    Active      = 2u,
+    Screensaver = 3u,
+    Count       = 4u,
 };
 
 enum class VehicleCustomizerSection : uint8_t
@@ -50,7 +62,8 @@ enum class VehicleCustomizerSection : uint8_t
     ExteriorCabinLighting = 0u,
     AdaptiveAirSuspension = 1u,
     CabinSeatingLayout    = 2u,
-    Count                 = 3u,
+    ExteriorPaintFinish   = 3u,
+    Count                 = 4u,
 };
 
 enum class ExteriorHeadlampMode : uint8_t
@@ -263,6 +276,53 @@ enum class HmiTouchCommand : uint8_t
     MessengerToggleVoiceCall   = 130u,
     MessengerToggleVideoCall   = 131u,
     MessengerCyclePhotoOffset  = 132u,
+    SystemUnlockScreen         = 141u,
+    SystemLockScreenNow        = 142u,
+    SystemReplayBoot           = 143u,
+    SystemToggleControlShade   = 144u,
+    SystemWakeScreensaver      = 145u,
+    SystemTriggerScreensaver   = 146u,
+    SystemSelectHomePage0      = 147u,
+    SystemSelectHomePage1      = 148u,
+    SystemSelectHomePage2      = 149u,
+    SystemOpenOsSettings       = 150u,
+    SystemCycleWallpaper       = 151u,
+    SystemCycleAnimSpeed       = 152u,
+    SystemToggleMicroAnims     = 153u,
+    SystemCycleScreensaverTime = 154u,
+    SelectCustomizerPaint      = 155u,
+    SelectPaintPreset0         = 156u,
+    SelectPaintPreset1         = 157u,
+    SelectPaintPreset2         = 158u,
+    SelectPaintPreset3         = 159u,
+    SelectPaintPreset4         = 160u,
+    SelectPaintPreset5         = 161u,
+    SelectPaintPreset6         = 162u,
+    SelectPaintPreset7         = 163u,
+    LaunchVehicleSensorsApp    = 164u,
+    SensorsToggleXrayScan      = 165u,
+    SensorsToggleOverheadView  = 166u,
+    SensorsToggleDoorsLock     = 167u,
+    SensorsToggleFrunkLatch    = 168u,
+    SensorsToggleTailgateLatch = 169u,
+    SensorsCycleParkAlert      = 170u,
+    LaunchTyreDiagnosticsApp   = 171u,
+    TyreSelectCorner0          = 172u,
+    TyreSelectCorner1          = 173u,
+    TyreSelectCorner2          = 174u,
+    TyreSelectCorner3          = 175u,
+    TyrePressureDecrease       = 176u,
+    TyrePressureIncrease       = 177u,
+    TyreResetCalibration       = 178u,
+    DynamicsSelectGearPark     = 179u,
+    DynamicsSelectGearReverse  = 180u,
+    DynamicsSelectGearNeutral  = 181u,
+    DynamicsSelectGearDrive    = 182u,
+    DynamicsCycleRegenLevel    = 183u,
+    DynamicsCycleSteerWeight   = 184u,
+    AppearanceHudUp            = 185u,
+    AppearanceHudDown          = 186u,
+    LaunchPaintFinishApp       = 187u,
 };
 
 enum class HudTouchCommand : uint8_t
@@ -437,6 +497,43 @@ struct HmiInteractiveConfiguration
     bool                       MessengerVoiceCallActive = false;
     bool                       MessengerVideoCallActive = false;
     float                      MessengerCallTimerSec    = 0.0f;
+
+    // Android 14 Vehicle OS & 6-App Configurator Suite
+    OsLifecyclePhase           LifecyclePhase           = OsLifecyclePhase::Active;
+    float                      BootProgress01           = 1.0f;
+    float                      LockSwipeProgress01      = 0.0f;
+    bool                       ControlShadeOpen         = false;
+    float                      ControlShadeSlide01      = 0.0f;
+    float                      OsBrightness01           = 0.88f;
+    float                      OsMediaVolume01          = 0.72f;
+    uint8_t                    OsWallpaperIndex         = 0u;
+    uint8_t                    OsAnimSpeedIndex         = 1u;
+    bool                       OsMicroAnimsEnabled      = true;
+    uint8_t                    OsScreensaverTimeIndex   = 1u;
+    float                      OsIdleSeconds            = 0.0f;
+    uint8_t                    HomePageIndex            = 0u;
+
+    uint8_t                    PaintFinishIndex         = 0u;
+    uint8_t                    PreviousPaintFinishIndex = 0u;
+    std::array<float, 3u>      PaintWaveOriginMeters    { 0.0f, 0.35f, 0.0f };
+    float                      PaintWaveRadiusMeters    = 12.0f;
+    bool                       PaintWaveActive          = false;
+
+    bool                       DoorsLocked              = true;
+    bool                       FrunkOpen                = false;
+    bool                       TailgateOpen             = false;
+    bool                       SensorXrayActive         = true;
+    bool                       SensorOverheadActive     = false;
+    float                      SensorScanlineX          = -2.4f;
+    float                      FrontAxleSteerDegrees    = 0.0f;
+    float                      RearAxleSteerDegrees     = 0.0f;
+    uint8_t                    ParkAlertSensitivity     = 1u;
+
+    uint8_t                    SelectedTyreCorner       = 0u;
+    std::array<float, 4u>      TyreTargetPressuresBar   { 2.5f, 2.5f, 2.7f, 2.7f };
+    int32_t                    SelectedGearOverride     = 0;
+    uint8_t                    RegenLevel               = 1u;
+    uint8_t                    SteeringWeightIndex      = 1u;
 };
 
 struct VehicleInstrumentReading

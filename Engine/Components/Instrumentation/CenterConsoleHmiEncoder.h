@@ -134,6 +134,30 @@ private:
         const VehicleInstrumentReading&    Reading,
         const HmiInteractiveConfiguration& Configuration);
 
+    void EncodeVehicleSensorsPage(
+        InstrumentPrimitiveBuffer&         OutBuffer,
+        const ProceduralTypefaceSheet&     Typeface,
+        const VehicleInstrumentReading&    Reading,
+        const HmiInteractiveConfiguration& Configuration);
+
+    void EncodeTyreDiagnosticsPage(
+        InstrumentPrimitiveBuffer&         OutBuffer,
+        const ProceduralTypefaceSheet&     Typeface,
+        const VehicleInstrumentReading&    Reading,
+        const HmiInteractiveConfiguration& Configuration);
+
+    void EncodeOsSettingsPage(
+        InstrumentPrimitiveBuffer&         OutBuffer,
+        const ProceduralTypefaceSheet&     Typeface,
+        const VehicleInstrumentReading&    Reading,
+        const HmiInteractiveConfiguration& Configuration);
+
+    void EncodeControlShadeOverlay(
+        InstrumentPrimitiveBuffer&         OutBuffer,
+        const ProceduralTypefaceSheet&     Typeface,
+        const VehicleInstrumentReading&    Reading,
+        const HmiInteractiveConfiguration& Configuration);
+
     DampedScalarMotion          PageSlideMotion_     {};
     DampedScalarMotion          ArcadeLaneMotion_    {};
     std::vector<TouchHitRegion> HitRegions_          {};

@@ -40,11 +40,13 @@ class TabletHmiStandaloneApp
 
         this.typeface      = new ProceduralTypefaceSheet();
         this.hmiEncoder    = new CenterConsoleHmiEncoder();
-        this.hmiBuffer     = new InstrumentPrimitiveBuffer(4096);
+        this.hmiBuffer     = new InstrumentPrimitiveBuffer(8192);
         this.hmiBuffer.configureSurface(1280, 720);
         this.simulator     = new VehicleDynamicsSimulator();
         this.vehicleStudio = new VehicleStudioShowcase(this.gl, 1024, 576);
         this.orbitDrag     = null;
+        this.gestureDrag   = null;
+        this.paintDrag     = null;
 
         this.uploadedFontRev    = -1;
         this.customFontRegistry = [];
@@ -79,6 +81,7 @@ class TabletHmiStandaloneApp
         if (params.has("app"))
         {
             const rawApp = params.get("app");
+            this.config.osLifecycleMode = "active";
             if (rawApp && rawApp.toLowerCase() === "messenger")
             {
                 this.config.activePage = HmiPageId.MessagingChatApp;
@@ -86,25 +89,39 @@ class TabletHmiStandaloneApp
             else
             {
                 const appNum = Number(rawApp);
-                if (!Number.isNaN(appNum) && appNum >= 0 && appNum <= 13)
+                if (!Number.isNaN(appNum) && appNum >= 0 && appNum <= 16)
                     this.config.activePage = appNum;
             }
         }
         if (params.get("drawer") === "1")
         {
+            this.config.osLifecycleMode     = "active";
             this.config.launcherAllAppsOpen = true;
+            this.config.homePageIndex       = 1;
         }
         if (params.has("sub"))
         {
+            this.config.osLifecycleMode   = "active";
             this.config.customizerSection = Number(params.get("sub")) || 0;
         }
         if (params.has("game"))
         {
+            this.config.osLifecycleMode    = "active";
             this.config.arcadeSelectedGame = Math.max(0, Math.min(2, Number(params.get("game")) || 0));
         }
         if (params.get("bounce") === "1")
         {
             this.config.suspensionBounceDemoActive = true;
+        }
+        if (params.get("boot") === "0")
+        {
+            this.config.osLifecycleMode = "active";
+        }
+        if (params.has("os"))
+        {
+            const mode = params.get("os");
+            if (mode === "boot" || mode === "lock" || mode === "active" || mode === "screensaver")
+                this.config.osLifecycleMode = mode;
         }
     }
 
@@ -153,7 +170,7 @@ class TabletHmiStandaloneApp
         this.vbo = gl.createBuffer();
         gl.bindVertexArray(this.vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-        gl.bufferData(gl.ARRAY_BUFFER, 4096 * 96, gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, 8192 * 96, gl.DYNAMIC_DRAW);
         for (let loc = 0; loc < 6; loc++)
         {
             gl.enableVertexAttribArray(loc);
@@ -235,17 +252,78 @@ class TabletHmiStandaloneApp
 
         const isInsideStudioStage = (u, v) => {
             const px = u * 1280.0, py = v * 720.0;
-            if (this.config.activePage === HmiPageId.AppLauncherHome && !this.config.launcherAllAppsOpen)
-                return py > 54.0 && py < 476.0;
+            if (this.config.osLifecycleMode !== "active" || this.config.controlCentreOpen)
+                return false;
+            if (this.config.activePage === HmiPageId.AppLauncherHome)
+            {
+                const hp = this.config.launcherAllAppsOpen ? 1 : (this.config.homePageIndex ?? 0);
+                if (hp === 0) return py > 54.0 && py < 476.0;
+                if (hp === 2) return px > 48.0 && px < 636.0 && py > 84.0 && py < 414.0;
+            }
             if (this.config.activePage === HmiPageId.VehicleCustomizerApp)
-                return px > 304.0 && px < 1256.0 && py > 46.0 && py < 350.0;
+                return px > 304.0 && px < 1256.0 && py > 46.0 && py < 382.0;
             if (this.config.activePage === HmiPageId.CabinClimate)
                 return px > 28.0 && px < 1252.0 && py > 110.0 && py < 458.0;
+            if (this.config.activePage === HmiPageId.VehicleSensorsApp)
+                return px > 416.0 && px < 1252.0 && py > 104.0 && py < 540.0;
+            if (this.config.activePage === HmiPageId.TyreDiagnosticsApp)
+                return px > 360.0 && px < 920.0 && py > 116.0 && py < 556.0;
             return false;
         };
 
+        const isInsidePaintViewport = (px, py) => {
+            return (this.config.activePage === HmiPageId.VehicleCustomizerApp &&
+                    this.config.customizerSection === 3 &&
+                    px >= 304.0 && px <= 1256.0 && py >= 46.0 && py <= 382.0);
+        };
+
         this.canvas.addEventListener("pointermove", e => {
+            this.config.osIdleSeconds = 0.0;
             const { u, v } = uvFromEvent(e);
+            const px = u * 1280.0, py = v * 720.0;
+
+            // 1. Drag-and-Drop Paint Swatch Orb tracking
+            if (this.paintDrag && (e.buttons & 1) !== 0)
+            {
+                const dist = Math.hypot(px - this.paintDrag.startPx, py - this.paintDrag.startPy);
+                if (dist > 10.0) this.paintDrag.moved = true;
+                this.config.paintDragActive      = this.paintDrag.moved;
+                this.config.paintDragPresetIndex = this.paintDrag.presetIndex;
+                this.config.paintDragPx          = px;
+                this.config.paintDragPy          = py;
+                this.config.paintDragOverCar     = isInsidePaintViewport(px, py);
+                return;
+            }
+
+            // 2. Android Sliding Gestures (Lock Swipe-Up, Shade Pull-Down, Edge Back, Home Horizontal)
+            if (this.gestureDrag && (e.buttons & 1) !== 0)
+            {
+                const dx = px - this.gestureDrag.startPx;
+                const dy = py - this.gestureDrag.startPy;
+                if (Math.hypot(dx, dy) > 10.0) this.gestureDrag.moved = true;
+
+                if (this.gestureDrag.kind === "lock-up")
+                {
+                    this.config.lockSwipeProgress01 = Math.max(0.0, Math.min(1.0, -dy / 280.0));
+                }
+                else if (this.gestureDrag.kind === "shade-down")
+                {
+                    this.config.controlCentreSlide01 = Math.max(0.0, Math.min(1.0, dy / 260.0));
+                }
+                else if (this.gestureDrag.kind === "shade-up")
+                {
+                    this.config.controlCentreSlide01 = Math.max(0.0, Math.min(1.0, 1.0 + dy / 240.0));
+                }
+                else if (this.gestureDrag.kind === "edge-back")
+                {
+                    const inward = this.gestureDrag.side === 0 ? dx : -dx;
+                    this.config.edgeBackGestureSide       = this.gestureDrag.side;
+                    this.config.edgeBackGestureProgress01 = Math.max(0.0, Math.min(1.0, inward / 90.0));
+                }
+                return;
+            }
+
+            // 3. 3D ControlVehicle Turntable Orbit Drag
             if (this.orbitDrag && (e.buttons & 1) !== 0)
             {
                 const du = u - this.orbitDrag.startU;
@@ -253,7 +331,6 @@ class TabletHmiStandaloneApp
                 this.config.vehicleStudioYawRad = this.orbitDrag.baseYaw - du * 4.2;
                 if (this.config.activePage === HmiPageId.VehicleCustomizerApp && this.config.customizerSection === 1)
                 {
-                    // Vertical drag directly lifts & lowers the 3D ControlVehicle chassis (-45 mm .. +65 mm)!
                     this.config.suspensionBounceDemoActive = false;
                     this.config.rideHeightMillimeters = Math.max(-45.0, Math.min(65.0, this.orbitDrag.baseHeightMm - dv * 240.0));
                     this.config.rideHeightPreset = this.config.rideHeightMillimeters <= -15.0 ? 0 : (this.config.rideHeightMillimeters >= 15.0 ? 2 : 1);
@@ -275,6 +352,10 @@ class TabletHmiStandaloneApp
                 hit.command === HmiCommand.SliderSeatReclineScrub ||
                 hit.command === HmiCommand.SliderSeatSlideScrub ||
                 hit.command === HmiCommand.SliderMediaProgressScrub ||
+                hit.command === HmiCommand.SystemSliderBrightness ||
+                hit.command === HmiCommand.SystemSliderMediaVol ||
+                hit.command === HmiCommand.SensorsSliderFrontSteer ||
+                hit.command === HmiCommand.SensorsSliderRearSteer ||
                 hit.command === HmiCommand.SoundstagePadTouch))
             {
                 CenterConsoleHmiEncoder.applyTouchResult(hit, this.config);
@@ -282,12 +363,73 @@ class TabletHmiStandaloneApp
         });
 
         this.canvas.addEventListener("pointerdown", e => {
+            this.config.osIdleSeconds = 0.0;
             const { u, v } = uvFromEvent(e);
+            const px = u * 1280.0, py = v * 720.0;
+
+            if (this.config.osLifecycleMode === "boot")
+            {
+                this.config.osLifecycleMode = "lock";
+                return;
+            }
+            if (this.config.osLifecycleMode === "screensaver")
+            {
+                CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.SystemWakeFromScreensaver, this.config);
+                return;
+            }
+            if (this.config.osLifecycleMode === "lock")
+            {
+                this.gestureDrag = { kind: "lock-up", startPx: px, startPy: py, moved: false };
+                this.canvas.setPointerCapture?.(e.pointerId);
+                return;
+            }
+
+            // Edge Predictive Back Gesture (left or right screen bezel)
+            if (px < 26.0 || px > 1254.0)
+            {
+                this.gestureDrag = { kind: "edge-back", side: px < 26.0 ? 0 : 1, startPx: px, startPy: py, moved: false };
+                this.canvas.setPointerCapture?.(e.pointerId);
+                return;
+            }
+
+            // Top Status Bar Swipe-Down for Control Centre
+            if (py < 44.0 && !this.config.controlCentreOpen)
+            {
+                this.gestureDrag = { kind: "shade-down", startPx: px, startPy: py, moved: false };
+                this.canvas.setPointerCapture?.(e.pointerId);
+                return;
+            }
+
+            // Bottom Home/Recents Swipe-Up
+            if (py > 684.0 && !this.config.controlCentreOpen)
+            {
+                this.gestureDrag = { kind: "bottom-up", startPx: px, startPy: py, moved: false };
+                this.canvas.setPointerCapture?.(e.pointerId);
+                return;
+            }
+
             const hit = this.hmiEncoder.resolveTouch(u, v);
+
+            // Paint Swatch Drag-and-Drop initiation
+            if (hit.command >= HmiCommand.SelectPaintPreset0 && hit.command <= HmiCommand.SelectPaintPreset7)
+            {
+                this.paintDrag = {
+                    presetIndex: hit.command - HmiCommand.SelectPaintPreset0,
+                    startPx: px, startPy: py, moved: false,
+                };
+                this.canvas.setPointerCapture?.(e.pointerId);
+                return;
+            }
+
             if (hit.command !== HmiCommand.None)
             {
                 CenterConsoleHmiEncoder.applyTouchResult(hit, this.config);
                 this.syncPillButtons();
+            }
+            else if (this.config.controlCentreOpen)
+            {
+                this.gestureDrag = { kind: "shade-up", startPx: px, startPy: py, moved: false };
+                this.canvas.setPointerCapture?.(e.pointerId);
             }
             else if (isInsideStudioStage(u, v))
             {
@@ -300,9 +442,114 @@ class TabletHmiStandaloneApp
                 };
                 this.canvas.setPointerCapture?.(e.pointerId);
             }
+            else if (this.config.activePage === HmiPageId.AppLauncherHome)
+            {
+                this.gestureDrag = { kind: "home-horiz", startPx: px, startPy: py, moved: false };
+                this.canvas.setPointerCapture?.(e.pointerId);
+            }
         });
 
         this.canvas.addEventListener("pointerup", e => {
+            const { u, v } = uvFromEvent(e);
+            const px = u * 1280.0, py = v * 720.0;
+
+            if (this.paintDrag)
+            {
+                const pDrag = this.paintDrag;
+                this.paintDrag = null;
+                this.config.paintDragActive  = false;
+                this.config.paintDragOverCar = false;
+                this.canvas.releasePointerCapture?.(e.pointerId);
+
+                if (pDrag.moved && isInsidePaintViewport(px, py))
+                {
+                    const vpU = (px - 304.0) / 952.0;
+                    const vpV = (py - 46.0) / 336.0;
+                    const hit3D = this.vehicleStudio.projectViewportDropToVehicle3D(vpU, vpV);
+                    CenterConsoleHmiEncoder.triggerPaintWave(this.config, pDrag.presetIndex, hit3D);
+                }
+                else if (!pDrag.moved)
+                {
+                    CenterConsoleHmiEncoder.triggerPaintWave(this.config, pDrag.presetIndex);
+                }
+                return;
+            }
+
+            if (this.gestureDrag)
+            {
+                const g = this.gestureDrag;
+                this.gestureDrag = null;
+                this.canvas.releasePointerCapture?.(e.pointerId);
+                const dx = px - g.startPx;
+                const dy = py - g.startPy;
+
+                if (g.kind === "lock-up")
+                {
+                    if ((this.config.lockSwipeProgress01 ?? 0.0) > 0.24 || !g.moved)
+                    {
+                        const hit = this.hmiEncoder.resolveTouch(u, v);
+                        if (g.moved || hit.command === HmiCommand.SystemUnlockScreen)
+                            CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.SystemUnlockScreen, this.config);
+                        else
+                            this.config.lockSwipeProgress01 = 0.0;
+                    }
+                    else
+                    {
+                        this.config.lockSwipeProgress01 = 0.0;
+                    }
+                }
+                else if (g.kind === "shade-down")
+                {
+                    if (dy > 55.0 || !g.moved) this.config.controlCentreOpen = true;
+                }
+                else if (g.kind === "shade-up")
+                {
+                    if (dy < -48.0) this.config.controlCentreOpen = false;
+                }
+                else if (g.kind === "edge-back")
+                {
+                    if ((this.config.edgeBackGestureProgress01 ?? 0.0) > 0.45)
+                    {
+                        CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.AndroidNavigateBack, this.config);
+                        this.syncPillButtons();
+                    }
+                    this.config.edgeBackGestureProgress01 = 0.0;
+                }
+                else if (g.kind === "bottom-up")
+                {
+                    if (dy < -95.0)
+                    {
+                        CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.OpenRecentAppsOverview, this.config);
+                        this.syncPillButtons();
+                    }
+                    else if (dy < -32.0)
+                    {
+                        CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.OpenAppLauncherGrid, this.config);
+                        this.syncPillButtons();
+                    }
+                    else
+                    {
+                        const hit = this.hmiEncoder.resolveTouch(u, v);
+                        if (hit.command !== HmiCommand.None)
+                        {
+                            CenterConsoleHmiEncoder.applyTouchResult(hit, this.config);
+                            this.syncPillButtons();
+                        }
+                    }
+                }
+                else if (g.kind === "home-horiz")
+                {
+                    if (Math.abs(dx) > 65.0)
+                    {
+                        const cur = this.config.launcherAllAppsOpen ? 1 : (this.config.homePageIndex ?? 0);
+                        const next = dx < 0 ? Math.min(2, cur + 1) : Math.max(0, cur - 1);
+                        const cmds = [HmiCommand.SystemSelectHomePage0, HmiCommand.SystemSelectHomePage1, HmiCommand.SystemSelectHomePage2];
+                        CenterConsoleHmiEncoder.applyTouchResult(cmds[next], this.config);
+                    }
+                }
+                return;
+            }
+
             if (this.orbitDrag)
             {
                 this.orbitDrag = null;
@@ -310,11 +557,36 @@ class TabletHmiStandaloneApp
             }
         });
 
+        document.querySelectorAll("[data-os]").forEach(btn => {
+            btn.addEventListener("click", () => {
+                this.config.osIdleSeconds = 0.0;
+                const mode = btn.dataset.os;
+                if (mode === "boot")
+                    CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.SystemReplayBoot, this.config);
+                else if (mode === "lock")
+                    CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.SystemLockScreenNow, this.config);
+                else if (mode === "screensaver")
+                    CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.SystemTriggerScreensaver, this.config);
+                else if (mode === "shade")
+                {
+                    this.config.osLifecycleMode = "active";
+                    CenterConsoleHmiEncoder.applyTouchResult(HmiCommand.SystemToggleControlCentre, this.config);
+                }
+                this.syncPillButtons();
+            });
+        });
+
         document.querySelectorAll("[data-app]").forEach(btn => {
             btn.addEventListener("click", () => {
-                this.config.activePage = Number(btn.dataset.app);
+                this.config.osLifecycleMode   = "active";
+                this.config.controlCentreOpen = false;
+                this.config.osIdleSeconds     = 0.0;
+                this.config.activePage        = Number(btn.dataset.app);
                 if (btn.dataset.drawer !== undefined)
+                {
                     this.config.launcherAllAppsOpen = (btn.dataset.drawer === "1");
+                    this.config.homePageIndex = this.config.launcherAllAppsOpen ? 1 : 0;
+                }
                 if (btn.dataset.sub !== undefined)
                     this.config.customizerSection = Number(btn.dataset.sub);
                 this.syncPillButtons();

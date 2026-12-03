@@ -265,6 +265,38 @@ void CenterConsoleHmiEncoder::AdvanceApplicationTimeline(
         InOutConfiguration.SuspensionHeaveMeters += (GoalHeaveM - InOutConfiguration.SuspensionHeaveMeters) * Blend;
     }
 
+    // Android 14 OS Lifecycle, Expanding-Circle Paint Wave & X-Ray Sensor Scanline
+    if (InOutConfiguration.LifecyclePhase == OsLifecyclePhase::Boot)
+    {
+        InOutConfiguration.BootProgress01 = std::min(1.0f, InOutConfiguration.BootProgress01 + Dt * 0.42f);
+        if (InOutConfiguration.BootProgress01 >= 1.0f)
+        {
+            InOutConfiguration.LifecyclePhase = OsLifecyclePhase::LockScreen;
+        }
+    }
+
+    const float ShadeTarget = InOutConfiguration.ControlShadeOpen ? 1.0f : 0.0f;
+    InOutConfiguration.ControlShadeSlide01 += (ShadeTarget - InOutConfiguration.ControlShadeSlide01) * std::min(1.0f, Dt * 14.0f);
+
+    if (InOutConfiguration.PaintWaveActive)
+    {
+        InOutConfiguration.PaintWaveRadiusMeters += Dt * 6.4f;
+        if (InOutConfiguration.PaintWaveRadiusMeters >= 7.8f)
+        {
+            InOutConfiguration.PaintWaveActive          = false;
+            InOutConfiguration.PreviousPaintFinishIndex = InOutConfiguration.PaintFinishIndex;
+        }
+    }
+
+    if (InOutConfiguration.SensorXrayActive)
+    {
+        InOutConfiguration.SensorScanlineX += Dt * 2.15f;
+        if (InOutConfiguration.SensorScanlineX > 2.65f)
+        {
+            InOutConfiguration.SensorScanlineX = -2.65f;
+        }
+    }
+
     // Live 60-FPS 3-Game 3D ControlVehicle Motorsport Arcade Suite
     if (InOutConfiguration.ActivePage == HmiPageCategory::ArcadeRacerApp && !InOutConfiguration.ArcadeRoundOver)
     {
@@ -496,7 +528,8 @@ void CenterConsoleHmiEncoder::EncodeSurface(
     if (Configuration.ActivePage == HmiPageCategory::AppLauncherHome ||
         Configuration.ActivePage == HmiPageCategory::RecentAppsOverview)
     {
-        GraphicalInterfaceWidgets::AppendAuroraSilkWallpaper(OutBuffer, 0.0f, 0.0f, WidthF, HeightF, Accent);
+        GraphicalInterfaceWidgets::AppendAuroraSilkWallpaper(
+            OutBuffer, 0.0f, 0.0f, WidthF, HeightF, Accent, Configuration.OsWallpaperIndex);
     }
     else
     {
@@ -532,6 +565,15 @@ void CenterConsoleHmiEncoder::EncodeSurface(
             break;
         case HmiPageCategory::MessagingChatApp:
             EncodeMessagingChatPage(OutBuffer, Typeface, Reading, Configuration);
+            break;
+        case HmiPageCategory::VehicleSensorsApp:
+            EncodeVehicleSensorsPage(OutBuffer, Typeface, Reading, Configuration);
+            break;
+        case HmiPageCategory::TyreDiagnosticsApp:
+            EncodeTyreDiagnosticsPage(OutBuffer, Typeface, Reading, Configuration);
+            break;
+        case HmiPageCategory::OsSettingsApp:
+            EncodeOsSettingsPage(OutBuffer, Typeface, Reading, Configuration);
             break;
         case HmiPageCategory::RouteNavigation:
             EncodeRouteNavigationPage(OutBuffer, Typeface, Reading, Configuration);
@@ -600,6 +642,11 @@ void CenterConsoleHmiEncoder::EncodeSurface(
     NavBar.FanHovered           = (Configuration.HoveredCommand == HmiTouchCommand::FanSpeedStep);
     NavBar.AccentTint           = Accent;
     GraphicalInterfaceWidgets::AppendBottomNavigationDockBar(OutBuffer, HitRegions_, Typeface, NavBar);
+
+    if (Configuration.ControlShadeOpen || Configuration.ControlShadeSlide01 > 0.02f)
+    {
+        EncodeControlShadeOverlay(OutBuffer, Typeface, Reading, Configuration);
+    }
 }
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -622,21 +669,26 @@ void CenterConsoleHmiEncoder::EncodeAppLauncherPage(
         bool                 Notify;
     };
 
-    static constexpr std::array<HomeIconEntry, 12u> kHomeApps {{
+    static constexpr std::array<HomeIconEntry, 16u> kHomeApps {{
         // Row 0
         { ApplicationIconMotif::VehicleSliders,     "Car settings",    HmiTouchCommand::LaunchCarCustomizerApp,  false },
-        { ApplicationIconMotif::RoutePin,           "Maps",            HmiTouchCommand::SelectPageNavigation,    false },
-        { ApplicationIconMotif::PrismMarket,        "Play Store",      HmiTouchCommand::LaunchApplicationMarket, false },
-        { ApplicationIconMotif::EditorialLayers,    "Discover",        HmiTouchCommand::LaunchEditorialFeedApp,  true  },
-        { ApplicationIconMotif::ArcadeGamepad,      "Game center",     HmiTouchCommand::LaunchArcadeGameApp,     false },
-        { ApplicationIconMotif::HeadphoneAudio,     "Bluetooth music", HmiTouchCommand::SelectPageMedia,         false },
+        { ApplicationIconMotif::PaintPalette,       "Paint & Finish",  HmiTouchCommand::LaunchPaintFinishApp,    false },
+        { ApplicationIconMotif::RadarShield,        "Sensors",         HmiTouchCommand::LaunchVehicleSensorsApp, false },
+        { ApplicationIconMotif::TyreDiagnostic,     "Tyres & TPMS",    HmiTouchCommand::LaunchTyreDiagnosticsApp,false },
+        { ApplicationIconMotif::ChronoGauge,        "Performance",     HmiTouchCommand::SelectPageDynamics,      false },
+        { ApplicationIconMotif::AppearanceSwatches, "Cluster & HUD",   HmiTouchCommand::LaunchAppearanceApp,     false },
         // Row 1
         { ApplicationIconMotif::ClimateBreeze,      "Climate",         HmiTouchCommand::SelectPageClimate,       false },
-        { ApplicationIconMotif::MessengerBubble,    "Messenger",       HmiTouchCommand::LaunchMessagingApp,      true  },
-        { ApplicationIconMotif::AppearanceSwatches, "Themes",          HmiTouchCommand::LaunchAppearanceApp,     false },
-        { ApplicationIconMotif::FolderDirectory,    "Files",           HmiTouchCommand::LaunchStorageFilesApp,   false },
+        { ApplicationIconMotif::RoutePin,           "Maps",            HmiTouchCommand::SelectPageNavigation,    false },
         { ApplicationIconMotif::CameraAperture,     "Cameras",         HmiTouchCommand::SelectPageCamera,        false },
-        { ApplicationIconMotif::ChronoGauge,        "Performance",     HmiTouchCommand::SelectPageDynamics,      false },
+        { ApplicationIconMotif::HeadphoneAudio,     "Bluetooth music", HmiTouchCommand::SelectPageMedia,         false },
+        { ApplicationIconMotif::PrismMarket,        "Play Store",      HmiTouchCommand::LaunchApplicationMarket, false },
+        { ApplicationIconMotif::ArcadeGamepad,      "Game center",     HmiTouchCommand::LaunchArcadeGameApp,     false },
+        // Row 2
+        { ApplicationIconMotif::EditorialLayers,    "Discover",        HmiTouchCommand::LaunchEditorialFeedApp,  true  },
+        { ApplicationIconMotif::MessengerBubble,    "Messenger",       HmiTouchCommand::LaunchMessagingApp,      true  },
+        { ApplicationIconMotif::FolderDirectory,    "Files",           HmiTouchCommand::LaunchStorageFilesApp,   false },
+        { ApplicationIconMotif::SettingsGear,       "OS Settings",     HmiTouchCommand::SystemOpenOsSettings,    false },
     }};
 
     if (!Configuration.LauncherAllAppsOpen)
@@ -800,8 +852,8 @@ void CenterConsoleHmiEncoder::EncodeAppLauncherPage(
         const size_t Row = Idx / 6u;
         SquircleIconDescriptor Icon {};
         Icon.CenterX         = 140.0f + static_cast<float>(Col) * 200.0f;
-        Icon.CenterY         = 236.0f + static_cast<float>(Row) * 200.0f;
-        Icon.DimensionPx     = 84.0f;
+        Icon.CenterY         = 186.0f + static_cast<float>(Row) * 150.0f;
+        Icon.DimensionPx     = 76.0f;
         Icon.Motif           = kHomeApps[Idx].Motif;
         Icon.CaptionText     = kHomeApps[Idx].Caption;
         Icon.HoveredFocus    = (Configuration.HoveredCommand == kHomeApps[Idx].Command);
@@ -869,19 +921,20 @@ void CenterConsoleHmiEncoder::EncodeVehicleCustomizerPage(
         HmiTouchCommand          Command;
         const char*              Label;
     };
-    static constexpr std::array<DrawerTab, 3u> kDrawerTabs {{
+    static constexpr std::array<DrawerTab, 4u> kDrawerTabs {{
         { VehicleCustomizerSection::ExteriorCabinLighting, HmiTouchCommand::SelectCustomizerLighting,   "Lights & ambient" },
         { VehicleCustomizerSection::AdaptiveAirSuspension, HmiTouchCommand::SelectCustomizerSuspension, "Air suspension" },
         { VehicleCustomizerSection::CabinSeatingLayout,    HmiTouchCommand::SelectCustomizerSeating,    "Seats & cabin" },
+        { VehicleCustomizerSection::ExteriorPaintFinish,   HmiTouchCommand::SelectCustomizerPaint,      "Paint & material" },
     }};
 
     for (size_t Idx = 0u; Idx < kDrawerTabs.size(); ++Idx)
     {
         CommandCapsuleDescriptor NavTab {};
         NavTab.CenterX        = 154.0f;
-        NavTab.CenterY        = 152.0f + static_cast<float>(Idx) * 58.0f;
+        NavTab.CenterY        = 148.0f + static_cast<float>(Idx) * 52.0f;
         NavTab.WidthPx        = 228.0f;
-        NavTab.HeightPx       = 48.0f;
+        NavTab.HeightPx       = 44.0f;
         NavTab.LabelText      = kDrawerTabs[Idx].Label;
         NavTab.SelectedActive = (Configuration.CustomizerSection == kDrawerTabs[Idx].Section);
         NavTab.HoveredFocus   = (Configuration.HoveredCommand == kDrawerTabs[Idx].Command);
@@ -1187,7 +1240,7 @@ void CenterConsoleHmiEncoder::EncodeVehicleCustomizerPage(
                 Accent);
         }
     }
-    else
+    else if (Configuration.CustomizerSection == VehicleCustomizerSection::CabinSeatingLayout)
     {
         // Tab 3: Cabin Seating Arrangement (3D ControlVehicle X-Ray Canopy + Sculpted Cockpit Seats)
         ModularGaugeComponents::AppendStudioMeshViewport(
@@ -1325,6 +1378,74 @@ void CenterConsoleHmiEncoder::EncodeVehicleCustomizerPage(
         RHeat.SelectedActive = (Configuration.RightSeatHeatLevel > 0u);
         RHeat.HoveredFocus   = (Configuration.HoveredCommand == HmiTouchCommand::ToggleSeatHeatRight);
         GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::ToggleSeatHeatRight, RHeat);
+    }
+    else
+    {
+        // Tab 4: Exterior Paint & Material Finish
+        ModularGaugeComponents::AppendStudioMeshViewport(
+            OutBuffer, RightCx, 214.0f, RightW, 336.0f, 24.0f, false, 0.14f);
+
+        struct PaintFinishDescriptor
+        {
+            const char* Name;
+            const char* Category;
+            RgbaColor   Tint;
+        };
+        static constexpr std::array<PaintFinishDescriptor, 8u> kPaintFinishes {{
+            { "Obsidian Stealth", "Matte Satin",     { 0.14f, 0.15f, 0.19f, 1.0f } },
+            { "Glacier Silver",   "Liquid Metallic", { 0.78f, 0.83f, 0.90f, 1.0f } },
+            { "Monza Crimson",    "Tri-Coat Gloss",  { 0.84f, 0.16f, 0.20f, 1.0f } },
+            { "Cobalt Sapphire",  "Metallic Pearl",  { 0.16f, 0.42f, 0.92f, 1.0f } },
+            { "British Emerald",  "Deep Lacquer",    { 0.11f, 0.44f, 0.31f, 1.0f } },
+            { "Solar Copper",     "Burnt Metallic",  { 0.88f, 0.40f, 0.18f, 1.0f } },
+            { "Chalk Ceramic",    "Solid Gloss",     { 0.82f, 0.80f, 0.76f, 1.0f } },
+            { "Ultraviolet",      "Chroma Flip",     { 0.48f, 0.24f, 0.76f, 1.0f } },
+        }};
+
+        const PaintFinishDescriptor& ActivePaint = kPaintFinishes[Configuration.PaintFinishIndex % 8u];
+        char PaintHeader[72] {};
+        std::snprintf(PaintHeader, sizeof(PaintHeader), "Paint Finish: %s  |  %s", ActivePaint.Name, ActivePaint.Category);
+        ModularGaugeComponents::AppendCharacterRun(
+            OutBuffer, Typeface, PaintHeader,
+            332.0f, 74.0f, 13.0f, { 0.94f, 0.96f, 1.00f, 0.95f }, TextHorizontalAlign::Left, 0.2f);
+
+        AppendRowSettingContainer(
+            OutBuffer, Typeface, RightCx, 496.0f, RightW, 148.0f,
+            "Exterior Clearcoat & Metallic Swatches", ActivePaint.Name);
+
+        for (size_t Idx = 0u; Idx < kPaintFinishes.size(); ++Idx)
+        {
+            const float SwCx = 392.0f + static_cast<float>(Idx) * 108.0f;
+            const float SwCy = 532.0f;
+            const HmiTouchCommand SwCmd = static_cast<HmiTouchCommand>(
+                static_cast<uint8_t>(HmiTouchCommand::SelectPaintPreset0) + static_cast<uint8_t>(Idx));
+            const bool Sel = (Configuration.PaintFinishIndex % 8u) == Idx;
+            GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, SwCmd, SwCx, SwCy, 74.0f, 64.0f);
+
+            if (Sel)
+            {
+                RadialArcParameters Ring {};
+                Ring.CenterX       = SwCx;
+                Ring.CenterY       = SwCy;
+                Ring.InnerRadiusPx = 22.0f;
+                Ring.OuterRadiusPx = 25.0f;
+                Ring.StartAngleRad = 0.0f;
+                Ring.SweepAngleRad = 2.0f * PiConst;
+                Ring.StartColor    = { 0.98f, 0.99f, 1.00f, 1.0f };
+                Ring.EndColor      = Ring.StartColor;
+                ModularGaugeComponents::AppendRadialArc(OutBuffer, Ring);
+            }
+
+            PanelBoxParameters Orb {};
+            Orb.CenterX        = SwCx;
+            Orb.CenterY        = SwCy;
+            Orb.WidthPx        = 38.0f;
+            Orb.HeightPx       = 38.0f;
+            Orb.CornerRadiusPx = 19.0f;
+            Orb.PrimaryColor   = kPaintFinishes[Idx].Tint;
+            Orb.SecondaryColor = kPaintFinishes[Idx].Tint;
+            ModularGaugeComponents::AppendRoundedPanel(OutBuffer, Orb);
+        }
     }
 }
 
@@ -3647,6 +3768,162 @@ void CenterConsoleHmiEncoder::ApplyTouchCommand(
             InOutConfiguration.MessengerPhotoPageOffset = static_cast<uint8_t>((InOutConfiguration.MessengerPhotoPageOffset + 1u) % 3u);
             break;
 
+        // Android 14 OS Lifecycle, Control Shade, Paint Finish, Sensors, Tyres & Powertrain
+        case HmiTouchCommand::SystemUnlockScreen:
+            InOutConfiguration.LifecyclePhase      = OsLifecyclePhase::Active;
+            InOutConfiguration.LockSwipeProgress01 = 0.0f;
+            InOutConfiguration.OsIdleSeconds       = 0.0f;
+            break;
+        case HmiTouchCommand::SystemLockScreenNow:
+            InOutConfiguration.LifecyclePhase    = OsLifecyclePhase::LockScreen;
+            InOutConfiguration.ControlShadeOpen  = false;
+            break;
+        case HmiTouchCommand::SystemReplayBoot:
+            InOutConfiguration.LifecyclePhase    = OsLifecyclePhase::Boot;
+            InOutConfiguration.BootProgress01    = 0.0f;
+            InOutConfiguration.ControlShadeOpen  = false;
+            break;
+        case HmiTouchCommand::SystemToggleControlShade:
+            InOutConfiguration.ControlShadeOpen  = !InOutConfiguration.ControlShadeOpen;
+            break;
+        case HmiTouchCommand::SystemWakeScreensaver:
+            InOutConfiguration.LifecyclePhase    = OsLifecyclePhase::LockScreen;
+            InOutConfiguration.OsIdleSeconds     = 0.0f;
+            break;
+        case HmiTouchCommand::SystemTriggerScreensaver:
+            InOutConfiguration.LifecyclePhase    = OsLifecyclePhase::Screensaver;
+            InOutConfiguration.ControlShadeOpen  = false;
+            break;
+        case HmiTouchCommand::SystemSelectHomePage0:
+            InOutConfiguration.ActivePage          = HmiPageCategory::AppLauncherHome;
+            InOutConfiguration.LauncherAllAppsOpen = false;
+            InOutConfiguration.HomePageIndex       = 0u;
+            break;
+        case HmiTouchCommand::SystemSelectHomePage1:
+            InOutConfiguration.ActivePage          = HmiPageCategory::AppLauncherHome;
+            InOutConfiguration.LauncherAllAppsOpen = true;
+            InOutConfiguration.HomePageIndex       = 1u;
+            break;
+        case HmiTouchCommand::SystemSelectHomePage2:
+            InOutConfiguration.ActivePage          = HmiPageCategory::AppLauncherHome;
+            InOutConfiguration.LauncherAllAppsOpen = false;
+            InOutConfiguration.HomePageIndex       = 2u;
+            break;
+        case HmiTouchCommand::SystemOpenOsSettings:
+            InOutConfiguration.ActivePage          = HmiPageCategory::OsSettingsApp;
+            InOutConfiguration.ControlShadeOpen    = false;
+            break;
+        case HmiTouchCommand::SystemCycleWallpaper:
+            InOutConfiguration.OsWallpaperIndex    = static_cast<uint8_t>((InOutConfiguration.OsWallpaperIndex + 1u) % 4u);
+            break;
+        case HmiTouchCommand::SystemCycleAnimSpeed:
+            InOutConfiguration.OsAnimSpeedIndex    = static_cast<uint8_t>((InOutConfiguration.OsAnimSpeedIndex + 1u) % 3u);
+            break;
+        case HmiTouchCommand::SystemToggleMicroAnims:
+            InOutConfiguration.OsMicroAnimsEnabled = !InOutConfiguration.OsMicroAnimsEnabled;
+            break;
+        case HmiTouchCommand::SystemCycleScreensaverTime:
+            InOutConfiguration.OsScreensaverTimeIndex = static_cast<uint8_t>((InOutConfiguration.OsScreensaverTimeIndex + 1u) % 3u);
+            break;
+        case HmiTouchCommand::SelectCustomizerPaint:
+            InOutConfiguration.CustomizerSection   = VehicleCustomizerSection::ExteriorPaintFinish;
+            break;
+        case HmiTouchCommand::LaunchPaintFinishApp:
+            InOutConfiguration.ActivePage          = HmiPageCategory::VehicleCustomizerApp;
+            InOutConfiguration.CustomizerSection   = VehicleCustomizerSection::ExteriorPaintFinish;
+            InOutConfiguration.LauncherAllAppsOpen = false;
+            break;
+        case HmiTouchCommand::SelectPaintPreset0:
+        case HmiTouchCommand::SelectPaintPreset1:
+        case HmiTouchCommand::SelectPaintPreset2:
+        case HmiTouchCommand::SelectPaintPreset3:
+        case HmiTouchCommand::SelectPaintPreset4:
+        case HmiTouchCommand::SelectPaintPreset5:
+        case HmiTouchCommand::SelectPaintPreset6:
+        case HmiTouchCommand::SelectPaintPreset7:
+        {
+            const uint8_t NextIdx = static_cast<uint8_t>(
+                static_cast<uint8_t>(Command) - static_cast<uint8_t>(HmiTouchCommand::SelectPaintPreset0));
+            InOutConfiguration.PreviousPaintFinishIndex = InOutConfiguration.PaintFinishIndex;
+            InOutConfiguration.PaintFinishIndex         = NextIdx;
+            InOutConfiguration.PaintWaveOriginMeters    = { 0.0f, 0.35f, 0.0f };
+            InOutConfiguration.PaintWaveRadiusMeters    = 0.08f;
+            InOutConfiguration.PaintWaveActive          = true;
+            break;
+        }
+        case HmiTouchCommand::LaunchVehicleSensorsApp:
+            InOutConfiguration.ActivePage          = HmiPageCategory::VehicleSensorsApp;
+            InOutConfiguration.LauncherAllAppsOpen = false;
+            break;
+        case HmiTouchCommand::SensorsToggleXrayScan:
+            InOutConfiguration.SensorXrayActive    = !InOutConfiguration.SensorXrayActive;
+            break;
+        case HmiTouchCommand::SensorsToggleOverheadView:
+            InOutConfiguration.SensorOverheadActive = !InOutConfiguration.SensorOverheadActive;
+            break;
+        case HmiTouchCommand::SensorsToggleDoorsLock:
+            InOutConfiguration.DoorsLocked         = !InOutConfiguration.DoorsLocked;
+            break;
+        case HmiTouchCommand::SensorsToggleFrunkLatch:
+            InOutConfiguration.FrunkOpen           = !InOutConfiguration.FrunkOpen;
+            break;
+        case HmiTouchCommand::SensorsToggleTailgateLatch:
+            InOutConfiguration.TailgateOpen        = !InOutConfiguration.TailgateOpen;
+            break;
+        case HmiTouchCommand::SensorsCycleParkAlert:
+            InOutConfiguration.ParkAlertSensitivity = static_cast<uint8_t>((InOutConfiguration.ParkAlertSensitivity + 1u) % 3u);
+            break;
+        case HmiTouchCommand::LaunchTyreDiagnosticsApp:
+            InOutConfiguration.ActivePage          = HmiPageCategory::TyreDiagnosticsApp;
+            InOutConfiguration.LauncherAllAppsOpen = false;
+            break;
+        case HmiTouchCommand::TyreSelectCorner0:
+        case HmiTouchCommand::TyreSelectCorner1:
+        case HmiTouchCommand::TyreSelectCorner2:
+        case HmiTouchCommand::TyreSelectCorner3:
+            InOutConfiguration.SelectedTyreCorner = static_cast<uint8_t>(
+                static_cast<uint8_t>(Command) - static_cast<uint8_t>(HmiTouchCommand::TyreSelectCorner0));
+            break;
+        case HmiTouchCommand::TyrePressureDecrease:
+        {
+            const size_t Idx = static_cast<size_t>(InOutConfiguration.SelectedTyreCorner % 4u);
+            InOutConfiguration.TyreTargetPressuresBar[Idx] = std::max(1.8f, InOutConfiguration.TyreTargetPressuresBar[Idx] - 0.1f);
+            break;
+        }
+        case HmiTouchCommand::TyrePressureIncrease:
+        {
+            const size_t Idx = static_cast<size_t>(InOutConfiguration.SelectedTyreCorner % 4u);
+            InOutConfiguration.TyreTargetPressuresBar[Idx] = std::min(3.4f, InOutConfiguration.TyreTargetPressuresBar[Idx] + 0.1f);
+            break;
+        }
+        case HmiTouchCommand::TyreResetCalibration:
+            InOutConfiguration.TyreTargetPressuresBar = { 2.5f, 2.5f, 2.7f, 2.7f };
+            break;
+        case HmiTouchCommand::DynamicsSelectGearPark:
+            InOutConfiguration.SelectedGearOverride = 0;
+            break;
+        case HmiTouchCommand::DynamicsSelectGearReverse:
+            InOutConfiguration.SelectedGearOverride = -1;
+            break;
+        case HmiTouchCommand::DynamicsSelectGearNeutral:
+            InOutConfiguration.SelectedGearOverride = 0;
+            break;
+        case HmiTouchCommand::DynamicsSelectGearDrive:
+            InOutConfiguration.SelectedGearOverride = 1;
+            break;
+        case HmiTouchCommand::DynamicsCycleRegenLevel:
+            InOutConfiguration.RegenLevel = static_cast<uint8_t>((InOutConfiguration.RegenLevel + 1u) % 3u);
+            break;
+        case HmiTouchCommand::DynamicsCycleSteerWeight:
+            InOutConfiguration.SteeringWeightIndex = static_cast<uint8_t>((InOutConfiguration.SteeringWeightIndex + 1u) % 3u);
+            break;
+        case HmiTouchCommand::AppearanceHudUp:
+            InOutConfiguration.HudElevationOffset01 = std::min(1.0f, InOutConfiguration.HudElevationOffset01 + 0.08f);
+            break;
+        case HmiTouchCommand::AppearanceHudDown:
+            InOutConfiguration.HudElevationOffset01 = std::max(0.0f, InOutConfiguration.HudElevationOffset01 - 0.08f);
+            break;
+
         case HmiTouchCommand::None:
         default:
             break;
@@ -3656,6 +3933,230 @@ void CenterConsoleHmiEncoder::ApplyTouchCommand(
     {
         InOutConfiguration.TouchPulse01 = 1.0f;
     }
+}
+
+void CenterConsoleHmiEncoder::EncodeVehicleSensorsPage(
+    InstrumentPrimitiveBuffer&         OutBuffer,
+    const ProceduralTypefaceSheet&     Typeface,
+    const VehicleInstrumentReading&    Reading,
+    const HmiInteractiveConfiguration& Configuration)
+{
+    const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
+    GraphicalInterfaceWidgets::AppendApplicationTopBar(
+        OutBuffer, HitRegions_, Typeface, 28.0f, 48.0f, 1224.0f,
+        "Vehicle Sensors & X-Ray", "LiDAR sweep, Parktronic cones, doors/trunk & 4-wheel steer",
+        Configuration.HoveredCommand == HmiTouchCommand::AndroidNavigateBack, Accent);
+
+    SurfaceContainerDescriptor LeftPane {};
+    LeftPane.CenterX        = 214.0f;
+    LeftPane.CenterY        = 378.0f;
+    LeftPane.WidthPx        = 372.0f;
+    LeftPane.HeightPx       = 532.0f;
+    LeftPane.CornerRadiusPx = 26.0f;
+    LeftPane.PrimaryTint    = { 0.086f, 0.102f, 0.142f, 0.98f };
+    LeftPane.SecondaryTint  = { 0.070f, 0.084f, 0.118f, 0.98f };
+    GraphicalInterfaceWidgets::AppendSurfaceContainer(OutBuffer, LeftPane);
+
+    ModularGaugeComponents::AppendStudioMeshViewport(
+        OutBuffer, 834.0f, 326.0f, 836.0f, 428.0f, 26.0f, false, 0.14f);
+
+    struct ToggleRow { const char* Label; bool On; HmiTouchCommand Cmd; float Y; };
+    const std::array<ToggleRow, 5u> Rows {{
+        { "X-Ray LiDAR Sweep",  Configuration.SensorXrayActive,     HmiTouchCommand::SensorsToggleXrayScan,     158.0f },
+        { "Overhead Top View",  Configuration.SensorOverheadActive, HmiTouchCommand::SensorsToggleOverheadView, 224.0f },
+        { "Central Door Lock",  Configuration.DoorsLocked,          HmiTouchCommand::SensorsToggleDoorsLock,    290.0f },
+        { "Front Trunk Latch",  Configuration.FrunkOpen,            HmiTouchCommand::SensorsToggleFrunkLatch,   356.0f },
+        { "Rear Tailgate",      Configuration.TailgateOpen,         HmiTouchCommand::SensorsToggleTailgateLatch,422.0f },
+    }};
+    for (const auto& Row : Rows)
+    {
+        CommandCapsuleDescriptor Btn {};
+        Btn.CenterX        = 214.0f;
+        Btn.CenterY        = Row.Y;
+        Btn.WidthPx        = 324.0f;
+        Btn.HeightPx       = 50.0f;
+        Btn.LabelText      = Row.Label;
+        Btn.SelectedActive = Row.On;
+        Btn.HoveredFocus   = (Configuration.HoveredCommand == Row.Cmd);
+        Btn.AccentTint     = Accent;
+        GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, Row.Cmd, Btn);
+    }
+
+    char SteerInfo[72] {};
+    std::snprintf(SteerInfo, sizeof(SteerInfo), "Front %+.1f deg  |  Rear %+.1f deg  |  Heading %.0f deg",
+        Configuration.FrontAxleSteerDegrees, Configuration.RearAxleSteerDegrees, Reading.HeadingDegrees);
+    ModularGaugeComponents::AppendCharacterRun(
+        OutBuffer, Typeface, SteerInfo, 834.0f, 588.0f, 13.5f,
+        { 0.86f, 0.92f, 1.00f, 0.95f }, TextHorizontalAlign::Center, 0.2f);
+}
+
+void CenterConsoleHmiEncoder::EncodeTyreDiagnosticsPage(
+    InstrumentPrimitiveBuffer&         OutBuffer,
+    const ProceduralTypefaceSheet&     Typeface,
+    const VehicleInstrumentReading&    Reading,
+    const HmiInteractiveConfiguration& Configuration)
+{
+    const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
+    GraphicalInterfaceWidgets::AppendApplicationTopBar(
+        OutBuffer, HitRegions_, Typeface, 28.0f, 48.0f, 1224.0f,
+        "Tyre & TPMS Diagnostics", "4-corner pressure, tread thermal telemetry & target calibration",
+        Configuration.HoveredCommand == HmiTouchCommand::AndroidNavigateBack, Accent);
+
+    ModularGaugeComponents::AppendStudioMeshViewport(
+        OutBuffer, 640.0f, 342.0f, 540.0f, 420.0f, 28.0f, false, 0.14f);
+
+    static constexpr std::array<const char*, 4u> kCornerNames {{
+        "Front Left", "Front Right", "Rear Left", "Rear Right"
+    }};
+    static constexpr std::array<float, 4u> kCardX {{ 186.0f, 1094.0f, 186.0f, 1094.0f }};
+    static constexpr std::array<float, 4u> kCardY {{ 224.0f, 224.0f, 456.0f, 456.0f }};
+
+    for (size_t i = 0u; i < 4u; ++i)
+    {
+        const bool Sel = (Configuration.SelectedTyreCorner % 4u) == i;
+        const HmiTouchCommand Cmd = static_cast<HmiTouchCommand>(
+            static_cast<uint8_t>(HmiTouchCommand::TyreSelectCorner0) + static_cast<uint8_t>(i));
+        GraphicalInterfaceWidgets::RegisterInteractiveZone(&HitRegions_, Cmd, kCardX[i], kCardY[i], 304.0f, 198.0f);
+
+        SurfaceContainerDescriptor Card {};
+        Card.CenterX            = kCardX[i];
+        Card.CenterY            = kCardY[i];
+        Card.WidthPx            = 304.0f;
+        Card.HeightPx           = 198.0f;
+        Card.CornerRadiusPx     = 24.0f;
+        Card.OutlineThicknessPx = Sel ? 2.0f : 0.0f;
+        Card.PrimaryTint        = Sel ? RgbaColor { 0.13f, 0.17f, 0.24f, 0.98f } : RgbaColor { 0.088f, 0.104f, 0.145f, 0.96f };
+        Card.SecondaryTint      = { 0.070f, 0.084f, 0.118f, 0.98f };
+        GraphicalInterfaceWidgets::AppendSurfaceContainer(OutBuffer, Card);
+
+        ModularGaugeComponents::AppendCharacterRun(
+            OutBuffer, Typeface, kCornerNames[i], kCardX[i] - 124.0f, kCardY[i] - 66.0f, 15.0f,
+            Sel ? Accent : RgbaColor { 0.94f, 0.96f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.2f);
+
+        char PsiText[32] {};
+        std::snprintf(PsiText, sizeof(PsiText), "%.2f bar  (tgt %.1f)",
+            Reading.Corners[i].PressureBar, Configuration.TyreTargetPressuresBar[i]);
+        ModularGaugeComponents::AppendCharacterRun(
+            OutBuffer, Typeface, PsiText, kCardX[i] - 124.0f, kCardY[i] - 20.0f, 16.0f,
+            { 0.96f, 0.98f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.2f);
+
+        char ThermalText[40] {};
+        std::snprintf(ThermalText, sizeof(ThermalText), "Tread %.0f C  |  Rotor %.0f C",
+            Reading.Corners[i].TreadTemperatureCelsius, Reading.Corners[i].BrakeTemperatureCelsius);
+        ModularGaugeComponents::AppendCharacterRun(
+            OutBuffer, Typeface, ThermalText, kCardX[i] - 124.0f, kCardY[i] + 24.0f, 12.5f,
+            { 0.72f, 0.80f, 0.92f, 0.92f }, TextHorizontalAlign::Left, 0.2f);
+    }
+
+    CommandCapsuleDescriptor DecBtn {};
+    DecBtn.CenterX      = 500.0f;
+    DecBtn.CenterY      = 606.0f;
+    DecBtn.WidthPx      = 128.0f;
+    DecBtn.HeightPx     = 42.0f;
+    DecBtn.LabelText    = "- 0.1 bar";
+    DecBtn.AccentTint   = Accent;
+    GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::TyrePressureDecrease, DecBtn);
+
+    CommandCapsuleDescriptor ResetBtn = DecBtn;
+    ResetBtn.CenterX   = 640.0f;
+    ResetBtn.LabelText = "Reset";
+    GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::TyreResetCalibration, ResetBtn);
+
+    CommandCapsuleDescriptor IncBtn = DecBtn;
+    IncBtn.CenterX   = 780.0f;
+    IncBtn.LabelText = "+ 0.1 bar";
+    GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::TyrePressureIncrease, IncBtn);
+}
+
+void CenterConsoleHmiEncoder::EncodeOsSettingsPage(
+    InstrumentPrimitiveBuffer&         OutBuffer,
+    const ProceduralTypefaceSheet&     Typeface,
+    const VehicleInstrumentReading&    /*Reading*/,
+    const HmiInteractiveConfiguration& Configuration)
+{
+    const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
+    GraphicalInterfaceWidgets::AppendApplicationTopBar(
+        OutBuffer, HitRegions_, Typeface, 28.0f, 48.0f, 1224.0f,
+        "Android 14 OS Settings", "Display wallpaper, motion cadence, ambient lock & security",
+        Configuration.HoveredCommand == HmiTouchCommand::AndroidNavigateBack, Accent);
+
+    static constexpr std::array<const char*, 4u> kWallpaperNames {{
+        "Obsidian Silk", "Sapphire Mist", "Copper Dusk", "Emerald Night"
+    }};
+    static constexpr std::array<const char*, 3u> kSpeedNames {{
+        "Relaxed 0.5x", "Standard 1.0x", "Snappy 1.5x"
+    }};
+
+    AppendRowSettingContainer(
+        OutBuffer, Typeface, 640.0f, 180.0f, 1200.0f, 92.0f,
+        "Aurora Silk Wallpaper", kWallpaperNames[Configuration.OsWallpaperIndex % 4u]);
+    CommandCapsuleDescriptor WpBtn {};
+    WpBtn.CenterX       = 1120.0f;
+    WpBtn.CenterY       = 180.0f;
+    WpBtn.WidthPx       = 184.0f;
+    WpBtn.HeightPx      = 42.0f;
+    WpBtn.LabelText     = "Cycle wallpaper";
+    WpBtn.FilledPrimary = true;
+    WpBtn.AccentTint    = Accent;
+    GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemCycleWallpaper, WpBtn);
+
+    AppendRowSettingContainer(
+        OutBuffer, Typeface, 640.0f, 294.0f, 1200.0f, 92.0f,
+        "System Motion Scale", kSpeedNames[Configuration.OsAnimSpeedIndex % 3u]);
+    CommandCapsuleDescriptor SpBtn = WpBtn;
+    SpBtn.CenterY       = 294.0f;
+    SpBtn.FilledPrimary = false;
+    SpBtn.LabelText     = "Cycle speed";
+    GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemCycleAnimSpeed, SpBtn);
+
+    AppendRowSettingContainer(
+        OutBuffer, Typeface, 640.0f, 408.0f, 1200.0f, 92.0f,
+        "Lock & Screensaver Security", "Test boot animation, lock screen or OLED screensaver");
+    CommandCapsuleDescriptor LockBtn = SpBtn;
+    LockBtn.CenterX   = 920.0f;
+    LockBtn.CenterY   = 408.0f;
+    LockBtn.LabelText = "Lock screen";
+    GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemLockScreenNow, LockBtn);
+
+    CommandCapsuleDescriptor BootBtn = SpBtn;
+    BootBtn.CenterX   = 1120.0f;
+    BootBtn.CenterY   = 408.0f;
+    BootBtn.LabelText = "Replay boot";
+    GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemReplayBoot, BootBtn);
+}
+
+void CenterConsoleHmiEncoder::EncodeControlShadeOverlay(
+    InstrumentPrimitiveBuffer&         OutBuffer,
+    const ProceduralTypefaceSheet&     Typeface,
+    const VehicleInstrumentReading&    /*Reading*/,
+    const HmiInteractiveConfiguration& Configuration)
+{
+    const RgbaColor Accent = GraphicalInterfaceWidgets::QueryAmbientAccentTint(Configuration.CabinAmbientColorIndex);
+    const float Slide = std::clamp(Configuration.ControlShadeSlide01, 0.0f, 1.0f);
+    const float Cy    = -190.0f + Slide * 375.0f;
+
+    SurfaceContainerDescriptor Shade {};
+    Shade.CenterX        = 640.0f;
+    Shade.CenterY        = Cy;
+    Shade.WidthPx        = 1160.0f;
+    Shade.HeightPx       = 330.0f;
+    Shade.CornerRadiusPx = 30.0f;
+    Shade.PrimaryTint    = { 0.072f, 0.088f, 0.128f, 0.96f };
+    Shade.SecondaryTint  = { 0.048f, 0.060f, 0.092f, 0.98f };
+    GraphicalInterfaceWidgets::AppendSurfaceContainer(OutBuffer, Shade);
+
+    ModularGaugeComponents::AppendCharacterRun(
+        OutBuffer, Typeface, "Android Control Centre",
+        104.0f, Cy - 124.0f, 16.0f, { 0.96f, 0.98f, 1.00f, 1.0f }, TextHorizontalAlign::Left, 0.2f);
+
+    CommandCapsuleDescriptor CloseBtn {};
+    CloseBtn.CenterX    = 1126.0f;
+    CloseBtn.CenterY    = Cy - 124.0f;
+    CloseBtn.WidthPx    = 112.0f;
+    CloseBtn.HeightPx   = 34.0f;
+    CloseBtn.LabelText  = "Close";
+    CloseBtn.AccentTint = Accent;
+    GraphicalInterfaceWidgets::AppendCommandCapsule(OutBuffer, &HitRegions_, Typeface, HmiTouchCommand::SystemToggleControlShade, CloseBtn);
 }
 
 std::span<const uint8_t> CenterConsoleHmiEncoder::InspectWaveformTexelsRgba8() const noexcept

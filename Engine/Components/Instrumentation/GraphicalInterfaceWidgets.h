@@ -40,7 +40,10 @@ enum class ApplicationIconMotif : uint8_t
     RadarShield        = 15u,
     AppDrawerDots      = 16u,
     MessengerBubble    = 17u,
-    Count              = 18u,
+    PaintPalette       = 18u,
+    TyreDiagnostic     = 19u,
+    SettingsGear       = 20u,
+    Count              = 21u,
 };
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -162,7 +165,8 @@ public:
         float                      OriginY,
         float                      WidthPx,
         float                      HeightPx,
-        RgbaColor                  AccentTint);
+        RgbaColor                  AccentTint,
+        uint32_t                   WallpaperIndex = 0u);
 
     static void AppendSurfaceContainer(
         InstrumentPrimitiveBuffer&        OutBuffer,

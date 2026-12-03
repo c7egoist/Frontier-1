@@ -27,6 +27,9 @@ export const ApplicationIconMotif = Object.freeze({
     RadarShield:        15,
     AppDrawerDots:      16,
     MessengerBubble:    17,
+    PaintPalette:       18,
+    TyreDiagnostic:     19,
+    SettingsGear:       20,
 });
 
 const kApplicationIconGradients = [
@@ -48,6 +51,9 @@ const kApplicationIconGradients = [
     [[0.18, 0.64, 0.92, 1.0], [0.08, 0.30, 0.62, 1.0]], // 15: RadarShield
     [[0.20, 0.25, 0.36, 0.96], [0.12, 0.15, 0.24, 0.98]], // 16: AppDrawerDots
     [[0.04, 0.64, 1.00, 1.0], [0.00, 0.42, 0.98, 1.0]], // 17: MessengerBubble
+    [[0.96, 0.40, 0.20, 1.0], [0.76, 0.14, 0.42, 1.0]], // 18: PaintPalette
+    [[0.20, 0.74, 0.54, 1.0], [0.08, 0.34, 0.32, 1.0]], // 19: TyreDiagnostic
+    [[0.30, 0.36, 0.46, 1.0], [0.14, 0.17, 0.24, 1.0]], // 20: SettingsGear
 ];
 
 function appendFilledDisc(buf, cx, cy, radiusPx, tint)
@@ -116,25 +122,31 @@ export const GraphicalInterfaceWidgets = {
         });
     },
 
-    appendAuroraSilkWallpaper(buf, originX, originY, widthPx, heightPx, accentTint = [0.95, 0.35, 0.16, 1.0])
+    appendAuroraSilkWallpaper(buf, originX, originY, widthPx, heightPx, accentTint = [0.95, 0.35, 0.16, 1.0], wallpaperIndex = 0)
     {
+        const palettes = [
+            { bg0: [0.088, 0.092, 0.106, 1.0], bg1: [0.044, 0.046, 0.056, 1.0], glow0: [0.145, 0.152, 0.172, 0.52], glow1: [accentTint[0] * 0.32, accentTint[1] * 0.20, accentTint[2] * 0.22, 0.36] },
+            { bg0: [0.055, 0.085, 0.145, 1.0], bg1: [0.025, 0.040, 0.075, 1.0], glow0: [0.10, 0.24, 0.46, 0.50], glow1: [0.18, 0.56, 0.88, 0.32] },
+            { bg0: [0.135, 0.065, 0.085, 1.0], bg1: [0.052, 0.032, 0.052, 1.0], glow0: [0.34, 0.12, 0.16, 0.48], glow1: [0.92, 0.38, 0.18, 0.32] },
+            { bg0: [0.048, 0.105, 0.095, 1.0], bg1: [0.024, 0.046, 0.048, 1.0], glow0: [0.09, 0.26, 0.22, 0.50], glow1: [0.22, 0.78, 0.58, 0.28] },
+        ];
+        const pal = palettes[(wallpaperIndex >>> 0) % palettes.length];
         GaugeComponents.appendRoundedPanel(buf, {
             centerX: originX + 0.5 * widthPx, centerY: originY + 0.5 * heightPx,
             widthPx, heightPx, cornerRadiusPx: 20.0, gradientMode: 1.0,
-            primaryColor: [0.088, 0.092, 0.106, 1.0], secondaryColor: [0.044, 0.046, 0.056, 1.0],
+            primaryColor: pal.bg0, secondaryColor: pal.bg1,
         });
 
         GaugeComponents.appendRoundedPanel(buf, {
             centerX: originX + widthPx * 0.48, centerY: originY + heightPx * 0.44,
             widthPx: widthPx * 0.88, heightPx: heightPx * 0.88, cornerRadiusPx: heightPx * 0.44, gradientMode: 3.0,
-            primaryColor: [0.145, 0.152, 0.172, 0.52], secondaryColor: [0.035, 0.037, 0.045, 0.0],
+            primaryColor: pal.glow0, secondaryColor: [0.035, 0.037, 0.045, 0.0],
         });
 
         GaugeComponents.appendRoundedPanel(buf, {
             centerX: originX + widthPx * 0.72, centerY: originY + heightPx * 0.62,
             widthPx: widthPx * 0.66, heightPx: heightPx * 0.70, cornerRadiusPx: heightPx * 0.38, gradientMode: 3.0,
-            primaryColor: [accentTint[0] * 0.30, accentTint[1] * 0.18, accentTint[2] * 0.20, 0.32],
-            secondaryColor: [0.035, 0.037, 0.045, 0.0],
+            primaryColor: pal.glow1, secondaryColor: [0.035, 0.037, 0.045, 0.0],
         });
 
         GaugeComponents.appendQuadraticBezier(
@@ -721,6 +733,63 @@ export const GraphicalInterfaceWidgets = {
                 GaugeComponents.appendOrientedBar(buf, cx + 2.2 * s, cy + 1.5 * s, cx + 10.8 * s, cy - 4.8 * s, 2.8 * s, bolt, 0.8);
                 break;
             }
+
+            case ApplicationIconMotif.RadarShield:
+                for (let r = 1; r <= 3; r++)
+                {
+                    GaugeComponents.appendCircularArc(buf, {
+                        centerX: cx, centerY: cy + 4.0 * s, innerRadiusPx: (r * 6.2 - 1.4) * s, outerRadiusPx: (r * 6.2 + 0.6) * s,
+                        startAngleRad: -145.0 * kDegToRad, sweepAngleRad: 110.0 * kDegToRad,
+                        startColor: pureWhite, endColor: pureWhite,
+                    });
+                }
+                appendFilledDisc(buf, cx, cy + 10.0 * s, 5.0 * s, [0.40, 0.92, 1.00, 1.0]);
+                break;
+
+            case ApplicationIconMotif.PaintPalette:
+                appendFilledDisc(buf, cx, cy, 19.0 * s, pureWhite);
+                appendFilledDisc(buf, cx - 7.5 * s, cy - 6.0 * s, 4.2 * s, [0.95, 0.30, 0.16, 1.0]);
+                appendFilledDisc(buf, cx + 5.5 * s, cy - 8.5 * s, 4.0 * s, [0.16, 0.62, 0.98, 1.0]);
+                appendFilledDisc(buf, cx + 9.0 * s, cy + 2.5 * s, 4.0 * s, [0.18, 0.80, 0.46, 1.0]);
+                appendFilledDisc(buf, cx - 3.0 * s, cy + 9.0 * s, 4.4 * s, [0.96, 0.78, 0.18, 1.0]);
+                appendFilledDisc(buf, cx - 8.5 * s, cy + 2.5 * s, 3.0 * s, [0.16, 0.16, 0.22, 1.0]);
+                break;
+
+            case ApplicationIconMotif.TyreDiagnostic:
+                GaugeComponents.appendCircularArc(buf, {
+                    centerX: cx, centerY: cy, innerRadiusPx: 12.5 * s, outerRadiusPx: 19.0 * s,
+                    startAngleRad: 0.0, sweepAngleRad: 2.0 * kPi, roundCaps: false,
+                    startColor: [0.12, 0.14, 0.18, 1.0], endColor: [0.12, 0.14, 0.18, 1.0],
+                });
+                GaugeComponents.appendCircularArc(buf, {
+                    centerX: cx, centerY: cy, innerRadiusPx: 14.2 * s, outerRadiusPx: 17.5 * s,
+                    startAngleRad: -45.0 * kDegToRad, sweepAngleRad: 220.0 * kDegToRad, roundCaps: true,
+                    startColor: [0.34, 0.96, 0.68, 1.0], endColor: [1.00, 0.72, 0.22, 1.0],
+                });
+                for (let sp = 0; sp < 5; sp++)
+                {
+                    const ang = sp * 72.0 * kDegToRad;
+                    GaugeComponents.appendOrientedBar(buf, cx, cy, cx + Math.cos(ang) * 11.5 * s, cy + Math.sin(ang) * 11.5 * s, 2.0 * s, pureWhite, 0.4);
+                }
+                appendFilledDisc(buf, cx, cy, 4.2 * s, pureWhite);
+                break;
+
+            case ApplicationIconMotif.SettingsGear:
+                for (let t = 0; t < 8; t++)
+                {
+                    const ang = t * 45.0 * kDegToRad;
+                    GaugeComponents.appendOrientedBar(
+                        buf, cx + Math.cos(ang) * 10.0 * s, cy + Math.sin(ang) * 10.0 * s,
+                        cx + Math.cos(ang) * 18.0 * s, cy + Math.sin(ang) * 18.0 * s,
+                        4.2 * s, pureWhite, 0.6);
+                }
+                GaugeComponents.appendCircularArc(buf, {
+                    centerX: cx, centerY: cy, innerRadiusPx: 7.5 * s, outerRadiusPx: 13.5 * s,
+                    startAngleRad: 0.0, sweepAngleRad: 2.0 * kPi, roundCaps: false,
+                    startColor: pureWhite, endColor: pureWhite,
+                });
+                appendFilledDisc(buf, cx, cy, 5.2 * s, [0.22, 0.26, 0.34, 1.0]);
+                break;
 
             default:
                 GaugeComponents.appendCircularArc(buf, {

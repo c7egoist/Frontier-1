@@ -217,7 +217,9 @@ public:
     {
         return HmiConfig_.ActivePage == Frontier::Components::Instrumentation::HmiPageCategory::AppLauncherHome ||
                HmiConfig_.ActivePage == Frontier::Components::Instrumentation::HmiPageCategory::VehicleCustomizerApp ||
-               HmiConfig_.ActivePage == Frontier::Components::Instrumentation::HmiPageCategory::ArcadeRacerApp;
+               HmiConfig_.ActivePage == Frontier::Components::Instrumentation::HmiPageCategory::ArcadeRacerApp ||
+               HmiConfig_.ActivePage == Frontier::Components::Instrumentation::HmiPageCategory::VehicleSensorsApp ||
+               HmiConfig_.ActivePage == Frontier::Components::Instrumentation::HmiPageCategory::TyreDiagnosticsApp;
     }
     [[nodiscard]] std::string_view QueryClusterTypefaceLabel() const noexcept
     {
