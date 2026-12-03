@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                   ROBOTBAYGEOMETRY.JS
 ============================================================================================================================================*/
-// FCT1 ControlVehicle loader + geometry builders for 7 robots (Wheel Switchers, Welder, Refueler, Rotating Paint Gantry, Water Polisher, Crane Humanoid Inspector)
+// FCT1 ControlVehicle (Real Families 6..15 + Hinged Openable Front Hood) + High-Detail 6-Axis Industrial Robot Castings
 
 const VehicleHeightRebase  = 0.11285;
 const VehicleGroundLift    = 0.53;
@@ -81,42 +81,87 @@ function deriveCreasedNormals(archive)
     return out;
 }
 
-export function buildVehicleBodyVerts(archive)
+// Separates ControlVehicleBody.face into main body + hinged front hood panel (real families 6..15)
+export function buildVehicleBodyAndHood(archive, openAngleRad = 0.68)
 {
     const { faceCount, positions, faces, families, cornerNormals } = archive;
     const normals = cornerNormals ?? deriveCreasedNormals(archive);
-    const out = new Float32Array(faceCount * 3 * 10);
+    const bodyList = [];
+    const hoodList = [];
+    const lift = VehicleGroundLift - VehicleHeightRebase;
+    const hinge = [1.45, 0.0, 1.14];
+    const cosA = Math.cos(-openAngleRad), sinA = Math.sin(-openAngleRad); // Negative pitch around +Y lifts front nose (+X) up (+Z)
 
     for (let f = 0; f < faceCount; f++)
     {
         const fam = families[f];
-        let col = [0.16, 0.18, 0.22, -2.0];
-        if (fam === 1) col = [0.06, 0.08, 0.12, 0.08];
-        else if (fam === 2) col = [0.07, 0.075, 0.085, 0.55];
-        else if (fam === 3) col = [0.95, 0.97, 1.00, -1.0];
-        else if (fam === 4) col = [0.95, 0.20, 0.16, -1.0];
+        let col = [0.16, 0.18, 0.22, -2.0]; // Painted body (families 6, 7, 8)
+        if (fam === 9)                col = [0.05, 0.07, 0.11, 0.06]; // Smoked glass greenhouse
+        else if (fam === 12 || fam === 13) col = [0.95, 0.97, 1.00, -1.0]; // Front LED headlamps
+        else if (fam === 14)          col = [0.95, 0.20, 0.16, -1.0]; // Rear tailbar
+        else if (fam === 15)          col = [0.07, 0.075, 0.085, 0.60]; // Underbody / diffuser
 
+        // Detect front hood triangles in family 6 so they hinge cleanly upward for R7 Engine Inspector
+        let cx = 0, cy = 0, cz = 0;
         for (let c = 0; c < 3; c++)
         {
-            const vIdx = faces[f * 3 + c];
-            const dst = (f * 3 + c) * 10;
-            out[dst]     = positions[vIdx * 3];
-            out[dst + 1] = positions[vIdx * 3 + 1];
-            out[dst + 2] = positions[vIdx * 3 + 2] - VehicleHeightRebase + VehicleGroundLift;
-            out[dst + 3] = normals[f * 9 + c * 3];
-            out[dst + 4] = normals[f * 9 + c * 3 + 1];
-            out[dst + 5] = normals[f * 9 + c * 3 + 2];
-            out[dst + 6] = col[0];
-            out[dst + 7] = col[1];
-            out[dst + 8] = col[2];
-            out[dst + 9] = col[3];
+            const vi = faces[f * 3 + c];
+            cx += positions[vi * 3];
+            cy += positions[vi * 3 + 1];
+            cz += positions[vi * 3 + 2] + lift;
+        }
+        cx /= 3; cy /= 3; cz /= 3;
+        const isHood = (fam === 6 && cx > 1.45 && Math.abs(cy) < 0.78 && cz > 0.92);
+
+        const dstList = isHood ? hoodList : bodyList;
+        for (let c = 0; c < 3; c++)
+        {
+            const vi = faces[f * 3 + c];
+            let px = positions[vi * 3];
+            let py = positions[vi * 3 + 1];
+            let pz = positions[vi * 3 + 2] + lift;
+            let nx = normals[f * 9 + c * 3];
+            let ny = normals[f * 9 + c * 3 + 1];
+            let nz = normals[f * 9 + c * 3 + 2];
+
+            if (isHood)
+            {
+                const rx = px - hinge[0], rz = pz - hinge[2];
+                px = hinge[0] + rx * cosA + rz * sinA;
+                pz = hinge[2] - rx * sinA + rz * cosA;
+                const rnx = nx, rnz = nz;
+                nx = rnx * cosA + rnz * sinA;
+                nz = -rnx * sinA + rnz * cosA;
+            }
+            dstList.push(px, py, pz, nx, ny, nz, col[0], col[1], col[2], col[3]);
         }
     }
-    return out;
+
+    // Add detailed 800V Twin-Motor Engine Bay Assembly under the opened front hood!
+    const darkBay    = [0.06, 0.065, 0.075, 0.78];
+    const alloyFin   = [0.68, 0.72, 0.78, 0.22];
+    const copperBus  = [0.85, 0.48, 0.20, 0.16];
+    const hvOrange   = [0.95, 0.42, 0.08, 0.30];
+    const cyanGlow   = [0.18, 0.88, 0.98, -1.0];
+
+    appendBox(bodyList, 2.08, 0.0, 0.84, 0.56, 0.62, 0.06, darkBay); // Engine bay tub floor
+    appendBox(bodyList, 2.05, 0.0, 0.93, 0.34, 0.30, 0.08, [0.18, 0.20, 0.24, 0.28]); // Inverter main housing
+    for (let fin = -0.22; fin <= 0.22; fin += 0.08)
+    {
+        appendBox(bodyList, 2.05, fin, 1.02, 0.28, 0.014, 0.025, alloyFin); // Machined cooling fins
+    }
+    appendCylinderSegment(bodyList, [1.80, -0.44, 0.94], [1.80, 0.44, 0.94], 0.065, 0.065, 12, copperBus); // Twin motor stator bar
+    appendCylinderSegment(bodyList, [2.42, -0.34, 0.94], [2.42, 0.34, 0.94], 0.045, 0.045, 10, hvOrange);  // HV cable conduit
+    appendBox(bodyList, 2.15,  0.38, 0.96, 0.14, 0.10, 0.05, [0.16, 0.34, 0.48, 0.26]); // Coolant reservoir
+    appendBox(bodyList, 2.15, -0.38, 0.96, 0.14, 0.10, 0.05, [0.24, 0.26, 0.30, 0.28]); // Brake boost manifold
+    appendBox(bodyList, 1.88,  0.00, 1.03, 0.05, 0.24, 0.015, cyanGlow); // Live 800V status strip
+
+    return {
+        bodyVerts: new Float32Array(bodyList),
+        hoodVerts: new Float32Array(hoodList),
+    };
 }
 
-// Builds local-origin [0,0,0] wheel verts so wheels can physically travel between axle hubs & spare racks!
-// styleIndex 0 = Stock Silver Alloy + Weathered Tyre; styleIndex 1 = Motorsport Gold Rim + Fresh Slick Tyre
 export function buildLocalWheelVerts(rimArchive, tyreArchive, mirror, styleIndex = 0)
 {
     const rimCol = styleIndex === 1
@@ -242,75 +287,131 @@ export function buildStaticBayEnvironmentVerts()
     const cyanLed     = [0.18, 0.82, 0.96, -1.0];
     const emeraldLed  = [0.16, 0.88, 0.62, -1.0];
 
-    // Main service bay slab & elevated car platform
-    appendBox(v, 0.0, 0.0, -0.05, 6.6, 4.8, 0.05, floorDark);
-    appendBox(v, 0.0, 0.0, 0.008, 2.58, 1.18, 0.008, floorBay);
+    // Expanded service bay floor & vehicle plinth matching full 6.22m x 2.50m car footprint
+    appendBox(v, 0.2, 0.0, -0.05, 7.6, 5.2, 0.05, floorDark);
+    appendBox(v, 0.0, 0.0, 0.008, 3.28, 1.38, 0.008, floorBay);
 
-    // Safety exclusion perimeter lines
-    appendBox(v, 0.0,  1.28, 0.012, 2.65, 0.028, 0.006, safetyAmber);
-    appendBox(v, 0.0, -1.28, 0.012, 2.65, 0.028, 0.006, safetyAmber);
-    appendBox(v,  2.65, 0.0, 0.012, 0.028, 1.28, 0.006, safetyAmber);
-    appendBox(v, -2.65, 0.0, 0.012, 0.028, 1.28, 0.006, safetyAmber);
+    // Safety exclusion perimeter lines around ControlVehicle
+    appendBox(v, 0.0,  1.48, 0.012, 3.38, 0.032, 0.006, safetyAmber);
+    appendBox(v, 0.0, -1.48, 0.012, 3.38, 0.032, 0.006, safetyAmber);
+    appendBox(v,  3.38, 0.0, 0.012, 0.032, 1.48, 0.006, safetyAmber);
+    appendBox(v, -3.38, 0.0, 0.012, 0.032, 1.48, 0.006, safetyAmber);
 
-    // Pedestal Foundations for R1..R4 & R6 (Water Polisher)
+    // Heavy Bolted Pedestals for R1..R4 & R6
     const bases = [
-        [ 1.73,  2.42],
-        [-1.67, -2.42],
-        [ 1.05, -2.42],
-        [-1.55,  2.42],
-        [ 0.05,  2.42],
+        [ 1.73,  2.68],
+        [-1.67, -2.68],
+        [ 1.10, -2.68],
+        [-1.65,  2.68],
+        [ 0.05,  2.68],
     ];
     for (const [bx, by] of bases)
     {
-        appendBox(v, bx, by, 0.04, 0.36, 0.36, 0.04, steelFrame);
-        appendCylinderSegment(v, [bx, by, 0.08], [bx, by, 0.56], 0.22, 0.18, 14, steelFrame);
-        appendCylinderSegment(v, [bx, by, 0.56], [bx, by, 0.74], 0.18, 0.15, 14, steelLight);
+        appendBox(v, bx, by, 0.03, 0.42, 0.42, 0.03, steelFrame);
+        appendCylinderSegment(v, [bx, by, 0.06], [bx, by, 0.48], 0.28, 0.24, 16, steelFrame);
+        appendCylinderSegment(v, [bx, by, 0.48], [bx, by, 0.56], 0.26, 0.26, 16, steelLight); // Slew ring collar
     }
 
-    // Heavy Crane Tower Pedestal for R7 Humanoid Engine Inspector ([3.26, 0, 0])
-    appendBox(v, 3.26, 0.0, 0.05, 0.44, 0.44, 0.05, steelFrame);
-    appendCylinderSegment(v, [3.26, 0.0, 0.10], [3.26, 0.0, 2.12], 0.24, 0.19, 14, [0.22, 0.26, 0.32, 0.30]);
+    // Heavy Crane Tower Pedestal for R7 Humanoid Engine Inspector ([4.25, 0, 0])
+    appendBox(v, 4.25, 0.0, 0.05, 0.48, 0.48, 0.05, steelFrame);
+    appendCylinderSegment(v, [4.25, 0.0, 0.10], [4.25, 0.0, 2.25], 0.26, 0.21, 16, [0.22, 0.26, 0.32, 0.30]);
 
-    // Overhead Dual-Beam Gantry Structure for R5 Paint Robot
-    for (const gx of [-2.85, 2.85])
+    // Overhead Dual-Beam Gantry Structure for R5 Paint Robot (Z = 3.25m, X = -3.75..+3.75, Y = +-3.20)
+    for (const gx of [-3.75, 3.75])
     {
-        for (const gy of [-2.85, 2.85])
+        for (const gy of [-3.20, 3.20])
         {
-            appendBox(v, gx, gy, 1.42, 0.12, 0.12, 1.42, steelFrame);
-            appendBox(v, gx, gy, 0.04, 0.24, 0.24, 0.04, steelLight);
+            appendBox(v, gx, gy, 1.62, 0.14, 0.14, 1.62, steelFrame);
+            appendBox(v, gx, gy, 0.04, 0.26, 0.26, 0.04, steelLight);
         }
-        appendBox(v, gx, 0.0, 2.84, 0.10, 2.88, 0.10, steelFrame);
+        appendBox(v, gx, 0.0, 3.24, 0.11, 3.24, 0.12, steelFrame);
     }
-    appendBox(v, 0.0,  2.85, 2.84, 2.90, 0.09, 0.10, steelLight);
-    appendBox(v, 0.0, -2.85, 2.84, 2.90, 0.09, 0.10, steelLight);
+    appendBox(v, 0.0,  3.20, 3.24, 3.80, 0.10, 0.12, steelLight);
+    appendBox(v, 0.0, -3.20, 3.24, 3.80, 0.10, 0.12, steelLight);
 
-    // Wheel Cradle Stands (actual spare wheels are rendered dynamically on top!)
-    appendBox(v, 2.66,  2.42, 0.08, 0.24, 0.38, 0.08, steelFrame);
-    appendBox(v, -2.60, -2.42, 0.08, 0.24, 0.38, 0.08, steelFrame);
+    // Wheel Cradle Stands
+    appendBox(v,  2.86,  2.68, 0.08, 0.24, 0.38, 0.08, steelFrame);
+    appendBox(v, -2.80, -2.68, 0.08, 0.24, 0.38, 0.08, steelFrame);
 
-    // Equipment Cabinets: Welding Supply (R3), 800V Refuel Chiller (R4), High-Pressure Water Pump (R6)
-    appendBox(v, 2.25, -2.42, 0.44, 0.26, 0.24, 0.44, [0.14, 0.26, 0.42, 0.38]);
-    appendCylinderSegment(v, [2.25, -2.76, 0.0], [2.25, -2.76, 1.18], 0.11, 0.11, 12, [0.18, 0.32, 0.24, 0.32]);
-    appendBox(v, -2.42, 2.42, 0.55, 0.26, 0.26, 0.55, [0.13, 0.16, 0.18, 0.32]);
-    appendBox(v, -2.15, 2.42, 0.75, 0.01, 0.16, 0.04, emeraldLed);
-    appendBox(v, 0.05, 2.92, 0.42, 0.28, 0.22, 0.42, [0.14, 0.22, 0.28, 0.32]);
-    appendBox(v, 0.05, 2.69, 0.68, 0.18, 0.01, 0.03, cyanLed);
-
-    // Exposed Front 800V Powertrain / Engine Inspection Unit (inspected by R7 Humanoid!)
-    appendBox(v, 1.84, 0.0, 0.90, 0.34, 0.36, 0.10, [0.18, 0.20, 0.24, 0.26]);
-    appendCylinderSegment(v, [1.66, -0.26, 0.98], [1.66, 0.26, 0.98], 0.08, 0.08, 12, [0.80, 0.44, 0.18, 0.20]); // Copper bus bar
-    appendBox(v, 1.98, 0.0, 0.98, 0.08, 0.26, 0.04, cyanLed); // High-voltage inverter diagnostic bar
+    // Equipment Stations: TIG Welder Unit (R3), 800V Cryo Chiller (R4), Water Pump (R6)
+    appendBox(v, 2.35, -2.68, 0.44, 0.26, 0.24, 0.44, [0.14, 0.26, 0.42, 0.38]);
+    appendCylinderSegment(v, [2.35, -3.02, 0.0], [2.35, -3.02, 1.18], 0.11, 0.11, 12, [0.18, 0.32, 0.24, 0.32]);
+    appendBox(v, -2.55, 2.68, 0.55, 0.26, 0.26, 0.55, [0.13, 0.16, 0.18, 0.32]);
+    appendBox(v, -2.28, 2.68, 0.75, 0.01, 0.16, 0.04, emeraldLed);
+    appendBox(v, 0.05, 3.22, 0.42, 0.28, 0.22, 0.42, [0.14, 0.22, 0.28, 0.32]);
+    appendBox(v, 0.05, 2.99, 0.68, 0.18, 0.01, 0.03, cyanLed);
 
     return new Float32Array(v);
+}
+
+// Helper: Builds a detailed cast-industrial 6-axis pedestal robot from its true turret yaw + link joints
+function appendIndustrialArmAssembly(v, r)
+{
+    const bx = r.basePos[0], by = r.basePos[1];
+    const yaw = r.j1Yaw;
+    const ux = Math.cos(yaw), uy = Math.sin(yaw);     // Turret forward axis
+    const rx = -uy, ry = ux;                          // Turret lateral right axis
+
+    const j0 = r.joints[0]; // Shoulder pivot
+    const j1 = r.joints[1]; // Elbow pivot
+    const j2 = r.joints[2]; // Wrist pivot
+    const j3 = r.joints[3]; // Tool tip
+
+    const castCol   = [r.brandCol[0], r.brandCol[1], r.brandCol[2], 0.28];
+    const darkCast  = [0.13, 0.14, 0.17, 0.36];
+    const chromeCol = [0.84, 0.87, 0.92, 0.12];
+    const hoseCol   = [0.07, 0.075, 0.09, 0.78];
+
+    // 1. Rotating J1 Turret Carousel + Counterweight Block + Side Servo Motor
+    appendCylinderSegment(v, [bx, by, 0.56], [bx, by, 0.72], 0.23, 0.21, 16, castCol);
+    // Dual shoulder clevis cheeks
+    appendBox(v, j0[0] + rx * 0.14, j0[1] + ry * 0.14, j0[2] - 0.04, 0.13, 0.035, 0.14, castCol, [ux, uy, 0], [rx, ry, 0], [0, 0, 1]);
+    appendBox(v, j0[0] - rx * 0.14, j0[1] - ry * 0.14, j0[2] - 0.04, 0.13, 0.035, 0.14, castCol, [ux, uy, 0], [rx, ry, 0], [0, 0, 1]);
+    // Rear counterweight + J2 servo drum
+    appendBox(v, bx - ux * 0.22, by - uy * 0.22, 0.68, 0.14, 0.18, 0.12, darkCast, [ux, uy, 0], [rx, ry, 0], [0, 0, 1]);
+    appendCylinderSegment(v, [j0[0] - rx * 0.24, j0[1] - ry * 0.24, j0[2]], [j0[0] + rx * 0.24, j0[1] + ry * 0.24, j0[2]], 0.11, 0.11, 14, darkCast);
+
+    // 2. Ribbed Dual-Beam Upper Arm + Twin Hydraulic Counterbalance Cylinders
+    for (const side of [-1, 1])
+    {
+        const offX = rx * 0.08 * side, offY = ry * 0.08 * side;
+        appendCylinderSegment(v, [j0[0] + offX, j0[1] + offY, j0[2]], [j1[0] + offX * 0.75, j1[1] + offY * 0.75, j1[2]], 0.062, 0.052, 10, castCol);
+    }
+    // Hydraulic cylinder housing + chrome piston rod parallel behind upper arm
+    const cylAnchor = [bx - ux * 0.14, by - uy * 0.14, 0.76];
+    const armMid    = [(j0[0] + j1[0]) * 0.5 - ux * 0.08, (j0[1] + j1[1]) * 0.5 - uy * 0.08, (j0[2] + j1[2]) * 0.5];
+    const cylMid    = [(cylAnchor[0] + armMid[0]) * 0.5, (cylAnchor[1] + armMid[1]) * 0.5, (cylAnchor[2] + armMid[2]) * 0.5];
+    appendCylinderSegment(v, cylAnchor, cylMid, 0.055, 0.055, 10, darkCast);
+    appendCylinderSegment(v, cylMid, armMid, 0.026, 0.026, 10, chromeCol);
+
+    // 3. Offset J3 Elbow Housing + Rear Motor Canister + Tapered Forearm
+    appendCylinderSegment(v, [j1[0] - rx * 0.16, j1[1] - ry * 0.16, j1[2]], [j1[0] + rx * 0.16, j1[1] + ry * 0.16, j1[2]], 0.10, 0.10, 14, darkCast);
+    const forearmDir = [j2[0] - j1[0], j2[1] - j1[1], j2[2] - j1[2]];
+    const fl = Math.hypot(...forearmDir) || 1.0;
+    const fux = forearmDir[0] / fl, fuy = forearmDir[1] / fl, fuz = forearmDir[2] / fl;
+    appendCylinderSegment(v, [j1[0] - fux * 0.24, j1[1] - fuy * 0.24, j1[2] - fuz * 0.24], j1, 0.085, 0.095, 12, darkCast); // Rear elbow motor
+    appendCylinderSegment(v, j1, j2, 0.082, 0.052, 12, castCol); // Tapered forearm tube
+
+    // 4. Corrugated Dress-Pack Cable Conduit looping cleanly over elbow to wrist
+    const pLoop1 = [j0[0] + rx * 0.14, j0[1] + ry * 0.14, j0[2] + 0.16];
+    const pLoop2 = [j1[0] + rx * 0.13, j1[1] + ry * 0.13, j1[2] + 0.18];
+    const pLoop3 = [j2[0] + rx * 0.08, j2[1] + ry * 0.08, j2[2] + 0.09];
+    appendCylinderSegment(v, pLoop1, pLoop2, 0.026, 0.026, 8, hoseCol);
+    appendCylinderSegment(v, pLoop2, pLoop3, 0.024, 0.024, 8, hoseCol);
+
+    // 5. 3-Axis Articulated Wrist Collar
+    appendCylinderSegment(v, [j2[0] - fux * 0.08, j2[1] - fuy * 0.08, j2[2] - fuz * 0.08], j2, 0.068, 0.068, 12, darkCast);
+    const td = r.toolDir;
+    appendCylinderSegment(v, j2, [j2[0] + td[0] * 0.08, j2[1] + td[1] * 0.08, j2[2] + td[2] * 0.08], 0.062, 0.054, 12, chromeCol);
 }
 
 export function buildDynamicRobotsVerts(kinematics)
 {
     const v = [];
-    const armCast   = [0.76, 0.79, 0.84, 0.30];
     const jointDark = [0.12, 0.13, 0.16, 0.35];
     const darkMetal = [0.22, 0.24, 0.28, 0.22];
-    const copperCol = [0.82, 0.46, 0.20, 0.18];
+    const chromeCol = [0.84, 0.87, 0.92, 0.14];
+    const copperCol = [0.84, 0.48, 0.20, 0.18];
 
     for (const r of kinematics.robots)
     {
@@ -319,103 +420,128 @@ export function buildDynamicRobotsVerts(kinematics)
 
         if (r.type === "gantry")
         {
-            // Moving bridge + carriage + vertical telescoping Z-mast (retracts/extends based on vehicle height!)
-            appendBox(v, j0[0], 0.0, 2.75, 0.10, 2.86, 0.08, [0.22, 0.25, 0.30, 0.30]);
-            appendBox(v, j1[0], j1[1], 2.72, 0.22, 0.22, 0.12, jointDark);
-            appendCylinderSegment(v, j1, j2, 0.095, 0.075, 12, armCast);
-            appendCylinderSegment(v, j2, j3, 0.062, 0.044, 10, darkMetal);
+            // R5: Heavy I-Beam Cross-Bridge + Dual End-Trucks + 3-Stage Telescoping Square Mast + Rotating 2-Axis Paint Wrist
+            appendBox(v, j0[0], 0.0, 3.16, 0.12, 3.22, 0.09, [0.22, 0.25, 0.30, 0.30]);
+            appendBox(v, j0[0],  3.18, 3.18, 0.26, 0.12, 0.14, jointDark);
+            appendBox(v, j0[0], -3.18, 3.18, 0.26, 0.12, 0.14, jointDark);
 
-            // Rotating Spray-Paint Head Gimbal oriented along r.toolDir (top OR rotated side flanks!)
+            // Motorized Y-Carriage
+            appendBox(v, j1[0], j1[1], 3.10, 0.26, 0.26, 0.14, [0.82, 0.24, 0.34, 0.28]);
+            // Stage 1 upper telescoping sleeve + Stage 2 chrome lower mast
+            const mastMid = [j1[0], j1[1], (j1[2] + j2[2]) * 0.5];
+            appendBox(v, j1[0], j1[1], (j1[2] + mastMid[2]) * 0.5, 0.10, 0.10, Math.abs(j1[2] - mastMid[2]) * 0.5 + 0.04, jointDark);
+            appendCylinderSegment(v, mastMid, j2, 0.068, 0.056, 12, chromeCol);
+
+            // 2-Axis Rotary Gimbal + HVLP Spray-Paint Atomizer + Paint Cup + Spray Fan Cone
             const td = r.toolDir;
-            const nozzleTip = [j3[0] + td[0] * 0.18, j3[1] + td[1] * 0.18, j3[2] + td[2] * 0.18];
-            appendCylinderSegment(v, j2, j3, 0.065, 0.065, 10, jointDark);
-            appendCylinderSegment(v, j3, nozzleTip, 0.042, 0.018, 10, copperCol);
-            // Fluid cup mounted perpendicular to spray gun
-            appendCylinderSegment(v, [j3[0] - 0.08, j3[1], j3[2] + 0.08], [j3[0] - 0.08, j3[1], j3[2] + 0.22], 0.052, 0.062, 10, [r.accent[0], r.accent[1], r.accent[2], 0.22]);
-            if (r.toolPower > 0.1)
+            const nozzleTip = [j2[0] + td[0] * 0.24, j2[1] + td[1] * 0.24, j2[2] + td[2] * 0.24];
+            appendCylinderSegment(v, [j2[0] - 0.07, j2[1], j2[2]], [j2[0] + 0.07, j2[1], j2[2]], 0.08, 0.08, 12, jointDark);
+            appendCylinderSegment(v, j2, [j2[0] + td[0] * 0.14, j2[1] + td[1] * 0.14, j2[2] + td[2] * 0.14], 0.045, 0.036, 10, darkMetal);
+            appendCylinderSegment(v, [j2[0] + td[0] * 0.14, j2[1] + td[1] * 0.14, j2[2] + td[2] * 0.14], nozzleTip, 0.030, 0.014, 10, copperCol);
+            appendCylinderSegment(v, [j2[0] - 0.08, j2[1], j2[2] + 0.06], [j2[0] - 0.08, j2[1], j2[2] + 0.22], 0.055, 0.065, 10, [r.accent[0], r.accent[1], r.accent[2], 0.22]);
+
+            if (r.toolPower > 0.4)
             {
-                appendCylinderSegment(v, nozzleTip, [nozzleTip[0] + td[0] * 0.04, nozzleTip[1] + td[1] * 0.04, nozzleTip[2] + td[2] * 0.04], 0.025, 0.045, 8, accentGlow);
+                // Glowing spray-paint fan cone projecting toward car surface
+                const fanEnd = [nozzleTip[0] + td[0] * 0.26, nozzleTip[1] + td[1] * 0.26, nozzleTip[2] + td[2] * 0.26];
+                appendCylinderSegment(v, nozzleTip, fanEnd, 0.02, 0.11, 10, accentGlow);
             }
             continue;
         }
 
         if (r.type === "craneHumanoid")
         {
-            // R7: Heavy Industrial Crane Boom suspending the Humanoid Engine Inspector!
-            appendCylinderSegment(v, j0, j1, 0.14, 0.11, 12, [0.88, 0.62, 0.14, 0.30]); // Yellow industrial crane boom
-            appendCylinderSegment(v, j1, j2, 0.11, 0.085, 12, [0.88, 0.62, 0.14, 0.30]);
-            appendCylinderSegment(v, j2, j3, 0.045, 0.035, 10, darkMetal); // Vertical gimbal tether rod
+            // R7: Industrial Overhead Crane Boom + Luffing Hydraulic Piston + Suspended 2-Arm Humanoid Engine Inspector
+            const craneCol = [0.88, 0.58, 0.12, 0.28];
+            appendCylinderSegment(v, [4.25, 0, 2.25], [4.25, 0, 2.40], 0.22, 0.20, 14, jointDark);
+            appendBox(v, (j0[0] + j1[0]) * 0.5, (j0[1] + j1[1]) * 0.5, (j0[2] + j1[2]) * 0.5, 0.42, 0.11, 0.11, craneCol, [j1[0] - j0[0], j1[1] - j0[1], j1[2] - j0[2]], [0, 1, 0], [0, 0, 1]);
+            appendCylinderSegment(v, j0, j1, 0.11, 0.095, 12, craneCol);
+            appendCylinderSegment(v, [4.25, 0, 1.85], [(j0[0] + j1[0]) * 0.5, (j0[1] + j1[1]) * 0.5, (j0[2] + j1[2]) * 0.5], 0.045, 0.028, 10, chromeCol); // Boom hydraulic ram
+            appendCylinderSegment(v, j1, j2, 0.095, 0.078, 12, craneCol);
+            appendCylinderSegment(v, j2, j3, 0.042, 0.032, 10, chromeCol); // Telescoping vertical suspension rod
 
             const h = r.humanoid;
             const tp = h.torsoPos;
-            // Humanoid Torso & Chest Chassis
-            appendBox(v, tp[0], tp[1], tp[2] - 0.06, 0.13, 0.18, 0.22, [0.78, 0.82, 0.86, 0.26]);
-            appendBox(v, tp[0] - 0.135, tp[1], tp[2] - 0.04, 0.015, 0.10, 0.06, [0.16, 0.86, 0.96, -1.0]); // Chest telemetry strip
+            // Articulated Humanoid Torso + Shoulder Bar + Back Pack
+            appendBox(v, tp[0], tp[1], tp[2] - 0.04, 0.13, 0.20, 0.22, [0.76, 0.80, 0.86, 0.24]);
+            appendBox(v, tp[0] + 0.13, tp[1], tp[2] - 0.02, 0.06, 0.14, 0.16, jointDark); // Power/CPU backpack
+            appendBox(v, tp[0] - 0.135, tp[1], tp[2] - 0.02, 0.015, 0.12, 0.06, [0.16, 0.90, 0.98, -1.0]); // Chest diagnostic display
 
-            // Humanoid Camera Head + Dual Stereoscopic Lenses + Cyan Inspection Scan Cone
-            const headPos = [tp[0] - 0.02, tp[1], tp[2] + 0.24];
-            appendBox(v, headPos[0], headPos[1], headPos[2], 0.095, 0.105, 0.085, jointDark);
-            appendCylinderSegment(v, [headPos[0] - 0.08, headPos[1] + 0.045, headPos[2]], [headPos[0] - 0.13, headPos[1] + 0.045, headPos[2] - 0.03], 0.028, 0.028, 10, accentGlow);
-            appendCylinderSegment(v, [headPos[0] - 0.08, headPos[1] - 0.045, headPos[2]], [headPos[0] - 0.13, headPos[1] - 0.045, headPos[2] - 0.03], 0.028, 0.028, 10, accentGlow);
+            // Humanoid Camera Head + Dual Stereoscopic Lenses + Active LiDAR Scan Fan into Engine Bay
+            const headPos = [tp[0] - 0.04, tp[1], tp[2] + 0.25];
+            appendCylinderSegment(v, [tp[0] - 0.02, tp[1], tp[2] + 0.15], headPos, 0.045, 0.045, 10, darkMetal);
+            appendBox(v, headPos[0], headPos[1], headPos[2], 0.095, 0.115, 0.085, jointDark);
+            appendCylinderSegment(v, [headPos[0] - 0.08, headPos[1] + 0.05, headPos[2]], [headPos[0] - 0.14, headPos[1] + 0.05, headPos[2] - 0.04], 0.028, 0.028, 10, accentGlow);
+            appendCylinderSegment(v, [headPos[0] - 0.08, headPos[1] - 0.05, headPos[2]], [headPos[0] - 0.14, headPos[1] - 0.05, headPos[2] - 0.04], 0.028, 0.028, 10, accentGlow);
 
-            // 2 Articulated Humanoid Arms (Shoulder -> Elbow -> Hand + Diagnostic Probe)
-            for (const [armPts, toolGlow] of [[h.leftArm, [0.35, 0.92, 1.0, -1.0]], [h.rightArm, [0.98, 0.48, 0.22, -1.0]]])
+            if (r.toolPower > 0.2)
             {
-                appendCylinderSegment(v, armPts[0], armPts[1], 0.052, 0.042, 10, armCast);
-                appendCylinderSegment(v, armPts[1], armPts[2], 0.040, 0.030, 10, darkMetal);
-                appendCylinderSegment(v, armPts[2], [armPts[2][0] - 0.12, armPts[2][1], armPts[2][2] - 0.08], 0.024, 0.014, 8, toolGlow);
+                // Visible scanning laser beam from camera head into active engine bay checkpoint!
+                const st = h.scanTarget;
+                appendCylinderSegment(v, [headPos[0] - 0.12, headPos[1], headPos[2] - 0.03], st, 0.014, 0.085, 8, [0.18, 0.95, 0.88, -1.0]);
+            }
+
+            // 2 Articulated Humanoid Arms with Shoulder Joints, Elbows & Active Diagnostic Tools
+            for (const [armPts, toolGlow] of [[h.leftArm, [0.30, 0.95, 1.0, -1.0]], [h.rightArm, [0.98, 0.50, 0.18, -1.0]]])
+            {
+                appendCylinderSegment(v, [armPts[0][0], armPts[0][1] - 0.04, armPts[0][2]], [armPts[0][0], armPts[0][1] + 0.04, armPts[0][2]], 0.068, 0.068, 10, jointDark);
+                appendCylinderSegment(v, armPts[0], armPts[1], 0.054, 0.044, 10, [0.76, 0.80, 0.86, 0.24]);
+                appendCylinderSegment(v, [armPts[1][0], armPts[1][1] - 0.03, armPts[1][2]], [armPts[1][0], armPts[1][1] + 0.03, armPts[1][2]], 0.055, 0.055, 10, jointDark);
+                appendCylinderSegment(v, armPts[1], armPts[2], 0.042, 0.032, 10, darkMetal);
+                // Handheld diagnostic probe + glowing inspection tip pointing into open engine bay
+                const probeTip = [armPts[2][0] - 0.16, armPts[2][1], armPts[2][2] - 0.14];
+                appendCylinderSegment(v, armPts[2], probeTip, 0.026, 0.012, 8, toolGlow);
             }
             continue;
         }
 
-        // Standard Pedestal Arm Segments (R1, R2, R3, R4, R6)
-        appendCylinderSegment(v, j0, j1, 0.13, 0.10, 12, armCast);
-        appendCylinderSegment(v, j1, j2, 0.10, 0.075, 12, armCast);
-        appendCylinderSegment(v, j2, j3, 0.068, 0.052, 10, darkMetal);
-        appendCylinderSegment(v, [j1[0] - 0.09, j1[1], j1[2]], [j1[0] + 0.09, j1[1], j1[2]], 0.12, 0.12, 12, jointDark);
-        appendCylinderSegment(v, [j2[0] - 0.06, j2[1], j2[2]], [j2[0] + 0.06, j2[1], j2[2]], 0.085, 0.085, 10, jointDark);
+        // R1, R2, R3, R4, R6: Detailed 6-Axis Industrial Casting + Turret + Hydraulic Cylinders + Dress-Pack Hose
+        appendIndustrialArmAssembly(v, r);
 
         const td = r.toolDir;
-        const tTip = [j3[0] + td[0] * 0.24, j3[1] + td[1] * 0.24, j3[2] + td[2] * 0.24];
+        const tTip = [j2[0] + td[0] * 0.28, j2[1] + td[1] * 0.28, j2[2] + td[2] * 0.28];
 
         if (r.id === "r1" || r.id === "r2")
         {
-            appendCylinderSegment(v, j3, [j3[0] + td[0] * 0.16, j3[1] + td[1] * 0.16, j3[2] + td[2] * 0.16], 0.078, 0.062, 12, [0.92, 0.56, 0.10, 0.28]);
-            const chuckA = [j3[0] + td[0] * 0.16, j3[1] + td[1] * 0.16, j3[2] + td[2] * 0.16];
-            appendCylinderSegment(v, chuckA, tTip, 0.036, 0.032, 6, [0.85, 0.88, 0.92, 0.16]);
+            // Pneumatic Impact Nut-Runner Drill + Spinning Hex Chuck + Gripper Claws
+            const drillMid = [j2[0] + td[0] * 0.18, j2[1] + td[1] * 0.18, j2[2] + td[2] * 0.18];
+            appendCylinderSegment(v, [j2[0] + td[0] * 0.05, j2[1] + td[1] * 0.05, j2[2] + td[2] * 0.05], drillMid, 0.082, 0.065, 14, [0.92, 0.56, 0.10, 0.28]);
+            appendCylinderSegment(v, drillMid, tTip, 0.036, 0.032, 6, chromeCol);
             if (r.toolPower > 0.2)
             {
-                appendCylinderSegment(v, [j3[0] + td[0] * 0.13, j3[1] + td[1] * 0.13, j3[2] + td[2] * 0.13], [j3[0] + td[0] * 0.15, j3[1] + td[1] * 0.15, j3[2] + td[2] * 0.15], 0.072, 0.072, 12, accentGlow);
+                appendCylinderSegment(v, [j2[0] + td[0] * 0.14, j2[1] + td[1] * 0.14, j2[2] + td[2] * 0.14], [j2[0] + td[0] * 0.16, j2[1] + td[1] * 0.16, j2[2] + td[2] * 0.16], 0.078, 0.078, 12, accentGlow);
             }
         }
         else if (r.id === "r3")
         {
-            appendCylinderSegment(v, j3, [j3[0] + td[0] * 0.14, j3[1] + td[1] * 0.14, j3[2] + td[2] * 0.14], 0.055, 0.042, 10, jointDark);
-            appendCylinderSegment(v, [j3[0] + td[0] * 0.14, j3[1] + td[1] * 0.14, j3[2] + td[2] * 0.14], tTip, 0.028, 0.016, 10, copperCol);
+            // TIG Arc Welding Torch Machine
+            const neckMid = [j2[0] + td[0] * 0.16, j2[1] + td[1] * 0.16, j2[2] + td[2] * 0.16];
+            appendCylinderSegment(v, [j2[0] + td[0] * 0.05, j2[1] + td[1] * 0.05, j2[2] + td[2] * 0.05], neckMid, 0.058, 0.042, 10, jointDark);
+            appendCylinderSegment(v, neckMid, tTip, 0.028, 0.016, 10, copperCol);
             if (r.toolPower > 0.2)
             {
-                appendCylinderSegment(v, tTip, [tTip[0] + td[0] * 0.045, tTip[1] + td[1] * 0.045, tTip[2] + td[2] * 0.045], 0.032, 0.012, 8, [0.55, 0.92, 1.0, -1.0]);
+                appendCylinderSegment(v, tTip, [tTip[0] + td[0] * 0.05, tTip[1] + td[1] * 0.05, tTip[2] + td[2] * 0.05], 0.034, 0.010, 8, [0.55, 0.92, 1.0, -1.0]);
             }
         }
         else if (r.id === "r4")
         {
-            appendCylinderSegment(v, j3, [j3[0] + td[0] * 0.15, j3[1] + td[1] * 0.15, j3[2] + td[2] * 0.15], 0.068, 0.058, 12, [0.16, 0.22, 0.24, 0.28]);
-            appendCylinderSegment(v, [j3[0] + td[0] * 0.15, j3[1] + td[1] * 0.15, j3[2] + td[2] * 0.15], tTip, 0.044, 0.038, 12, darkMetal);
+            // Liquid-Cooled 800V Refuel Coupling Machine
+            const bodyEnd = [j2[0] + td[0] * 0.17, j2[1] + td[1] * 0.17, j2[2] + td[2] * 0.17];
+            appendCylinderSegment(v, [j2[0] + td[0] * 0.05, j2[1] + td[1] * 0.05, j2[2] + td[2] * 0.05], bodyEnd, 0.072, 0.060, 12, [0.16, 0.22, 0.24, 0.28]);
+            appendCylinderSegment(v, bodyEnd, tTip, 0.044, 0.038, 12, darkMetal);
             if (r.toolPower > 0.1)
             {
-                appendCylinderSegment(v, [j3[0] + td[0] * 0.12, j3[1] + td[1] * 0.12, j3[2] + td[2] * 0.12], [j3[0] + td[0] * 0.14, j3[1] + td[1] * 0.14, j3[2] + td[2] * 0.14], 0.066, 0.066, 12, accentGlow);
+                appendCylinderSegment(v, [j2[0] + td[0] * 0.13, j2[1] + td[1] * 0.13, j2[2] + td[2] * 0.13], [j2[0] + td[0] * 0.15, j2[1] + td[1] * 0.15, j2[2] + td[2] * 0.15], 0.070, 0.070, 12, accentGlow);
             }
         }
         else if (r.id === "r6")
         {
-            // R6 Equipment: High-Pressure Water Jet + Spinning Microfiber Rotary Buffer Disc
-            const hub = [j3[0] + td[0] * 0.16, j3[1] + td[1] * 0.16, j3[2] + td[2] * 0.16];
-            appendCylinderSegment(v, j3, hub, 0.065, 0.055, 12, [0.18, 0.42, 0.56, 0.26]);
-            // Plush buffing disc perpendicular to toolDir
+            // Rotary Orbital Polisher + High-Pressure Water Wash Jet
+            const hub = [j2[0] + td[0] * 0.18, j2[1] + td[1] * 0.18, j2[2] + td[2] * 0.18];
+            appendCylinderSegment(v, [j2[0] + td[0] * 0.05, j2[1] + td[1] * 0.05, j2[2] + td[2] * 0.05], hub, 0.068, 0.055, 12, [0.18, 0.42, 0.56, 0.26]);
             const discEnd = [hub[0] + td[0] * 0.045, hub[1] + td[1] * 0.045, hub[2] + td[2] * 0.045];
-            appendCylinderSegment(v, hub, discEnd, 0.14, 0.14, 16, [0.92, 0.95, 0.98, 0.85]);
-            // Water spray lance tip alongside polisher
-            appendCylinderSegment(v, [j3[0] + 0.08, j3[1], j3[2] + 0.05], [tTip[0] + 0.08, tTip[1], tTip[2] + 0.05], 0.018, 0.010, 8, accentGlow);
+            appendCylinderSegment(v, hub, discEnd, 0.145, 0.145, 16, [0.92, 0.95, 0.98, 0.85]);
+            appendCylinderSegment(v, [j2[0] + 0.08, j2[1], j2[2] + 0.05], [tTip[0] + 0.08, tTip[1], tTip[2] + 0.05], 0.018, 0.010, 8, accentGlow);
         }
     }
 

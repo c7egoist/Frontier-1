@@ -87,9 +87,9 @@ export class RobotBayApplication
             }
             else if (cmd === "reset-cam")
             {
-                this.renderer.orbitYaw = 0.68;
-                this.renderer.orbitPitch = 0.44;
-                this.renderer.orbitDist = 7.8;
+                this.renderer.orbitYaw = 0.56;
+                this.renderer.orbitPitch = 0.42;
+                this.renderer.orbitDist = 8.8;
             }
         });
 

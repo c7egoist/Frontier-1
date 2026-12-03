@@ -6,7 +6,7 @@
 import {
     BayAxleMounts,
     decodeFaceArchive,
-    buildVehicleBodyVerts,
+    buildVehicleBodyAndHood,
     buildLocalWheelVerts,
     buildStaticBayEnvironmentVerts,
     buildDynamicRobotsVerts,
@@ -189,9 +189,9 @@ export class WebGpuRobotBayRenderer
         this.canvas = canvas;
         this.onBackendReady = onBackendReady;
         this.backendMode = "Initializing";
-        this.orbitYaw = 0.68;
-        this.orbitPitch = 0.44;
-        this.orbitDist = 7.8;
+        this.orbitYaw = 0.56;
+        this.orbitPitch = 0.42;
+        this.orbitDist = 8.8;
 
         this.staticStreams = null;
         this.geometryReady = false;
@@ -213,15 +213,22 @@ export class WebGpuRobotBayRenderer
         const rimArch  = decodeFaceArchive(rimBytes);
         const tyreArch = decodeFaceArchive(tyreBytes);
 
+        const openSet   = buildVehicleBodyAndHood(bodyArch, 0.72);
+        const closedSet = buildVehicleBodyAndHood(bodyArch, 0.0);
+
         // Build local-origin wheels in BOTH styles (0 = Stock Silver, 1 = Motorsport Gold) for FL/FR/RL/RR
         this.staticStreams = {
             bayEnv: buildStaticBayEnvironmentVerts(),
-            body: buildVehicleBodyVerts(bodyArch),
+            body: openSet.bodyVerts,
+            hoodOpen: openSet.hoodVerts,
+            hoodClosed: closedSet.hoodVerts,
             wheelLeftStock:  buildLocalWheelVerts(rimArch, tyreArch, false, 0),
             wheelLeftGold:   buildLocalWheelVerts(rimArch, tyreArch, false, 1),
             wheelRightStock: buildLocalWheelVerts(rimArch, tyreArch, true, 0),
             wheelRightGold:  buildLocalWheelVerts(rimArch, tyreArch, true, 1),
         };
+        this.hoodBlendScratch = new Float32Array(openSet.hoodVerts.length);
+        this.lastHoodOpen = -1;
         this.geometryReady = true;
 
         if (typeof navigator !== "undefined" && navigator.gpu)
@@ -306,9 +313,13 @@ export class WebGpuRobotBayRenderer
             wheelRightGold:  makeGpuBuf(this.staticStreams.wheelRightGold),
         };
 
-        this.maxDynamicFloats = 160000;
+        this.maxDynamicFloats = 180000;
         this.gpuRobotsBuf = device.createBuffer({
             size: this.maxDynamicFloats * 4,
+            usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+        });
+        this.gpuHoodBuf = device.createBuffer({
+            size: Math.max(64, this.staticStreams.hoodOpen.byteLength),
             usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
         });
         this.gpuParticlesBuf = device.createBuffer({
@@ -449,13 +460,37 @@ export class WebGpuRobotBayRenderer
         this.glStreams = {
             bayEnv: makeGlVao(this.staticStreams.bayEnv),
             body: makeGlVao(this.staticStreams.body),
+            hood: makeGlVao(this.staticStreams.hoodOpen),
             wheelLeftStock:  makeGlVao(this.staticStreams.wheelLeftStock),
             wheelLeftGold:   makeGlVao(this.staticStreams.wheelLeftGold),
             wheelRightStock: makeGlVao(this.staticStreams.wheelRightStock),
             wheelRightGold:  makeGlVao(this.staticStreams.wheelRightGold),
-            dynRobots: makeGlVao(new Float32Array(160000)),
+            dynRobots: makeGlVao(new Float32Array(180000)),
             dynParts: makeGlVao(new Float32Array(48000)),
         };
+    }
+
+    _syncBlendedHood(open01)
+    {
+        if (Math.abs(open01 - this.lastHoodOpen) < 0.002) return false;
+        this.lastHoodOpen = open01;
+        const a = this.staticStreams.hoodClosed;
+        const b = this.staticStreams.hoodOpen;
+        const out = this.hoodBlendScratch;
+        for (let i = 0; i < out.length; i += 10)
+        {
+            out[i]     = a[i]     + (b[i]     - a[i])     * open01;
+            out[i + 1] = a[i + 1] + (b[i + 1] - a[i + 1]) * open01;
+            out[i + 2] = a[i + 2] + (b[i + 2] - a[i + 2]) * open01;
+            out[i + 3] = a[i + 3] + (b[i + 3] - a[i + 3]) * open01;
+            out[i + 4] = a[i + 4] + (b[i + 4] - a[i + 4]) * open01;
+            out[i + 5] = a[i + 5] + (b[i + 5] - a[i + 5]) * open01;
+            out[i + 6] = a[i + 6];
+            out[i + 7] = a[i + 7];
+            out[i + 8] = a[i + 8];
+            out[i + 9] = a[i + 9];
+        }
+        return true;
     }
 
     renderFrame(kinematics)
@@ -473,17 +508,18 @@ export class WebGpuRobotBayRenderer
         }
 
         const eye = [
-            Math.cos(this.orbitYaw) * Math.cos(this.orbitPitch) * this.orbitDist,
+            0.35 + Math.cos(this.orbitYaw) * Math.cos(this.orbitPitch) * this.orbitDist,
             Math.sin(this.orbitYaw) * Math.cos(this.orbitPitch) * this.orbitDist,
-            0.90 + Math.sin(this.orbitPitch) * this.orbitDist,
+            1.05 + Math.sin(this.orbitPitch) * this.orbitDist,
         ];
-        const view = buildLookAtRH(eye, [0.15, 0, 0.88], [0, 0, 1]);
+        const view = buildLookAtRH(eye, [0.35, 0, 0.96], [0, 0, 1]);
 
         const r3 = kinematics.getRobot("r3");
         const r4 = kinematics.getRobot("r4");
         const robotsVerts = buildDynamicRobotsVerts(kinematics);
         const partVerts = this._buildParticleTriangles(kinematics, eye);
         const polishGloss01 = kinematics.polishPct / 100.0;
+        const hoodUpdated = this._syncBlendedHood(kinematics.hoodOpen01);
 
         if (this.backendMode === "WebGPU")
         {
@@ -499,6 +535,10 @@ export class WebGpuRobotBayRenderer
                 });
             }
 
+            if (hoodUpdated)
+            {
+                this.device.queue.writeBuffer(this.gpuHoodBuf, 0, this.hoodBlendScratch.buffer, 0, this.hoodBlendScratch.byteLength);
+            }
             const uploadVerts = (buf, f32, maxF) => {
                 const count = Math.min(f32.length, maxF);
                 this.device.queue.writeBuffer(buf, 0, f32.buffer, f32.byteOffset, count * 4);
@@ -555,6 +595,7 @@ export class WebGpuRobotBayRenderer
 
             recordGeometryBatch(0, this.gpuStreams.bayEnv.buf, this.gpuStreams.bayEnv.count);
             recordGeometryBatch(0, this.gpuStreams.body.buf, this.gpuStreams.body.count);
+            recordGeometryBatch(0, this.gpuHoodBuf, this.hoodBlendScratch.length / 10);
             recordGeometryBatch(1, this.gpuStreams.wheelRightStock.buf, this.gpuStreams.wheelRightStock.count); // FR
             recordGeometryBatch(2, this.gpuStreams.wheelLeftStock.buf, this.gpuStreams.wheelLeftStock.count);   // RL
             recordGeometryBatch(3, this.gpuStreams.wheelLeftStock.buf, this.gpuStreams.wheelLeftStock.count);   // FL Wheel A (Stock)
@@ -599,8 +640,15 @@ export class WebGpuRobotBayRenderer
             gl.drawArrays(gl.TRIANGLES, 0, stream.count);
         };
 
+        if (hoodUpdated)
+        {
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.glStreams.hood.vbo);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.hoodBlendScratch);
+        }
+
         recordGlBatch(this.glStreams.bayEnv, [0, 0, 0]);
         recordGlBatch(this.glStreams.body, [0, 0, 0]);
+        recordGlBatch(this.glStreams.hood, [0, 0, 0]);
         recordGlBatch(this.glStreams.wheelRightStock, BayAxleMounts[1].mount);
         recordGlBatch(this.glStreams.wheelLeftStock,  BayAxleMounts[2].mount);
         recordGlBatch(this.glStreams.wheelLeftStock,  kinematics.flWheelA.pos);
@@ -609,10 +657,10 @@ export class WebGpuRobotBayRenderer
         recordGlBatch(this.glStreams.wheelRightGold,  kinematics.rrWheelB.pos);
 
         gl.bindBuffer(gl.ARRAY_BUFFER, this.glStreams.dynRobots.vbo);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, robotsVerts.subarray(0, Math.min(robotsVerts.length, 160000)));
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, robotsVerts.subarray(0, Math.min(robotsVerts.length, 180000)));
         gl.uniform3fv(uOff, [0, 0, 0]);
         gl.bindVertexArray(this.glStreams.dynRobots.vao);
-        gl.drawArrays(gl.TRIANGLES, 0, Math.floor(Math.min(robotsVerts.length, 160000) / 10));
+        gl.drawArrays(gl.TRIANGLES, 0, Math.floor(Math.min(robotsVerts.length, 180000) / 10));
 
         if (partVerts.length > 0)
         {
