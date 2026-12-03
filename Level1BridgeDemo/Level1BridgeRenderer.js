@@ -210,11 +210,16 @@ fn evalHighwayMarkings(sM : f32, latM : f32, halfW : f32, fwU : f32, fwS : f32, 
     let medY = max(aaMask(latM - 0.58, 0.06, fwU), aaMask(latM + 0.58, 0.06, fwU));
     if (medY > alpha) { col = yellowP; alpha = medY; }
 
-    // 2 dashed white lane dividers per carriageway (+/- 3.9m, +/- 7.3m)
-    let lane1 = max(aaMask(latM - 3.95, 0.055, fwU), aaMask(latM + 3.95, 0.055, fwU)) * dashOn;
-    let lane2 = max(aaMask(latM - 7.35, 0.055, fwU), aaMask(latM + 7.35, 0.055, fwU)) * dashOn;
-    let aLane = max(lane1, lane2);
-    if (aLane > alpha) { col = whiteP; alpha = aLane; }
+    // Dashed white lane dividers (6-lane Top Deck vs 4-lane Bottom Deck)
+    if (halfW > 10.2) {
+        let lane1 = max(aaMask(latM - 3.95, 0.055, fwU), aaMask(latM + 3.95, 0.055, fwU)) * dashOn;
+        let lane2 = max(aaMask(latM - 7.35, 0.055, fwU), aaMask(latM + 7.35, 0.055, fwU)) * dashOn;
+        let aLane = max(lane1, lane2);
+        if (aLane > alpha) { col = whiteP; alpha = aLane; }
+    } else {
+        let laneB = max(aaMask(latM - 4.75, 0.055, fwU), aaMask(latM + 4.75, 0.055, fwU)) * dashOn;
+        if (laneB > alpha) { col = whiteP; alpha = laneB; }
+    }
 
     // Outer solid white shoulder edge lines + tactile rumble strips
     let edgeOff = halfW - 0.55;
@@ -493,10 +498,15 @@ vec4 evalHighwayMarkings(float sM, float latM, float halfW, float fwU, float fwS
     float medY = max(aaMask(latM - 0.58, 0.06, fwU), aaMask(latM + 0.58, 0.06, fwU));
     if (medY > alpha) { col = yellowP; alpha = medY; }
 
-    float lane1 = max(aaMask(latM - 3.95, 0.055, fwU), aaMask(latM + 3.95, 0.055, fwU)) * dashOn;
-    float lane2 = max(aaMask(latM - 7.35, 0.055, fwU), aaMask(latM + 7.35, 0.055, fwU)) * dashOn;
-    float aLane = max(lane1, lane2);
-    if (aLane > alpha) { col = whiteP; alpha = aLane; }
+    if (halfW > 10.2) {
+        float lane1 = max(aaMask(latM - 3.95, 0.055, fwU), aaMask(latM + 3.95, 0.055, fwU)) * dashOn;
+        float lane2 = max(aaMask(latM - 7.35, 0.055, fwU), aaMask(latM + 7.35, 0.055, fwU)) * dashOn;
+        float aLane = max(lane1, lane2);
+        if (aLane > alpha) { col = whiteP; alpha = aLane; }
+    } else {
+        float laneB = max(aaMask(latM - 4.75, 0.055, fwU), aaMask(latM + 4.75, 0.055, fwU)) * dashOn;
+        if (laneB > alpha) { col = whiteP; alpha = laneB; }
+    }
 
     float edgeOff = halfW - 0.55;
     float aEdge = max(aaMask(latM - edgeOff, 0.07, fwU), aaMask(latM + edgeOff, 0.07, fwU));
@@ -683,7 +693,7 @@ export class Level1BridgeRenderer
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         this.entityUniformBuf = d.createBuffer({
-            size: 64 * 256, // 64 entity slots * 256-byte min uniform alignment
+            size: 256 * 256, // 256 entity slots * 256-byte min uniform alignment
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
 
@@ -775,6 +785,13 @@ export class Level1BridgeRenderer
         for (const [k, gpu] of Object.entries(scenePack.vehicleMeshes))
         {
             this.uploadMesh(k, gpu);
+        }
+        if (scenePack.constructionMeshes)
+        {
+            for (const [k, gpu] of Object.entries(scenePack.constructionMeshes))
+            {
+                this.uploadMesh(k, gpu);
+            }
         }
         this.uploadMesh("planes", scenePack.planeMesh);
         this.uploadMesh("ship", scenePack.vesselMesh);
@@ -909,7 +926,7 @@ export class Level1BridgeRenderer
                 if (!gpuM || mats.length === 0) continue;
                 for (const m of mats)
                 {
-                    if (entSlot >= 64) break;
+                    if (entSlot >= 256) break;
                     d.queue.writeBuffer(this.entityUniformBuf, entSlot * 256, m);
                     drawJobs.push({ gpuM, slot: entSlot });
                     entSlot++;

@@ -1,12 +1,13 @@
 /*============================================================================================================================================
                                                LEVEL1BRIDGESIMULATION.JS
 ============================================================================================================================================*/
-// Real-Time Seismic Sway/Buckle/Snap Physics, Traffic Weaving, Kamikaze Dive Runs, Faulted Bay Collapse & Camera Rig.
+// Double-Deck Traffic, Player Deck Toggle (Top/Bottom), Random Construction Dome Zones, Seismic Sway/Snap & Kamikaze Siege.
 
 import {
     BridgeSpec,
     FaultedBaySlotSet,
     evalDeckElevationZ,
+    evalBottomDeckElevationZ,
     evalDeckSlopeDx,
     evalBayIndexAtX,
 } from "./Level1BridgeGeometry.js";
@@ -14,14 +15,23 @@ import {
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function lerp(a, b, t) { return a + (b - a) * t; }
 
-// Column-major 4x4 matrix builder pivoting around (px, py, pz)
+function mulberry32(seed)
+{
+    let t = seed >>> 0;
+    return function () {
+        t += 0x6D2B79F5;
+        let r = Math.imul(t ^ (t >>> 15), 1 | t);
+        r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+        return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
 function writePivotTransform(outFloatArray, slotIdx, px, py, pz, tx, ty, tz, rx, ry, rz)
 {
     const cx = Math.cos(rx), sx = Math.sin(rx);
     const cy = Math.cos(ry), sy = Math.sin(ry);
     const cz = Math.cos(rz), sz = Math.sin(rz);
 
-    // R = Rz * Ry * Rx
     const m00 = cz * cy;
     const m10 = sz * cy;
     const m20 = -sy;
@@ -82,7 +92,6 @@ export class Level1BridgeSimulation
         this.timeSec = 0.0;
         this.modeElapsedSec = 0.0;
 
-        // 48 mat4x4 bay transforms (slot 0 = identity static, slots 1..32 = deck bays, 33..34 = towers)
         this.bayTransforms = new Float32Array(48 * 16);
         this.bayStates = [];
         for (let i = 0; i < 48; i++)
@@ -97,22 +106,35 @@ export class Level1BridgeSimulation
             });
         }
 
-        // Seismic shock state
         this.quakeIntensity = 0.0;
         this.bridgeSnapped = false;
         this.faultsDropped = false;
 
-        // Traffic vehicles (36 cars/SUVs/semis across 6 lanes)
+        // Player Deck Toggle ("top" | "bottom") & Interactive Test Car
+        this.playerDeck = "top";
+        this.playerInput = { throttle: 0, brake: 0, steer: 0 };
+        this.playerCar = {
+            x: -320.0,
+            y: -5.6,
+            speed: 34.0,
+            yawOffset: 0.0,
+            zBlend: 0.0, // smooth visual transition when toggling Top <-> Bottom deck
+        };
+
+        // Random Construction Work Zones (both Top & Bottom Decks)
+        this.constructionSeed = 104729;
+        this.constructionZones = this.generateConstructionZones(this.constructionSeed);
+
+        // Multi-Deck Traffic (36 Top Deck + 20 Bottom Deck = 56 vehicles)
         this.vehicles = this._createInitialVehicles();
 
-        // Kamikaze planes + AA tracer streaks
+        // Kamikaze planes
         this.planes = this._createInitialPlanes();
-        this.tracers = [];
 
         // Cargo ship cruising under main span
         this.shipY = -280.0;
 
-        // Camera state (hero view framing the full 1,280m bridge & towers)
+        // Camera state
         this.camPreset = "hero";
         this.camTarget = [0.0, 0.0, 46.0];
         this.camYaw = -0.68;
@@ -128,39 +150,128 @@ export class Level1BridgeSimulation
         for (let k = 0; k < 16; k++) this.bayTransforms[o + k] = (k % 5 === 0) ? 1.0 : 0.0;
     }
 
+    generateConstructionZones(seed = Date.now())
+    {
+        this.constructionSeed = seed >>> 0;
+        const rng = mulberry32(this.constructionSeed);
+        const zones = [];
+
+        // Top Deck candidate lanes & Bottom Deck candidate lanes (never closes adjacent center/outer together)
+        const topLanes = [
+            { y: -8.8, dir:  1, escapeY: -5.6 },
+            { y: -2.4, dir:  1, escapeY: -5.6 },
+            { y:  8.8, dir: -1, escapeY:  5.6 },
+            { y:  2.4, dir: -1, escapeY:  5.6 },
+        ];
+        const botLanes = [
+            { y: -6.8, dir:  1, escapeY: -2.6 },
+            { y:  6.8, dir: -1, escapeY:  2.6 },
+        ];
+
+        // 3 random Top Deck zones + 2 random Bottom Deck zones
+        const slots = [-340, -135, 95, 295];
+        for (let i = 0; i < 3; i++)
+        {
+            const base = slots[i] + (rng() - 0.5) * 65.0;
+            const lane = topLanes[Math.floor(rng() * topLanes.length)];
+            zones.push({
+                id: `cz-top-${i}`,
+                deck: "top",
+                xCenter: base,
+                yCenter: lane.y,
+                escapeY: lane.escapeY,
+                dir: lane.dir,
+                halfLen: 15.0,
+            });
+        }
+        for (let i = 0; i < 2; i++)
+        {
+            const base = (i === 0 ? -195 : 175) + (rng() - 0.5) * 90.0;
+            const lane = botLanes[Math.floor(rng() * botLanes.length)];
+            zones.push({
+                id: `cz-bot-${i}`,
+                deck: "bottom",
+                xCenter: base,
+                yCenter: lane.y,
+                escapeY: lane.escapeY,
+                dir: lane.dir,
+                halfLen: 14.0,
+            });
+        }
+        return zones;
+    }
+
+    rerollConstructionZones()
+    {
+        this.constructionZones = this.generateConstructionZones(this.constructionSeed + 7919);
+        return this.constructionZones.length;
+    }
+
     _createInitialVehicles()
     {
         const list = [];
         const keys = ["sedanRed", "sedanBlue", "sedanSilver", "suvGold", "suvGreen", "semiWhite"];
-        // Eastbound lanes (dir = +1): y = -2.4, -5.6, -8.8
-        // Westbound lanes (dir = -1): y = +2.4, +5.6, +8.8
-        const lanes = [
-            { y: -2.4, dir:  1, speed: 30.0 },
-            { y: -5.6, dir:  1, speed: 25.0 },
-            { y: -8.8, dir:  1, speed: 20.0 },
-            { y:  2.4, dir: -1, speed: 29.0 },
-            { y:  5.6, dir: -1, speed: 24.0 },
-            { y:  8.8, dir: -1, speed: 19.5 },
+        const topLanes = [
+            { deck: "top", y: -2.4, dir:  1, speed: 31.0, adjY: -5.6 },
+            { deck: "top", y: -5.6, dir:  1, speed: 26.0, adjY: -2.4 },
+            { deck: "top", y: -8.8, dir:  1, speed: 21.0, adjY: -5.6 },
+            { deck: "top", y:  2.4, dir: -1, speed: 30.0, adjY:  5.6 },
+            { deck: "top", y:  5.6, dir: -1, speed: 25.0, adjY:  2.4 },
+            { deck: "top", y:  8.8, dir: -1, speed: 20.5, adjY:  5.6 },
+        ];
+        const botLanes = [
+            { deck: "bottom", y: -2.6, dir:  1, speed: 28.0, adjY: -6.8 },
+            { deck: "bottom", y: -6.8, dir:  1, speed: 22.0, adjY: -2.6 },
+            { deck: "bottom", y:  2.6, dir: -1, speed: 27.5, adjY:  6.8 },
+            { deck: "bottom", y:  6.8, dir: -1, speed: 21.5, adjY:  2.6 },
         ];
 
         let id = 0;
-        for (let l = 0; l < lanes.length; l++)
+        for (let l = 0; l < topLanes.length; l++)
         {
-            const lane = lanes[l];
+            const lane = topLanes[l];
             for (let k = 0; k < 6; k++)
             {
-                const x = -560.0 + k * 190.0 + (l * 31.0);
+                const x = -560.0 + k * 195.0 + (l * 33.0);
                 const meshKey = (l === 2 || l === 5) && (k % 2 === 0) ? "semiWhite" : keys[(id + k) % (keys.length - 1)];
                 list.push({
                     id: id++,
+                    deck: lane.deck,
                     meshKey,
                     x,
                     baseY: lane.y,
+                    adjY: lane.adjY,
                     y: lane.y,
                     dir: lane.dir,
-                    baseSpeed: lane.speed + (k % 3) * 1.8,
-                    swervePhase: (id * 1.37),
+                    baseSpeed: lane.speed + (k % 3) * 1.6,
+                    swervePhase: id * 1.37,
                     swerveAmp: 0.0,
+                    avoidOffset: 0.0,
+                    braking: false,
+                    yawOffset: 0.0,
+                });
+            }
+        }
+        for (let l = 0; l < botLanes.length; l++)
+        {
+            const lane = botLanes[l];
+            for (let k = 0; k < 5; k++)
+            {
+                const x = -540.0 + k * 230.0 + (l * 41.0);
+                const meshKey = (l === 1 || l === 3) && (k % 2 === 0) ? "semiWhite" : keys[(id + k) % (keys.length - 1)];
+                list.push({
+                    id: id++,
+                    deck: lane.deck,
+                    meshKey,
+                    x,
+                    baseY: lane.y,
+                    adjY: lane.adjY,
+                    y: lane.y,
+                    dir: lane.dir,
+                    baseSpeed: lane.speed + (k % 3) * 1.5,
+                    swervePhase: id * 1.41,
+                    swerveAmp: 0.0,
+                    avoidOffset: 0.0,
                     braking: false,
                     yawOffset: 0.0,
                 });
@@ -181,12 +292,26 @@ export class Level1BridgeSimulation
                 targetX: -180.0 + i * 72.0,
                 lateralSweep: (i % 2 === 0 ? 1 : -1) * (40.0 + i * 16.0),
                 pos: [0, 0, 120],
-                yaw: 0,
-                pitch: 0,
-                roll: 0,
+                yaw: 0, pitch: 0, roll: 0,
             });
         }
         return planes;
+    }
+
+    setPlayerDeck(deck)
+    {
+        if (deck !== "top" && deck !== "bottom") return;
+        if (this.playerDeck === deck) return;
+        this.playerDeck = deck;
+        this.playerCar.zBlend = deck === "bottom" ? BridgeSpec.bottomDeckDrop : -BridgeSpec.bottomDeckDrop;
+        const limitY = (deck === "top" ? BridgeSpec.deckHalfWidth : BridgeSpec.bottomHalfWidth) - 1.4;
+        this.playerCar.y = clamp(this.playerCar.y, -limitY, -1.5);
+    }
+
+    togglePlayerDeck()
+    {
+        this.setPlayerDeck(this.playerDeck === "top" ? "bottom" : "top");
+        return this.playerDeck;
     }
 
     setMode(newMode)
@@ -207,7 +332,6 @@ export class Level1BridgeSimulation
             st.fallen = false;
             st.fallDelay = -1.0;
 
-            // In Abandoned mode, faulted weak sections already show visible structural sag & tilt!
             if (newMode === "abandoned" && FaultedBaySlotSet.has(i))
             {
                 st.dz = -0.85;
@@ -219,10 +343,10 @@ export class Level1BridgeSimulation
         this.vehicles = this._createInitialVehicles();
         if (newMode === "abandoned")
         {
-            // Keep 4 stationary derelict cars stranded on the overgrown deck
-            this.vehicles = this.vehicles.slice(0, 4);
-            const spots = [-190, -45, 78, 225];
+            this.vehicles = this.vehicles.slice(0, 6);
+            const spots = [-190, -45, 78, 225, -110, 140];
             this.vehicles.forEach((v, idx) => {
+                v.deck = idx < 4 ? "top" : "bottom";
                 v.x = spots[idx];
                 v.baseY = (idx % 2 === 0 ? -4.2 : 5.1);
                 v.y = v.baseY;
@@ -300,10 +424,12 @@ export class Level1BridgeSimulation
         }
         else if (preset === "driver")
         {
-            this.camTarget = [-110.0, -4.0, 44.0];
-            this.camYaw = 0.03;
-            this.camPitch = 0.08;
-            this.camDist = 18.0;
+            const z = this.playerDeck === "bottom"
+                ? evalBottomDeckElevationZ(this.playerCar.x)
+                : evalDeckElevationZ(this.playerCar.x);
+            this.camTarget = [this.playerCar.x + 28.0, this.playerCar.y, z + 2.4];
+            this.camPos = [this.playerCar.x - 10.5, this.playerCar.y, z + 3.6];
+            return;
         }
         else if (preset === "tower")
         {
@@ -342,13 +468,18 @@ export class Level1BridgeSimulation
         ];
     }
 
+    _evalVehicleDeckZ(deck, x)
+    {
+        return deck === "bottom" ? evalBottomDeckElevationZ(x) : evalDeckElevationZ(x);
+    }
+
     step(dtSec)
     {
         const dt = Math.min(0.05, Math.max(0.001, dtSec));
         this.timeSec += dt;
         this.modeElapsedSec += dt;
 
-        // 1) Structural Bay Dynamics (Seismic Sway / Buckle / Snap / Faulted Collapse)
+        // 1) Structural Bay Dynamics
         for (let b = 0; b < BridgeSpec.bayCount; b++)
         {
             const slot = b + 1;
@@ -356,7 +487,6 @@ export class Level1BridgeSimulation
             const xCenter = -BridgeSpec.anchorageX + (b + 0.5) * BridgeSpec.bayLength;
             const zCenter = evalDeckElevationZ(xCenter);
 
-            // Span factor: 0 near anchorages/towers, 1 at center of main span & side spans
             const distTower = Math.min(Math.abs(xCenter - BridgeSpec.towerX), Math.abs(xCenter + BridgeSpec.towerX));
             const distAnc = Math.min(Math.abs(xCenter - BridgeSpec.anchorageX), Math.abs(xCenter + BridgeSpec.anchorageX));
             const flexEnv = clamp(Math.min(distTower / 65.0, distAnc / 45.0), 0.12, 1.0);
@@ -398,23 +528,16 @@ export class Level1BridgeSimulation
             }
             else if (this.mode === "abandoned")
             {
-                // Keep static fault sag if faulted, gentle wind micro-sway otherwise
                 if (!FaultedBaySlotSet.has(slot))
                 {
                     st.dy = Math.sin(this.timeSec * 0.7 + xCenter * 0.01) * 0.12 * flexEnv;
-                    st.dz = 0.0;
-                    st.rx = 0.0;
-                    st.ry = 0.0;
+                    st.dz = 0.0; st.rx = 0.0; st.ry = 0.0;
                 }
             }
             else
             {
-                // Subtle realistic live aerodynamic wind sway on active 520m main span
                 st.dy = Math.sin(this.timeSec * 0.9 - xCenter * 0.01) * 0.18 * flexEnv;
-                st.dz = 0.0;
-                st.rx = 0.0;
-                st.ry = 0.0;
-                st.rz = 0.0;
+                st.dz = 0.0; st.rx = 0.0; st.ry = 0.0; st.rz = 0.0;
             }
 
             writePivotTransform(
@@ -425,7 +548,6 @@ export class Level1BridgeSimulation
             );
         }
 
-        // Subtle tower top sway during seismic shock
         for (const [idx, tx] of [[33, -BridgeSpec.towerX], [34, BridgeSpec.towerX]])
         {
             const swayY = this.mode === "seismic" ? Math.sin(this.timeSec * 2.6 + idx) * 0.018 * this.quakeIntensity : 0.0;
@@ -433,55 +555,100 @@ export class Level1BridgeSimulation
             writePivotTransform(this.bayTransforms, idx, tx, 0.0, 12.0, 0, 0, 0, swayY, swayX, 0);
         }
 
-        // 2) Update Vehicles on Articulated Deck
+        // 2) Player Test-Drive Car (runs on selected Top or Bottom Deck with A/D steering & W/S throttle!)
+        const pc = this.playerCar;
+        pc.zBlend = lerp(pc.zBlend, 0.0, dt * 8.0);
+        if (this.mode !== "abandoned")
+        {
+            const targetSpd = this.playerInput.throttle > 0 ? 48.0 : (this.playerInput.brake > 0 ? 12.0 : 32.0);
+            pc.speed = lerp(pc.speed, targetSpd, dt * 3.0);
+            pc.x += pc.speed * dt;
+            if (pc.x > 615.0) pc.x = -615.0;
+
+            const halfLimit = (this.playerDeck === "top" ? BridgeSpec.deckHalfWidth : BridgeSpec.bottomHalfWidth) - 1.25;
+            if (Math.abs(this.playerInput.steer) > 0.01)
+            {
+                pc.y = clamp(pc.y + this.playerInput.steer * 10.5 * dt, -halfLimit, -1.4);
+                pc.yawOffset = lerp(pc.yawOffset, this.playerInput.steer * 0.22, dt * 8.0);
+            }
+            else
+            {
+                // Gentle autopilot weave around construction zones when hands-off!
+                let desiredY = pc.y;
+                if (this.mode !== "abandoned")
+                {
+                    for (const cz of this.constructionZones)
+                    {
+                        if (cz.deck !== this.playerDeck) continue;
+                        if (Math.abs(pc.x - cz.xCenter) < 42.0 && Math.abs(pc.y - cz.yCenter) < 2.2)
+                        {
+                            desiredY = cz.escapeY;
+                        }
+                    }
+                }
+                pc.y = lerp(pc.y, desiredY, dt * 3.5);
+                pc.yawOffset = lerp(pc.yawOffset, (desiredY - pc.y) * 0.08, dt * 6.0);
+            }
+        }
+
+        // 3) Update All Multi-Deck Traffic Vehicles (with Construction Zone Lane-Merge Avoidance!)
         for (const v of this.vehicles)
         {
             if (this.mode === "abandoned") continue;
 
-            // Check if a fallen bay gap lies ahead in seismic snap mode
             let blockedByGap = false;
             if (this.bridgeSnapped)
             {
                 const aheadX = v.x + v.dir * 24.0;
                 const aheadBay = evalBayIndexAtX(aheadX);
-                if (aheadBay > 0 && this.bayStates[aheadBay].fallen)
-                {
-                    blockedByGap = true;
-                }
+                if (aheadBay > 0 && this.bayStates[aheadBay].fallen) blockedByGap = true;
             }
 
             const curBay = evalBayIndexAtX(v.x);
             const curState = curBay > 0 ? this.bayStates[curBay] : null;
             if (curState && curState.fallen && curState.dz < -3.0)
             {
-                // Respawn on approach if caught in collapsed gap
                 v.x = v.dir > 0 ? -610.0 : 610.0;
             }
 
-            const speedMult = blockedByGap ? 0.0 : (this.mode === "seismic" ? 0.72 : 1.0);
+            // Detect construction zones ahead on same deck & merge into adjacent open lane!
+            let targetAvoid = 0.0;
+            for (const cz of this.constructionZones)
+            {
+                if (cz.deck !== v.deck) continue;
+                const dxAhead = (cz.xCenter - v.x) * v.dir;
+                if (dxAhead > -22.0 && dxAhead < 55.0 && Math.abs(v.baseY - cz.yCenter) < 1.8)
+                {
+                    targetAvoid = cz.escapeY - v.baseY;
+                    break;
+                }
+            }
+            v.avoidOffset = lerp(v.avoidOffset, targetAvoid, dt * 3.2);
+
+            const speedMult = blockedByGap ? 0.0 : (this.mode === "seismic" ? 0.72 : (Math.abs(targetAvoid) > 0.2 ? 0.78 : 1.0));
             v.x += v.dir * v.baseSpeed * speedMult * dt;
             if (v.x > 625.0) v.x = -625.0;
             if (v.x < -625.0) v.x = 625.0;
 
-            // Seismic swerve left & right across lanes!
+            const halfW = v.deck === "top" ? BridgeSpec.deckHalfWidth : BridgeSpec.bottomHalfWidth;
             if (this.mode === "seismic" && !blockedByGap)
             {
-                const targetSwerve = Math.sin(this.timeSec * 3.8 + v.swervePhase) * 2.1 * this.quakeIntensity;
+                const targetSwerve = Math.sin(this.timeSec * 3.8 + v.swervePhase) * 2.0 * this.quakeIntensity;
                 v.swerveAmp = lerp(v.swerveAmp, targetSwerve, dt * 4.0);
-                v.y = clamp(v.baseY + v.swerveAmp, -BridgeSpec.deckHalfWidth + 1.2, BridgeSpec.deckHalfWidth - 1.2);
+                v.y = clamp(v.baseY + v.avoidOffset + v.swerveAmp, -halfW + 1.2, halfW - 1.2);
                 v.yawOffset = Math.cos(this.timeSec * 3.8 + v.swervePhase) * 0.16 * this.quakeIntensity;
                 v.braking = Math.abs(v.swerveAmp) > 1.2;
             }
             else
             {
                 v.swerveAmp = lerp(v.swerveAmp, 0.0, dt * 4.0);
-                v.y = v.baseY + v.swerveAmp;
-                v.yawOffset = lerp(v.yawOffset, 0.0, dt * 5.0);
+                v.y = clamp(v.baseY + v.avoidOffset + v.swerveAmp, -halfW + 1.1, halfW - 1.1);
+                v.yawOffset = lerp(v.yawOffset, (targetAvoid - v.avoidOffset) * 0.08 * v.dir, dt * 5.0);
                 v.braking = blockedByGap;
             }
         }
 
-        // 3) Update Kamikaze Dive Planes when in Kamikaze Siege mode
+        // 4) Kamikaze Dive Planes
         if (this.mode === "kamikaze")
         {
             for (const p of this.planes)
@@ -490,7 +657,6 @@ export class Level1BridgeSimulation
                 const loopU = t % (Math.PI * 2.0);
                 const x = p.targetX + Math.cos(loopU) * 240.0;
                 const y = Math.sin(loopU * 2.0) * p.lateralSweep;
-                // Swooping dive down toward deck height (+52m) then pull-up to +210m
                 const z = 54.0 + Math.pow(0.5 - 0.5 * Math.cos(loopU), 0.75) * 165.0;
 
                 const dtNext = 0.04;
@@ -507,20 +673,19 @@ export class Level1BridgeSimulation
             }
         }
 
-        // 4) Update Cargo Ship cruising cleanly under main span
+        // 5) Cargo Ship
         this.shipY += 6.5 * dt;
         if (this.shipY > 380.0) this.shipY = -380.0;
 
-        // 5) Driver Cam follow
+        // 6) Driver Camera (follows Player Car seamlessly across Top Deck & Bottom Deck!)
         if (this.camPreset === "driver")
         {
-            const lead = this.vehicles[0];
-            if (lead)
-            {
-                const z = evalDeckElevationZ(lead.x);
-                this.camTarget = [lead.x + lead.dir * 24.0, lead.y, z + 3.2];
-                this.camPos = [lead.x - lead.dir * 12.5, lead.y * 0.9, z + 4.4];
-            }
+            const baySlot = evalBayIndexAtX(pc.x);
+            const st = baySlot > 0 ? this.bayStates[baySlot] : null;
+            const zDeck = this._evalVehicleDeckZ(this.playerDeck, pc.x) + pc.zBlend + (st ? st.dz : 0.0);
+            const yDeck = pc.y + (st ? st.dy : 0.0);
+            this.camTarget = [pc.x + 28.0, yDeck, zDeck + 2.3];
+            this.camPos = [pc.x - 10.5, yDeck * 0.96, zDeck + 3.5];
         }
         else
         {
@@ -531,36 +696,97 @@ export class Level1BridgeSimulation
     collectDynamicInstances()
     {
         const byMesh = {
+            sedanPlayer: [],
             sedanRed: [],
             sedanBlue: [],
             sedanSilver: [],
             suvGold: [],
             suvGreen: [],
             semiWhite: [],
+            coneOrange: [],
+            workBarrier: [],
+            arrowTrailer: [],
+            workDome: [],
             planes: [],
             ship: [],
         };
 
-        for (const v of this.vehicles)
-        {
-            const baySlot = evalBayIndexAtX(v.x);
+        const placeOnDeck = (deck, x, y, yawOffset) => {
+            const baySlot = evalBayIndexAtX(x);
             const st = baySlot > 0 ? this.bayStates[baySlot] : null;
-            const baseZ = evalDeckElevationZ(v.x);
-            const slope = evalDeckSlopeDx(v.x);
+            const baseZ = this._evalVehicleDeckZ(deck, x);
+            const slope = evalDeckSlopeDx(x);
             const bayDz = st ? st.dz : 0.0;
             const bayDy = st ? st.dy : 0.0;
             const bayRx = st ? st.rx : 0.0;
             const bayRy = st ? st.ry : 0.0;
+            return {
+                x,
+                y: y + bayDy,
+                z: baseZ + bayDz + Math.sin(bayRx) * y,
+                slope,
+                bayRx,
+                bayRy,
+                yawOffset,
+            };
+        };
 
-            const yaw = (v.dir > 0 ? 0.0 : Math.PI) + v.yawOffset;
-            const pitch = (v.dir > 0 ? -slope : slope) + bayRy * v.dir;
-            const roll = bayRx * v.dir;
-            const localY = v.y + bayDy;
-            const localZ = baseZ + bayDz + Math.sin(bayRx) * v.y;
-
-            byMesh[v.meshKey].push(buildEntityMatrix(v.x, localY, localZ, yaw, pitch, roll, 1.0));
+        // 1) Player Test Car
+        {
+            const pc = this.playerCar;
+            const p = placeOnDeck(this.playerDeck, pc.x, pc.y, pc.yawOffset);
+            byMesh.sedanPlayer.push(buildEntityMatrix(p.x, p.y, p.z + pc.zBlend, p.yawOffset, -p.slope + p.bayRy, p.bayRx, 1.0));
         }
 
+        // 2) Multi-Deck Traffic Vehicles
+        for (const v of this.vehicles)
+        {
+            const p = placeOnDeck(v.deck, v.x, v.y, v.yawOffset);
+            const yaw = (v.dir > 0 ? 0.0 : Math.PI) + p.yawOffset;
+            const pitch = (v.dir > 0 ? -p.slope : p.slope) + p.bayRy * v.dir;
+            const roll = p.bayRx * v.dir;
+            byMesh[v.meshKey].push(buildEntityMatrix(p.x, p.y, p.z, yaw, pitch, roll, 1.0));
+        }
+
+        // 3) Procedural Construction Dome Zones (Active, Seismic & Kamikaze modes)
+        if (this.mode !== "abandoned")
+        {
+            for (const cz of this.constructionZones)
+            {
+                const baySlot = evalBayIndexAtX(cz.xCenter);
+                if (baySlot > 0 && this.bayStates[baySlot].fallen) continue;
+
+                // Central Ribbed Work Dome Shelter
+                const pDome = placeOnDeck(cz.deck, cz.xCenter, cz.yCenter, 0.0);
+                byMesh.workDome.push(buildEntityMatrix(pDome.x, pDome.y, pDome.z, 0.0, -pDome.slope + pDome.bayRy, pDome.bayRx, 1.0));
+
+                // Upstream Glowing Amber Arrow-Board Warning Trailer
+                const trlX = cz.xCenter - cz.dir * (cz.halfLen + 5.0);
+                const pTrl = placeOnDeck(cz.deck, trlX, cz.yCenter, 0.0);
+                byMesh.arrowTrailer.push(buildEntityMatrix(pTrl.x, pTrl.y, pTrl.z, cz.dir > 0 ? 0.0 : Math.PI, -pTrl.slope + pTrl.bayRy, pTrl.bayRx, 1.0));
+
+                // 4 Orange/White Jersey Barriers along open-lane side of work zone
+                const sideEdgeY = cz.yCenter + Math.sign(cz.escapeY - cz.yCenter) * 1.55;
+                for (let b = -1.5; b <= 1.5; b += 1.0)
+                {
+                    const bx = cz.xCenter + b * 3.6;
+                    const pBar = placeOnDeck(cz.deck, bx, sideEdgeY, 0.0);
+                    byMesh.workBarrier.push(buildEntityMatrix(pBar.x, pBar.y, pBar.z, 0.0, -pBar.slope + pBar.bayRy, pBar.bayRx, 1.0));
+                }
+
+                // 6 Tapered Safety Cones leading traffic into the adjacent open lane
+                for (let c = 0; c < 6; c++)
+                {
+                    const frac = c / 5;
+                    const cx = trlX - cz.dir * (3.0 + frac * 18.0);
+                    const cy = lerp(sideEdgeY, cz.yCenter - Math.sign(cz.escapeY - cz.yCenter) * 1.45, frac);
+                    const pCone = placeOnDeck(cz.deck, cx, cy, 0.0);
+                    byMesh.coneOrange.push(buildEntityMatrix(pCone.x, pCone.y, pCone.z, 0.0, -pCone.slope + pCone.bayRy, pCone.bayRx, 1.0));
+                }
+            }
+        }
+
+        // 4) Kamikaze Planes
         if (this.mode === "kamikaze")
         {
             for (const p of this.planes)
@@ -569,7 +795,7 @@ export class Level1BridgeSimulation
             }
         }
 
-        // Cargo ship always cruises under the 520m main span
+        // 5) Cargo Ship
         const shipPitch = Math.sin(this.timeSec * 0.7) * 0.015;
         const shipRoll = Math.cos(this.timeSec * 0.9) * 0.02;
         byMesh.ship.push(buildEntityMatrix(36.0, this.shipY, 0.0, 0.0, shipPitch, shipRoll, 1.0));

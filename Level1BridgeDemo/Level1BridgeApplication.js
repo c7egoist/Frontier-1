@@ -1,7 +1,7 @@
 /*============================================================================================================================================
                                                LEVEL1BRIDGEAPPLICATION.JS
 ============================================================================================================================================*/
-// Minimal-HUD Interactive Controller for the 100% Procedural Level 1 Giant Suspension Bridge Showcase.
+// Minimal-HUD Interactive Controller for the 100% Procedural Double-Deck Giant Suspension Bridge Showcase.
 
 import { buildLevel1BridgeScene } from "./Level1BridgeGeometry.js";
 import { Level1BridgeSimulation } from "./Level1BridgeSimulation.js";
@@ -15,6 +15,8 @@ export class Level1BridgeApplication
         this.backendBadgeEl = document.getElementById("BackendBadge");
         this.meshStatsEl = document.getElementById("MeshStatsBadge");
         this.actionBtnEl = document.getElementById("ContextualActionBtn");
+        this.deckToggleBtnEl = document.getElementById("DeckToggleBtn");
+        this.rerollWorkBtnEl = document.getElementById("RerollWorkBtn");
 
         this.sim = new Level1BridgeSimulation();
         this.renderer = new Level1BridgeRenderer(this.canvasEl, (b) => {
@@ -24,6 +26,7 @@ export class Level1BridgeApplication
         this.hasFoliageLoaded = false;
         this.lastTimeMs = performance.now();
         this.dragState = null;
+        this.keysDown = new Set();
     }
 
     async start()
@@ -39,11 +42,23 @@ export class Level1BridgeApplication
         const loop = (nowMs) => {
             const dt = (nowMs - this.lastTimeMs) * 0.001;
             this.lastTimeMs = nowMs;
+            this._applyDrivingKeys();
             this.sim.step(dt);
             this.renderer.render(this.sim);
             requestAnimationFrame(loop);
         };
         requestAnimationFrame(loop);
+    }
+
+    _applyDrivingKeys()
+    {
+        const k = this.keysDown;
+        this.sim.playerInput.throttle = (k.has("KeyW") || k.has("ArrowUp")) ? 1 : 0;
+        this.sim.playerInput.brake    = (k.has("KeyS") || k.has("ArrowDown")) ? 1 : 0;
+        // Looking +X forward, +Y is left, -Y is right!
+        const left  = (k.has("KeyA") || k.has("ArrowLeft")) ? 1 : 0;
+        const right = (k.has("KeyD") || k.has("ArrowRight")) ? 1 : 0;
+        this.sim.playerInput.steer = left - right;
     }
 
     _resizeCanvas()
@@ -61,7 +76,7 @@ export class Level1BridgeApplication
         if (this.meshStatsEl)
         {
             this.meshStatsEl.textContent =
-                `${pack.stats.bridgeTriangles.toLocaleString()} tris · ${pack.stats.articulatedBays} articulated bays · 1,280m`;
+                `${pack.stats.bridgeTriangles.toLocaleString()} tris · Double-Deck (${pack.stats.articulatedBays} bays) · 1,280m`;
         }
     }
 
@@ -84,6 +99,18 @@ export class Level1BridgeApplication
         document.querySelectorAll("[data-cam]").forEach((btn) => {
             btn.classList.toggle("active", btn.dataset.cam === this.sim.camPreset);
         });
+
+        if (this.deckToggleBtnEl)
+        {
+            const isBot = this.sim.playerDeck === "bottom";
+            this.deckToggleBtnEl.textContent = isBot ? "Deck: Bottom (B)" : "Deck: Top (B)";
+            this.deckToggleBtnEl.classList.toggle("active", isBot);
+        }
+
+        if (this.rerollWorkBtnEl)
+        {
+            this.rerollWorkBtnEl.hidden = this.sim.mode === "abandoned";
+        }
 
         if (this.actionBtnEl)
         {
@@ -119,13 +146,22 @@ export class Level1BridgeApplication
             });
         });
 
+        this.deckToggleBtnEl?.addEventListener("click", () => {
+            this.sim.togglePlayerDeck();
+            this.sim.setCameraPreset("driver");
+            this._syncHud();
+        });
+
+        this.rerollWorkBtnEl?.addEventListener("click", () => {
+            this.sim.rerollConstructionZones();
+        });
+
         this.actionBtnEl?.addEventListener("click", () => {
             if (this.sim.mode === "seismic") this.sim.triggerSeismicSnap();
             else if (this.sim.mode === "abandoned") this.sim.triggerAbandonedFaultCollapse();
             this._syncHud();
         });
 
-        // Orbit / Pan / Zoom camera interaction
         this.canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
         this.canvasEl.addEventListener("pointerdown", (e) => {
             if (this.sim.camPreset === "driver")
@@ -173,7 +209,14 @@ export class Level1BridgeApplication
         }, { passive: false });
 
         window.addEventListener("keydown", (e) => {
-            if (e.code === "Space")
+            this.keysDown.add(e.code);
+            if (e.code === "KeyB")
+            {
+                this.sim.togglePlayerDeck();
+                this.sim.setCameraPreset("driver");
+                this._syncHud();
+            }
+            else if (e.code === "Space")
             {
                 e.preventDefault();
                 if (this.sim.mode === "seismic") this.sim.triggerSeismicSnap();
@@ -181,6 +224,9 @@ export class Level1BridgeApplication
                 else this._switchMode("seismic");
                 this._syncHud();
             }
+        });
+        window.addEventListener("keyup", (e) => {
+            this.keysDown.delete(e.code);
         });
     }
 }
