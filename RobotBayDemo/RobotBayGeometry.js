@@ -447,6 +447,33 @@ export function buildDynamicRobotsVerts(kinematics)
     const r4Led = kinematics.r4Mode === "fuel" ? [0.98, 0.62, 0.16, -1.0] : [0.16, 0.92, 0.64, -1.0];
     appendBox(v, -2.25, 2.68, 0.88, 0.012, 0.15, 0.06, r4Led);
 
+    // Hydraulic 4-Point Scissor Chassis Lift / Jack Machine under ControlVehicle!
+    const liftZ = kinematics.vehicleLiftZ;
+    const jackTopZ = 0.21 + liftZ;
+    const liftLed = liftZ > 0.05 ? [0.98, 0.62, 0.14, -1.0] : [0.18, 0.88, 0.56, -1.0];
+    // Floor base rails & recessed pit frame
+    appendBox(v, 0.0,  0.54, 0.02, 1.32, 0.12, 0.02, jointDark);
+    appendBox(v, 0.0, -0.54, 0.02, 1.32, 0.12, 0.02, jointDark);
+    // Twin X-Scissor Articulated Lift Arms + Dual Chrome Hydraulic Pistons
+    for (const sy of [-0.54, 0.54])
+    {
+        appendCylinderSegment(v, [-1.08, sy, 0.04], [1.08, sy, jackTopZ], 0.045, 0.045, 8, [0.88, 0.48, 0.12, 0.30]);
+        appendCylinderSegment(v, [ 1.08, sy, 0.04], [-1.08, sy, jackTopZ], 0.045, 0.045, 8, [0.76, 0.40, 0.10, 0.32]);
+        // Hydraulic cylinder barrel + telescoping chrome ram
+        appendCylinderSegment(v, [-0.55, sy * 0.72, 0.04], [0.0, sy * 0.72, 0.14 + liftZ * 0.5], 0.058, 0.052, 10, jointDark);
+        appendCylinderSegment(v, [0.0, sy * 0.72, 0.14 + liftZ * 0.5], [0.55, sy * 0.72, jackTopZ - 0.02], 0.032, 0.032, 10, chromeCol);
+    }
+    // Upper Lifting Carriage Frame + 4 Rubberized Chassis Jack Pads contacting rocker pinch-welds!
+    appendBox(v, 0.0,  0.54, jackTopZ, 1.24, 0.10, 0.032, darkMetal);
+    appendBox(v, 0.0, -0.54, jackTopZ, 1.24, 0.10, 0.032, darkMetal);
+    appendBox(v, 0.0,  0.00, jackTopZ, 0.12, 0.60, 0.025, darkMetal);
+    appendBox(v, 1.26, 0.00, jackTopZ, 0.02, 0.42, 0.020, liftLed);
+    for (const [jx, jy] of [[1.12, 0.78], [1.12, -0.78], [-1.12, 0.78], [-1.12, -0.78]])
+    {
+        appendCylinderSegment(v, [jx, jy * 0.68, jackTopZ], [jx, jy, jackTopZ + 0.03], 0.045, 0.045, 8, darkMetal);
+        appendBox(v, jx, jy, jackTopZ + 0.045, 0.11, 0.08, 0.022, [0.08, 0.085, 0.095, 0.85]); // Rubber chassis pad
+    }
+
     // R7 Live Movable Engine Parts (Worn Part -> Used Bin; Gleaming New 800V Inverter -> Engine Bay)
     const op = kinematics.r7OldPartPos;
     appendBox(v, op[0], op[1], op[2], 0.16, 0.15, 0.055, [0.26, 0.22, 0.20, 0.75]);

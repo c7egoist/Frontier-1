@@ -130,22 +130,24 @@ function pushPointOutsideBox(pt, box, margin)
     if (pt[2] < 0.24) pt[2] = 0.24;
 }
 
-function signedDistanceToVehicleHull(pt)
+function signedDistanceToVehicleHull(pt, liftZ = 0.0)
 {
     let minD = 999.0;
     for (const box of VehicleHullBoxes)
     {
-        const d = signedDistancePointToBox(pt, box);
+        const shifted = { minX: box.minX, maxX: box.maxX, minY: box.minY, maxY: box.maxY, minZ: box.minZ + liftZ, maxZ: box.maxZ + liftZ };
+        const d = signedDistancePointToBox(pt, shifted);
         if (d < minD) minD = d;
     }
     return minD;
 }
 
-function pushPointOutsideVehicleHull(pt, margin)
+function pushPointOutsideVehicleHull(pt, margin, liftZ = 0.0)
 {
     for (const box of VehicleHullBoxes)
     {
-        pushPointOutsideBox(pt, box, margin);
+        const shifted = { minX: box.minX, maxX: box.maxX, minY: box.minY, maxY: box.maxY, minZ: box.minZ + liftZ, maxZ: box.maxZ + liftZ };
+        pushPointOutsideBox(pt, shifted, margin);
     }
 }
 
@@ -173,10 +175,15 @@ export class RobotBayKinematics
         this.polishPct = 35.0;
         this.hoodOpen01 = 1.0;
 
+        // Hydraulic Chassis Lift / Jack Machine (raises car 0.34m off bay floor so tyres clear safely!)
+        this.liftEnabled = true;
+        this.maxLiftZ = 0.34;
+        this.vehicleLiftZ = 0.34;
+
         // Distinct Mounted/Old wheel (A) vs Fresh Track-Fed wheel (B) for FL & RR
-        this.flWheelA = { pos: [...AxleHubCoords.FL] };
+        this.flWheelA = { pos: [AxleHubCoords.FL[0], AxleHubCoords.FL[1], AxleHubCoords.FL[2] + this.vehicleLiftZ] };
         this.flWheelB = { pos: [...TyreTrackCoords.FL.inPick] };
-        this.rrWheelA = { pos: [...AxleHubCoords.RR] };
+        this.rrWheelA = { pos: [AxleHubCoords.RR[0], AxleHubCoords.RR[1], AxleHubCoords.RR[2] + this.vehicleLiftZ] };
         this.rrWheelB = { pos: [...TyreTrackCoords.RR.inPick] };
         this.flSwappedParity = 0;
         this.rrSwappedParity = 0;
@@ -339,6 +346,11 @@ export class RobotBayKinematics
         r5.cycleTime = 0.0;
     }
 
+    setLiftEnabled(enabled)
+    {
+        this.liftEnabled = !!enabled;
+    }
+
     setAllEnabled(enabled)
     {
         for (const r of this.robots)
@@ -350,9 +362,10 @@ export class RobotBayKinematics
 
     _solveArticulatedPedestal(robot, wristTarget, toolTipTarget, dt)
     {
+        const liftZ = this.vehicleLiftZ;
         const bx = robot.basePos[0], by = robot.basePos[1], sz = robot.shoulderZ;
         const safeWrist = [...wristTarget];
-        pushPointOutsideVehicleHull(safeWrist, 0.14);
+        pushPointOutsideVehicleHull(safeWrist, 0.14, liftZ);
 
         const desiredYaw = Math.atan2(safeWrist[1] - by, safeWrist[0] - bx);
         const yawDelta = wrapAngleDelta(desiredYaw, robot.j1Yaw);
@@ -386,15 +399,15 @@ export class RobotBayKinematics
         const elHoriz = Math.cos(robot.j2Pitch) * L1;
         const elZ = sz + Math.sin(robot.j2Pitch) * L1;
         const elbowJoint = [shoulderJoint[0] + ux * elHoriz, shoulderJoint[1] + uy * elHoriz, elZ];
-        pushPointOutsideVehicleHull(elbowJoint, 0.14);
+        pushPointOutsideVehicleHull(elbowJoint, 0.14, liftZ);
 
         const wrHoriz = elHoriz + Math.cos(robot.j3Pitch) * L2;
         const wrZ = elZ + Math.sin(robot.j3Pitch) * L2;
         const wristJoint = [shoulderJoint[0] + ux * wrHoriz, shoulderJoint[1] + uy * wrHoriz, wrZ];
-        pushPointOutsideVehicleHull(wristJoint, 0.12);
+        pushPointOutsideVehicleHull(wristJoint, 0.12, liftZ);
 
         const tipSafe = [...toolTipTarget];
-        pushPointOutsideVehicleHull(tipSafe, 0.09);
+        pushPointOutsideVehicleHull(tipSafe, 0.09, liftZ);
 
         robot.joints = [shoulderJoint, elbowJoint, wristJoint, tipSafe];
         robot.toolDir = norm3([tipSafe[0] - wristJoint[0], tipSafe[1] - wristJoint[1], tipSafe[2] - wristJoint[2]]);
@@ -498,22 +511,26 @@ export class RobotBayKinematics
 
     _updateRobotTrajectories(dt)
     {
-        // R1 & R2: Dual-Lane Electronic Tyre Switchers
+        const liftZ = this.vehicleLiftZ;
+        const flHub = [AxleHubCoords.FL[0], AxleHubCoords.FL[1], AxleHubCoords.FL[2] + liftZ];
+        const rrHub = [AxleHubCoords.RR[0], AxleHubCoords.RR[1], AxleHubCoords.RR[2] + liftZ];
+
+        // R1 & R2: Dual-Lane Electronic Tyre Switchers (hubs raised by hydraulic chassis jack liftZ!)
         const r1 = this.getRobot("r1");
-        if (r1.enabled) this._solveTyreSwapper(r1, AxleHubCoords.FL, TyreTrackCoords.FL, 1.0, this.flWheelA, this.flWheelB, dt);
+        if (r1.enabled) this._solveTyreSwapper(r1, flHub, TyreTrackCoords.FL, 1.0, this.flWheelA, this.flWheelB, dt);
         else { r1.toolPower = 0.0; this._solveArticulatedPedestal(r1, [1.73, 2.28, 1.32], r1.parkTarget, dt); }
 
         const r2 = this.getRobot("r2");
-        if (r2.enabled) this._solveTyreSwapper(r2, AxleHubCoords.RR, TyreTrackCoords.RR, -1.0, this.rrWheelA, this.rrWheelB, dt);
+        if (r2.enabled) this._solveTyreSwapper(r2, rrHub, TyreTrackCoords.RR, -1.0, this.rrWheelA, this.rrWheelB, dt);
         else { r2.toolPower = 0.0; this._solveArticulatedPedestal(r2, [-1.67, -2.28, 1.32], r2.parkTarget, dt); }
 
-        // R3: TIG Arc Welder (Low Sill Seam Z=0.50..0.60, Wrist Z=0.58..0.68 -> always >=0.40m below R5 flank pass)
+        // R3: TIG Arc Welder
         const r3 = this.getRobot("r3");
         if (r3.enabled)
         {
             r3.cycleTime = (r3.cycleTime + dt * r3.speedMult) % 6.0;
             const u = 0.5 + 0.5 * Math.sin(r3.cycleTime * Math.PI * 0.65);
-            const tip = [0.25 + u * 1.15, -1.39, 0.52 + Math.sin(u * Math.PI) * 0.08];
+            const tip = [0.25 + u * 1.15, -1.39, 0.52 + liftZ + Math.sin(u * Math.PI) * 0.08];
             this._solveArticulatedPedestal(r3, [tip[0] + 0.04, tip[1] - 0.36, tip[2] + 0.08], tip, dt);
             r3.toolPower = 0.72 + 0.28 * Math.sin(this.elapsedSec * 28.0);
             r3.statusText = "Arc Welding Sill";
@@ -541,8 +558,8 @@ export class RobotBayKinematics
         {
             r4.cycleTime = (r4.cycleTime + dt * r4.speedMult) % 8.0;
             const isFuel = this.r4Mode === "fuel";
-            const dockTip = [-1.62, 1.38, 1.08];
-            const hoverTip = [-1.68, 1.82, 1.24];
+            const dockTip = [-1.62, 1.38, 1.08 + liftZ];
+            const hoverTip = [-1.68, 1.82, 1.24 + liftZ];
             let tip = dockTip;
             if (r4.cycleTime < 1.5)
             {
@@ -588,14 +605,14 @@ export class RobotBayKinematics
             const totalLoop = 18.4;
             r5.cycleTime = (r5.cycleTime + dt * r5.speedMult) % totalLoop;
             const t = r5.cycleTime;
-            let tx = 0, ty = 0, tz = 2.15, tAim = [0, 0, -1], spraying = false;
+            let tx = 0, ty = 0, tz = 2.15 + liftZ, tAim = [0, 0, -1], spraying = false;
 
             if (t < 4.2)
             {
                 const u = smoothstep01(t / 4.2);
                 tx = -2.60 + u * 5.20;
                 ty = Math.sin(u * Math.PI * 5.0) * (getVehicleHalfWidth(tx) * 0.58);
-                tz = getVehicleRoofZ(tx, ty) + 0.56;
+                tz = getVehicleRoofZ(tx, ty) + liftZ + 0.54;
                 tAim = norm3([0.0, -ty * 0.16, -1.0]);
                 spraying = true;
                 r5.statusText = `Top Coat (${tz.toFixed(2)}m Z)`;
@@ -608,18 +625,17 @@ export class RobotBayKinematics
                 const endY = getVehicleHalfWidth(2.40) + 0.48;
                 tx = mix3([2.60, 0, 0], [2.40, 0, 0], u)[0];
                 ty = startY + (endY - startY) * u;
-                tz = (getVehicleRoofZ(2.60, 0) + 0.56) * (1 - u) + 1.36 * u + Math.sin(u * Math.PI) * 0.45;
+                tz = (getVehicleRoofZ(2.60, 0) + liftZ + 0.54) * (1 - u) + (1.36 + liftZ) * u + Math.sin(u * Math.PI) * 0.38;
                 tAim = norm3([0.0, -u, -(1.0 - 0.88 * u)]);
                 r5.statusText = "Rotating to Left Side";
             }
             else if (t < 9.6)
             {
-                // Phase 3: Left Flank Coat — contours smoothly over R1 wheel robot (+1.73 X at 1.36m Z) then glides down to 0.72m Z!
                 const u = smoothstep01((t - 6.0) / 3.6);
                 tx = 2.40 - u * 4.80;
                 ty = getVehicleHalfWidth(tx) + 0.48;
                 const dipToLower = smoothstep01((1.25 - tx) / 1.90);
-                tz = 1.36 * (1 - dipToLower) + 0.72 * dipToLower + Math.sin(u * Math.PI * 4.0) * 0.04;
+                tz = (1.36 * (1 - dipToLower) + 0.72 * dipToLower) + liftZ + Math.sin(u * Math.PI * 4.0) * 0.04;
                 tAim = norm3([0.0, -1.0, -0.10]);
                 spraying = true;
                 r5.statusText = "Painting Left Side";
@@ -632,7 +648,7 @@ export class RobotBayKinematics
                 const leftY = getVehicleHalfWidth(-2.40) + 0.48;
                 const rightY = -(getVehicleHalfWidth(-2.40) + 0.48);
                 ty = leftY + (rightY - leftY) * u;
-                tz = 0.72 * (1 - u) + 1.06 * u + Math.pow(Math.sin(u * Math.PI), 0.68) * 1.38;
+                tz = (0.72 * (1 - u) + 1.06 * u) + liftZ + Math.pow(Math.sin(u * Math.PI), 0.68) * 1.38;
                 const yawRoll = -1.0 + u * 2.0;
                 tAim = norm3([0.0, yawRoll, -0.22 - Math.sin(u * Math.PI) * 0.78]);
                 r5.statusText = "Crossing Over Roof";
@@ -642,7 +658,7 @@ export class RobotBayKinematics
                 const u = smoothstep01((t - 12.6) / 3.0);
                 tx = -2.40 + u * 4.80;
                 ty = -(getVehicleHalfWidth(tx) + 0.48);
-                tz = 1.06 + Math.sin(u * Math.PI * 4.0) * 0.06;
+                tz = 1.06 + liftZ + Math.sin(u * Math.PI * 4.0) * 0.06;
                 tAim = norm3([0.0, 1.0, -0.14]);
                 spraying = true;
                 r5.statusText = "Painting Right Side";
@@ -653,8 +669,8 @@ export class RobotBayKinematics
                 const startY = -(getVehicleHalfWidth(2.40) + 0.48);
                 tx = 2.40 + (-2.60 - 2.40) * u;
                 ty = startY * (1.0 - u);
-                const endZ = getVehicleRoofZ(-2.60, 0) + 0.56;
-                tz = 1.06 * (1 - u) + endZ * u + Math.sin(u * Math.PI) * 1.25;
+                const endZ = getVehicleRoofZ(-2.60, 0) + liftZ + 0.54;
+                tz = (1.06 + liftZ) * (1 - u) + endZ * u + Math.sin(u * Math.PI) * 1.15;
                 tAim = norm3([0.0, 1.0 - u, -0.18 - 0.82 * u]);
                 r5.statusText = "Returning Overhead";
             }
@@ -671,8 +687,8 @@ export class RobotBayKinematics
             const carriage = [gx, gy, 3.08];
             const wrist = [gx, gy, gz];
             const tip = [wrist[0] + aim[0] * 0.24, wrist[1] + aim[1] * 0.24, wrist[2] + aim[2] * 0.24];
-            pushPointOutsideVehicleHull(wrist, 0.16);
-            pushPointOutsideVehicleHull(tip, 0.12);
+            pushPointOutsideVehicleHull(wrist, 0.16, liftZ);
+            pushPointOutsideVehicleHull(tip, 0.12, liftZ);
             r5.joints = [bridge, carriage, wrist, tip];
             r5.toolDir = aim;
             r5.toolPower = spraying ? 1.0 : 0.15;
@@ -700,7 +716,7 @@ export class RobotBayKinematics
             r5.joints = [[park[0], 0, 3.15], [park[0], 0, 3.08], park, [park[0], 0, 2.35]];
         }
 
-        // R6: Water Pressure Wash & Rotary Polisher (Upper Shoulder/Roofline Band Z=1.34..1.44, cleanly separated from R5 flank pass)
+        // R6: Water Pressure Wash & Rotary Polisher
         const r6 = this.getRobot("r6");
         if (r6.enabled)
         {
@@ -709,8 +725,8 @@ export class RobotBayKinematics
             const px = -0.35 + Math.sin(t * 1.3) * 0.55;
             const isWashing = t < 3.8;
             const tip = isWashing
-                ? [px, 1.36, 1.38 + Math.cos(t * 2.2) * 0.06]
-                : [px, 1.32, 1.34 + Math.sin(t * 2.8) * 0.06];
+                ? [px, 1.36, 1.38 + liftZ + Math.cos(t * 2.2) * 0.06]
+                : [px, 1.32, 1.34 + liftZ + Math.sin(t * 2.8) * 0.06];
             this._solveArticulatedPedestal(r6, [tip[0], tip[1] + 0.36, tip[2] + 0.18], tip, dt);
             r6.toolSpinRad += dt * (isWashing ? 4.0 : 34.0);
             r6.toolPower = 1.0;
@@ -734,10 +750,8 @@ export class RobotBayKinematics
         }
 
         // R7: Crane-Carried Humanoid 2-Arm Engine Inspector:
-        // Phase A (0.0..4.5s): Test Battery Terminals (+/- Multimeter Probes + Voltage Sparks)
-        // Phase B (4.5..9.5s): Replace Engine Inverter Module (Extract Old -> Used Bin -> Install New from Fresh Tray)
-        // Phase C (9.5..13.5s): Clean Engine Bay (Vapor Air Wand + Brush Sweep + Cleaning Mist)
         const r7 = this.getRobot("r7");
+        const baySlotLifted = [PartsStationCoords.baySlot[0], PartsStationCoords.baySlot[1], PartsStationCoords.baySlot[2] + liftZ];
         if (r7.enabled)
         {
             const prevCycle = r7.cycleTime;
@@ -746,28 +760,27 @@ export class RobotBayKinematics
             if (t < prevCycle) this.r7PartSwapped = !this.r7PartSwapped;
             this.hoodOpen01 = Math.min(1.0, this.hoodOpen01 + dt * 2.4);
 
-            let scanTarget = [2.15, 0.0, 1.02];
-            let lTarget = [2.42, 0.24, 1.24];
-            let rTarget = [2.42, -0.24, 1.24];
-            let torsoPos = [2.88, 0.0, 1.72];
+            let scanTarget = [2.15, 0.0, 1.02 + liftZ];
+            let lTarget = [2.42, 0.24, 1.24 + liftZ];
+            let rTarget = [2.42, -0.24, 1.24 + liftZ];
+            let torsoPos = [2.88, 0.0, 1.72 + liftZ * 0.65];
 
             if (t < 4.5)
             {
-                // PHASE A: Test 800V Battery Terminals (+ Red & - Black Probes)
                 this.r7PhaseKind = "battery";
                 const u = smoothstep01(Math.min(1.0, t / 1.2));
                 const probeDip = Math.sin(t * 3.5) * 0.03;
-                scanTarget = [2.25, 0.0, 1.02];
-                lTarget = mix3([2.55, 0.28, 1.40], [2.36,  0.22, 1.25 + probeDip], u);
-                rTarget = mix3([2.55, -0.28, 1.40], [2.36, -0.22, 1.25 + probeDip], u);
-                torsoPos = [2.85, 0.0, 1.72];
+                scanTarget = [2.25, 0.0, 1.02 + liftZ];
+                lTarget = mix3([2.55, 0.28, 1.40 + liftZ], [2.36,  0.22, 1.25 + liftZ + probeDip], u);
+                rTarget = mix3([2.55, -0.28, 1.40 + liftZ], [2.36, -0.22, 1.25 + liftZ + probeDip], u);
+                torsoPos = [2.85, 0.0, 1.72 + liftZ * 0.65];
                 r7.statusText = t > 1.2 ? "Testing Battery Terminals (802V OK)" : "Probing Battery Posts";
 
                 if (t > 1.2 && Math.random() < 0.35)
                 {
                     const side = Math.random() < 0.5 ? 0.22 : -0.22;
                     this.particles.push({
-                        pos: [2.24, side, 1.05],
+                        pos: [2.24, side, 1.05 + liftZ],
                         vel: [(Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6, 0.6 + Math.random() * 0.5],
                         col: side > 0 ? [1.0, 0.35, 0.25] : [0.22, 0.96, 0.65],
                         life: 0.0, maxLife: 0.26, size: 0.024,
@@ -776,85 +789,79 @@ export class RobotBayKinematics
             }
             else if (t < 9.5)
             {
-                // PHASE B: Physically Replace Engine Module!
                 this.r7PhaseKind = "parts";
                 const u = (t - 4.5) / 5.0;
-                const liftBay   = [2.12, 0.0, 1.46];
-                const overUsed  = [3.38, 0.56, 1.46];
-                const overFresh = [3.38, -0.56, 1.46];
+                const liftBay   = [2.12, 0.0, 1.46 + liftZ];
+                const overUsed  = [3.38, 0.56, 1.46 + liftZ * 0.4];
+                const overFresh = [3.38, -0.56, 1.46 + liftZ * 0.4];
 
                 if (u < 0.25)
                 {
-                    // Lift worn module out of engine bay
                     const k = smoothstep01(u / 0.25);
-                    this.r7OldPartPos = mix3(PartsStationCoords.baySlot, liftBay, k);
+                    this.r7OldPartPos = mix3(baySlotLifted, liftBay, k);
                     this.r7NewPartPos = [...PartsStationCoords.freshTray];
-                    const handBase = [this.r7OldPartPos[0] + 0.14, this.r7OldPartPos[1], Math.max(1.26, this.r7OldPartPos[2] + 0.16)];
+                    const handBase = [this.r7OldPartPos[0] + 0.14, this.r7OldPartPos[1], Math.max(1.26 + liftZ, this.r7OldPartPos[2] + 0.16)];
                     lTarget = [handBase[0], handBase[1] + 0.18, handBase[2]];
                     rTarget = [handBase[0], handBase[1] - 0.18, handBase[2]];
-                    torsoPos = [2.95, 0.0, 1.76];
+                    torsoPos = [2.95, 0.0, 1.76 + liftZ * 0.65];
                     scanTarget = [...this.r7OldPartPos];
                     r7.statusText = "Extracting Worn Inverter";
                 }
                 else if (u < 0.50)
                 {
-                    // Swing & deposit worn module in Used Parts Bin (+Y)
                     const k = smoothstep01((u - 0.25) / 0.25);
                     this.r7OldPartPos = mix3(liftBay, k < 0.7 ? overUsed : PartsStationCoords.usedBin, k);
                     this.r7NewPartPos = [...PartsStationCoords.freshTray];
-                    const handBase = [this.r7OldPartPos[0], this.r7OldPartPos[1], Math.max(1.28, this.r7OldPartPos[2] + 0.16)];
+                    const handBase = [this.r7OldPartPos[0], this.r7OldPartPos[1], Math.max(1.28 + liftZ * 0.5, this.r7OldPartPos[2] + 0.16)];
                     lTarget = [handBase[0], handBase[1] + 0.18, handBase[2]];
                     rTarget = [handBase[0], handBase[1] - 0.18, handBase[2]];
-                    torsoPos = [3.18, this.r7OldPartPos[1] * 0.45, 1.82];
+                    torsoPos = [3.18, this.r7OldPartPos[1] * 0.45, 1.82 + liftZ * 0.5];
                     scanTarget = [...this.r7OldPartPos];
                     r7.statusText = "Discarding Worn Part";
                 }
                 else if (u < 0.75)
                 {
-                    // Reach to Fresh Parts Tray (-Y) and pick up new module
                     const k = smoothstep01((u - 0.50) / 0.25);
                     this.r7OldPartPos = [...PartsStationCoords.usedBin];
                     this.r7NewPartPos = k < 0.35 ? [...PartsStationCoords.freshTray] : mix3(PartsStationCoords.freshTray, overFresh, smoothstep01((k - 0.35) / 0.65));
-                    const handBase = [this.r7NewPartPos[0], this.r7NewPartPos[1], Math.max(1.28, this.r7NewPartPos[2] + 0.16)];
+                    const handBase = [this.r7NewPartPos[0], this.r7NewPartPos[1], Math.max(1.28 + liftZ * 0.5, this.r7NewPartPos[2] + 0.16)];
                     lTarget = [handBase[0], handBase[1] + 0.18, handBase[2]];
                     rTarget = [handBase[0], handBase[1] - 0.18, handBase[2]];
-                    torsoPos = [3.18, this.r7NewPartPos[1] * 0.45, 1.82];
+                    torsoPos = [3.18, this.r7NewPartPos[1] * 0.45, 1.82 + liftZ * 0.5];
                     scanTarget = [...this.r7NewPartPos];
                     r7.statusText = "Picking New 800V Module";
                 }
                 else
                 {
-                    // Carry & seat new module into engine bay
                     const k = smoothstep01((u - 0.75) / 0.25);
                     this.r7OldPartPos = [...PartsStationCoords.usedBin];
-                    this.r7NewPartPos = k < 0.5 ? mix3(overFresh, liftBay, smoothstep01(k / 0.5)) : mix3(liftBay, PartsStationCoords.baySlot, smoothstep01((k - 0.5) / 0.5));
-                    const handBase = [this.r7NewPartPos[0] + 0.14, this.r7NewPartPos[1], Math.max(1.26, this.r7NewPartPos[2] + 0.16)];
+                    this.r7NewPartPos = k < 0.5 ? mix3(overFresh, liftBay, smoothstep01(k / 0.5)) : mix3(liftBay, baySlotLifted, smoothstep01((k - 0.5) / 0.5));
+                    const handBase = [this.r7NewPartPos[0] + 0.14, this.r7NewPartPos[1], Math.max(1.26 + liftZ, this.r7NewPartPos[2] + 0.16)];
                     lTarget = [handBase[0], handBase[1] + 0.18, handBase[2]];
                     rTarget = [handBase[0], handBase[1] - 0.18, handBase[2]];
-                    torsoPos = [2.95, this.r7NewPartPos[1] * 0.45, 1.76];
+                    torsoPos = [2.95, this.r7NewPartPos[1] * 0.45, 1.76 + liftZ * 0.65];
                     scanTarget = [...this.r7NewPartPos];
                     r7.statusText = "Installing New Inverter";
                 }
             }
             else
             {
-                // PHASE C: Clean Engine Bay (Vapor Air Wand + Scrubber Sweep + Mist Particles)
                 this.r7PhaseKind = "clean";
                 this.r7OldPartPos = [...PartsStationCoords.usedBin];
-                this.r7NewPartPos = [...PartsStationCoords.baySlot];
+                this.r7NewPartPos = [...baySlotLifted];
                 const u = (t - 9.5) / 4.0;
                 const sweepY = Math.sin(u * Math.PI * 4.0) * 0.36;
                 const sweepX = 2.02 + Math.cos(u * Math.PI * 2.0) * 0.18;
-                scanTarget = [sweepX, sweepY, 1.02];
-                lTarget = [sweepX + 0.20, sweepY + 0.18, 1.26];
-                rTarget = [sweepX + 0.20, sweepY - 0.18, 1.26];
-                torsoPos = [2.85, sweepY * 0.55, 1.72];
+                scanTarget = [sweepX, sweepY, 1.02 + liftZ];
+                lTarget = [sweepX + 0.20, sweepY + 0.18, 1.26 + liftZ];
+                rTarget = [sweepX + 0.20, sweepY - 0.18, 1.26 + liftZ];
+                torsoPos = [2.85, sweepY * 0.55, 1.72 + liftZ * 0.65];
                 r7.statusText = "Cleaning Engine Bay";
 
                 if (Math.random() < 0.78)
                 {
                     this.particles.push({
-                        pos: [sweepX, sweepY, 1.08],
+                        pos: [sweepX, sweepY, 1.08 + liftZ],
                         vel: [(Math.random() - 0.5) * 0.85, (Math.random() - 0.5) * 0.85, 0.75 + Math.random() * 0.55],
                         col: [0.68, 0.96, 1.0], life: 0.0, maxLife: 0.34, size: 0.032,
                     });
@@ -876,8 +883,8 @@ export class RobotBayKinematics
             const rElbow    = mix3(rShoulder, rTarget, 0.50);
             rElbow[2] += 0.14; rElbow[1] -= 0.10;
 
-            pushPointOutsideVehicleHull(lTarget, 0.08);
-            pushPointOutsideVehicleHull(rTarget, 0.08);
+            pushPointOutsideVehicleHull(lTarget, 0.08, liftZ);
+            pushPointOutsideVehicleHull(rTarget, 0.08, liftZ);
 
             r7.humanoid = {
                 torsoPos,
@@ -917,11 +924,11 @@ export class RobotBayKinematics
             for (let j = 1; j < r.joints.length; j++)
             {
                 const p = r.joints[j];
-                const d = signedDistanceToVehicleHull(p);
+                const d = signedDistanceToVehicleHull(p, this.vehicleLiftZ);
                 if (d < minClr) minClr = d;
                 if (d < 0.03)
                 {
-                    pushPointOutsideVehicleHull(p, 0.08);
+                    pushPointOutsideVehicleHull(p, 0.08, this.vehicleLiftZ);
                     collisions++;
                 }
             }
@@ -959,6 +966,12 @@ export class RobotBayKinematics
     {
         const dt = Math.min(0.05, Math.max(0.001, dtSec));
         this.elapsedSec += dt;
+
+        // Hydraulic Chassis Lift raises smoothly whenever liftEnabled or R1/R2 tyre switchers are active
+        const targetLift = (this.liftEnabled || this.getRobot("r1").enabled || this.getRobot("r2").enabled) ? this.maxLiftZ : 0.0;
+        const liftRate = 0.45 * dt;
+        if (this.vehicleLiftZ < targetLift) this.vehicleLiftZ = Math.min(targetLift, this.vehicleLiftZ + liftRate);
+        else if (this.vehicleLiftZ > targetLift) this.vehicleLiftZ = Math.max(targetLift, this.vehicleLiftZ - liftRate);
 
         this._updateRobotTrajectories(dt);
         this._enforceInterRobotSafety();

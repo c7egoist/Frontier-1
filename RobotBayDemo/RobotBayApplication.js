@@ -85,6 +85,11 @@ export class RobotBayApplication
                 this.kinematics.setAllEnabled(false);
                 this._renderBottomDock();
             }
+            else if (cmd === "toggle-lift")
+            {
+                this.kinematics.setLiftEnabled(!this.kinematics.liftEnabled);
+                this._renderTopBar();
+            }
             else if (cmd === "reset-cam")
             {
                 this.renderer.orbitYaw = 0.56;
@@ -162,9 +167,11 @@ export class RobotBayApplication
             </div>
             <div class="hud-cluster">
                 <span class="veh-stat-chip" id="veh-stat-readout">${energyLbl} ${Math.round(k.fuelPct)}% · Repair ${Math.round(k.repairPct)}% · Gloss ${Math.round(k.polishPct)}%</span>
+                <button class="mini-btn ${k.liftEnabled ? "lit" : ""}" data-bay-cmd="toggle-lift">Jack Lift</button>
                 <button class="mini-btn" data-bay-cmd="all-run">Run All 7</button>
                 <button class="mini-btn" data-bay-cmd="all-park">Park All</button>
                 <button class="mini-btn" data-bay-cmd="reset-cam">Reset View</button>
+                <a class="mini-btn" href="./ReadyPlayerOneRace.html" style="text-decoration:none;display:inline-flex;align-items:center;">OASIS Race</a>
             </div>
         `;
     }

@@ -586,13 +586,18 @@ export class WebGpuRobotBayRenderer
                 this.device.queue.writeBuffer(this.uniformBuf, slot * this.uniformStride, full);
             };
 
+            const liftZ = kinematics.vehicleLiftZ;
+            const frPos = [BayAxleMounts[1].mount[0], BayAxleMounts[1].mount[1], BayAxleMounts[1].mount[2] + liftZ];
+            const rlPos = [BayAxleMounts[2].mount[0], BayAxleMounts[2].mount[1], BayAxleMounts[2].mount[2] + liftZ];
+
             writeUniformSlot(0, [0, 0, 0]);
-            writeUniformSlot(1, BayAxleMounts[1].mount); // FR
-            writeUniformSlot(2, BayAxleMounts[2].mount); // RL
+            writeUniformSlot(1, frPos);                   // FR
+            writeUniformSlot(2, rlPos);                   // RL
             writeUniformSlot(3, kinematics.flWheelA.pos); // FL Stock Silver
-            writeUniformSlot(4, kinematics.flWheelB.pos); // FL Motorsport Gold
+            writeUniformSlot(4, kinematics.flWheelB.pos); // FL Fresh Track Compound
             writeUniformSlot(5, kinematics.rrWheelA.pos); // RR Stock Silver
-            writeUniformSlot(6, kinematics.rrWheelB.pos); // RR Motorsport Gold
+            writeUniformSlot(6, kinematics.rrWheelB.pos); // RR Fresh Track Compound
+            writeUniformSlot(7, [0, 0, liftZ]);           // Lifted Body & Hood
 
             const enc = this.device.createCommandEncoder();
             const pass = enc.beginRenderPass({
@@ -620,14 +625,14 @@ export class WebGpuRobotBayRenderer
             };
 
             recordGeometryBatch(0, this.gpuStreams.bayEnv.buf, this.gpuStreams.bayEnv.count);
-            recordGeometryBatch(0, this.gpuStreams.body.buf, this.gpuStreams.body.count);
-            recordGeometryBatch(0, this.gpuHoodBuf, this.hoodBlendScratch.length / 10);
+            recordGeometryBatch(7, this.gpuStreams.body.buf, this.gpuStreams.body.count);
+            recordGeometryBatch(7, this.gpuHoodBuf, this.hoodBlendScratch.length / 10);
             recordGeometryBatch(1, this.gpuStreams.wheelRightStock.buf, this.gpuStreams.wheelRightStock.count); // FR
             recordGeometryBatch(2, this.gpuStreams.wheelLeftStock.buf, this.gpuStreams.wheelLeftStock.count);   // RL
             recordGeometryBatch(3, this.gpuStreams.wheelLeftStock.buf, this.gpuStreams.wheelLeftStock.count);   // FL Wheel A (Stock)
-            recordGeometryBatch(4, this.gpuStreams.wheelLeftGold.buf, this.gpuStreams.wheelLeftGold.count);     // FL Wheel B (Gold)
+            recordGeometryBatch(4, this.gpuStreams.wheelLeftGold.buf, this.gpuStreams.wheelLeftGold.count);     // FL Wheel B (Fresh)
             recordGeometryBatch(5, this.gpuStreams.wheelRightStock.buf, this.gpuStreams.wheelRightStock.count); // RR Wheel A (Stock)
-            recordGeometryBatch(6, this.gpuStreams.wheelRightGold.buf, this.gpuStreams.wheelRightGold.count);   // RR Wheel B (Gold)
+            recordGeometryBatch(6, this.gpuStreams.wheelRightGold.buf, this.gpuStreams.wheelRightGold.count);   // RR Wheel B (Fresh)
             recordGeometryBatch(0, this.gpuRobotsBuf, robotCount);
             recordGeometryBatch(0, this.gpuParticlesBuf, partCount);
 
@@ -672,11 +677,15 @@ export class WebGpuRobotBayRenderer
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.hoodBlendScratch);
         }
 
+        const liftZ = kinematics.vehicleLiftZ;
+        const frPos = [BayAxleMounts[1].mount[0], BayAxleMounts[1].mount[1], BayAxleMounts[1].mount[2] + liftZ];
+        const rlPos = [BayAxleMounts[2].mount[0], BayAxleMounts[2].mount[1], BayAxleMounts[2].mount[2] + liftZ];
+
         recordGlBatch(this.glStreams.bayEnv, [0, 0, 0]);
-        recordGlBatch(this.glStreams.body, [0, 0, 0]);
-        recordGlBatch(this.glStreams.hood, [0, 0, 0]);
-        recordGlBatch(this.glStreams.wheelRightStock, BayAxleMounts[1].mount);
-        recordGlBatch(this.glStreams.wheelLeftStock,  BayAxleMounts[2].mount);
+        recordGlBatch(this.glStreams.body, [0, 0, liftZ]);
+        recordGlBatch(this.glStreams.hood, [0, 0, liftZ]);
+        recordGlBatch(this.glStreams.wheelRightStock, frPos);
+        recordGlBatch(this.glStreams.wheelLeftStock,  rlPos);
         recordGlBatch(this.glStreams.wheelLeftStock,  kinematics.flWheelA.pos);
         recordGlBatch(this.glStreams.wheelLeftGold,   kinematics.flWheelB.pos);
         recordGlBatch(this.glStreams.wheelRightStock, kinematics.rrWheelA.pos);
