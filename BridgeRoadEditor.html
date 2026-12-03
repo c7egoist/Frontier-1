@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bridge &amp; Road Spline Studio — Project-Zero Editor</title>
+  <link rel="stylesheet" href="./Workbench/Editor/ProjectZeroEditor.css" />
+  <link rel="stylesheet" href="./Experimental/BridgeRoadEditor/BridgeRoadEditor.css" />
+</head>
+<body>
+  <!-- Top Project-Zero Control Center Notch -->
+  <button type="button" class="notch-handle" id="TopNotchButton" aria-label="Open Project-Zero Control Center">
+    <svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 0 H200 L185 27 Q180 36 170 36 H30 Q20 36 15 27 Z"></path>
+    </svg>
+    <span>Project-Zero</span>
+  </button>
+
+  <main class="workspace" id="EditorWorkspace">
+    <!--================================================================================================================
+                                              LEFT DOCK: OUTLINER
+    =================================================================================================================-->
+    <section class="dock left" aria-label="Outliner">
+      <header class="tab-strip">
+        <div class="document-tab active">
+          <span class="tab-dot"></span>
+          <span>Hierarchy</span>
+        </div>
+      </header>
+
+      <div class="outliner-heading">
+        <h1>Outliner</h1>
+        <small id="OutlinerSummaryLabel">3 Spans · 1 Junction</small>
+      </div>
+
+      <div class="stats">
+        <button type="button" id="AddRoadBtn" title="Add a new ground road spline alignment">
+          <span class="status-disc">+</span>
+          <small>Road</small>
+          <strong id="StatVisibleCount">3</strong>
+        </button>
+        <button type="button" id="AddBridgeBtn" title="Add a new elevated civil bridge spline">
+          <span class="muted-disc">⌂</span>
+          <small>Bridge</small>
+          <strong id="StatJunctionCount">1</strong>
+        </button>
+      </div>
+
+      <div class="outliner-search">
+        <label>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="m20 20-3.5-3.5"></path>
+          </svg>
+          <input id="OutlinerSearchInput" placeholder="Filter spans..." autocomplete="off" />
+        </label>
+      </div>
+
+      <div class="outliner-rows" id="OutlinerTreeContainer" role="tree" aria-label="Road &amp; Bridge Hierarchy"></div>
+
+      <footer class="outliner-footer">
+        <span><small>REALTIME</small><b id="FooterFpsText">60 fps</b></span>
+        <span><small>QUADS</small><b id="FooterQuadsText">0</b></span>
+        <span><small>TRIS</small><b id="FooterTrisText">0</b></span>
+        <span><small>MERGED</small><b id="FooterJunctionsText">0 M</b></span>
+      </footer>
+    </section>
+
+    <!--================================================================================================================
+                                        CENTRE DOCK: 3D SPLINE & BRIDGE VIEWPORT
+    =================================================================================================================-->
+    <section class="dock centre" aria-label="Viewport">
+      <header class="tab-strip">
+        <div class="document-tab active">
+          <span>Viewport</span>
+        </div>
+        <div class="tab-strip-spacer"></div>
+        <a class="tab-strip-link" href="./ClusterEditor.html">Cluster Editor</a>
+        <a class="tab-strip-link" href="./IndustrialRobotBay.html">Robot Bay</a>
+        <a class="tab-strip-link" href="./ReadyPlayerOneRace.html">OASIS Race</a>
+      </header>
+
+      <div class="viewport-toolbar">
+        <div class="viewport-heading-row">
+          <div class="viewport-identity">
+            <span class="viewport-scene-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M3 16c4-8 14-8 18 0"></path>
+                <path d="M7 16v4M12 10v10M17 16v4"></path>
+              </svg>
+            </span>
+            <div class="viewport-identity-text">
+              <strong>Civil Bridge &amp; Road Generator</strong>
+              <span id="ViewportSubtitle">All-Quad Spline Topology · Zero Overlaps</span>
+            </div>
+            <span class="viewport-preview-badge" id="ViewportBackendBadge">WEBGPU</span>
+          </div>
+
+          <div class="viewport-modes" role="tablist" aria-label="Editor Tool Mode">
+            <button type="button" class="active" data-tool-mode="select" title="Select and drag spline control points (Shift+Drag Z)">Select</button>
+            <button type="button" data-tool-mode="draw" title="Click points on ground plane to draw a new road/bridge spline">Draw Spline</button>
+            <button type="button" data-tool-mode="drive" title="Ride driver-eye camera along selected road/bridge">Drive Cam</button>
+          </div>
+        </div>
+
+        <div class="viewport-action-row">
+          <!-- Shading & Topology Audit Switch -->
+          <div class="viewport-dimension-switch" role="group" aria-label="Shading &amp; Topology Mode">
+            <button type="button" class="active" data-render-mode="0">Lit PBR</button>
+            <button type="button" data-render-mode="1">Quad Wire</button>
+            <button type="button" data-render-mode="2">UV Check</button>
+            <button type="button" data-render-mode="3">Seam Audit</button>
+          </div>
+
+          <span class="viewport-tool-divider" aria-hidden="true"></span>
+
+          <button type="button" class="viewport-icon-button" id="PrevPresetBtn" title="Previous Scene Preset">‹</button>
+          <div class="viewport-page-pill" title="Load Civil Bridge &amp; Road Showcase">
+            <select id="PresetSceneSelect" aria-label="Scene Preset"></select>
+          </div>
+          <button type="button" class="viewport-icon-button" id="NextPresetBtn" title="Next Scene Preset">›</button>
+
+          <span class="viewport-tool-divider" aria-hidden="true"></span>
+
+          <button type="button" class="viewport-zoom-pill" id="TopPlanBtn" title="Top-Down Plan View (T)">Top (T)</button>
+          <button type="button" class="viewport-zoom-pill" id="IsoViewBtn" title="Reset Isometric View (F)">Iso (F)</button>
+          <button type="button" class="viewport-icon-button" id="ToggleGizmosBtn" aria-pressed="true" title="Show/Hide Spline Control Handles (G)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="6" cy="18" r="2.5"></circle>
+              <circle cx="18" cy="6" r="2.5"></circle>
+              <path d="M8 16c3-7 5-3 8-8"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="pz-viewport-wrap">
+        <canvas id="BridgeViewportCanvas"></canvas>
+        <div id="GizmoOverlayLayer"></div>
+        <div class="viewport-hint-pill" id="ViewportHintPill"></div>
+      </div>
+    </section>
+
+    <!--================================================================================================================
+                                        RIGHT DOCK: MULTI-PAGE INSPECTOR
+    =================================================================================================================-->
+    <section class="dock right" aria-label="Inspector">
+      <header class="tab-strip">
+        <div class="document-tab active">
+          <span>Inspector</span>
+        </div>
+      </header>
+
+      <div class="inspector-scroll">
+        <div class="specialized-inspector" id="InspectorContainer"></div>
+      </div>
+
+      <footer class="inspector-footer">
+        <span>Project-Zero Civil Studio</span>
+        <span>All-Quad Manifold Export</span>
+      </footer>
+    </section>
+  </main>
+
+  <!-- Bottom Presets & Export Notch -->
+  <button type="button" class="bottom-notch-handle" id="BottomPresetsNotchBtn" aria-label="Open Bridge Presets &amp; OBJ Export">
+    <svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 0 H200 L185 27 Q180 36 170 36 H30 Q20 36 15 27 Z"></path>
+    </svg>
+    <span>Presets &amp; Export</span>
+  </button>
+
+  <!-- Top Control Center Drawer -->
+  <div class="drawer-scrim" id="ControlCenterDrawer" hidden>
+    <div class="control-sheet" role="dialog" aria-label="Project-Zero Control Center">
+      <div class="sheet-header">
+        <div>
+          <h2>Project-Zero Control Center</h2>
+          <small>Environment Lighting, Terrain Grading &amp; All-Quad Mesh Export</small>
+        </div>
+        <button type="button" class="sheet-close" data-close-drawer="ControlCenterDrawer">✕</button>
+      </div>
+
+      <div class="dashboard-grid">
+        <button type="button" class="active" data-tod="golden"><i>☀</i><span>Golden Hour</span></button>
+        <button type="button" data-tod="noon"><i>☼</i><span>High Noon</span></button>
+        <button type="button" data-tod="overcast"><i>☁</i><span>Civil Overcast</span></button>
+        <button type="button" data-tod="bluehour"><i>☾</i><span>Blue Hour</span></button>
+      </div>
+
+      <div class="card-actions">
+        <button type="button" class="active" id="CcToggleTerrainBtn">Valley Terrain</button>
+        <button type="button" class="active" id="CcToggleRiverBtn">River Channel</button>
+        <button type="button" id="CcExportObjBtn">Export Quads .OBJ</button>
+        <button type="button" id="CcExportJsonBtn">Export Scene .JSON</button>
+        <button type="button" id="CcResetSceneBtn">Reset Preset</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Presets & Export Sheet -->
+  <div class="drawer-scrim" id="PresetExportDrawer" hidden>
+    <div class="pages-sheet" role="dialog" aria-label="Bridge &amp; Road Presets">
+      <div class="sheet-header">
+        <div>
+          <h2>Civil Bridge &amp; Road Presets</h2>
+          <small>All presets build watertight all-quad intersections and collision-free elevated structures</small>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button type="button" id="DrawerExportObjBtn">Download All-Quad .OBJ</button>
+          <button type="button" class="sheet-close" data-close-drawer="PresetExportDrawer">✕</button>
+        </div>
+      </div>
+      <div class="pages-grid" id="PresetCardsGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { BridgeRoadEditorApp } from "./Experimental/BridgeRoadEditor/BridgeRoadEditorApp.js";
+    const app = new BridgeRoadEditorApp();
+    app.start();
+  </script>
+</body>
+</html>
