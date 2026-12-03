@@ -3,9 +3,9 @@
 ============================================================================================================================================*/
 // 🧩 Decodes ControlVehicle FCT1 (.face) streams + builds 3D cockpit binnacle, steering wheel & track gantries in RH Z-up coordinates
 
-const VehicleHeightRebase  = 0.11285;
-const VehicleGroundLift    = 0.53;
-const RimToHubScale        = 0.34460 / 0.344818;
+export const VehicleHeightRebase  = 0.11285;
+export const VehicleGroundLift    = 0.53;
+export const RimToHubScale        = 0.34460 / 0.344818;
 const BodyCreaseCosine     = Math.cos(38.0 * Math.PI / 180.0);
 const CornerNormalsPresent = 1;
 
@@ -16,7 +16,7 @@ export const AxleMounts = [
     { label: "RR", mount: [-1.6686, -1.0475, 0.0914 - VehicleHeightRebase + VehicleGroundLift], mirror: true,  front: false },
 ];
 
-function decodeFaceArchive(bytes)
+export function decodeFaceArchive(bytes)
 {
     const view  = new DataView(bytes);
     const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
@@ -41,7 +41,7 @@ function decodeFaceArchive(bytes)
     return { vertexCount, faceCount, positions, faces, families, cornerNormals };
 }
 
-function deriveCreasedNormals(archive)
+export function deriveCreasedNormals(archive)
 {
     const { vertexCount, faceCount, positions, faces } = archive;
     const faceNormals = new Float32Array(faceCount * 3);
@@ -284,7 +284,7 @@ function buildCrossingStagVerts()
     return new Float32Array(v);
 }
 
-function resolveBodyMaterial(family)
+export function resolveBodyMaterial(family)
 {
     switch (family)
     {
@@ -299,12 +299,13 @@ function resolveBodyMaterial(family)
     }
 }
 
-export async function loadControlVehicleGeometry()
+export async function loadControlVehicleGeometry(options = {})
 {
+    const basePath = options.basePath ?? "";
     const [bodyBuf, rimBuf, tyreBuf] = await Promise.all([
-        fetch("Content/Geometry/Vehicles/ControlVehicleBody.face").then(r => r.arrayBuffer()),
-        fetch("Content/Geometry/Vehicles/ControlVehicleRim.face").then(r => r.arrayBuffer()),
-        fetch("Content/Geometry/Vehicles/ControlVehicleTyre.face").then(r => r.arrayBuffer()),
+        fetch(`${basePath}Content/Geometry/Vehicles/ControlVehicleBody.face`).then(r => r.arrayBuffer()),
+        fetch(`${basePath}Content/Geometry/Vehicles/ControlVehicleRim.face`).then(r => r.arrayBuffer()),
+        fetch(`${basePath}Content/Geometry/Vehicles/ControlVehicleTyre.face`).then(r => r.arrayBuffer()),
     ]);
 
     const body = decodeFaceArchive(bodyBuf);

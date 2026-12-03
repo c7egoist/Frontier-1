@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Frontier — Vehicle HMI</title>
+    <link rel="stylesheet" href="HmiStyles.css">
+</head>
+<body>
+    <div id="HmiRoot" data-wallpaper="starfield">
+        <canvas id="HmiStarfield"></canvas>
+
+        <header id="HmiStatusBar">
+            <div class="hmi-status-left">
+                <button id="HmiBackButton" title="Back"><i class="fa-solid fa-chevron-left"></i><span>Back</span></button>
+                <span class="hmi-wordmark">Frontier</span>
+                <span class="hmi-vehicle-tag" id="StatusVehicleTag">GT Control Vehicle</span>
+            </div>
+            <div class="hmi-status-right">
+                <i class="fa-solid fa-signal" id="StatusSignal" title="Cellular"></i>
+                <i class="fa-solid fa-wifi" id="StatusWifi" title="Wi-Fi"></i>
+                <i class="fa-solid fa-bluetooth-b" id="StatusBluetooth" title="Bluetooth"></i>
+                <span class="hmi-battery"><i class="fa-solid fa-battery-full" id="StatusBattery"></i><span id="StatusBatteryText">84 %</span></span>
+                <span class="hmi-clock" id="StatusClock">17:30</span>
+            </div>
+        </header>
+
+        <main id="HmiViewport">
+            <section id="HmiHome">
+                <div class="hmi-widget-column">
+                    <div class="hmi-clock-widget">
+                        <div class="hmi-clock-time" id="HomeClock">17:30</div>
+                        <div class="hmi-clock-date" id="HomeDate">Wednesday, 2 December</div>
+                        <div class="hmi-clock-note" id="HomeNote">Benoni · Clear · 26 °C</div>
+                    </div>
+                    <div class="hmi-info-tile" id="HomeRangeTile" data-app="vehicle">
+                        <div class="hmi-info-icon" style="background:linear-gradient(145deg,#3dd68c,#1b8f5a)"><i class="fa-solid fa-road"></i></div>
+                        <div><div class="hmi-info-title">Range</div><div class="hmi-info-sub" id="HomeRangeSub">Fuel · auto lap</div></div>
+                        <div class="hmi-info-reading" id="HomeRangeReading">318<small>km</small></div>
+                    </div>
+                    <div class="hmi-info-tile" data-app="vehicle">
+                        <div class="hmi-info-icon" style="background:linear-gradient(145deg,#ff7a1a,#c2410c)"><i class="fa-solid fa-temperature-half"></i></div>
+                        <div><div class="hmi-info-title">Cabin</div><div class="hmi-info-sub" id="HomeCabinSub">Dual zone · fan 3</div></div>
+                        <div class="hmi-info-reading" id="HomeCabinReading">26<small>°C</small></div>
+                    </div>
+                    <div class="hmi-info-tile" data-app="profile">
+                        <div class="hmi-info-icon" style="background:linear-gradient(145deg,#38bdf8,#1d4ed8)"><i class="fa-solid fa-lock"></i></div>
+                        <div><div class="hmi-info-title" id="HomeSecurityTitle">Vehicle locked</div><div class="hmi-info-sub" id="HomeSecuritySub">Garage · Benoni</div></div>
+                        <div class="hmi-info-reading" id="HomeSecurityReading"><i class="fa-solid fa-shield-halved" style="color:var(--green);font-size:20px"></i></div>
+                    </div>
+                </div>
+                <div class="hmi-home-main">
+                    <div class="hmi-search-row">
+                        <div class="hmi-search">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            <input id="HomeSearch" type="text" placeholder="Search apps, settings and vehicle controls" autocomplete="off">
+                            <i class="fa-solid fa-microphone" id="HomeMic"></i>
+                        </div>
+                    </div>
+                    <div class="hmi-app-grid hmi-scroll" id="HomeGrid"></div>
+                    <div class="hmi-dock" id="HomeDock"></div>
+                </div>
+            </section>
+
+            <section id="HmiAppHost"></section>
+            <section id="HmiRecents"></section>
+            <div id="HmiToasts"></div>
+            <div id="HmiDialogue">
+                <div class="hmi-dialogue">
+                    <h3 id="DialogTitle"></h3>
+                    <p id="DialogBody"></p>
+                    <div class="hmi-dialogue-actions">
+                        <button class="hmi-btn ghost" id="DialogCancel">Cancel</button>
+                        <button class="hmi-btn primary" id="DialogConfirm">Confirm</button>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <nav id="HmiNavBar">
+            <button class="hmi-nav-btn" id="NavBack" title="Back"><i class="fa-solid fa-arrow-left"></i></button>
+            <button class="hmi-nav-btn active" id="NavHome" title="Home"><i class="fa-solid fa-circle"></i></button>
+            <button class="hmi-nav-btn" id="NavRecents" title="Recents"><i class="fa-solid fa-square"></i></button>
+        </nav>
+        <div id="HmiDimmer"></div>
+    </div>
+    <script type="module" src="HmiLauncher.js"></script>
+</body>
+</html>
