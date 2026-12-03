@@ -162,23 +162,22 @@ export class Level1BridgeSimulation
         const rng = mulberry32(this.constructionSeed);
         const zones = [];
 
-        // Top Deck candidate lanes & Bottom Deck candidate lanes (never closes adjacent center/outer together)
+        // Top Deck outer lanes (keeps inner +/-2.675m ramp lane clear!) & Bottom Deck outer lanes outside ramp spans
         const topLanes = [
-            { y: -8.8, dir:  1, escapeY: -5.6 },
-            { y: -2.4, dir:  1, escapeY: -5.6 },
-            { y:  8.8, dir: -1, escapeY:  5.6 },
-            { y:  2.4, dir: -1, escapeY:  5.6 },
+            { y: -9.5, dir:  1, escapeY: -6.6 },
+            { y: -6.6, dir:  1, escapeY: -9.5 },
+            { y:  9.5, dir: -1, escapeY:  6.6 },
+            { y:  6.6, dir: -1, escapeY:  9.5 },
         ];
         const botLanes = [
-            { y: -6.8, dir:  1, escapeY: -2.6 },
-            { y:  6.8, dir: -1, escapeY:  2.6 },
+            { y: -6.9, dir:  1, escapeY: -2.675 },
+            { y:  6.9, dir: -1, escapeY:  2.675 },
         ];
 
-        // 3 random Top Deck zones + 2 random Bottom Deck zones
-        const slots = [-340, -135, 95, 295];
+        const topSlots = [-350, -45, 290];
         for (let i = 0; i < 3; i++)
         {
-            const base = slots[i] + (rng() - 0.5) * 65.0;
+            const base = topSlots[i] + (rng() - 0.5) * 55.0;
             const lane = topLanes[Math.floor(rng() * topLanes.length)];
             zones.push({
                 id: `cz-top-${i}`,
@@ -190,9 +189,10 @@ export class Level1BridgeSimulation
                 halfLen: 15.0,
             });
         }
+        const botSlots = [-320, 315];
         for (let i = 0; i < 2; i++)
         {
-            const base = (i === 0 ? -195 : 175) + (rng() - 0.5) * 90.0;
+            const base = botSlots[i] + (rng() - 0.5) * 55.0;
             const lane = botLanes[Math.floor(rng() * botLanes.length)];
             zones.push({
                 id: `cz-bot-${i}`,
@@ -218,18 +218,18 @@ export class Level1BridgeSimulation
         const list = [];
         const keys = ["sedanRed", "sedanBlue", "sedanSilver", "suvGold", "suvGreen", "semiWhite"];
         const topLanes = [
-            { deck: "top", y: -2.4, dir:  1, speed: 31.0, adjY: -5.6 },
-            { deck: "top", y: -5.6, dir:  1, speed: 26.0, adjY: -2.4 },
-            { deck: "top", y: -8.8, dir:  1, speed: 21.0, adjY: -5.6 },
-            { deck: "top", y:  2.4, dir: -1, speed: 30.0, adjY:  5.6 },
-            { deck: "top", y:  5.6, dir: -1, speed: 25.0, adjY:  2.4 },
-            { deck: "top", y:  8.8, dir: -1, speed: 20.5, adjY:  5.6 },
+            { deck: "top", y: -2.675, dir:  1, speed: 32.0, adjY: -6.6 },
+            { deck: "top", y: -6.6,   dir:  1, speed: 26.5, adjY: -9.5 },
+            { deck: "top", y: -9.5,   dir:  1, speed: 21.5, adjY: -6.6 },
+            { deck: "top", y:  2.675, dir: -1, speed: 31.0, adjY:  6.6 },
+            { deck: "top", y:  6.6,   dir: -1, speed: 25.5, adjY:  9.5 },
+            { deck: "top", y:  9.5,   dir: -1, speed: 21.0, adjY:  6.6 },
         ];
         const botLanes = [
-            { deck: "bottom", y: -2.6, dir:  1, speed: 28.0, adjY: -6.8 },
-            { deck: "bottom", y: -6.8, dir:  1, speed: 22.0, adjY: -2.6 },
-            { deck: "bottom", y:  2.6, dir: -1, speed: 27.5, adjY:  6.8 },
-            { deck: "bottom", y:  6.8, dir: -1, speed: 21.5, adjY:  2.6 },
+            { deck: "bottom", y: -2.675, dir:  1, speed: 28.5, adjY: -6.9 },
+            { deck: "bottom", y: -6.9,   dir:  1, speed: 22.5, adjY: -2.675 },
+            { deck: "bottom", y:  2.675, dir: -1, speed: 28.0, adjY:  6.9 },
+            { deck: "bottom", y:  6.9,   dir: -1, speed: 22.0, adjY:  2.675 },
         ];
 
         let id = 0;
@@ -324,12 +324,12 @@ export class Level1BridgeSimulation
 
     guidePlayerToNextRamp()
     {
-        // Teleports just upstream of the matching Eastbound transfer ramp mouth and steers onto it smoothly
+        // Lines the player car up directly in the inline ramp lane (-2.675m) just ahead of the next transfer mouth
         const ramp = BridgeTransferRamps.find(r => r.dir === 1 && r.fromDeck === this.playerDeck);
         if (!ramp) return null;
         this.playerCar.activeRamp = null;
-        this.playerCar.x = ramp.xStart - 16.0;
-        this.playerCar.y = this.playerDeck === "bottom" ? -7.4 : -9.4;
+        this.playerCar.x = ramp.xStart - 14.0;
+        this.playerCar.y = -2.675;
         this.playerCar.zBlend = 0.0;
         return ramp;
     }
@@ -640,12 +640,11 @@ export class Level1BridgeSimulation
                     pc.yawOffset = lerp(pc.yawOffset, (desiredY - pc.y) * 0.08, dt * 6.0);
                 }
 
-                // Enter physical transfer slip ramp if driving in outer lane past a matching portal mouth!
+                // Enter inline boolean-cutout ramp when driving in inner lane (-4.65 .. -0.70) past matching portal mouth!
                 for (const ramp of BridgeTransferRamps)
                 {
                     if (ramp.dir !== 1 || ramp.fromDeck !== this.playerDeck) continue;
-                    const outerTriggerY = this.playerDeck === "bottom" ? -6.3 : -8.5;
-                    if (prevX <= ramp.xStart && pc.x >= ramp.xStart && pc.y <= outerTriggerY)
+                    if (prevX <= ramp.xStart && pc.x >= ramp.xStart && pc.y >= -4.75 && pc.y <= -0.70)
                     {
                         pc.activeRamp = ramp;
                         pc.rampU = 0.0;
@@ -673,7 +672,8 @@ export class Level1BridgeSimulation
                     const pEnd = evalTransferRampPoint(ramp, 1.0);
                     v.deck = ramp.toDeck;
                     v.x = pEnd.x;
-                    v.baseY = ramp.ySign * (v.deck === "top" ? 8.8 : 6.8);
+                    v.baseY = ramp.ySign * 2.675;
+                    v.adjY  = ramp.ySign * (v.deck === "top" ? 6.6 : 6.9);
                     v.y = pEnd.y;
                     v.activeRamp = null;
                     v.rampU = 0.0;
@@ -711,7 +711,7 @@ export class Level1BridgeSimulation
                 v.x = v.dir > 0 ? -610.0 : 610.0;
             }
 
-            // Detect construction zones ahead on same deck & merge into adjacent open lane!
+            // Detect construction zones OR non-matching ramp trenches ahead & merge smoothly into adjacent lane!
             let targetAvoid = 0.0;
             for (const cz of this.constructionZones)
             {
@@ -723,7 +723,23 @@ export class Level1BridgeSimulation
                     break;
                 }
             }
-            v.avoidOffset = lerp(v.avoidOffset, targetAvoid, dt * 3.2);
+            if (Math.abs(targetAvoid) < 0.01 && Math.abs(v.baseY) < 4.5)
+            {
+                // Inner-lane car approaching a ramp trench whose fromDeck is the OTHER deck -> merge around the trench!
+                for (const ramp of BridgeTransferRamps)
+                {
+                    if (ramp.dir !== v.dir || Math.sign(v.baseY) !== ramp.ySign || ramp.fromDeck === v.deck) continue;
+                    const xMinR = Math.min(ramp.xStart, ramp.xEnd);
+                    const xMaxR = Math.max(ramp.xStart, ramp.xEnd);
+                    const inOrNear = v.dir > 0 ? (v.x > xMinR - 42.0 && v.x < xMaxR + 8.0) : (v.x < xMaxR + 42.0 && v.x > xMinR - 8.0);
+                    if (inOrNear)
+                    {
+                        targetAvoid = v.adjY - v.baseY;
+                        break;
+                    }
+                }
+            }
+            v.avoidOffset = lerp(v.avoidOffset, targetAvoid, dt * 3.8);
 
             const speedMult = blockedByGap ? 0.0 : (this.mode === "seismic" ? 0.72 : (Math.abs(targetAvoid) > 0.2 ? 0.78 : 1.0));
             const prevVX = v.x;
@@ -731,8 +747,8 @@ export class Level1BridgeSimulation
             if (v.x > 625.0) v.x = -625.0;
             if (v.x < -625.0) v.x = 625.0;
 
-            // Every 4th outer-lane car merges onto a transfer slip ramp to climb/descend decks!
-            if (v.id % 4 === 0 && !blockedByGap && Math.abs(targetAvoid) < 0.2)
+            // Inner-lane cars merge onto matching inline transfer ramp smoothly!
+            if (Math.abs(v.baseY) < 4.5 && !blockedByGap && Math.abs(targetAvoid) < 0.2)
             {
                 for (const ramp of BridgeTransferRamps)
                 {
