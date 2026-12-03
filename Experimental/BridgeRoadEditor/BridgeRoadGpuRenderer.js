@@ -77,10 +77,8 @@ fn aaMask(dist : f32, halfWidth : f32, fw : f32) -> f32 {
     return 1.0 - smoothstep(halfWidth - w, halfWidth + w, abs(dist));
 }
 
-fn evalRoadMarkings(sM : f32, latM : f32, halfW : f32, mark4 : vec4<f32>, isJunction : bool) -> vec4<f32> {
-    // Returns rgb + alpha of painted road marking
-    let fwU = fwidth(latM);
-    let fwS = fwidth(sM);
+fn evalRoadMarkings(sM : f32, latM : f32, halfW : f32, mark4 : vec4<f32>, isJunction : bool, fwU : f32, fwS : f32) -> vec4<f32> {
+    // Returns rgb + alpha of painted road marking (derivatives precomputed in uniform control flow)
     let centerCode = i32(round(mark4.x));
     let lanes = max(1.0, round(mark4.y));
     let appDist = mark4.z;
@@ -207,6 +205,11 @@ fn evalRoadMarkings(sM : f32, latM : f32, halfW : f32, mark4 : vec4<f32>, isJunc
 
 @fragment
 fn fsMain(in : VertOut) -> @location(0) vec4<f32> {
+    // Compute screen-space derivatives in unconditional uniform control flow (WGSL requirement)
+    let fwS = fwidth(in.uv.x);
+    let fwU = fwidth(in.uv.y);
+    let fwQ = max(fwidth(in.quadUv.x), fwidth(in.quadUv.y));
+
     let N = normalize(in.normal);
     let V = normalize(u.camPosTime.xyz - in.worldPos);
     let L = normalize(u.sunDirMode.xyz);
@@ -237,7 +240,7 @@ fn fsMain(in : VertOut) -> @location(0) vec4<f32> {
         roughness = 0.78 - grain * 1.4;
 
         // Road markings (zero overlapping geometry!)
-        let mark = evalRoadMarkings(in.uv.x, in.uv.y, in.extra2.x, in.mark4, matId == 10);
+        let mark = evalRoadMarkings(in.uv.x, in.uv.y, in.extra2.x, in.mark4, matId == 10, fwU, fwS);
         albedo = mix(albedo, mark.rgb, mark.a);
         roughness = mix(roughness, 0.42, mark.a);
 
@@ -314,7 +317,6 @@ fn fsMain(in : VertOut) -> @location(0) vec4<f32> {
     // True-Quad Wireframe Overlay (QuadMode 1 or Topology Audit 3) — hides internal triangle diagonal!
     if (renderMode == 1 || renderMode == 3) {
         let qd = min(min(in.quadUv.x, 1.0 - in.quadUv.x), min(in.quadUv.y, 1.0 - in.quadUv.y));
-        let fwQ = max(fwidth(in.quadUv.x), fwidth(in.quadUv.y));
         let wire = 1.0 - smoothstep(0.0, max(0.015, fwQ * 1.45), qd);
         let wireCol = select(vec3<f32>(0.12, 0.82, 0.96), vec3<f32>(0.04, 0.06, 0.08), renderMode == 3);
         lit = mix(lit, wireCol, wire * 0.82);
@@ -707,17 +709,20 @@ export class BridgeRoadGpuRenderer
         {
             try
             {
-                const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+                const adapter = await navigator.gpu.requestAdapter();
                 if (adapter)
                 {
                     this.device = await adapter.requestDevice();
                     this.ctx = this.canvasEl.getContext("webgpu");
                     this.format = navigator.gpu.getPreferredCanvasFormat();
                     this.ctx.configure({ device: this.device, format: this.format, alphaMode: "opaque" });
-                    this._initWebGpuPipeline();
-                    this.backend = "WebGPU";
-                    this.onBackendStatus?.("WebGPU");
-                    return;
+                    const ok = await this._initWebGpuPipeline();
+                    if (ok)
+                    {
+                        this.backend = "WebGPU";
+                        this.onBackendStatus?.("WebGPU");
+                        return;
+                    }
                 }
             }
             catch (err)
@@ -741,7 +746,7 @@ export class BridgeRoadGpuRenderer
         }
     }
 
-    _initWebGpuPipeline()
+    async _initWebGpuPipeline()
     {
         const d = this.device;
         this.uniformBuffer = d.createBuffer({
@@ -754,6 +759,14 @@ export class BridgeRoadGpuRenderer
         });
 
         const module = d.createShaderModule({ code: WgslShaderSource });
+        const mainInfo = await module.getCompilationInfo();
+        const mainErrs = mainInfo.messages.filter((m) => m.type === "error");
+        if (mainErrs.length > 0)
+        {
+            console.error("WGSL main shader errors:", mainErrs);
+            return false;
+        }
+
         this.mainPipeline = d.createRenderPipeline({
             layout: "auto",
             vertex: {
@@ -788,6 +801,14 @@ export class BridgeRoadGpuRenderer
         });
 
         const gMod = d.createShaderModule({ code: WgslGizmoSource });
+        const gInfo = await gMod.getCompilationInfo();
+        const gErrs = gInfo.messages.filter((m) => m.type === "error");
+        if (gErrs.length > 0)
+        {
+            console.error("WGSL gizmo shader errors:", gErrs);
+            return false;
+        }
+
         this.gizmoPipeline = d.createRenderPipeline({
             layout: "auto",
             vertex: {
@@ -809,6 +830,7 @@ export class BridgeRoadGpuRenderer
             layout: this.gizmoPipeline.getBindGroupLayout(0),
             entries: [{ binding: 0, resource: { buffer: this.gizmoUniformBuffer } }],
         });
+        return true;
     }
 
     _compileGlShader(gl, type, src)
