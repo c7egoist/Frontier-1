@@ -6,7 +6,7 @@
 import {
     BayAxleMounts,
     decodeFaceArchive,
-    buildVehicleBodyAndHood,
+    buildVehicleBodyWithHood,
     buildLocalWheelVerts,
     buildStaticBayEnvironmentVerts,
     buildDynamicRobotsVerts,
@@ -213,8 +213,8 @@ export class WebGpuRobotBayRenderer
         const rimArch  = decodeFaceArchive(rimBytes);
         const tyreArch = decodeFaceArchive(tyreBytes);
 
-        const openSet   = buildVehicleBodyAndHood(bodyArch, 0.72);
-        const closedSet = buildVehicleBodyAndHood(bodyArch, 0.0);
+        const openSet   = buildVehicleBodyWithHood(bodyArch, 0.72);
+        const closedSet = buildVehicleBodyWithHood(bodyArch, 0.0);
 
         // Build local-origin wheels in BOTH styles (0 = Stock Silver, 1 = Motorsport Gold) for FL/FR/RL/RR
         this.staticStreams = {

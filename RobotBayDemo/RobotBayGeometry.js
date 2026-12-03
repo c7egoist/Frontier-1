@@ -82,7 +82,7 @@ function deriveCreasedNormals(archive)
 }
 
 // Separates ControlVehicleBody.face into main body + hinged front hood panel (real families 6..15)
-export function buildVehicleBodyAndHood(archive, openAngleRad = 0.68)
+export function buildVehicleBodyWithHood(archive, openAngleRad = 0.68)
 {
     const { faceCount, positions, faces, families, cornerNormals } = archive;
     const normals = cornerNormals ?? deriveCreasedNormals(archive);
