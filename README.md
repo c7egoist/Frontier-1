@@ -15,6 +15,7 @@
 | **[Documentation/CodingStandards.md](Documentation/CodingStandards.md)** | ISO C++20 baseline, explicit function prototyping, `concept`-constrained templates, and build profiles. |
 | **[Documentation/ImportantNotes.md](Documentation/ImportantNotes.md)** | Hard architectural invariants (automatic HTML parity gate, GPU-only overlays, ImGui 8-patch stack). |
 | **[Documentation/Tracker.md](Documentation/Tracker.md)** · **[Backlog.md](Documentation/Backlog.md)** | Active milestone roadmap across 9 registered workspaces, deferred items, and ground-up redo queue. |
+| **[Workbench/README.md](Workbench/README.md)** | Android-style vehicle HMI, authentic Control Integrator renderer, interactive apps, controls, and browser validation. |
 | `Documentation/AgenticInstructions/` | Mandatory skill protocols (`SKILL-CompactOutputProtocol`, `SKILL-Emoji`, `SKILL-Naming`, `SKILL-Formatting`). |
 | **[Engine/Workspaces/README.md](Engine/Workspaces/README.md)** | Master index of all 9 registered host workspaces (`WorkspaceCapabilityRegister`), UI controls, hotkeys & C++ naming audit. |
 | **[Engine/Lifecycle/README.md](Engine/Lifecycle/README.md)** · **[Engine/Editor/README.md](Engine/Editor/README.md)** | Application lifecycles, 9 standalone desktop executables (`Frontier*Launch.cpp`), World Editor & `Explorer/`. |

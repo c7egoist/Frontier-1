@@ -214,7 +214,7 @@ function createStaticMeshVao(gl, interleavedFloats)
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, stride, 24);
     gl.bindVertexArray(null);
-    return { vao, vertexCount: interleavedFloats.length / 10 };
+    return { vao, vbo, source: interleavedFloats, vertexCount: interleavedFloats.length / 10 };
 }
 
 const StudioBlitVs = `#version 300 es
@@ -298,11 +298,14 @@ class CockpitGpuWorkbench
             forceOutOfFuel: false,
         };
 
-        this.cameraMode   = 0;
-        this.lookYawOff   = 0.0;
+        this.cameraMode      = 0;
+        this.hmiWorldVisible = true;
+        this.hmiDriveActive  = false;
+        this.lookYawOff      = 0.0;
         this.lookPitchOff = 0.0;
-        this.orbitYaw     = 0.58;
-        this.orbitPitch   = 0.24;
+        this.orbitYaw      = 0.58;
+        this.orbitPitch    = 0.24;
+        this.orbitDistance = 5.6;
         this.dragging     = false;
         this.lastMouse    = [0, 0];
         this.curInvVP     = mat4Identity();
@@ -377,6 +380,8 @@ class CockpitGpuWorkbench
         this.bindDomControls();
         this.handleResize();
         window.addEventListener("resize", () => this.handleResize());
+        window.FrontierVehicle = this;
+        window.dispatchEvent(new Event("frontier-vehicle-ready"));
         requestAnimationFrame(ts => this.tick(ts));
     }
 
@@ -390,6 +395,37 @@ class CockpitGpuWorkbench
             this.canvas.width  = w;
             this.canvas.height = h;
         }
+    }
+
+    setVehiclePaint(linearRgb)
+    {
+        const mesh = this.meshes?.bodyOpaque;
+        if (!mesh || linearRgb.length !== 3) return;
+        const data = mesh.source;
+        if (!this.bodyPaintOffsets)
+        {
+            this.bodyPaintOffsets = [];
+            for (let i = 0; i < data.length; i += 10)
+            {
+                // Family 6 is the canonical body coat; trim, lamps, glass and wheels retain their materials.
+                if (Math.abs(data[i + 6] - 0.12) < 0.0001 &&
+                    Math.abs(data[i + 7] - 0.30) < 0.0001 &&
+                    Math.abs(data[i + 8] - 0.26) < 0.0001)
+                {
+                    this.bodyPaintOffsets.push(i);
+                }
+            }
+        }
+        for (const i of this.bodyPaintOffsets)
+        {
+            data[i + 6] = linearRgb[0];
+            data[i + 7] = linearRgb[1];
+            data[i + 8] = linearRgb[2];
+        }
+        const gl = this.gl;
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+        gl.bindBuffer(gl.ARRAY_BUFFER, null);
     }
 
     toggleFuelDrainScenario()
@@ -493,6 +529,7 @@ class CockpitGpuWorkbench
         });
 
         window.addEventListener("keydown", e => {
+            if (!this.hmiDriveActive || e.target?.matches("input, textarea, [contenteditable='true']")) return;
             this.simulator.keys.add(e.code);
             if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code))
             {
@@ -898,7 +935,7 @@ class CockpitGpuWorkbench
         else
         {
             interior = false;
-            const dist = 5.6;
+            const dist = this.orbitDistance;
             const ox = Math.cos(this.orbitYaw) * Math.cos(this.orbitPitch) * dist;
             const oy = Math.sin(this.orbitYaw) * Math.cos(this.orbitPitch) * dist;
             const oz = Math.sin(this.orbitPitch) * dist + 0.65;
@@ -917,6 +954,11 @@ class CockpitGpuWorkbench
     {
         const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimeMs) * 0.001));
         this.lastTimeMs = nowMs;
+        if (!this.hmiWorldVisible)
+        {
+            requestAnimationFrame(ts => this.tick(ts));
+            return;
+        }
 
         this.simulator.advance(dt, this.config);
         const sim = this.simulator;
