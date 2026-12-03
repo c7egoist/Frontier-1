@@ -1457,7 +1457,7 @@ int main(int ArgumentCount, char** ArgumentVector)
 
             // Build live automotive telemetry reading from Jolt VehicleReading
             AutoSpace::CockpitTelemetryReading Tel {};
-            Tel.ElapsedSeconds = Session.InspectLobbyLifecycle().InspectSimulationTimeSeconds();
+            Tel.ElapsedSeconds = Session.InspectLobbyLifecycle().InspectSimulationClockSeconds();
             Tel.DeltaSeconds   = static_cast<float>(std::clamp(WallDt, 0.001, 0.1));
             if (const auto Reading = Session.InspectLobbyLifecycle().AcquireHeroVehicleReading(); Reading.Valid())
             {
