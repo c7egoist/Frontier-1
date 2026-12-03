@@ -1,13 +1,13 @@
 /*============================================================================================================================================
                                                WEBGPUROBOTBAYRENDERER.JS
 ============================================================================================================================================*/
-// True WebGPU WGSL PBR + Progressive Paint + Dynamic Arc/Refuel Lighting Renderer (with automatic WebGL2 fallback if navigator.gpu is absent)
+// True WebGPU WGSL PBR Renderer: 7 Robots, Real Dual-Wheel Swapping, Height/Width Paint Gantry, Water Polish Gloss & Crane Humanoid
 
 import {
     BayAxleMounts,
     decodeFaceArchive,
     buildVehicleBodyVerts,
-    buildWheelVerts,
+    buildLocalWheelVerts,
     buildStaticBayEnvironmentVerts,
     buildDynamicRobotsVerts,
 } from "./RobotBayGeometry.js";
@@ -86,7 +86,7 @@ struct BayUniforms {
     targetPaint  : vec4<f32>,
     weldLight    : vec4<f32>, // xyz = pos, w = intensity
     refuelLight  : vec4<f32>, // xyz = pos, w = intensity
-    params       : vec4<f32>, // x = paintSweepX, y = elapsedSec, z = 0, w = 0
+    params       : vec4<f32>, // x = paintSweepX, y = elapsedSec, z = polishGloss01, w = 0
     modelOffset  : vec4<f32>, // xyz = translation
 };
 
@@ -122,41 +122,38 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
     let V = normalize(u.cameraPos.xyz - in.worldPos);
     let roughFlag = in.colRough.a;
 
-    // Emissive equipment/LED materials (roughFlag between -1.5 and -0.5)
     if (roughFlag < -0.5 && roughFlag > -1.5) {
         return vec4<f32>(in.colRough.rgb * 1.45, 1.0);
     }
 
     var albedo = in.colRough.rgb;
-    var rough = clamp(roughFlag, 0.08, 0.92);
+    var rough = clamp(roughFlag, 0.06, 0.92);
     var metallic = 0.35;
 
-    // Progressive spray-paint sweep on ControlVehicle body panels (roughFlag < -1.5)
+    // Progressive Spray-Paint + Polish Gloss on ControlVehicle body panels
     if (roughFlag < -1.5) {
         let blend = smoothstep(u.params.x + 0.22, u.params.x - 0.22, in.worldPos.x);
         albedo = mix(u.prevPaint.rgb, u.targetPaint.rgb, blend);
-        rough = 0.14;
+        rough = mix(0.22, 0.08, u.params.z);
         metallic = 0.72;
         let sprayBand = exp(-pow((in.worldPos.x - u.params.x) * 6.0, 2.0));
         albedo = mix(albedo, u.targetPaint.rgb * 1.35 + vec3<f32>(0.08), sprayBand * 0.45);
     }
 
-    // Dual Studio Key + Cool Fill + Overhead Rim Lights
     let L1 = normalize(vec3<f32>(0.45, 0.55, 0.85));
     let L2 = normalize(vec3<f32>(-0.65, -0.45, 0.60));
     let ndl1 = max(dot(N, L1), 0.0);
     let ndl2 = max(dot(N, L2), 0.0);
 
     let H1 = normalize(L1 + V);
-    let specPow = mix(96.0, 14.0, rough);
-    let spec1 = pow(max(dot(N, H1), 0.0), specPow) * mix(0.95, 0.16, rough);
+    let specPow = mix(118.0, 14.0, rough);
+    let spec1 = pow(max(dot(N, H1), 0.0), specPow) * mix(1.05, 0.16, rough);
     let fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
 
-    var lit = albedo * (0.20 + 0.85 * ndl1 + 0.36 * ndl2)
-            + mix(vec3<f32>(0.9), albedo, metallic) * spec1 * 0.72
+    var lit = albedo * (0.22 + 0.85 * ndl1 + 0.36 * ndl2)
+            + mix(vec3<f32>(0.9), albedo, metallic) * spec1 * 0.75
             + vec3<f32>(0.16, 0.20, 0.26) * fresnel * (1.0 - rough);
 
-    // Dynamic R3 Arc Welding Point Light
     if (u.weldLight.w > 0.02) {
         let wVec = u.weldLight.xyz - in.worldPos;
         let wDist = max(length(wVec), 0.18);
@@ -165,7 +162,6 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
         lit += vec3<f32>(0.38, 0.82, 1.0) * wAtten * (0.35 + 0.65 * wNdl) * 1.45;
     }
 
-    // Dynamic R4 Refuel Point Light
     if (u.refuelLight.w > 0.02) {
         let rVec = u.refuelLight.xyz - in.worldPos;
         let rDist = max(length(rVec), 0.20);
@@ -173,7 +169,6 @@ fn fsMain(in : VsOut) -> @location(0) vec4<f32> {
         lit += vec3<f32>(0.15, 0.90, 0.62) * rAtten * 0.75;
     }
 
-    // Subtle floor grid accent when near Z = 0
     if (in.worldPos.z < 0.02) {
         let gx = abs(fract(in.worldPos.x * 1.0 + 0.5) - 0.5);
         let gy = abs(fract(in.worldPos.y * 1.0 + 0.5) - 0.5);
@@ -196,7 +191,7 @@ export class WebGpuRobotBayRenderer
         this.backendMode = "Initializing";
         this.orbitYaw = 0.68;
         this.orbitPitch = 0.44;
-        this.orbitDist = 7.4;
+        this.orbitDist = 7.8;
 
         this.staticStreams = null;
         this.geometryReady = false;
@@ -208,7 +203,6 @@ export class WebGpuRobotBayRenderer
 
     async _initializeEngine()
     {
-        // Load static bay + ControlVehicle FCT1 geometry first
         const [bodyBytes, rimBytes, tyreBytes] = await Promise.all([
             fetch("./EngineContent/EnvironmentArchives/ControlVehicle/ControlVehicleBody.face").then((r) => r.arrayBuffer()),
             fetch("./EngineContent/EnvironmentArchives/ControlVehicle/ControlVehicleRim.face").then((r) => r.arrayBuffer()),
@@ -216,17 +210,20 @@ export class WebGpuRobotBayRenderer
         ]);
 
         const bodyArch = decodeFaceArchive(bodyBytes);
-        const rimArch = decodeFaceArchive(rimBytes);
+        const rimArch  = decodeFaceArchive(rimBytes);
         const tyreArch = decodeFaceArchive(tyreBytes);
 
+        // Build local-origin wheels in BOTH styles (0 = Stock Silver, 1 = Motorsport Gold) for FL/FR/RL/RR
         this.staticStreams = {
             bayEnv: buildStaticBayEnvironmentVerts(),
             body: buildVehicleBodyVerts(bodyArch),
-            wheels: BayAxleMounts.map((a) => buildWheelVerts(rimArch, tyreArch, a.mount, a.mirror)),
+            wheelLeftStock:  buildLocalWheelVerts(rimArch, tyreArch, false, 0),
+            wheelLeftGold:   buildLocalWheelVerts(rimArch, tyreArch, false, 1),
+            wheelRightStock: buildLocalWheelVerts(rimArch, tyreArch, true, 0),
+            wheelRightGold:  buildLocalWheelVerts(rimArch, tyreArch, true, 1),
         };
         this.geometryReady = true;
 
-        // Attempt True WebGPU initialization first
         if (typeof navigator !== "undefined" && navigator.gpu)
         {
             try
@@ -248,7 +245,6 @@ export class WebGpuRobotBayRenderer
             }
         }
 
-        // Graceful WebGL2 fallback if browser lacks WebGPU
         this._setupWebGl2Fallback();
         this.backendMode = "WebGL2 Fallback";
         this.gpuReady = true;
@@ -304,27 +300,29 @@ export class WebGpuRobotBayRenderer
         this.gpuStreams = {
             bayEnv: makeGpuBuf(this.staticStreams.bayEnv),
             body: makeGpuBuf(this.staticStreams.body),
-            wheels: this.staticStreams.wheels.map((w) => makeGpuBuf(w)),
+            wheelLeftStock:  makeGpuBuf(this.staticStreams.wheelLeftStock),
+            wheelLeftGold:   makeGpuBuf(this.staticStreams.wheelLeftGold),
+            wheelRightStock: makeGpuBuf(this.staticStreams.wheelRightStock),
+            wheelRightGold:  makeGpuBuf(this.staticStreams.wheelRightGold),
         };
 
-        // Preallocate dynamic GPU vertex streams for robots (up to 120k floats) & particles (up to 30k floats)
-        this.maxDynamicFloats = 120000;
+        this.maxDynamicFloats = 160000;
         this.gpuRobotsBuf = device.createBuffer({
             size: this.maxDynamicFloats * 4,
             usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
         });
         this.gpuParticlesBuf = device.createBuffer({
-            size: 36000 * 4,
+            size: 48000 * 4,
             usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
         });
 
-        // 7 uniform slots (bay, body, 4 wheels, robots+particles) each aligned to 256 bytes
+        // 10 uniform slots aligned to 256 bytes (bay/body/robots + FR + RL + FL_A + FL_B + RR_A + RR_B)
         this.uniformStride = 256;
         this.uniformBuf = device.createBuffer({
-            size: this.uniformStride * 8,
+            size: this.uniformStride * 10,
             usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
-        this.uniformBindGroups = Array.from({ length: 8 }, (_, slot) =>
+        this.uniformBindGroups = Array.from({ length: 10 }, (_, slot) =>
             device.createBindGroup({
                 layout: this.gpuPipeline.getBindGroupLayout(0),
                 entries: [{
@@ -394,7 +392,7 @@ export class WebGpuRobotBayRenderer
         precision highp float;
         in vec3 vPos; in vec3 vNrm; in vec4 vCol;
         uniform vec3 uCamPos, uPrevPaint, uTargetPaint, uWeldPos, uRefuelPos;
-        uniform float uPaintSweepX, uWeldPower, uRefuelPower;
+        uniform float uPaintSweepX, uWeldPower, uRefuelPower, uPolishGloss;
         out vec4 fragCol;
         void main() {
             vec3 N = normalize(vNrm);
@@ -402,15 +400,15 @@ export class WebGpuRobotBayRenderer
             float rf = vCol.a;
             if (rf < -0.5 && rf > -1.5) { fragCol = vec4(vCol.rgb * 1.45, 1.0); return; }
             vec3 alb = vCol.rgb;
-            float rough = clamp(rf, 0.08, 0.92);
+            float rough = clamp(rf, 0.06, 0.92);
             if (rf < -1.5) {
                 float b = smoothstep(uPaintSweepX + 0.22, uPaintSweepX - 0.22, vPos.x);
                 alb = mix(uPrevPaint, uTargetPaint, b);
-                rough = 0.14;
+                rough = mix(0.22, 0.08, uPolishGloss);
             }
             vec3 L1 = normalize(vec3(0.45, 0.55, 0.85));
             float ndl = max(dot(N, L1), 0.0);
-            float sp = pow(max(dot(N, normalize(L1 + V)), 0.0), mix(96.0, 14.0, rough)) * mix(0.9, 0.15, rough);
+            float sp = pow(max(dot(N, normalize(L1 + V)), 0.0), mix(118.0, 14.0, rough)) * mix(1.0, 0.15, rough);
             vec3 lit = alb * (0.24 + 0.85 * ndl) + vec3(sp * 0.72);
             if (uWeldPower > 0.02) {
                 float d = max(length(uWeldPos - vPos), 0.18);
@@ -451,9 +449,12 @@ export class WebGpuRobotBayRenderer
         this.glStreams = {
             bayEnv: makeGlVao(this.staticStreams.bayEnv),
             body: makeGlVao(this.staticStreams.body),
-            wheels: this.staticStreams.wheels.map((w) => makeGlVao(w)),
-            dynRobots: makeGlVao(new Float32Array(120000)),
-            dynParts: makeGlVao(new Float32Array(36000)),
+            wheelLeftStock:  makeGlVao(this.staticStreams.wheelLeftStock),
+            wheelLeftGold:   makeGlVao(this.staticStreams.wheelLeftGold),
+            wheelRightStock: makeGlVao(this.staticStreams.wheelRightStock),
+            wheelRightGold:  makeGlVao(this.staticStreams.wheelRightGold),
+            dynRobots: makeGlVao(new Float32Array(160000)),
+            dynParts: makeGlVao(new Float32Array(48000)),
         };
     }
 
@@ -474,14 +475,15 @@ export class WebGpuRobotBayRenderer
         const eye = [
             Math.cos(this.orbitYaw) * Math.cos(this.orbitPitch) * this.orbitDist,
             Math.sin(this.orbitYaw) * Math.cos(this.orbitPitch) * this.orbitDist,
-            0.85 + Math.sin(this.orbitPitch) * this.orbitDist,
+            0.90 + Math.sin(this.orbitPitch) * this.orbitDist,
         ];
-        const view = buildLookAtRH(eye, [0, 0, 0.85], [0, 0, 1]);
+        const view = buildLookAtRH(eye, [0.15, 0, 0.88], [0, 0, 1]);
 
         const r3 = kinematics.getRobot("r3");
         const r4 = kinematics.getRobot("r4");
         const robotsVerts = buildDynamicRobotsVerts(kinematics);
         const partVerts = this._buildParticleTriangles(kinematics, eye);
+        const polishGloss01 = kinematics.polishPct / 100.0;
 
         if (this.backendMode === "WebGPU")
         {
@@ -503,28 +505,28 @@ export class WebGpuRobotBayRenderer
                 return Math.floor(count / 10);
             };
             const robotCount = uploadVerts(this.gpuRobotsBuf, robotsVerts, this.maxDynamicFloats);
-            const partCount = uploadVerts(this.gpuParticlesBuf, partVerts, 36000);
+            const partCount = uploadVerts(this.gpuParticlesBuf, partVerts, 48000);
 
             const writeUniformSlot = (slot, offsetVec) => {
-                const u = new Float32Array(40);
-                u.set(vp, 0);
-                u.set([eye[0], eye[1], eye[2], 1.0], 16);
-                u.set([...kinematics.prevPaintRgb, 1.0], 20);
-                u.set([...kinematics.targetPaintRgb, 1.0], 24);
-                u.set([...r3.joints[3], r3.toolPower], 28);
-                u.set([...r4.joints[3], r4.toolPower], 32);
-                u.set([kinematics.paintSweepX, kinematics.elapsedSec, 0, 0], 36);
-                // modelOffset placed at float index 36..39? Wait: struct has 8 vec4s + mat4 = 16 + 7*4 = 44 floats!
                 const full = new Float32Array(44);
-                full.set(u.subarray(0, 36), 0);
-                full.set([kinematics.paintSweepX, kinematics.elapsedSec, 0, 0], 36);
+                full.set(vp, 0);
+                full.set([eye[0], eye[1], eye[2], 1.0], 16);
+                full.set([...kinematics.prevPaintRgb, 1.0], 20);
+                full.set([...kinematics.targetPaintRgb, 1.0], 24);
+                full.set([...r3.joints[3], r3.toolPower], 28);
+                full.set([...r4.joints[3], r4.toolPower], 32);
+                full.set([kinematics.paintSweepX, kinematics.elapsedSec, polishGloss01, 0], 36);
                 full.set([offsetVec[0], offsetVec[1], offsetVec[2], 0.0], 40);
                 this.device.queue.writeBuffer(this.uniformBuf, slot * this.uniformStride, full);
             };
 
             writeUniformSlot(0, [0, 0, 0]);
-            writeUniformSlot(1, kinematics.flWheelOffset);
-            writeUniformSlot(2, kinematics.rrWheelOffset);
+            writeUniformSlot(1, BayAxleMounts[1].mount); // FR
+            writeUniformSlot(2, BayAxleMounts[2].mount); // RL
+            writeUniformSlot(3, kinematics.flWheelA.pos); // FL Stock Silver
+            writeUniformSlot(4, kinematics.flWheelB.pos); // FL Motorsport Gold
+            writeUniformSlot(5, kinematics.rrWheelA.pos); // RR Stock Silver
+            writeUniformSlot(6, kinematics.rrWheelB.pos); // RR Motorsport Gold
 
             const enc = this.device.createCommandEncoder();
             const pass = enc.beginRenderPass({
@@ -553,10 +555,12 @@ export class WebGpuRobotBayRenderer
 
             recordGeometryBatch(0, this.gpuStreams.bayEnv.buf, this.gpuStreams.bayEnv.count);
             recordGeometryBatch(0, this.gpuStreams.body.buf, this.gpuStreams.body.count);
-            recordGeometryBatch(1, this.gpuStreams.wheels[0].buf, this.gpuStreams.wheels[0].count); // FL
-            recordGeometryBatch(0, this.gpuStreams.wheels[1].buf, this.gpuStreams.wheels[1].count); // FR
-            recordGeometryBatch(0, this.gpuStreams.wheels[2].buf, this.gpuStreams.wheels[2].count); // RL
-            recordGeometryBatch(2, this.gpuStreams.wheels[3].buf, this.gpuStreams.wheels[3].count); // RR
+            recordGeometryBatch(1, this.gpuStreams.wheelRightStock.buf, this.gpuStreams.wheelRightStock.count); // FR
+            recordGeometryBatch(2, this.gpuStreams.wheelLeftStock.buf, this.gpuStreams.wheelLeftStock.count);   // RL
+            recordGeometryBatch(3, this.gpuStreams.wheelLeftStock.buf, this.gpuStreams.wheelLeftStock.count);   // FL Wheel A (Stock)
+            recordGeometryBatch(4, this.gpuStreams.wheelLeftGold.buf, this.gpuStreams.wheelLeftGold.count);     // FL Wheel B (Gold)
+            recordGeometryBatch(5, this.gpuStreams.wheelRightStock.buf, this.gpuStreams.wheelRightStock.count); // RR Wheel A (Stock)
+            recordGeometryBatch(6, this.gpuStreams.wheelRightGold.buf, this.gpuStreams.wheelRightGold.count);   // RR Wheel B (Gold)
             recordGeometryBatch(0, this.gpuRobotsBuf, robotCount);
             recordGeometryBatch(0, this.gpuParticlesBuf, partCount);
 
@@ -565,7 +569,7 @@ export class WebGpuRobotBayRenderer
             return;
         }
 
-        // WebGL2 fallback rendering path
+        // WebGL2 Fallback
         const gl = this.fallbackGl;
         if (!gl) return;
         const proj = buildPerspectiveMinusOneToOne(42.0 * Math.PI / 180.0, w / h, 0.15, 50.0);
@@ -582,37 +586,40 @@ export class WebGpuRobotBayRenderer
         gl.uniform3fv(gl.getUniformLocation(this.glProg, "uPrevPaint"), kinematics.prevPaintRgb);
         gl.uniform3fv(gl.getUniformLocation(this.glProg, "uTargetPaint"), kinematics.targetPaintRgb);
         gl.uniform1f(gl.getUniformLocation(this.glProg, "uPaintSweepX"), kinematics.paintSweepX);
+        gl.uniform1f(gl.getUniformLocation(this.glProg, "uPolishGloss"), polishGloss01);
         gl.uniform3fv(gl.getUniformLocation(this.glProg, "uWeldPos"), r3.joints[3]);
         gl.uniform1f(gl.getUniformLocation(this.glProg, "uWeldPower"), r3.toolPower);
         gl.uniform3fv(gl.getUniformLocation(this.glProg, "uRefuelPos"), r4.joints[3]);
         gl.uniform1f(gl.getUniformLocation(this.glProg, "uRefuelPower"), r4.toolPower);
 
         const uOff = gl.getUniformLocation(this.glProg, "uOffset");
-        const drawVao = (stream, offset) => {
+        const recordGlBatch = (stream, offset) => {
             gl.uniform3fv(uOff, offset);
             gl.bindVertexArray(stream.vao);
             gl.drawArrays(gl.TRIANGLES, 0, stream.count);
         };
 
-        drawVao(this.glStreams.bayEnv, [0, 0, 0]);
-        drawVao(this.glStreams.body, [0, 0, 0]);
-        drawVao(this.glStreams.wheels[0], kinematics.flWheelOffset);
-        drawVao(this.glStreams.wheels[1], [0, 0, 0]);
-        drawVao(this.glStreams.wheels[2], [0, 0, 0]);
-        drawVao(this.glStreams.wheels[3], kinematics.rrWheelOffset);
+        recordGlBatch(this.glStreams.bayEnv, [0, 0, 0]);
+        recordGlBatch(this.glStreams.body, [0, 0, 0]);
+        recordGlBatch(this.glStreams.wheelRightStock, BayAxleMounts[1].mount);
+        recordGlBatch(this.glStreams.wheelLeftStock,  BayAxleMounts[2].mount);
+        recordGlBatch(this.glStreams.wheelLeftStock,  kinematics.flWheelA.pos);
+        recordGlBatch(this.glStreams.wheelLeftGold,   kinematics.flWheelB.pos);
+        recordGlBatch(this.glStreams.wheelRightStock, kinematics.rrWheelA.pos);
+        recordGlBatch(this.glStreams.wheelRightGold,  kinematics.rrWheelB.pos);
 
         gl.bindBuffer(gl.ARRAY_BUFFER, this.glStreams.dynRobots.vbo);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, robotsVerts.subarray(0, Math.min(robotsVerts.length, 120000)));
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, robotsVerts.subarray(0, Math.min(robotsVerts.length, 160000)));
         gl.uniform3fv(uOff, [0, 0, 0]);
         gl.bindVertexArray(this.glStreams.dynRobots.vao);
-        gl.drawArrays(gl.TRIANGLES, 0, Math.floor(Math.min(robotsVerts.length, 120000) / 10));
+        gl.drawArrays(gl.TRIANGLES, 0, Math.floor(Math.min(robotsVerts.length, 160000) / 10));
 
         if (partVerts.length > 0)
         {
             gl.bindBuffer(gl.ARRAY_BUFFER, this.glStreams.dynParts.vbo);
-            gl.bufferSubData(gl.ARRAY_BUFFER, 0, partVerts.subarray(0, Math.min(partVerts.length, 36000)));
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, partVerts.subarray(0, Math.min(partVerts.length, 48000)));
             gl.bindVertexArray(this.glStreams.dynParts.vao);
-            gl.drawArrays(gl.TRIANGLES, 0, Math.floor(Math.min(partVerts.length, 36000) / 10));
+            gl.drawArrays(gl.TRIANGLES, 0, Math.floor(Math.min(partVerts.length, 48000) / 10));
         }
     }
 }

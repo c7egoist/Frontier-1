@@ -1,26 +1,45 @@
 /*============================================================================================================================================
                                                   ROBOTBAYKINEMATICS.JS
 ============================================================================================================================================*/
-// 5-Robot 6-DOF Articulated Kinematics, Synchronized Service Cycles & Capsule-vs-Vehicle/Robot Collision Avoidance
+// 7-Robot Articulated Kinematics: Actual Tyre Swapping (R1/R2), Arc Welder (R3), Refueler (R4),
+// Height/Width-Adaptive Rotating Paint Gantry (R5), Water-Wash Polisher (R6), & Crane-Mounted Humanoid Engine Inspector (R7)
 
 export const PaintFinishSwatches = Object.freeze([
-    { id: "obsidian", label: "Obsidian", rgb: [0.11, 0.12, 0.15] },
+    { id: "obsidian", label: "Obsidian",  rgb: [0.11, 0.12, 0.15] },
     { id: "ember",    label: "Ember Red", rgb: [0.78, 0.16, 0.14] },
-    { id: "sapphire", label: "Sapphire", rgb: [0.12, 0.28, 0.58] },
-    { id: "emerald",  label: "Emerald",  rgb: [0.09, 0.34, 0.24] },
-    { id: "copper",   label: "Copper",   rgb: [0.72, 0.38, 0.19] },
+    { id: "sapphire", label: "Sapphire",  rgb: [0.12, 0.28, 0.58] },
+    { id: "emerald",  label: "Emerald",   rgb: [0.09, 0.34, 0.24] },
+    { id: "copper",   label: "Copper",    rgb: [0.72, 0.38, 0.19] },
 ]);
+
+export const AxleHubCoords = Object.freeze({
+    FL: [ 1.7274,  1.0475, 0.50855],
+    FR: [ 1.7274, -1.0475, 0.50855],
+    RL: [-1.6686,  1.0475, 0.50855],
+    RR: [-1.6686, -1.0475, 0.50855],
+});
+
+export const SpareRackCoords = Object.freeze({
+    FL: [ 2.66,  2.42, 0.54],
+    RR: [-2.60, -2.42, 0.54],
+});
 
 // Vehicle Safety Exclusion Box (RH Z-up, meters) enclosing ControlVehicle body
 const VehicleSafetyBox = Object.freeze({
     minX: -2.42, maxX: 2.48,
-    minY: -1.10, maxY: 1.10,
+    minY: -1.08, maxY: 1.08,
     minZ: 0.08,  maxZ: 1.44,
 });
 
 function clamp(v, lo, hi)
 {
     return v < lo ? lo : (v > hi ? hi : v);
+}
+
+function smoothstep01(t)
+{
+    const x = clamp(t, 0.0, 1.0);
+    return x * x * (3.0 - 2.0 * x);
 }
 
 function mix3(a, b, t)
@@ -38,14 +57,30 @@ function norm3(v)
     return [v[0] / l, v[1] / l, v[2] / l];
 }
 
+// Analytical surface height & width profile of ControlVehicle so R5 Painter & R6 Polisher follow body curvature accurately
+export function getVehicleRoofZ(x, y)
+{
+    const ay = Math.abs(y);
+    let centerZ = 1.02;
+    if (x > 1.05)       centerZ = 0.94 + Math.max(0, 2.35 - x) * 0.14;        // Hood slope
+    else if (x > 0.25)  centerZ = 1.12 + (1.05 - x) * 0.40;                   // Windshield
+    else if (x > -1.05) centerZ = 1.44 - Math.abs(x + 0.35) * 0.04;           // Roof crown
+    else                centerZ = 1.10 + Math.max(0, x + 2.35) * 0.22;        // Fastback rear deck
+    return centerZ - ay * ay * 0.14;
+}
+
+export function getVehicleHalfWidth(x)
+{
+    if (x > 2.0) return 0.88;
+    if (x < -2.0) return 0.90;
+    return 1.04;
+}
+
 function distSqPointToSegment(p, a, b)
 {
     const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
     const lenSq = abx * abx + aby * aby + abz * abz;
-    if (lenSq < 1e-6)
-    {
-        return (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2 + (p[2] - a[2]) ** 2;
-    }
+    if (lenSq < 1e-6) return (p[0] - a[0]) ** 2 + (p[1] - a[1]) ** 2 + (p[2] - a[2]) ** 2;
     const t = clamp(((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / lenSq, 0.0, 1.0);
     const qx = a[0] + abx * t, qy = a[1] + aby * t, qz = a[2] + abz * t;
     return (p[0] - qx) ** 2 + (p[1] - qy) ** 2 + (p[2] - qz) ** 2;
@@ -56,10 +91,7 @@ function signedDistancePointToBox(pt, box)
     const dx = Math.max(box.minX - pt[0], 0.0, pt[0] - box.maxX);
     const dy = Math.max(box.minY - pt[1], 0.0, pt[1] - box.maxY);
     const dz = Math.max(box.minZ - pt[2], 0.0, pt[2] - box.maxZ);
-    if (dx > 0 || dy > 0 || dz > 0)
-    {
-        return Math.hypot(dx, dy, dz);
-    }
+    if (dx > 0 || dy > 0 || dz > 0) return Math.hypot(dx, dy, dz);
     const insideX = Math.min(pt[0] - box.minX, box.maxX - pt[0]);
     const insideY = Math.min(pt[1] - box.minY, box.maxY - pt[1]);
     const insideZ = Math.min(pt[2] - box.minZ, box.maxZ - pt[2]);
@@ -103,139 +135,106 @@ export class RobotBayKinematics
         this.collisionCount = 0;
         this.minClearanceM = 0.35;
 
-        // Shared vehicle service readouts
         this.fuelPct = 42.0;
         this.repairPct = 36.0;
-        this.flTyreFresh01 = 0.0;
-        this.rrTyreFresh01 = 0.0;
-        this.flWheelOffset = [0, 0, 0];
-        this.rrWheelOffset = [0, 0, 0];
+        this.polishPct = 28.0;
+        this.hoodOpen01 = 1.0;
 
-        this.paintIndex = 1; // Default target Ember Red
+        // Actual two-wheel swap world coordinates & style index (0=Stock Silver, 1=Motorsport Gold)
+        this.flWheelA = { pos: [...AxleHubCoords.FL], style: 0 };
+        this.flWheelB = { pos: [...SpareRackCoords.FL], style: 1 };
+        this.flSwappedParity = 0;
+
+        this.rrWheelA = { pos: [...AxleHubCoords.RR], style: 0 };
+        this.rrWheelB = { pos: [...SpareRackCoords.RR], style: 1 };
+        this.rrSwappedParity = 0;
+
+        this.paintIndex = 1;
         this.prevPaintRgb = [0.14, 0.16, 0.20];
         this.targetPaintRgb = [...PaintFinishSwatches[1].rgb];
         this.paintSweepX = -2.8;
-        this.paintActive = true;
 
-        this.particles = []; // { pos:[x,y,z], vel:[x,y,z], col:[r,g,b], life, maxLife, size }
+        this.particles = [];
 
-        // 5 Industrial Robots positioned cleanly in non-overlapping bay zones
+        // 7 Industrial Robots positioned cleanly in non-overlapping bay zones
         this.robots = [
             {
-                id: "r1",
-                code: "R1",
-                title: "Tyre Drill FL",
-                role: "Front-Left Wheel Change",
-                equipment: "Pneumatic Impact Drill",
-                type: "pedestal",
-                accent: [0.96, 0.62, 0.14], // Industrial Amber
-                basePos: [1.73, 2.38, 0.0],
-                shoulderZ: 0.72,
-                lenUpper: 1.05,
-                lenFore: 0.96,
-                toolLen: 0.34,
-                parkTarget: [1.73, 1.92, 1.15],
-                targetPos: [1.73, 1.92, 1.15],
-                toolDir: [0, -1, 0],
-                enabled: true,
-                speedMult: 1.0,
-                cycleTime: 0.0,
-                toolSpinRad: 0.0,
-                toolPower: 0.0,
-                statusText: "Unbolting FL",
-                joints: [[1.73, 2.38, 0.72], [1.73, 2.2, 1.5], [1.73, 1.6, 1.0], [1.73, 1.4, 0.6]],
+                id: "r1", code: "R1", title: "Tyre Switch FL",
+                role: "Front-Left Wheel Swap", equipment: "Impact Drill + Wheel Gripper",
+                type: "pedestal", accent: [0.96, 0.62, 0.14],
+                basePos: [1.73, 2.42, 0.0], shoulderZ: 0.72, lenUpper: 1.18, lenFore: 1.06,
+                parkTarget: [1.73, 1.95, 1.25], toolDir: [0, -1, 0],
+                enabled: true, speedMult: 1.0, cycleTime: 0.0, toolSpinRad: 0.0, toolPower: 0.0,
+                statusText: "Unbolting Old FL",
+                joints: [[1.73, 2.42, 0.72], [1.73, 2.2, 1.5], [1.73, 1.6, 1.0], [1.73, 1.4, 0.6]],
             },
             {
-                id: "r2",
-                code: "R2",
-                title: "Tyre Drill RR",
-                role: "Rear-Right Wheel Change",
-                equipment: "Dual-Spindle Impact Drill",
-                type: "pedestal",
-                accent: [0.96, 0.62, 0.14], // Industrial Amber
-                basePos: [-1.67, -2.38, 0.0],
-                shoulderZ: 0.72,
-                lenUpper: 1.05,
-                lenFore: 0.96,
-                toolLen: 0.34,
-                parkTarget: [-1.67, -1.92, 1.15],
-                targetPos: [-1.67, -1.92, 1.15],
-                toolDir: [0, 1, 0],
-                enabled: true,
-                speedMult: 1.0,
-                cycleTime: 1.8,
-                toolSpinRad: 0.0,
-                toolPower: 0.0,
-                statusText: "Torque Check RR",
-                joints: [[-1.67, -2.38, 0.72], [-1.67, -2.2, 1.5], [-1.67, -1.6, 1.0], [-1.67, -1.4, 0.6]],
+                id: "r2", code: "R2", title: "Tyre Switch RR",
+                role: "Rear-Right Wheel Swap", equipment: "Dual-Spindle Drill + Clamp",
+                type: "pedestal", accent: [0.96, 0.62, 0.14],
+                basePos: [-1.67, -2.42, 0.0], shoulderZ: 0.72, lenUpper: 1.18, lenFore: 1.06,
+                parkTarget: [-1.67, -1.95, 1.25], toolDir: [0, 1, 0],
+                enabled: true, speedMult: 1.0, cycleTime: 4.5, toolSpinRad: 0.0, toolPower: 0.0,
+                statusText: "Fetching Fresh RR",
+                joints: [[-1.67, -2.42, 0.72], [-1.67, -2.2, 1.5], [-1.67, -1.6, 1.0], [-1.67, -1.4, 0.6]],
             },
             {
-                id: "r3",
-                code: "R3",
-                title: "Arc Welder",
-                role: "Chassis & Sill Repair",
-                equipment: "TIG Arc Welding Torch",
-                type: "pedestal",
-                accent: [0.28, 0.78, 1.0], // Electric Plasma Blue
-                basePos: [1.45, -2.38, 0.0],
-                shoulderZ: 0.76,
-                lenUpper: 1.12,
-                lenFore: 1.02,
-                toolLen: 0.36,
-                parkTarget: [1.45, -1.95, 1.38],
-                targetPos: [1.45, -1.95, 1.38],
-                toolDir: [0, 1, -0.25],
-                enabled: true,
-                speedMult: 1.0,
-                cycleTime: 0.6,
-                toolSpinRad: 0.0,
-                toolPower: 0.0,
+                id: "r3", code: "R3", title: "Arc Welder",
+                role: "Chassis & Sill Repair", equipment: "TIG Arc Welding Torch",
+                type: "pedestal", accent: [0.28, 0.78, 1.0],
+                basePos: [1.05, -2.42, 0.0], shoulderZ: 0.76, lenUpper: 1.18, lenFore: 1.06,
+                parkTarget: [1.05, -2.02, 1.42], toolDir: [0, 1, -0.25],
+                enabled: true, speedMult: 1.0, cycleTime: 0.6, toolSpinRad: 0.0, toolPower: 0.0,
                 statusText: "Seam Welding",
-                joints: [[1.45, -2.38, 0.76], [1.45, -2.1, 1.6], [1.1, -1.5, 1.1], [0.95, -1.25, 0.72]],
+                joints: [[1.05, -2.42, 0.76], [1.05, -2.1, 1.6], [0.95, -1.5, 1.1], [0.85, -1.25, 0.72]],
             },
             {
-                id: "r4",
-                code: "R4",
-                title: "Refuel Arm",
-                role: "Liquid-Cooled 800V Refuel",
-                equipment: "Automated Coupling Nozzle",
-                type: "pedestal",
-                accent: [0.18, 0.88, 0.62], // Emerald Energy
-                basePos: [-1.52, 2.38, 0.0],
-                shoulderZ: 0.76,
-                lenUpper: 1.10,
-                lenFore: 0.98,
-                toolLen: 0.34,
-                parkTarget: [-1.52, 1.95, 1.32],
-                targetPos: [-1.52, 1.95, 1.32],
-                toolDir: [0, -1, -0.15],
-                enabled: true,
-                speedMult: 1.0,
-                cycleTime: 0.4,
-                toolSpinRad: 0.0,
-                toolPower: 0.0,
+                id: "r4", code: "R4", title: "Refuel Arm",
+                role: "800V Liquid Refuel", equipment: "Automated Coupling Nozzle",
+                type: "pedestal", accent: [0.18, 0.88, 0.62],
+                basePos: [-1.55, 2.42, 0.0], shoulderZ: 0.76, lenUpper: 1.14, lenFore: 1.02,
+                parkTarget: [-1.55, 2.00, 1.38], toolDir: [0, -1, -0.15],
+                enabled: true, speedMult: 1.0, cycleTime: 0.4, toolSpinRad: 0.0, toolPower: 0.0,
                 statusText: "Docking Nozzle",
-                joints: [[-1.52, 2.38, 0.76], [-1.52, 2.1, 1.6], [-1.45, 1.5, 1.2], [-1.36, 1.24, 0.95]],
+                joints: [[-1.55, 2.42, 0.76], [-1.55, 2.1, 1.6], [-1.45, 1.5, 1.2], [-1.36, 1.24, 0.95]],
             },
             {
-                id: "r5",
-                code: "R5",
-                title: "Paint Gantry",
-                role: "Overhead HVLP Body Coating",
-                equipment: "Twin-Fan Spray Atomizer",
-                type: "gantry",
-                accent: [0.94, 0.34, 0.44], // Dynamic Paint Hue
-                basePos: [0.0, 0.0, 2.72],
-                parkTarget: [-2.1, 0.0, 2.15],
-                targetPos: [-2.1, 0.0, 2.15],
-                toolDir: [0, 0, -1],
-                enabled: true,
-                speedMult: 1.0,
-                cycleTime: 0.0,
-                toolSpinRad: 0.0,
-                toolPower: 0.0,
-                statusText: "Spraying Coat",
-                joints: [[0, 0, 2.72], [0, 0, 2.35], [0, 0, 2.02], [0, 0, 1.84]],
+                id: "r5", code: "R5", title: "Paint Gantry",
+                role: "Height/Width Adaptive Paint", equipment: "Rotating HVLP Atomizer",
+                type: "gantry", accent: [0.94, 0.34, 0.44],
+                basePos: [0.0, 0.0, 2.75],
+                parkTarget: [-2.1, 0.0, 2.25], toolDir: [0, 0, -1],
+                enabled: true, speedMult: 1.0, cycleTime: 0.0, toolSpinRad: 0.0, toolPower: 0.0,
+                statusText: "Painting Top Profile",
+                joints: [[0, 0, 2.75], [0, 0, 2.40], [0, 0, 1.85], [0, 0, 1.68]],
+            },
+            {
+                id: "r6", code: "R6", title: "Water Polish",
+                role: "High-Gloss Wash & Buff", equipment: "Rotary Buffer + Water Jet",
+                type: "pedestal", accent: [0.32, 0.86, 0.98],
+                basePos: [0.05, 2.42, 0.0], shoulderZ: 0.76, lenUpper: 1.22, lenFore: 1.10,
+                parkTarget: [0.05, 2.00, 1.48], toolDir: [0, -1, -0.35],
+                enabled: true, speedMult: 1.0, cycleTime: 0.0, toolSpinRad: 0.0, toolPower: 0.0,
+                statusText: "Rinsing & Buffing",
+                joints: [[0.05, 2.42, 0.76], [0.05, 2.0, 1.7], [0.05, 1.45, 1.4], [0.05, 1.18, 1.12]],
+            },
+            {
+                id: "r7", code: "R7", title: "Engine Inspector",
+                role: "Crane-Carried Humanoid", equipment: "Stereo Cam + 2 Diagnostic Arms",
+                type: "craneHumanoid", accent: [0.22, 0.92, 0.88],
+                basePos: [3.26, 0.0, 0.0],
+                parkTarget: [2.90, 0.0, 1.90], toolDir: [-1, 0, -0.5],
+                enabled: true, speedMult: 1.0, cycleTime: 0.0, toolSpinRad: 0.0, toolPower: 0.0,
+                statusText: "Scanning Engine Bay",
+                joints: [[3.26, 0, 1.95], [2.80, 0, 2.15], [2.36, 0, 1.88], [2.22, 0, 1.44]],
+                humanoid: {
+                    torsoPos: [2.22, 0.0, 1.44],
+                    headYaw: 0.0,
+                    headPitch: 0.45,
+                    leftArm: [[2.18, 0.20, 1.50], [2.00, 0.24, 1.32], [1.85, 0.16, 1.18]],
+                    rightArm: [[2.18, -0.20, 1.50], [2.00, -0.24, 1.32], [1.85, -0.16, 1.18]],
+                    scanTarget: [1.75, 0.0, 0.96],
+                },
             },
         ];
     }
@@ -257,10 +256,7 @@ export class RobotBayKinematics
         const r = this.getRobot(id);
         r.enabled = true;
         r.cycleTime = 0.0;
-        if (id === "r5")
-        {
-            this.paintSweepX = -2.6;
-        }
+        if (id === "r5") this.paintSweepX = -2.6;
     }
 
     selectPaintSwatch(idx)
@@ -290,9 +286,8 @@ export class RobotBayKinematics
         const bx = robot.basePos[0], by = robot.basePos[1], sz = robot.shoulderZ;
         const baseJoint = [bx, by, sz];
 
-        // Keep wrist outside vehicle hull before IK
         const safeWrist = [...wristTarget];
-        pushPointOutsideBox(safeWrist, VehicleSafetyBox, 0.16);
+        pushPointOutsideBox(safeWrist, VehicleSafetyBox, 0.14);
 
         const dx = safeWrist[0] - bx;
         const dy = safeWrist[1] - by;
@@ -303,7 +298,6 @@ export class RobotBayKinematics
         const ux = horiz > 1e-4 ? dx / horiz : 0.0;
         const uy = horiz > 1e-4 ? dy / horiz : 1.0;
 
-        // Law of cosines in the vertical plane of (horiz, dz)
         const L1 = robot.lenUpper;
         const L2 = robot.lenFore;
         const baseAngle = Math.atan2(dz, horiz);
@@ -314,7 +308,7 @@ export class RobotBayKinematics
         const elHoriz = Math.cos(shoulderAngle) * L1;
         const elZ = sz + Math.sin(shoulderAngle) * L1;
         const elbowJoint = [bx + ux * elHoriz, by + uy * elHoriz, elZ];
-        pushPointOutsideBox(elbowJoint, VehicleSafetyBox, 0.16);
+        pushPointOutsideBox(elbowJoint, VehicleSafetyBox, 0.14);
 
         const tipSafe = [...toolTipTarget];
         pushPointOutsideBox(tipSafe, VehicleSafetyBox, 0.085);
@@ -322,178 +316,159 @@ export class RobotBayKinematics
         robot.joints = [baseJoint, elbowJoint, safeWrist, tipSafe];
     }
 
-    _solveGantryIk(robot, nozzlePos, aimDir)
+    _solveTyreSwapper(robot, hubPos, rackPos, sideSign, wheelA, wheelB, dt)
     {
-        const gx = clamp(nozzlePos[0], -2.35, 2.35);
-        const gy = clamp(nozzlePos[1], -1.35, 1.35);
-        const gz = clamp(nozzlePos[2], 1.62, 2.38);
+        // 12-second complete 2-wheel swap choreography:
+        // 0.0..2.2s : Unbolt old wheel on hub
+        // 2.2..5.2s : Carry old wheel along safe outer arc to drop spot near rack
+        // 5.2..6.2s : Swing over to pick up fresh spare wheel from rack
+        // 6.2..9.4s : Carry fresh wheel along outer arc back to hub
+        // 9.4..12.0s: Torque lugs on newly installed wheel!
+        const prevCycle = robot.cycleTime;
+        robot.cycleTime = (robot.cycleTime + dt * robot.speedMult) % 12.0;
+        const t = robot.cycleTime;
+        const wrapped = t < prevCycle;
 
-        const bridge = [gx, 0.0, 2.72];
-        const carriage = [gx, gy, 2.68];
-        const wrist = [gx, gy, gz];
-        const dir = norm3(aimDir);
-        const tip = [
-            wrist[0] + dir[0] * 0.24,
-            wrist[1] + dir[1] * 0.24,
-            Math.max(1.56, wrist[2] + dir[2] * 0.24),
-        ];
-        robot.joints = [bridge, carriage, wrist, tip];
+        const activeWheel = (robot.id === "r1" ? this.flSwappedParity : this.rrSwappedParity) === 0 ? wheelA : wheelB;
+        const spareWheel  = (robot.id === "r1" ? this.flSwappedParity : this.rrSwappedParity) === 0 ? wheelB : wheelA;
+
+        if (wrapped)
+        {
+            if (robot.id === "r1") this.flSwappedParity = 1 - this.flSwappedParity;
+            else this.rrSwappedParity = 1 - this.rrSwappedParity;
+        }
+
+        const hubPullOut = [hubPos[0], hubPos[1] + sideSign * 0.48, hubPos[2] + 0.05];
+        const midArc     = [hubPos[0] + (rackPos[0] - hubPos[0]) * 0.48, sideSign * 1.92, 0.96];
+        const rackStage  = [rackPos[0], rackPos[1] - sideSign * 0.14, rackPos[2] + 0.24];
+
+        if (t < 2.2)
+        {
+            const u = smoothstep01(t / 1.0);
+            const tip = mix3([hubPos[0], hubPos[1] + sideSign * 0.65, 0.92], [hubPos[0], hubPos[1] + sideSign * 0.24, hubPos[2]], u);
+            this._solvePedestalIk(robot, [tip[0], tip[1] + sideSign * 0.34, tip[2] + 0.06], tip);
+            activeWheel.pos = [...hubPos];
+            spareWheel.pos  = [...rackPos];
+            robot.toolSpinRad += dt * 36.0;
+            robot.toolPower = t > 0.7 ? 1.0 : 0.25;
+            robot.statusText = `Unbolting Old ${robot.id === "r1" ? "FL" : "RR"}`;
+        }
+        else if (t < 5.2)
+        {
+            const u = (t - 2.2) / 3.0;
+            let wPos;
+            if (u < 0.30) wPos = mix3(hubPos, hubPullOut, smoothstep01(u / 0.30));
+            else if (u < 0.68) wPos = mix3(hubPullOut, midArc, smoothstep01((u - 0.30) / 0.38));
+            else wPos = mix3(midArc, rackStage, smoothstep01((u - 0.68) / 0.32));
+
+            activeWheel.pos = wPos;
+            spareWheel.pos  = [...rackPos];
+            const tip = [wPos[0], wPos[1] + sideSign * 0.22, wPos[2]];
+            this._solvePedestalIk(robot, [tip[0], tip[1] + sideSign * 0.32, tip[2] + 0.08], tip);
+            robot.toolPower = 0.45;
+            robot.statusText = "Removing Old Tyre";
+        }
+        else if (t < 6.4)
+        {
+            // Place old wheel on rack & shift grip to the fresh spare wheel
+            const u = smoothstep01((t - 5.2) / 1.2);
+            activeWheel.pos = mix3(rackStage, rackPos, u);
+            spareWheel.pos  = [...rackPos];
+            const tip = [rackPos[0], rackPos[1] - sideSign * 0.22, rackPos[2] + (1 - u) * 0.14];
+            this._solvePedestalIk(robot, [tip[0], tip[1] - sideSign * 0.18, tip[2] + 0.32], tip);
+            robot.toolPower = 0.3;
+            robot.statusText = "Picking Fresh Tyre";
+        }
+        else if (t < 9.6)
+        {
+            // Carry fresh spare wheel from rack back onto the axle hub
+            const u = (t - 6.4) / 3.2;
+            let wPos;
+            if (u < 0.32) wPos = mix3(rackPos, midArc, smoothstep01(u / 0.32));
+            else if (u < 0.72) wPos = mix3(midArc, hubPullOut, smoothstep01((u - 0.32) / 0.40));
+            else wPos = mix3(hubPullOut, hubPos, smoothstep01((u - 0.72) / 0.28));
+
+            activeWheel.pos = [...rackPos];
+            spareWheel.pos  = wPos;
+            const tip = [wPos[0], wPos[1] + sideSign * 0.22, wPos[2]];
+            this._solvePedestalIk(robot, [tip[0], tip[1] + sideSign * 0.32, tip[2] + 0.08], tip);
+            robot.toolPower = 0.55;
+            robot.statusText = "Mounting New Tyre";
+        }
+        else
+        {
+            // Torque newly switched wheel on hub
+            activeWheel.pos = [...rackPos];
+            spareWheel.pos  = [...hubPos];
+            const lugAngle = ((t - 9.6) / 2.4) * Math.PI * 2;
+            const tip = [hubPos[0] + Math.cos(lugAngle) * 0.08, hubPos[1] + sideSign * 0.23, hubPos[2] + Math.sin(lugAngle) * 0.08];
+            this._solvePedestalIk(robot, [tip[0], tip[1] + sideSign * 0.32, tip[2] + 0.05], tip);
+            robot.toolSpinRad += dt * 42.0;
+            robot.toolPower = 1.0;
+            robot.statusText = "Torquing New Tyre";
+        }
+        robot.toolDir = [0, -sideSign, 0];
     }
 
     _updateRobotTrajectories(dt)
     {
-        // R1: Front-Left Tyre Changer (FL Hub at [1.7274, 1.0475, 0.508])
+        // R1 & R2: Real Wheel Switchers
         const r1 = this.getRobot("r1");
         if (r1.enabled)
         {
-            r1.cycleTime = (r1.cycleTime + dt * r1.speedMult) % 9.0;
-            const t = r1.cycleTime;
-            if (t < 2.2)
-            {
-                // Approach & unbolt FL wheel
-                const u = Math.min(1, t / 1.2);
-                const tip = mix3([1.73, 1.75, 0.92], [1.73, 1.28, 0.52], u);
-                const wrist = [tip[0], tip[1] + 0.34, tip[2] + 0.06];
-                this._solvePedestalIk(r1, wrist, tip);
-                r1.toolSpinRad += dt * 32.0;
-                r1.toolPower = t > 0.8 ? 1.0 : 0.2;
-                r1.statusText = "Unbolting FL";
-                this.flWheelOffset = [0, 0, 0];
-            }
-            else if (t < 4.5)
-            {
-                // Extract old wheel smoothly away from axle
-                const u = Math.sin(((t - 2.2) / 2.3) * Math.PI * 0.5);
-                this.flWheelOffset = [0, u * 0.52, u * 0.06];
-                const tip = [1.73, 1.28 + u * 0.52, 0.52 + u * 0.06];
-                this._solvePedestalIk(r1, [tip[0], tip[1] + 0.34, tip[2] + 0.08], tip);
-                r1.toolSpinRad += dt * 6.0;
-                r1.toolPower = 0.4;
-                r1.statusText = "Removing Old Tyre";
-                if (t > 4.2) this.flTyreFresh01 = 1.0;
-            }
-            else if (t < 6.8)
-            {
-                // Seat fresh wheel back onto FL hub
-                const u = 1.0 - Math.sin(((t - 4.5) / 2.3) * Math.PI * 0.5);
-                this.flWheelOffset = [0, u * 0.52, u * 0.06];
-                const tip = [1.73, 1.28 + u * 0.52, 0.52 + u * 0.06];
-                this._solvePedestalIk(r1, [tip[0], tip[1] + 0.34, tip[2] + 0.08], tip);
-                r1.toolPower = 0.5;
-                r1.statusText = "Mounting New Tyre";
-            }
-            else
-            {
-                // Final torque tightening with drill sparks/LED
-                this.flWheelOffset = [0, 0, 0];
-                const lugAngle = ((t - 6.8) / 2.2) * Math.PI * 2;
-                const tip = [1.73 + Math.cos(lugAngle) * 0.08, 1.26, 0.52 + Math.sin(lugAngle) * 0.08];
-                this._solvePedestalIk(r1, [tip[0], tip[1] + 0.34, tip[2] + 0.04], tip);
-                r1.toolSpinRad += dt * 40.0;
-                r1.toolPower = 1.0;
-                r1.statusText = "Torquing Lugs 140Nm";
-            }
-            r1.toolDir = [0, -1, 0];
+            this._solveTyreSwapper(r1, AxleHubCoords.FL, SpareRackCoords.FL, 1.0, this.flWheelA, this.flWheelB, dt);
         }
         else
         {
-            this.flWheelOffset = [0, 0, 0];
             r1.toolPower = 0.0;
-            this._solvePedestalIk(r1, [1.73, 2.08, 1.22], r1.parkTarget);
+            this._solvePedestalIk(r1, [1.73, 2.08, 1.25], r1.parkTarget);
             r1.toolDir = [0, -1, 0];
         }
 
-        // R2: Rear-Right Tyre Changer (RR Hub at [-1.6686, -1.0475, 0.508])
         const r2 = this.getRobot("r2");
         if (r2.enabled)
         {
-            r2.cycleTime = (r2.cycleTime + dt * r2.speedMult) % 9.0;
-            const t = r2.cycleTime;
-            if (t < 2.2)
-            {
-                const u = Math.min(1, t / 1.2);
-                const tip = mix3([-1.67, -1.75, 0.92], [-1.67, -1.28, 0.52], u);
-                this._solvePedestalIk(r2, [tip[0], tip[1] - 0.34, tip[2] + 0.06], tip);
-                r2.toolSpinRad += dt * 32.0;
-                r2.toolPower = t > 0.8 ? 1.0 : 0.2;
-                r2.statusText = "Unbolting RR";
-                this.rrWheelOffset = [0, 0, 0];
-            }
-            else if (t < 4.5)
-            {
-                const u = Math.sin(((t - 2.2) / 2.3) * Math.PI * 0.5);
-                this.rrWheelOffset = [0, -u * 0.52, u * 0.06];
-                const tip = [-1.67, -1.28 - u * 0.52, 0.52 + u * 0.06];
-                this._solvePedestalIk(r2, [tip[0], tip[1] - 0.34, tip[2] + 0.08], tip);
-                r2.toolPower = 0.4;
-                r2.statusText = "Extracting RR Tyre";
-                if (t > 4.2) this.rrTyreFresh01 = 1.0;
-            }
-            else if (t < 6.8)
-            {
-                const u = 1.0 - Math.sin(((t - 4.5) / 2.3) * Math.PI * 0.5);
-                this.rrWheelOffset = [0, -u * 0.52, u * 0.06];
-                const tip = [-1.67, -1.28 - u * 0.52, 0.52 + u * 0.06];
-                this._solvePedestalIk(r2, [tip[0], tip[1] - 0.34, tip[2] + 0.08], tip);
-                r2.toolPower = 0.5;
-                r2.statusText = "Seating RR Tyre";
-            }
-            else
-            {
-                this.rrWheelOffset = [0, 0, 0];
-                const lugAngle = ((t - 6.8) / 2.2) * Math.PI * 2;
-                const tip = [-1.67 + Math.cos(lugAngle) * 0.08, -1.26, 0.52 + Math.sin(lugAngle) * 0.08];
-                this._solvePedestalIk(r2, [tip[0], tip[1] - 0.34, tip[2] + 0.04], tip);
-                r2.toolSpinRad += dt * 40.0;
-                r2.toolPower = 1.0;
-                r2.statusText = "Torquing Lugs 140Nm";
-            }
-            r2.toolDir = [0, 1, 0];
+            this._solveTyreSwapper(r2, AxleHubCoords.RR, SpareRackCoords.RR, -1.0, this.rrWheelA, this.rrWheelB, dt);
         }
         else
         {
-            this.rrWheelOffset = [0, 0, 0];
             r2.toolPower = 0.0;
-            this._solvePedestalIk(r2, [-1.67, -2.08, 1.22], r2.parkTarget);
+            this._solvePedestalIk(r2, [-1.67, -2.08, 1.25], r2.parkTarget);
             r2.toolDir = [0, 1, 0];
         }
 
-        // R3: Arc Welding Repair Robot (Front-Right Rocker / Fender Seam)
+        // R3: TIG Arc Welder (Front-Right Sill / Quarter Seam)
         const r3 = this.getRobot("r3");
         if (r3.enabled)
         {
             r3.cycleTime = (r3.cycleTime + dt * r3.speedMult) % 6.0;
             const u = 0.5 + 0.5 * Math.sin(r3.cycleTime * Math.PI * 0.65);
-            const tip = [0.45 + u * 0.85, -1.20, 0.58 + Math.sin(u * Math.PI) * 0.14];
-            const wrist = [tip[0] + 0.06, tip[1] - 0.34, tip[2] + 0.18];
+            const tip = [0.25 + u * 0.90, -1.20, 0.56 + Math.sin(u * Math.PI) * 0.14];
+            const wrist = [tip[0] + 0.04, tip[1] - 0.34, tip[2] + 0.18];
             this._solvePedestalIk(r3, wrist, tip);
             r3.toolDir = norm3([tip[0] - wrist[0], tip[1] - wrist[1], tip[2] - wrist[2]]);
-            r3.toolPower = 0.7 + 0.3 * Math.sin(this.elapsedSec * 28.0);
+            r3.toolPower = 0.72 + 0.28 * Math.sin(this.elapsedSec * 28.0);
             r3.statusText = "Arc Welding Sill";
             this.repairPct = Math.min(100, this.repairPct + dt * 4.5);
-            if (this.repairPct >= 100 && this.autoSequence) this.repairPct = 20.0;
+            if (this.repairPct >= 100 && this.autoSequence) this.repairPct = 22.0;
 
-            // Emit hot arc welding sparks
             if (Math.random() < 0.75)
             {
                 this.particles.push({
-                    pos: [tip[0], tip[1] + 0.05, tip[2]],
-                    vel: [(Math.random() - 0.5) * 1.6, -0.4 - Math.random() * 1.4, 0.4 + Math.random() * 1.4],
-                    col: [0.45, 0.85, 1.0],
-                    life: 0.0,
-                    maxLife: 0.32 + Math.random() * 0.25,
-                    size: 0.026,
+                    pos: [tip[0], tip[1] + 0.04, tip[2]],
+                    vel: [(Math.random() - 0.5) * 1.5, -0.4 - Math.random() * 1.3, 0.4 + Math.random() * 1.3],
+                    col: [0.45, 0.85, 1.0], life: 0.0, maxLife: 0.32 + Math.random() * 0.22, size: 0.025,
                 });
             }
         }
         else
         {
             r3.toolPower = 0.0;
-            this._solvePedestalIk(r3, [1.45, -2.10, 1.44], r3.parkTarget);
+            this._solvePedestalIk(r3, [1.05, -2.10, 1.44], r3.parkTarget);
             r3.toolDir = [0, 1, -0.2];
         }
 
-        // R4: High-Speed Refuel / 800V Coupling Arm (Rear-Left Charge/Fuel Port)
+        // R4: 800V Refuel Coupling Arm (Rear-Left Port)
         const r4 = this.getRobot("r4");
         if (r4.enabled)
         {
@@ -504,25 +479,22 @@ export class RobotBayKinematics
             if (r4.cycleTime < 1.5)
             {
                 tip = mix3(hoverTip, dockTip, r4.cycleTime / 1.5);
-                r4.toolPower = 0.2;
-                r4.statusText = "Aligning Port";
+                r4.toolPower = 0.25;
+                r4.statusText = "Aligning Refuel Port";
             }
             else if (r4.cycleTime < 6.5)
             {
                 tip = dockTip;
                 r4.toolPower = 1.0;
                 this.fuelPct = Math.min(100, this.fuelPct + dt * 8.5);
-                if (this.fuelPct >= 99.5 && this.autoSequence) this.fuelPct = 25.0;
+                if (this.fuelPct >= 99.5 && this.autoSequence) this.fuelPct = 24.0;
                 r4.statusText = `Refueling ${Math.round(this.fuelPct)}%`;
                 if (Math.random() < 0.38)
                 {
                     this.particles.push({
                         pos: [tip[0], tip[1] + 0.14, tip[2]],
                         vel: [(Math.random() - 0.5) * 0.15, -0.65, (Math.random() - 0.5) * 0.15],
-                        col: [0.18, 0.92, 0.68],
-                        life: 0.0,
-                        maxLife: 0.36,
-                        size: 0.024,
+                        col: [0.18, 0.92, 0.68], life: 0.0, maxLife: 0.36, size: 0.024,
                     });
                 }
             }
@@ -530,7 +502,7 @@ export class RobotBayKinematics
             {
                 tip = mix3(dockTip, hoverTip, (r4.cycleTime - 6.5) / 1.5);
                 r4.toolPower = 0.15;
-                r4.statusText = "Purging Coupling";
+                r4.statusText = "Purging Nozzle";
             }
             const wrist = [tip[0] - 0.08, tip[1] + 0.34, tip[2] + 0.10];
             this._solvePedestalIk(r4, wrist, tip);
@@ -539,49 +511,175 @@ export class RobotBayKinematics
         else
         {
             r4.toolPower = 0.0;
-            this._solvePedestalIk(r4, [-1.52, 2.08, 1.38], r4.parkTarget);
+            this._solvePedestalIk(r4, [-1.55, 2.10, 1.40], r4.parkTarget);
             r4.toolDir = [0, -1, -0.15];
         }
 
-        // R5: Overhead Gantry HVLP Spray-Paint Robot (Strictly Z >= 1.62m above chassis)
+        // R5: Height/Width Adaptive + Rotating Side/Top Spray-Paint Gantry
         const r5 = this.getRobot("r5");
         if (r5.enabled)
         {
-            r5.cycleTime += dt * r5.speedMult;
-            const sweepPhase = (r5.cycleTime * 0.45) % 4.8;
-            const px = -2.2 + (sweepPhase / 4.8) * 4.4;
-            const py = Math.sin(r5.cycleTime * 3.1) * 0.92;
-            const pz = 1.88 + Math.cos(py * 1.2) * 0.12;
-            const aim = norm3([0.0, -py * 0.35, -1.0]);
-            this._solveGantryIk(r5, [px, py, pz], aim);
+            r5.cycleTime = (r5.cycleTime + dt * r5.speedMult) % 10.5;
+            const t = r5.cycleTime;
+            let gx = 0.0, gy = 0.0, gz = 1.9, aim = [0, 0, -1];
+
+            if (t < 4.5)
+            {
+                // Phase 1: Sweep top hood -> roof -> rear deck, retracting mast vertically to match exact body height!
+                const u = t / 4.5;
+                gx = -2.15 + u * 4.30;
+                gy = Math.sin(u * Math.PI * 5.0) * (getVehicleHalfWidth(gx) * 0.72);
+                const roofZ = getVehicleRoofZ(gx, gy);
+                gz = roofZ + 0.38; // Telescoping mast retracts/extends dynamically with vehicle height!
+                aim = norm3([gx > 0.2 ? -0.15 : 0.10, -gy * 0.25, -1.0]);
+                r5.statusText = `Top Coat (${gz.toFixed(2)}m Z)`;
+                this.paintSweepX = gx + 0.28;
+            }
+            else if (t < 7.5)
+            {
+                // Phase 2: Rotate wrist +90 deg inward & telescope down to paint Left Flank (Y > 0), respecting vehicle width!
+                const u = (t - 4.5) / 3.0;
+                gx = 1.95 - u * 3.90;
+                const halfW = getVehicleHalfWidth(gx);
+                gy = halfW + 0.40; // Width-adaptive standoff
+                gz = 0.86 + Math.sin(u * Math.PI * 4.0) * 0.16;
+                aim = norm3([0.0, -1.0, -0.18]); // Rotated inward to spray left side panels
+                r5.statusText = "Rotating: Left Flank";
+                this.paintSweepX = Math.max(this.paintSweepX, 2.5);
+            }
+            else
+            {
+                // Phase 3: Swing overhead & rotate wrist -90 deg inward to paint Right Flank (Y < 0)!
+                const u = (t - 7.5) / 3.0;
+                gx = -1.95 + u * 3.90;
+                const halfW = getVehicleHalfWidth(gx);
+                gy = -(halfW + 0.40);
+                gz = 0.86 + Math.sin(u * Math.PI * 4.0) * 0.16;
+                aim = norm3([0.0, 1.0, -0.18]); // Rotated inward to spray right side panels
+                r5.statusText = "Rotating: Right Flank";
+            }
+
+            const bridge = [gx, 0.0, 2.75];
+            const carriage = [gx, gy, 2.70];
+            const wrist = [gx, gy, gz];
+            const tip = [wrist[0] + aim[0] * 0.22, wrist[1] + aim[1] * 0.22, wrist[2] + aim[2] * 0.22];
+            pushPointOutsideBox(wrist, VehicleSafetyBox, 0.16);
+            pushPointOutsideBox(tip, VehicleSafetyBox, 0.10);
+            r5.joints = [bridge, carriage, wrist, tip];
             r5.toolDir = aim;
             r5.toolPower = 1.0;
-            r5.statusText = `Painting ${PaintFinishSwatches[this.paintIndex].label}`;
-            this.paintSweepX = px + 0.35;
 
-            // Emit spray paint atomized mist cone
             for (let s = 0; s < 2; s++)
             {
-                const tip = r5.joints[3];
                 this.particles.push({
-                    pos: [tip[0], tip[1], tip[2] - 0.04],
+                    pos: [tip[0], tip[1], tip[2]],
                     vel: [
-                        aim[0] * 1.8 + (Math.random() - 0.5) * 0.55,
-                        aim[1] * 1.8 + (Math.random() - 0.5) * 0.55,
-                        aim[2] * 2.1,
+                        aim[0] * 1.9 + (Math.random() - 0.5) * 0.48,
+                        aim[1] * 1.9 + (Math.random() - 0.5) * 0.48,
+                        aim[2] * 1.9 + (Math.random() - 0.5) * 0.35,
                     ],
-                    col: [...this.targetPaintRgb],
-                    life: 0.0,
-                    maxLife: 0.42,
-                    size: 0.048,
+                    col: [...this.targetPaintRgb], life: 0.0, maxLife: 0.42, size: 0.046,
                 });
             }
         }
         else
         {
             r5.toolPower = 0.0;
-            this._solveGantryIk(r5, r5.parkTarget, [0, 0, -1]);
+            r5.joints = [[r5.parkTarget[0], 0, 2.75], [r5.parkTarget[0], r5.parkTarget[1], 2.70], r5.parkTarget, [r5.parkTarget[0], r5.parkTarget[1], r5.parkTarget[2] - 0.22]];
             r5.toolDir = [0, 0, -1];
+        }
+
+        // R6: Surface Polisher & High-Pressure Water Wash Robot (Left Mid-Bay [0.05, +2.42, 0])
+        const r6 = this.getRobot("r6");
+        if (r6.enabled)
+        {
+            r6.cycleTime = (r6.cycleTime + dt * r6.speedMult) % 8.0;
+            const t = r6.cycleTime;
+            const px = -0.65 + Math.sin(t * 1.4) * 0.72;
+            const isWashing = t < 3.6;
+            const tip = isWashing
+                ? [px, 1.24, 1.10 + Math.cos(t * 2.5) * 0.10]
+                : [px, 1.18, 0.94 + Math.sin(t * 3.0) * 0.12];
+            const wrist = [tip[0], tip[1] + 0.34, tip[2] + 0.16];
+            this._solvePedestalIk(r6, wrist, tip);
+            r6.toolDir = norm3([tip[0] - wrist[0], tip[1] - wrist[1], tip[2] - wrist[2]]);
+            r6.toolSpinRad += dt * (isWashing ? 4.0 : 34.0);
+            r6.toolPower = 1.0;
+            r6.statusText = isWashing ? "Water Pressure Wash" : "Rotary Buffing";
+            this.polishPct = Math.min(100, this.polishPct + dt * 5.0);
+            if (this.polishPct >= 100 && this.autoSequence) this.polishPct = 20.0;
+
+            if (isWashing && Math.random() < 0.7)
+            {
+                // Translucent cyan-white water spray droplets
+                this.particles.push({
+                    pos: [tip[0], tip[1], tip[2]],
+                    vel: [(Math.random() - 0.5) * 0.45, -1.65, -0.35 + Math.random() * 0.45],
+                    col: [0.55, 0.92, 1.0], life: 0.0, maxLife: 0.34, size: 0.030,
+                });
+            }
+        }
+        else
+        {
+            r6.toolPower = 0.0;
+            this._solvePedestalIk(r6, [0.05, 2.08, 1.48], r6.parkTarget);
+            r6.toolDir = [0, -1, -0.35];
+        }
+
+        // R7: Crane-Mounted Humanoid 2-Arm Engine Inspector (Front Bay [3.26, 0, 0])
+        const r7 = this.getRobot("r7");
+        if (r7.enabled)
+        {
+            r7.cycleTime += dt * r7.speedMult;
+            this.hoodOpen01 = Math.min(1.0, this.hoodOpen01 + dt * 2.0);
+            const swayY = Math.sin(r7.cycleTime * 0.85) * 0.24;
+            const bobZ  = Math.sin(r7.cycleTime * 1.7) * 0.04;
+
+            const craneBase  = [3.26, 0.0, 2.10];
+            const boomElbow  = [2.88, swayY * 0.4, 2.38];
+            const craneWrist = [2.62, swayY * 0.85, 1.98 + bobZ];
+            const torsoPos   = [2.60, swayY, 1.56 + bobZ];
+
+            r7.joints = [craneBase, boomElbow, craneWrist, torsoPos];
+            r7.toolPower = 1.0;
+            r7.statusText = "Inspecting 800V Bay";
+
+            // Humanoid left & right 2-arm kinematics inspecting front engine bay (X ~ 2.0..2.2)
+            const lWave = Math.sin(r7.cycleTime * 2.1) * 0.12;
+            const rWave = Math.cos(r7.cycleTime * 1.9) * 0.12;
+            const lShoulder = [torsoPos[0] - 0.06, torsoPos[1] + 0.20, torsoPos[2] + 0.06];
+            const rShoulder = [torsoPos[0] - 0.06, torsoPos[1] - 0.20, torsoPos[2] + 0.06];
+            const lElbow    = [torsoPos[0] - 0.22, torsoPos[1] + 0.26, torsoPos[2] - 0.12];
+            const rElbow    = [torsoPos[0] - 0.22, torsoPos[1] - 0.26, torsoPos[2] - 0.12];
+            const lHand     = [2.22, torsoPos[1] + 0.16 + lWave, 1.24 + Math.sin(r7.cycleTime * 3.0) * 0.05];
+            const rHand     = [2.20, torsoPos[1] - 0.16 + rWave, 1.22 + Math.cos(r7.cycleTime * 2.6) * 0.05];
+
+            pushPointOutsideBox(lHand, VehicleSafetyBox, 0.09);
+            pushPointOutsideBox(rHand, VehicleSafetyBox, 0.09);
+
+            r7.humanoid = {
+                torsoPos,
+                headYaw: swayY * 0.4,
+                headPitch: 0.42 + Math.sin(r7.cycleTime * 1.4) * 0.08,
+                leftArm: [lShoulder, lElbow, lHand],
+                rightArm: [rShoulder, rElbow, rHand],
+                scanTarget: [1.85, swayY * 0.5, 0.94],
+            };
+            r7.toolDir = norm3([r7.humanoid.scanTarget[0] - torsoPos[0], r7.humanoid.scanTarget[1] - torsoPos[1], r7.humanoid.scanTarget[2] - torsoPos[2]]);
+        }
+        else
+        {
+            r7.toolPower = 0.0;
+            this.hoodOpen01 = Math.max(0.0, this.hoodOpen01 - dt * 2.0);
+            const torsoPos = [2.95, 0.0, 1.66];
+            r7.joints = [[3.26, 0, 2.10], [3.05, 0, 2.38], [2.96, 0, 2.05], torsoPos];
+            r7.humanoid = {
+                torsoPos,
+                headYaw: 0, headPitch: 0.1,
+                leftArm: [[2.90, 0.20, 1.72], [2.88, 0.24, 1.48], [2.85, 0.22, 1.28]],
+                rightArm: [[2.90, -0.20, 1.72], [2.88, -0.24, 1.48], [2.85, -0.22, 1.28]],
+                scanTarget: [2.3, 0, 1.1],
+            };
         }
     }
 
@@ -590,7 +688,6 @@ export class RobotBayKinematics
         let minClr = 2.0;
         let collisions = 0;
 
-        // 1. Check all joints & link midpoints against VehicleSafetyBox
         for (const r of this.robots)
         {
             for (let j = 1; j < r.joints.length; j++)
@@ -606,7 +703,7 @@ export class RobotBayKinematics
             }
         }
 
-        // 2. Pairwise separation between different robots' wrists/tips
+        // Pairwise separation across all 7 robots' active wrist/tip links
         for (let i = 0; i < this.robots.length; i++)
         {
             for (let k = i + 1; k < this.robots.length; k++)
@@ -622,12 +719,11 @@ export class RobotBayKinematics
                     distSqPointToSegment(b, c, d)
                 ));
                 if (sep < minClr) minClr = sep;
-                if (sep < 0.25)
+                if (sep < 0.26)
                 {
-                    // Push wrist links cleanly apart along separation vector
                     const dx = c[0] - a[0], dy = c[1] - a[1], dz = c[2] - a[2];
                     const l = Math.hypot(dx, dy, dz) || 1.0;
-                    const push = (0.30 - sep) * 0.5;
+                    const push = (0.32 - sep) * 0.5;
                     c[0] += (dx / l) * push; c[1] += (dy / l) * push; c[2] += (dz / l) * push;
                     a[0] -= (dx / l) * push; a[1] -= (dy / l) * push; a[2] -= (dz / l) * push;
                 }
@@ -646,7 +742,6 @@ export class RobotBayKinematics
         this._updateRobotTrajectories(dt);
         this._enforceInterRobotSafety();
 
-        // Update particles
         for (let i = this.particles.length - 1; i >= 0; i--)
         {
             const p = this.particles[i];
@@ -666,9 +761,9 @@ export class RobotBayKinematics
                 p.vel[2] *= -0.25;
             }
         }
-        if (this.particles.length > 260)
+        if (this.particles.length > 320)
         {
-            this.particles.splice(0, this.particles.length - 260);
+            this.particles.splice(0, this.particles.length - 320);
         }
     }
 }

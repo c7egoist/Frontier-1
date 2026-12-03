@@ -89,7 +89,7 @@ export class RobotBayApplication
             {
                 this.renderer.orbitYaw = 0.68;
                 this.renderer.orbitPitch = 0.44;
-                this.renderer.orbitDist = 7.4;
+                this.renderer.orbitDist = 7.8;
             }
         });
 
@@ -142,8 +142,8 @@ export class RobotBayApplication
                 <span class="safety-chip" id="safety-readout">${k.collisionCount} Collisions · ${clrCm} cm Clearance</span>
             </div>
             <div class="hud-cluster">
-                <span class="veh-stat-chip" id="veh-stat-readout">Fuel ${Math.round(k.fuelPct)}% · Repair ${Math.round(k.repairPct)}%</span>
-                <button class="mini-btn" data-bay-cmd="all-run">Run All 5</button>
+                <span class="veh-stat-chip" id="veh-stat-readout">Fuel ${Math.round(k.fuelPct)}% · Repair ${Math.round(k.repairPct)}% · Gloss ${Math.round(k.polishPct)}%</span>
+                <button class="mini-btn" data-bay-cmd="all-run">Run All 7</button>
                 <button class="mini-btn" data-bay-cmd="all-park">Park All</button>
                 <button class="mini-btn" data-bay-cmd="reset-cam">Reset View</button>
             </div>
@@ -216,7 +216,7 @@ export class RobotBayApplication
             const vehEl = this.topBarEl.querySelector("#veh-stat-readout");
             if (vehEl)
             {
-                vehEl.textContent = `Fuel ${Math.round(this.kinematics.fuelPct)}% · Repair ${Math.round(this.kinematics.repairPct)}%`;
+                vehEl.textContent = `Fuel ${Math.round(this.kinematics.fuelPct)}% · Repair ${Math.round(this.kinematics.repairPct)}% · Gloss ${Math.round(this.kinematics.polishPct)}%`;
             }
             const stEl = this.dockEl.querySelector("#sel-robot-status");
             if (stEl)
