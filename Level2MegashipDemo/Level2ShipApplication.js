@@ -15,7 +15,10 @@ export class Level2ShipApplication
         this.backendBadgeEl = document.getElementById("BackendBadge");
         this.statsEl = document.getElementById("MeshStatsBadge");
         this.rollBadgeEl = document.getElementById("RollReadoutBadge");
+        this.telemetryBadgeEl = document.getElementById("TelemetryBadge");
         this.detachBtnEl = document.getElementById("DetachBtn");
+        this.restartBtnEl = document.getElementById("RestartDescentBtn");
+        this._lastHudRegime = null;
 
         this.sim = new Level2ShipSimulation();
         this.renderer = new Level2ShipRenderer(this.canvasEl, (b) => {
@@ -51,8 +54,21 @@ export class Level2ShipApplication
 
             if (this.rollBadgeEl)
             {
-                const deg = Math.round((this.sim.shipRollRad * 180.0) / Math.PI);
-                this.rollBadgeEl.textContent = `ROLL ${deg}°`;
+                const rollDeg = Math.round((this.sim.shipRollRad * 180.0) / Math.PI);
+                const pitchDeg = Math.round((this.sim.shipPitchRad * 180.0) / Math.PI);
+                this.rollBadgeEl.textContent = `ROLL ${rollDeg}° · PITCH ${pitchDeg}°`;
+            }
+            if (this.telemetryBadgeEl)
+            {
+                const altStr = this.sim.altitudeKm.toFixed(1);
+                const machStr = this.sim.mach.toFixed(1);
+                const gStr = (this.sim.effectiveG / 9.81).toFixed(2);
+                this.telemetryBadgeEl.textContent = `ALT ${altStr} km · MACH ${machStr} · ${gStr}g`;
+            }
+            if (this._lastHudRegime !== this.sim.regime)
+            {
+                this._lastHudRegime = this.sim.regime;
+                this._syncHud();
             }
 
             this.renderer.render(this.sim);
@@ -120,6 +136,11 @@ export class Level2ShipApplication
         document.getElementById("ExplodeBtn")?.addEventListener("click", () => {
             const locX = -320.0 + Math.random() * 640.0;
             this.sim.spawnExplosion(locX, (Math.random() - 0.5) * 18.0, 4.0 + Math.random() * 6.0, 13.0);
+        });
+
+        this.restartBtnEl?.addEventListener("click", () => {
+            this.sim.restartDescent(true);
+            this._syncHud();
         });
 
         this.detachBtnEl?.addEventListener("click", () => {

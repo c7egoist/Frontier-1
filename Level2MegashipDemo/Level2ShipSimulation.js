@@ -1,8 +1,10 @@
 /*============================================================================================================================================
                                                LEVEL2SHIPSIMULATION.JS
 ============================================================================================================================================*/
-// Collapsing Megaship Simulation: Space (Air-Pressure Breaches, Low-G, Asteroids) vs Earth Re-entry (40/90-deg Roll, Gravity Collapse),
-// Detaching/Re-attaching Modules, Proximity Airlocks, Swinging Girders, Sliding Cargo, Explosions & 6 Simulated Racers.
+// Realistic Orbital-to-Earth Descent & Structural Collapse Physics:
+//   - Continuous Altitude Trajectory (140km LEO -> 85km Plasma Entry -> 40deg Asymmetric Roll -> 90deg Plunge -> 2km Breakup)
+//   - True World-Space Gravity Vector (gLocal = R^T * [0, 0, -g_eff]) driving Cargo Slides, Pendulum Girders & Debris Slipstream
+//   - Causal Asteroid Impacts (Space), Decompression Air-Pressure Venting, Proximity Airlocks, Detaching/Re-attaching Modules & 6 AI Racers
 
 import {
     ShipSpec,
@@ -13,6 +15,7 @@ import {
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function lerp(a, b, t) { return a + (b - a) * t; }
+function smoothstep(e0, e1, x) { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); }
 
 function mat4Mul(a, b)
 {
@@ -62,7 +65,6 @@ export function buildTransformMatrix(x, y, z, yaw, pitch, roll, sx = 1.0, sy = 1
 
 function buildSectionLocalMatrix(tx, ty, tz, rx, ry, rz, pivotX)
 {
-    // Pivot around (pivotX, 0, 5.5) so detached/tilted modules rotate cleanly about spine center
     const px = pivotX, py = 0.0, pz = 5.5;
     const m = buildTransformMatrix(0, 0, 0, rz, ry, rx, 1, 1, 1);
     m[12] = px + tx - (m[0] * px + m[4] * py + m[8]  * pz);
@@ -75,12 +77,25 @@ export class Level2ShipSimulation
 {
     constructor()
     {
-        this.regime = "atmosphere"; // "atmosphere" | "space"
-        this.rollPreset = "auto";   // "0" | "40" | "90" | "auto"
+        this.regime = "atmosphere"; // "space" | "atmosphere"
+        this.regimeOverride = null; // null = physical altitude-driven transition, or "space" / "atmosphere"
+        this.rollPreset = "auto";   // "auto" (physical fall trajectory) | "0" | "40" | "90"
         this.timeSec = 0.0;
 
+        // Physical Orbital Descent Trajectory State
+        this.altitudeKm = 108.0;     // Starts just above Karman line -> falls naturally into Re-entry!
+        this.fallRateKmS = 1.15;     // Descent speed scaled for dramatic ~85s cinematic fall
+        this.mach = 16.5;
+        this.atmoDensity = 0.0;      // 0 (vacuum) -> 1 (sea-level dense air)
+        this.plasmaHeat = 0.0;       // 0..1 peak aerodynamic heating around 75..30 km
+        this.effectiveG = 0.05;      // 0.05g micro-gravity in Space -> 9.81 m/s^2 in Earth Atmosphere
+        this.earthApproachOffsetZ = 0.0;
+
+        // Rigid-body rotational dynamics (radians, rad/s)
         this.shipRollRad = 0.0;
         this.shipPitchRad = 0.0;
+        this.shipRollVel = 0.0;
+        this.shipPitchVel = 0.0;
         this.shipMatrix = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
 
         this.slotTransforms = new Float32Array(48 * 16);
@@ -89,14 +104,14 @@ export class Level2ShipSimulation
         {
             this.sectionStates.push({
                 dx: 0, dy: 0, dz: 0,
+                vy: 0, vz: 0,
                 rx: 0, ry: 0, rz: 0,
                 detached: false,
-                detachTimer: 0.0,
+                tetherPhase: 0.0,
             });
         }
         this.manualDetachHold = false;
 
-        // Proximity Airlocks
         this.airlocks = AirlockStations.map(a => ({
             id: a.id,
             x: a.x,
@@ -104,32 +119,28 @@ export class Level2ShipSimulation
             active: false,
         }));
 
-        // 6 Simulated AI Players racing across the Megaship (-450 -> +450)
         this.racers = this._createRacers();
-
-        // Cargo pods sliding/floating inside cargo bays (Sections 2, 4, 6)
         this.cargoPods = this._createCargoPods();
-
-        // Swinging overhead girders
         this.swingGirders = [
-            { x: -242.0, y: -4.0, z: 16.5, phase: 0.2, angle: 0.0 },
-            { x: -58.0,  y:  5.0, z: 16.5, phase: 1.7, angle: 0.0 },
-            { x:  112.0, y: -3.5, z: 16.5, phase: 2.9, angle: 0.0 },
-            { x:  304.0, y:  4.5, z: 16.5, phase: 4.1, angle: 0.0 },
+            { x: -242.0, y: -4.0, z: 16.5, angle: 0.0, angVel: 0.0, len: 10.2 },
+            { x: -58.0,  y:  5.0, z: 16.5, angle: 0.0, angVel: 0.0, len: 10.2 },
+            { x:  112.0, y: -3.5, z: 16.5, angle: 0.0, angVel: 0.0, len: 10.2 },
+            { x:  304.0, y:  4.5, z: 16.5, angle: 0.0, angVel: 0.0, len: 10.2 },
         ];
 
-        // Space Asteroids & Debris
         this.asteroids = this._createAsteroids();
         this.debris = this._createDebris();
         this.explosions = [];
-        this.nextAutoExplosionSec = 1.2;
+        this.nextStressExplosionSec = 1.4;
+        this._milestone40Fired = false;
+        this._milestone90Fired = false;
 
         // Unreal-Style WASD Camera
-        this.camPos = [-285.0, -52.0, 26.0];
-        this.camYaw = 0.48;
+        this.camPos = [-285.0, -76.0, 32.0];
+        this.camYaw = 0.46;
         this.camPitch = -0.14;
         this.camMoveSpeed = 38.0;
-        this.followRacerIdx = -1; // -1 = full free-roam Unreal WASD
+        this.followRacerIdx = -1;
     }
 
     _createRacers()
@@ -171,6 +182,7 @@ export class Level2ShipSimulation
                 meshKey: st.mesh,
                 bay: st.bay,
                 homeX: st.x,
+                homeY: st.y,
                 x: st.x,
                 y: st.y,
                 z: 0.0,
@@ -179,7 +191,7 @@ export class Level2ShipSimulation
                 vz: 0.0,
                 rx: 0.0,
                 ry: 0.0,
-                rz: (idx % 2 === 0 ? 0.08 : -0.11),
+                rz: (idx % 2 === 0 ? 0.05 : -0.07),
             });
         });
         return pods;
@@ -193,12 +205,12 @@ export class Level2ShipSimulation
             const targetBay = i % 2 === 0 ? BreachedBays[0] : BreachedBays[1];
             list.push({
                 id: i,
-                x: targetBay.holeX + ((i % 5) - 2) * 38.0,
-                y: (i % 2 === 0 ? 180.0 : -180.0) + (i % 3) * 40.0,
+                x: targetBay.holeX + ((i % 5) - 2) * 42.0,
+                y: (i % 2 === 0 ? 185.0 : -185.0) + (i % 3) * 35.0,
                 z: 28.0 + (i % 4) * 14.0,
-                vx: ((i % 3) - 1) * 12.0,
+                vx: ((i % 3) - 1) * 10.0,
                 vy: (i % 2 === 0 ? -52.0 : 52.0),
-                vz: -8.0 - (i % 3) * 4.0,
+                vz: -6.0 - (i % 3) * 4.0,
                 scale: 2.4 + (i % 4) * 1.4,
                 rx: i * 0.5, ry: i * 0.3, rz: i * 0.7,
             });
@@ -215,10 +227,10 @@ export class Level2ShipSimulation
                 id: i,
                 x: -360.0 + (i / 24) * 720.0,
                 y: ((i % 5) - 2) * 8.0,
-                z: 4.0 + (i % 6) * 2.5,
-                vx: ((i % 3) - 1) * 6.0,
-                vy: ((i % 4) - 1.5) * 4.0,
-                vz: ((i % 2) - 0.5) * 3.0,
+                z: 3.5 + (i % 6) * 2.2,
+                vx: 0.0,
+                vy: 0.0,
+                vz: 0.0,
                 scale: 0.55 + (i % 3) * 0.35,
                 rx: i * 0.6, ry: i * 0.9, rz: i * 0.4,
             });
@@ -226,11 +238,39 @@ export class Level2ShipSimulation
         return list;
     }
 
+    restartDescent(startInSpace = true)
+    {
+        this.altitudeKm = startInSpace ? 132.0 : 86.0;
+        this.regimeOverride = null;
+        this.rollPreset = "auto";
+        this.shipRollRad = 0.0;
+        this.shipPitchRad = 0.0;
+        this.shipRollVel = 0.0;
+        this.shipPitchVel = 0.0;
+        this._milestone40Fired = false;
+        this._milestone90Fired = false;
+        for (const pod of this.cargoPods)
+        {
+            pod.x = pod.homeX; pod.y = pod.homeY; pod.z = 0.0;
+            pod.vx = pod.vy = pod.vz = 0.0;
+            pod.rx = pod.ry = 0.0;
+        }
+    }
+
     setRegime(regime)
     {
         if (regime !== "space" && regime !== "atmosphere") return;
+        this.regimeOverride = regime;
         this.regime = regime;
-        this.spawnExplosion(-228.0, 12.0, 5.5, 9.5);
+        if (regime === "space")
+        {
+            this.altitudeKm = Math.max(this.altitudeKm, 118.0);
+        }
+        else
+        {
+            this.altitudeKm = Math.min(this.altitudeKm, 78.0);
+        }
+        this.spawnExplosion(-228.0, 14.0, 5.5, 9.5);
     }
 
     setRollPreset(preset)
@@ -272,14 +312,12 @@ export class Level2ShipSimulation
         }
         else if (name === "tunnel")
         {
-            // Inside Panoramic Observation Tunnel C looking forward + through glass at Earth!
             this.camPos = [-6.0, 0.0, 4.2];
             this.camYaw = 0.16;
             this.camPitch = -0.02;
         }
         else if (name === "breach")
         {
-            // Inside Breached Cargo Bay Alpha overlooking hole, air vents, asteroids & cargo!
             this.camPos = [-258.0, -9.0, 6.2];
             this.camYaw = 0.48;
             this.camPitch = -0.04;
@@ -320,7 +358,7 @@ export class Level2ShipSimulation
     {
         if (this.followRacerIdx >= 0 && (Math.abs(moveInput.fwd) > 0 || Math.abs(moveInput.right) > 0 || Math.abs(moveInput.up) > 0))
         {
-            this.followRacerIdx = -1; // Any WASD press smoothly detaches from racer chase into Unreal free-fly!
+            this.followRacerIdx = -1;
         }
         const { fwd, right } = this.getCameraBasis();
         const spd = this.camMoveSpeed * (moveInput.boost ? 2.8 : 1.0) * dt;
@@ -357,36 +395,108 @@ export class Level2ShipSimulation
         const dt = Math.min(0.05, Math.max(0.001, dtSec));
         this.timeSec += dt;
 
-        // 1) Global Megaship Attitude: Turns smoothly between 0 deg, 40 deg, and 90 deg!
+        // 1) Real Orbital-to-Atmosphere Gravity Descent Trajectory (140km -> 2km)
+        if (this.regimeOverride === "space")
+        {
+            this.altitudeKm = clamp(this.altitudeKm - 0.12 * dt, 98.0, 140.0);
+        }
+        else
+        {
+            // Accelerating gravity fall through upper mesosphere -> dense troposphere
+            const accelFactor = 0.75 + 1.35 * smoothstep(95.0, 15.0, this.altitudeKm);
+            this.altitudeKm -= this.fallRateKmS * accelFactor * dt;
+            if (this.altitudeKm < 2.0)
+            {
+                // Seamless loop back to upper re-entry (112km) after hitting low cloud deck
+                this.restartDescent(true);
+            }
+        }
+
+        // Physical Regime & Aerodynamic Properties derived directly from Altitude!
+        if (this.regimeOverride === null)
+        {
+            this.regime = this.altitudeKm >= 90.0 ? "space" : "atmosphere";
+        }
+        else
+        {
+            this.regime = this.regimeOverride;
+        }
+
+        this.atmoDensity = this.regime === "space" ? 0.0 : smoothstep(90.0, 8.0, this.altitudeKm);
+        // Plasma heating peaks sharply between 75 km and 32 km at hypersonic Mach
+        this.plasmaHeat = this.regime === "space"
+            ? 0.0
+            : smoothstep(88.0, 62.0, this.altitudeKm) * (1.0 - smoothstep(38.0, 14.0, this.altitudeKm));
+        this.mach = this.regime === "space"
+            ? 22.0
+            : lerp(21.5, 3.2, smoothstep(88.0, 8.0, this.altitudeKm));
+        // Effective local gravity: 0.45 m/s^2 micro-G in Space, ramping realistically up to 9.81 m/s^2 as atmospheric lift/drag arrests orbital freefall!
+        this.effectiveG = this.regime === "space"
+            ? 0.45
+            : lerp(1.5, 9.81, smoothstep(88.0, 22.0, this.altitudeKm));
+
+        // Earth physically rises toward the ship as altitude drops!
+        this.earthApproachOffsetZ = (135.0 - this.altitudeKm) * 1.12;
+
+        // 2) Deterministic Aerodynamic Roll & Nose-Down Plunge Dynamics (NO random swinging!)
         let targetRoll = 0.0;
         let targetPitch = 0.0;
-        if (this.rollPreset === "40")
+        if (this.rollPreset === "0")
+        {
+            targetRoll = 0.0;
+            targetPitch = this.regime === "atmosphere" ? -0.06 : 0.0;
+        }
+        else if (this.rollPreset === "40")
         {
             targetRoll = 40.0 * Math.PI / 180.0;
-            targetPitch = this.regime === "atmosphere" ? -0.14 : -0.05;
+            targetPitch = -0.18;
         }
         else if (this.rollPreset === "90")
         {
             targetRoll = 90.0 * Math.PI / 180.0;
-            targetPitch = this.regime === "atmosphere" ? -0.22 : -0.08;
+            targetPitch = -0.42;
         }
-        else if (this.rollPreset === "auto")
+        else
         {
-            const cyc = (this.timeSec * 0.14) % 3.0;
-            if (cyc < 1.0) targetRoll = 0.0;
-            else if (cyc < 2.0) targetRoll = 40.0 * Math.PI / 180.0;
-            else targetRoll = 90.0 * Math.PI / 180.0;
-            targetPitch = this.regime === "atmosphere"
-                ? (-0.18 + Math.sin(this.timeSec * 0.4) * 0.12)
-                : (Math.sin(this.timeSec * 0.3) * 0.08);
+            // Causal Altitude-Driven Collapse Attitude:
+            //   140..88 km (Orbit): 0 deg
+            //   88..45 km (Asymmetric hull drag banks ship): smooth torque -> 40 deg roll, -16 deg pitch
+            //   45..2 km (Thrusters fail, stall & plunge): rolls steadily to 90 deg knife-edge, -38 deg nose-down dive!
+            const bank40 = smoothstep(88.0, 58.0, this.altitudeKm);
+            const plunge90 = smoothstep(48.0, 20.0, this.altitudeKm);
+            targetRoll = bank40 * (40.0 * Math.PI / 180.0) + plunge90 * (50.0 * Math.PI / 180.0);
+            targetPitch = -(bank40 * 0.26 + plunge90 * 0.42);
+
+            if (bank40 > 0.5 && !this._milestone40Fired)
+            {
+                this._milestone40Fired = true;
+                this.spawnExplosion(-220.0, 14.0, 6.0, 11.0);
+            }
+            if (plunge90 > 0.4 && !this._milestone90Fired)
+            {
+                this._milestone90Fired = true;
+                this.spawnExplosion(-10.0, -8.0, 8.0, 13.5);
+            }
         }
 
-        const buffetRoll = this.regime === "atmosphere" ? Math.sin(this.timeSec * 6.5) * 0.015 : 0.0;
-        this.shipRollRad  = lerp(this.shipRollRad, targetRoll, dt * 1.45) + buffetRoll;
-        this.shipPitchRad = lerp(this.shipPitchRad, targetPitch, dt * 1.45);
+        // Second-order damped spring rigid-body rotational inertia (smooth physical torque!)
+        const stiffness = 1.65;
+        const damping = 2.15;
+        const buffet = this.atmoDensity * Math.sin(this.timeSec * 8.5) * 0.035;
+        this.shipRollVel  += ((targetRoll  - this.shipRollRad)  * stiffness - this.shipRollVel  * damping + buffet) * dt;
+        this.shipPitchVel += ((targetPitch - this.shipPitchRad) * stiffness - this.shipPitchVel * damping) * dt;
+        this.shipRollRad  += this.shipRollVel * dt;
+        this.shipPitchRad += this.shipPitchVel * dt;
+
         this.shipMatrix = buildSectionLocalMatrix(0.0, 0.0, 0.0, this.shipRollRad, this.shipPitchRad, 0.0, 0.0);
 
-        // 2) Articulated Ship Sections: Collapse Shudder + Detaching & Re-attaching Modules (3 & 6)
+        // True World-Space Gravity [0, 0, -effectiveG] transformed into Ship Local Coordinates!
+        const m = this.shipMatrix;
+        const gLocalX = -m[2]  * this.effectiveG;
+        const gLocalY = -m[6]  * this.effectiveG;
+        const gLocalZ = -m[10] * this.effectiveG;
+
+        // 3) Articulated Ship Sections (Aerodynamic Shudder + Detaching & Magnetic Re-attaching Modules 3 & 6)
         for (let s = 0; s < ShipSpec.sectionCount; s++)
         {
             const st = this.sectionStates[s];
@@ -394,29 +504,44 @@ export class Level2ShipSimulation
 
             if (DetachableSections.includes(s))
             {
-                const cycle = ((this.timeSec + s * 4.5) % 14.0);
-                const shouldDetach = this.manualDetachHold || (cycle > 4.0 && cycle < 9.5);
-                const amt = shouldDetach ? 1.0 : 0.0;
+                // Detaches under peak dynamic pressure (55..25km) or manual trigger, then emergency magnetic winches pull it back!
+                const autoDetachWindow = this.regime === "atmosphere" && this.altitudeKm < 58.0 && this.altitudeKm > 24.0;
+                const shouldDetach = this.manualDetachHold || autoDetachWindow;
                 const prevDet = st.detached;
                 st.detached = shouldDetach;
                 if (st.detached && !prevDet)
                 {
-                    this.spawnExplosion(pivotX - 42.0, 0.0, 5.0, 9.5);
+                    this.spawnExplosion(pivotX - 42.0, 0.0, 5.0, 10.5);
                 }
-                const dirSgn = s === 3 ? 1.0 : -1.0;
-                st.dy = lerp(st.dy, dirSgn * 7.5 * amt, dt * 1.6);
-                st.dz = lerp(st.dz, -4.5 * amt, dt * 1.6);
-                st.rx = lerp(st.rx, dirSgn * 0.14 * amt, dt * 1.6);
-                st.ry = lerp(st.ry, 0.05 * amt, dt * 1.6);
+
+                if (shouldDetach)
+                {
+                    // Real downward gravity pulls detached module along gLocal until magnetic tethers catch it at ~10m!
+                    const targetY = clamp(gLocalY * 0.95, -9.5, 9.5);
+                    const targetZ = clamp(gLocalZ * 0.65 - 2.5, -8.5, 4.0);
+                    st.dy = lerp(st.dy, targetY, dt * 1.4);
+                    st.dz = lerp(st.dz, targetZ, dt * 1.4);
+                    st.rx = lerp(st.rx, Math.sign(targetY || 1) * 0.14, dt * 1.4);
+                    st.ry = lerp(st.ry, 0.07, dt * 1.4);
+                }
+                else
+                {
+                    // Magnetic tether winches pull module cleanly back into alignment
+                    st.dy = lerp(st.dy, 0.0, dt * 2.2);
+                    st.dz = lerp(st.dz, 0.0, dt * 2.2);
+                    st.rx = lerp(st.rx, 0.0, dt * 2.2);
+                    st.ry = lerp(st.ry, 0.0, dt * 2.2);
+                }
             }
             else
             {
-                const vib = this.regime === "atmosphere" ? 0.022 : 0.008;
+                // Proportional aerodynamic buffet vibration scaling with dynamic pressure
+                const vib = 0.004 + this.atmoDensity * 0.022;
                 st.dx = 0.0;
-                st.dy = Math.sin(this.timeSec * 3.1 + s) * (this.regime === "atmosphere" ? 0.35 : 0.10);
-                st.dz = Math.cos(this.timeSec * 2.4 + s * 1.3) * (this.regime === "atmosphere" ? 0.25 : 0.08);
-                st.rx = Math.sin(this.timeSec * 1.8 + s) * vib;
-                st.ry = Math.cos(this.timeSec * 1.5 + s) * vib * 0.6;
+                st.dy = Math.sin(this.timeSec * 4.5 + s) * (0.04 + this.atmoDensity * 0.28);
+                st.dz = Math.cos(this.timeSec * 3.8 + s * 1.3) * (0.04 + this.atmoDensity * 0.22);
+                st.rx = Math.sin(this.timeSec * 2.4 + s) * vib;
+                st.ry = Math.cos(this.timeSec * 2.1 + s) * vib * 0.6;
                 st.rz = 0.0;
             }
 
@@ -425,7 +550,7 @@ export class Level2ShipSimulation
             this.slotTransforms.set(worldM, s * 16);
         }
 
-        // 3) Proximity Airlocks (open when simulated racers OR camera approach, close when they leave!)
+        // 4) Proximity Airlocks (open automatically when racers OR camera approach, seal shut after leaving)
         const camLocal = this._worldToLocal(this.camPos[0], this.camPos[1], this.camPos[2]);
         for (const al of this.airlocks)
         {
@@ -438,61 +563,72 @@ export class Level2ShipSimulation
                 }
             }
             al.active = near;
-            al.openAmt = lerp(al.openAmt, near ? 1.0 : 0.0, dt * 4.2);
+            al.openAmt = lerp(al.openAmt, near ? 1.0 : 0.0, dt * 4.5);
         }
 
-        // 4) Swinging Overhead Girders (pendulum responds to 40/90-deg ship roll!)
+        // 5) Real Damped Pendulum Physics for Swinging Overhead Girders (points toward true Earth gravity gLocal!)
+        const targetPendulumAngle = Math.atan2(gLocalY, Math.max(0.5, -gLocalZ));
         for (const g of this.swingGirders)
         {
-            const gravLean = Math.sin(this.shipRollRad) * 0.85;
-            const swing = Math.sin(this.timeSec * 2.2 + g.phase) * (this.regime === "atmosphere" ? 0.48 : 0.22);
-            g.angle = gravLean + swing;
+            const omega2 = Math.max(0.6, this.effectiveG / g.len);
+            const torque = -omega2 * Math.sin(g.angle - targetPendulumAngle) + this.atmoDensity * Math.sin(this.timeSec * 3.7 + g.x) * 0.35;
+            g.angVel += (torque - g.angVel * 0.55) * dt;
+            g.angle  += g.angVel * dt;
         }
 
-        // 5) Cargo Pods (Slide laterally under 40/90-deg gravity in Atmosphere, or float/suck toward Hull Breaches in Space!)
+        // 6) Real Gravity / Vacuum Physics for Cargo Pods
         for (const pod of this.cargoPods)
         {
             const breach = BreachedBays.find(b => b.section === pod.bay);
             if (this.regime === "space" && breach)
             {
-                // Air-pressure vacuum suction toward breach opening + low-G float
+                // Vacuum decompression suction toward hull hole + micro-G float
                 const dxB = breach.holeX - pod.x;
                 const dyB = breach.holeY - pod.y;
                 const dzB = breach.holeZ - pod.z;
                 const distB = Math.max(2.0, Math.hypot(dxB, dyB, dzB));
-                pod.vx += (dxB / distB) * 4.2 * dt;
-                pod.vy += (dyB / distB) * 5.2 * dt;
+                pod.vx += (dxB / distB) * 4.5 * dt;
+                pod.vy += (dyB / distB) * 5.8 * dt;
                 pod.vz += (dzB / distB) * 2.4 * dt;
                 pod.x += pod.vx * dt;
                 pod.y += pod.vy * dt;
                 pod.z += pod.vz * dt;
-                pod.rx += 0.35 * dt;
-                pod.ry += 0.25 * dt;
+                pod.rx += 0.32 * dt;
+                pod.ry += 0.22 * dt;
                 if (distB < 5.5 || Math.abs(pod.y) > 26.0)
                 {
-                    pod.x = pod.homeX;
-                    pod.y = (pod.id % 2 === 0 ? -11.0 : 10.0);
-                    pod.z = 0.0;
+                    pod.x = pod.homeX; pod.y = pod.homeY; pod.z = 0.0;
                     pod.vx = pod.vy = pod.vz = 0.0;
                     pod.rx = pod.ry = 0.0;
                 }
             }
             else
             {
-                // Gravity sliding across tilted deck when ship turns 40/90 deg!
-                const gravLat = Math.sin(this.shipRollRad) * 14.0;
-                pod.vy = lerp(pod.vy, gravLat, dt * 1.4);
+                // True 3D gravity acceleration projected onto tilted cargo deck + bulkhead wall collisions!
+                pod.vx += gLocalX * 0.35 * dt;
+                pod.vy += gLocalY * dt;
+                pod.vz += gLocalZ * dt;
+                // Deck friction when resting on floor or side wall
+                pod.vx *= (1.0 - 1.4 * dt);
+                pod.vy *= (1.0 - 0.55 * dt);
+
+                pod.x += pod.vx * dt;
                 pod.y += pod.vy * dt;
-                pod.z = lerp(pod.z, 0.0, dt * 4.0);
-                pod.rx = lerp(pod.rx, 0.0, dt * 3.0);
+                pod.z += pod.vz * dt;
+
+                // Keep cargo inside bay bounds with inelastic wall/floor bounce
+                if (pod.z < 0.0)  { pod.z = 0.0;  if (pod.vz < 0) pod.vz *= -0.25; }
+                if (pod.z > 13.5) { pod.z = 13.5; if (pod.vz > 0) pod.vz *= -0.25; }
+                if (pod.y > 16.5) { pod.y = 16.5; if (pod.vy > 0) pod.vy *= -0.35; }
+                if (pod.y < -16.5){ pod.y = -16.5;if (pod.vy < 0) pod.vy *= -0.35; }
+                pod.x = clamp(pod.x, pod.homeX - 24.0, pod.homeX + 24.0);
+                // Tilt crate gently toward local gravity direction when airborne
+                pod.rx = lerp(pod.rx, clamp(gLocalY * 0.04, -0.35, 0.35), dt * 3.0);
                 pod.ry = lerp(pod.ry, 0.0, dt * 3.0);
-                if (pod.y > 16.5)  { pod.y = 16.5; pod.vy *= -0.45; }
-                if (pod.y < -16.5) { pod.y = -16.5; pod.vy *= -0.45; }
-                pod.x = lerp(pod.x, pod.homeX, dt * 0.5);
             }
         }
 
-        // 6) Space Asteroids & Debris Impacts (active in Space; dormant far off in Atmosphere)
+        // 7) Space Asteroids (impact hull in Space) & Gravity/Slipstream Debris Shards
         for (const ast of this.asteroids)
         {
             ast.x += ast.vx * dt;
@@ -501,13 +637,12 @@ export class Level2ShipSimulation
             ast.rx += 0.8 * dt;
             ast.ry += 0.6 * dt;
 
-            // Check collision with Megaship hull in Space mode -> trigger impact explosion!
             if (this.regime === "space")
             {
                 const loc = this._worldToLocal(ast.x, ast.y, ast.z);
                 if (Math.abs(loc[0]) < 440.0 && Math.abs(loc[1]) < 24.0 && loc[2] > -4.0 && loc[2] < 20.0)
                 {
-                    this.spawnExplosion(loc[0], loc[1], loc[2], 12.0);
+                    this.spawnExplosion(loc[0], loc[1], loc[2], 12.5);
                     ast.y = ast.vy < 0 ? 220.0 : -220.0;
                     ast.z = 35.0 + (ast.id % 4) * 14.0;
                 }
@@ -519,58 +654,69 @@ export class Level2ShipSimulation
             }
         }
 
-        // Floating / swirling interior debris chunks
         for (const deb of this.debris)
         {
             if (this.regime === "space")
             {
-                deb.x += deb.vx * dt;
-                deb.y += deb.vy * dt;
-                deb.z += Math.sin(this.timeSec * 1.4 + deb.id) * 1.5 * dt;
+                // Inertial micro-gravity drift toward breach or along corridor
+                deb.vx = lerp(deb.vx, ((deb.id % 3) - 1) * 4.5, dt * 0.8);
+                deb.vy = lerp(deb.vy, ((deb.id % 4) - 1.5) * 3.0, dt * 0.8);
+                deb.vz = lerp(deb.vz, Math.sin(this.timeSec + deb.id) * 1.2, dt * 0.8);
             }
             else
             {
-                deb.x += (deb.vx - 8.0) * dt;
-                deb.y += Math.sin(this.shipRollRad) * 6.0 * dt;
-                deb.z -= 4.5 * dt;
-                if (deb.z < 0.2) deb.z = 11.0;
+                // Real world gravity + aerodynamic slipstream drag pulling debris aft & toward Earth!
+                deb.vx += (gLocalX - 18.0 * this.atmoDensity) * dt * 0.45;
+                deb.vy += gLocalY * dt * 0.65;
+                deb.vz += gLocalZ * dt * 0.65;
+                deb.vx = clamp(deb.vx, -28.0, 12.0);
+                deb.vy = clamp(deb.vy, -18.0, 18.0);
+                deb.vz = clamp(deb.vz, -18.0, 18.0);
             }
-            deb.rx += 1.4 * dt;
-            deb.ry += 1.1 * dt;
-            if (deb.x > 440.0) deb.x = -440.0;
-            if (deb.x < -440.0) deb.x = 440.0;
-            if (Math.abs(deb.y) > 15.0) deb.vy *= -1.0;
+            deb.x += deb.vx * dt;
+            deb.y += deb.vy * dt;
+            deb.z += deb.vz * dt;
+            deb.rx += 1.5 * dt;
+            deb.ry += 1.2 * dt;
+
+            if (deb.x < -440.0 || deb.x > 440.0 || Math.abs(deb.y) > 17.5 || deb.z < 0.0 || deb.z > 14.0)
+            {
+                deb.x = -320.0 + ((deb.id * 47 + Math.floor(this.timeSec * 10)) % 640);
+                deb.y = ((deb.id % 5) - 2) * 5.0;
+                deb.z = 8.5;
+                deb.vx = deb.vy = deb.vz = 0.0;
+            }
         }
 
-        // 7) Periodic Structural & Re-entry Explosions
-        this.nextAutoExplosionSec -= dt;
-        if (this.nextAutoExplosionSec <= 0.0)
+        // 8) Causal Structural Stress Explosions (proportional to peak plasma heating & dynamic pressure)
+        this.nextStressExplosionSec -= dt;
+        if (this.nextStressExplosionSec <= 0.0)
         {
-            this.nextAutoExplosionSec = this.regime === "atmosphere" ? 0.95 : 2.1;
-            const exX = -350.0 + ((this.timeSec * 137.5) % 700.0);
-            const exY = ((Math.sin(this.timeSec * 7.3)) * 12.0);
-            const exZ = 2.0 + Math.abs(Math.cos(this.timeSec * 4.1)) * 9.0;
-            this.spawnExplosion(exX, exY, exZ, this.regime === "atmosphere" ? 11.5 : 8.5);
+            this.nextStressExplosionSec = this.regime === "atmosphere"
+                ? lerp(2.2, 0.75, Math.max(this.plasmaHeat, this.atmoDensity))
+                : 3.6;
+            // Concentrate structural explosions at stressed spine joints & breached bays
+            const jointXs = [-232, -184, -92, -2, 92, 182, 276, 322];
+            const jx = jointXs[Math.floor((this.timeSec * 3.7) % jointXs.length)];
+            const jy = (Math.sin(this.timeSec * 5.1) * 11.0);
+            this.spawnExplosion(jx, jy, 4.5 + Math.abs(Math.cos(this.timeSec)) * 5.0, 10.5 + this.plasmaHeat * 4.0);
         }
         for (let i = this.explosions.length - 1; i >= 0; i--)
         {
-            this.explosions[i].age += dt;
-            if (this.explosions[i].age >= this.explosions[i].life) this.explosions.splice(i, 1);
+            const ex = this.explosions[i];
+            ex.age += dt;
+            // Fireball plumes trail aft under aerodynamic slipstream in atmosphere!
+            if (this.regime === "atmosphere") ex.x -= 14.0 * this.atmoDensity * dt;
+            if (ex.age >= ex.life) this.explosions.splice(i, 1);
         }
 
-        // 8) 6 Simulated AI Players Racing from Stern (-445m) to Bow (+445m) & Weaving Around Hazards!
+        // 9) 6 Simulated AI Players Racing from Stern (-445m) to Bow (+445m)
         for (const r of this.racers)
         {
             const prevX = r.x;
             r.x += r.speed * dt;
-            if (r.x > 448.0)
-            {
-                r.x = -448.0;
-                r.z = 0.0;
-                r.vz = 0.0;
-            }
+            if (r.x > 448.0) { r.x = -448.0; r.z = 0.0; r.vz = 0.0; }
 
-            // Determine lane avoidance around sliding cargo pods & narrow airlock doors (y within +/-5.2m at airlocks!)
             let desiredY = r.targetY;
             for (const al of this.airlocks)
             {
@@ -583,15 +729,11 @@ export class Level2ShipSimulation
                     desiredY = pod.y > 0 ? pod.y - 4.5 : pod.y + 4.5;
                 }
             }
-            // Space breach decompression pull on racer!
             if (this.regime === "space")
             {
                 for (const b of BreachedBays)
                 {
-                    if (r.x > b.xMin && r.x < b.xMax)
-                    {
-                        desiredY += Math.sign(b.holeY) * 1.8;
-                    }
+                    if (r.x > b.xMin && r.x < b.xMax) desiredY += Math.sign(b.holeY) * 1.8;
                 }
             }
             desiredY = clamp(desiredY, -9.2, 9.2);
@@ -599,22 +741,18 @@ export class Level2ShipSimulation
             r.y = lerp(r.y, desiredY, dt * 3.4);
             r.yaw = lerp(r.yaw, clamp((r.y - prevY) / Math.max(0.1, r.x - prevX), -0.45, 0.45), dt * 6.0);
 
-            // Jump across Section 8 floor gap or detached section gaps!
             const inFloorGap = (r.x > 316.0 && r.x < 342.0);
-            if (inFloorGap && r.z <= 0.05)
-            {
-                r.vz = this.regime === "space" ? 6.5 : 8.5;
-            }
+            if (inFloorGap && r.z <= 0.05) r.vz = this.regime === "space" ? 6.5 : 8.5;
             if (r.z > 0.0 || r.vz > 0.0)
             {
-                const grav = this.regime === "space" ? 4.5 : 15.5;
+                const grav = this.regime === "space" ? 4.5 : Math.max(6.0, this.effectiveG * 1.4);
                 r.vz -= grav * dt;
                 r.z += r.vz * dt;
                 if (r.z <= 0.0) { r.z = 0.0; r.vz = 0.0; }
             }
         }
 
-        // 9) Update Unreal WASD Camera (or follow lead racer if Chase bookmark active)
+        // 10) Update Unreal WASD Camera
         if (this.followRacerIdx >= 0 && this.racers[this.followRacerIdx])
         {
             const lead = this.racers[this.followRacerIdx];
@@ -653,10 +791,10 @@ export class Level2ShipSimulation
             airVent: [],
         };
 
-        // 1) Curved Earth Globe below the Megaship (World Space!)
-        byMesh.earth.push(buildTransformMatrix(0, 0, 0, this.timeSec * 0.008, 0, 0, 1, 1, 1));
+        // 1) Earth Globe physically approaches as Altitude drops!
+        const earthScale = 1.0 + (this.earthApproachOffsetZ / 1600.0);
+        byMesh.earth.push(buildTransformMatrix(0, 0, this.earthApproachOffsetZ, this.timeSec * 0.008, 0, 0, earthScale, earthScale, earthScale));
 
-        // Helper: place local Megaship-interior object under Section + Global Ship transform
         const placeInSection = (lx, ly, lz, yaw, pitch, roll, sx = 1, sy = 1, sz = 1) => {
             const secIdx = clamp(Math.floor((lx - ShipSpec.xMin) / ShipSpec.sectionLength), 0, 9);
             const slotOff = secIdx * 16;
@@ -665,11 +803,10 @@ export class Level2ShipSimulation
             return mat4Mul(secWorldM, localM);
         };
 
-        // 2) Proximity Airlock Blast Leaves (5 stations * 2 leaves)
+        // 2) Proximity Airlock Blast Leaves
         for (const al of this.airlocks)
         {
             const slide = 0.2 + al.openAmt * 6.8;
-            // Right leaf (+Y) & Left leaf (-Y rotated 180 deg around Z)
             byMesh.airlockLeaf.push(placeInSection(al.x,  slide, 0.0, 0.0, 0.0, 0.0));
             byMesh.airlockLeaf.push(placeInSection(al.x, -slide, 0.0, Math.PI, 0.0, 0.0));
         }
@@ -680,26 +817,25 @@ export class Level2ShipSimulation
             byMesh[r.meshKey].push(placeInSection(r.x, r.y, r.z, r.yaw, 0.0, 0.0));
         }
 
-        // 4) Sliding / Floating Cargo Pods
+        // 4) Sliding / Gravity-Driven Cargo Pods
         for (const pod of this.cargoPods)
         {
             byMesh[pod.meshKey].push(placeInSection(pod.x, pod.y, pod.z, pod.rz, pod.ry, pod.rx));
         }
 
-        // 5) Swinging Girders
+        // 5) Real Pendulum Swinging Girders
         for (const g of this.swingGirders)
         {
             byMesh.swingGirder.push(placeInSection(g.x, g.y, g.z, 0.0, 0.0, g.angle));
         }
 
-        // 6) Space Asteroids (World Space, visible outside windows & impacting cargo bays in Space!)
+        // 6) Space Asteroids & Vacuum Air-Pressure Vents
         if (this.regime === "space")
         {
             for (const ast of this.asteroids)
             {
                 byMesh.asteroid.push(buildTransformMatrix(ast.x, ast.y, ast.z, ast.rz, ast.ry, ast.rx, ast.scale, ast.scale, ast.scale));
             }
-            // Pressurized Air-Venting Streams shooting out through hull breaches into vacuum!
             for (const b of BreachedBays)
             {
                 const yaw = b.holeY > 0 ? 0.0 : Math.PI;
@@ -708,13 +844,11 @@ export class Level2ShipSimulation
             }
         }
 
-        // 7) Tumbling Hull Debris Shards
+        // 7) Tumbling Debris & Explosions
         for (const deb of this.debris)
         {
             byMesh.debris.push(placeInSection(deb.x, deb.y, deb.z, deb.rz, deb.ry, deb.rx, deb.scale, deb.scale * 0.6, deb.scale * 0.25));
         }
-
-        // 8) Expanding Fireball Explosions
         for (const ex of this.explosions)
         {
             const t = ex.age / ex.life;

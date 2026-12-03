@@ -226,34 +226,33 @@ fn fbm4(p : vec2<f32>) -> f32 {
 fn fsSky(in : SkyOut) -> @location(0) vec4<f32> {
     let farClip = u.invViewProj * vec4<f32>(in.ndc, 1.0, 1.0);
     let rayDir = normalize(farClip.xyz / farClip.w - u.camPosTime.xyz);
-    let flags = i32(round(u.sunDirFlags.w));
-    let envMode = flags & 7; // 0 = Space, 1 = Earth Atmosphere Re-entry
+    let atmo = clamp(u.sunDirFlags.w, 0.0, 1.0); // 0.0 = Space Vacuum, 0.2..0.65 = Re-entry Plasma, 0.7..1.0 = Blue Sky
+    let plasmaFactor = smoothstep(0.05, 0.32, atmo) * (1.0 - smoothstep(0.62, 0.92, atmo));
     let t = u.camPosTime.w;
     let sunD = max(dot(rayDir, normalize(u.sunDirFlags.xyz)), 0.0);
 
-    var skyCol = vec3<f32>(0.006, 0.010, 0.022);
-    if (envMode == 0) {
-        // Deep Space Starfield + Subtle Cosmic Nebula + Solar Corona
-        let az = atan2(rayDir.y, rayDir.x);
-        let el = asin(clamp(rayDir.z, -1.0, 1.0));
-        let starUv1 = vec2<f32>(az * 42.0, el * 42.0);
-        let starUv2 = vec2<f32>(az * 110.0, el * 110.0);
-        let s1 = pow(hash21(floor(starUv1)), 22.0) * 1.9;
-        let s2 = pow(hash21(floor(starUv2)), 26.0) * 1.4;
-        let neb = fbm4(vec2<f32>(az * 2.4, el * 3.1));
-        skyCol += vec3<f32>(0.04, 0.07, 0.14) * smoothstep(0.45, 0.85, neb);
-        skyCol += vec3<f32>(0.88, 0.92, 1.0) * (s1 + s2);
-        skyCol += vec3<f32>(1.0, 0.94, 0.84) * (pow(sunD, 24.0) * 0.25 + pow(sunD, 500.0) * 3.5);
-    } else {
-        // Earth Atmospheric Re-entry: Fiery Ionized Plasma Streaks + Stratospheric Horizon
-        let elev = clamp(rayDir.z, -0.3, 1.0);
-        skyCol = mix(u.skyHorizon.rgb, u.skyZenith.rgb, pow(clamp(elev * 0.85 + 0.15, 0.0, 1.0), 0.58));
-        let streakUv = vec2<f32>(rayDir.x * 2.2 - t * 2.8, atan2(rayDir.y, rayDir.z + 0.5) * 3.5);
-        let plasma = fbm4(streakUv);
-        let plasmaHot = smoothstep(0.42, 0.84, plasma);
-        skyCol = mix(skyCol, vec3<f32>(1.0, 0.42, 0.10) * 1.5, plasmaHot * 0.65);
-        skyCol += vec3<f32>(1.0, 0.78, 0.44) * pow(sunD, 16.0) * 0.55;
-    }
+    // 1) Deep Space Starfield + Nebula (fades smoothly as atmospheric scattering thickens)
+    let az = atan2(rayDir.y, rayDir.x);
+    let el = asin(clamp(rayDir.z, -1.0, 1.0));
+    let s1 = pow(hash21(floor(vec2<f32>(az * 42.0, el * 42.0))), 22.0) * 1.9;
+    let s2 = pow(hash21(floor(vec2<f32>(az * 110.0, el * 110.0))), 26.0) * 1.4;
+    let neb = fbm4(vec2<f32>(az * 2.4, el * 3.1));
+    var spaceCol = vec3<f32>(0.006, 0.010, 0.022) + vec3<f32>(0.04, 0.07, 0.14) * smoothstep(0.45, 0.85, neb);
+    spaceCol += vec3<f32>(0.88, 0.92, 1.0) * (s1 + s2);
+
+    // 2) Atmospheric Sky & Volumetric Clouds + Supersonic Plasma Streaks
+    let elev = clamp(rayDir.z, -0.3, 1.0);
+    var atmoCol = mix(u.skyHorizon.rgb, u.skyZenith.rgb, pow(clamp(elev * 0.85 + 0.15, 0.0, 1.0), 0.58));
+    let cloudUv = rayDir.xy / max(0.12, abs(rayDir.z) + 0.16);
+    let clouds = fbm4(cloudUv * 1.5 - vec2<f32>(t * 0.18, 0.0));
+    atmoCol = mix(atmoCol, vec3<f32>(0.92, 0.94, 0.97), smoothstep(0.48, 0.82, clouds) * smoothstep(0.55, 0.95, atmo) * 0.65);
+
+    let streakUv = vec2<f32>(rayDir.x * 2.2 - t * 3.2, atan2(rayDir.y, rayDir.z + 0.5) * 3.5);
+    let plasmaHot = smoothstep(0.42, 0.84, fbm4(streakUv)) * plasmaFactor;
+    atmoCol = mix(atmoCol, vec3<f32>(1.0, 0.44, 0.10) * 1.65, plasmaHot * 0.78);
+
+    var skyCol = mix(spaceCol, atmoCol, atmo);
+    skyCol += vec3<f32>(1.0, 0.90, 0.74) * (pow(sunD, 20.0) * 0.28 + pow(sunD, 500.0) * 3.2);
 
     let x = skyCol * u.skyHorizon.w;
     let ac = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
@@ -285,8 +284,8 @@ fn fsMain(in : VertOut) -> @location(0) vec4<f32> {
     let H = normalize(L + V);
     let sunShadow = sampleSunShadow(in.worldPos, N, L);
 
-    let flags = i32(round(u.sunDirFlags.w));
-    let envMode = flags & 7;
+    let atmo = clamp(u.sunDirFlags.w, 0.0, 1.0);
+    let plasmaFactor = smoothstep(0.05, 0.32, atmo) * (1.0 - smoothstep(0.62, 0.92, atmo));
     let matId = i32(round(in.matSlot.x));
     let t = u.camPosTime.w;
 
@@ -307,53 +306,43 @@ fn fsMain(in : VertOut) -> @location(0) vec4<f32> {
         let limb = pow(1.0 - max(dot(N, V), 0.0), 3.2);
         let sunDiff = max(dot(N, L), 0.12);
         var eLit = earthCol * sunDiff * 1.45 + vec3<f32>(0.22, 0.56, 1.0) * limb * 1.15;
-        if (envMode == 1) {
-            eLit = mix(eLit, vec3<f32>(1.0, 0.42, 0.16), 0.28);
-        }
+        eLit = mix(eLit, vec3<f32>(1.0, 0.46, 0.18), plasmaFactor * 0.28);
         let xe = eLit * u.skyHorizon.w;
         let ace = (xe * (2.51 * xe + 0.03)) / (xe * (2.43 * xe + 0.59) + 0.14);
         return vec4<f32>(pow(clamp(ace, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)), 1.0);
     } else if (matId == 0 || matId == 1) {
-        // Armored Hull & Ribbed Sci-Fi Tunnel Plating with Panel Seams
         metallic = 0.65;
         roughness = 0.36;
         let pG = max(abs(fract(in.localPos.x * 0.22) - 0.5), abs(fract(in.localPos.z * 0.30) - 0.5));
         let seam = smoothstep(0.46, 0.495, pG);
         albedo *= (0.88 + valueNoise(in.localPos.xy * 0.4) * 0.18) * (1.0 - seam * 0.24);
-        if (envMode == 1) {
-            // Re-entry scorch glow along outer armor flanks
+        if (plasmaFactor > 0.01) {
             let outerMask = smoothstep(14.0, 22.0, abs(in.localPos.y));
-            emissive += vec3<f32>(1.0, 0.34, 0.06) * outerMask * (0.45 + 0.35 * sin(t * 7.0 + in.localPos.x * 0.1));
+            emissive += vec3<f32>(1.0, 0.34, 0.06) * outerMask * plasmaFactor * (0.55 + 0.35 * sin(t * 7.0 + in.localPos.x * 0.1));
         }
     } else if (matId == 2) {
-        // Sci-Fi Floor Racing Deck (metallic grate + tire tread wear)
         metallic = 0.48;
         roughness = 0.32;
         let grate = smoothstep(0.42, 0.48, abs(fract(in.localPos.x * 0.5) - 0.5));
         albedo *= 0.88 + grate * 0.16;
     } else if (matId == 4 || matId == 5 || matId == 6) {
-        // Emissive Cyan / Amber / Red Status & Strip Lights
         emissive = in.color * 2.8;
     } else if (matId == 9) {
         metallic = 0.82;
         roughness = 0.16;
     } else if (matId == 10) {
-        // Jagged Asteroid Rock
         metallic = 0.08;
         roughness = 0.92;
         let rN = fbm4(in.localPos.xy * 1.4 + in.localPos.z * 1.2);
         albedo *= 0.65 + rN * 0.65;
     } else if (matId == 11) {
-        // Blazing Explosion Fireball Core
         let flick = 0.75 + 0.55 * valueNoise(in.localPos.xy * 3.0 + vec2<f32>(t * 14.0, 0.0));
         emissive = mix(vec3<f32>(1.0, 0.28, 0.04), vec3<f32>(1.0, 0.92, 0.65), flick) * 3.6;
         albedo = vec3<f32>(0.0);
     } else if (matId == 13) {
-        // Pressurized Air-Vent Decompression Stream
         emissive = vec3<f32>(0.65, 0.88, 1.0) * (1.2 + 0.6 * sin(in.localPos.y * 1.5 - t * 24.0));
     }
 
-    // Interior Tunnel Strip Light Pool Illumination along Ship Spine
     let inShip = step(abs(in.localPos.x), 462.0) * step(abs(in.localPos.y), 20.5);
     let bayPhase = (fract((in.localPos.x + 460.0) / 23.0) - 0.5) * 23.0;
     let dLight = length(vec3<f32>(bayPhase, in.localPos.y * 0.55, in.localPos.z - 9.5));
@@ -369,9 +358,9 @@ fn fsMain(in : VertOut) -> @location(0) vec4<f32> {
     let denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
     let spec = (a2 / max(3.14159 * denom * denom, 0.0001) * F) / max(4.0 * NdotL * NdotV, 0.05);
 
-    let sunTint = select(vec3<f32>(0.96, 0.97, 1.0), vec3<f32>(1.0, 0.58, 0.28), envMode == 1);
+    let sunTint = mix(vec3<f32>(0.96, 0.97, 1.0), vec3<f32>(1.0, 0.62, 0.34), plasmaFactor);
     let sunCol = sunTint * u.skyZenith.w * sunShadow;
-    let ambCol = select(vec3<f32>(0.10, 0.14, 0.22), vec3<f32>(0.24, 0.13, 0.09), envMode == 1);
+    let ambCol = mix(vec3<f32>(0.10, 0.14, 0.22), vec3<f32>(0.24, 0.16, 0.14), atmo);
 
     var lit = albedo * (1.0 - metallic) * (sunCol * NdotL + ambCol + tunnelLight)
             + spec * sunCol * NdotL
@@ -384,14 +373,13 @@ fn fsMain(in : VertOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fsGlass(in : VertOut) -> @location(0) vec4<f32> {
-    // Translucent Panoramic Corridor Glass (lets Earth, Stars, Asteroids & Re-entry Plasma shine through!)
     let N = normalize(in.normal);
     let V = normalize(u.camPosTime.xyz - in.worldPos);
     let fresnel = pow(1.0 - abs(dot(N, V)), 3.2);
-    let flags = i32(round(u.sunDirFlags.w));
-    let envMode = flags & 7;
+    let atmo = clamp(u.sunDirFlags.w, 0.0, 1.0);
+    let plasmaFactor = smoothstep(0.05, 0.32, atmo) * (1.0 - smoothstep(0.62, 0.92, atmo));
     let edgeGlow = smoothstep(0.42, 0.49, max(abs(in.uv.x - 0.5), abs(in.uv.y - 0.5)));
-    let glassTint = select(vec3<f32>(0.25, 0.72, 0.96), vec3<f32>(1.0, 0.56, 0.24), envMode == 1);
+    let glassTint = mix(vec3<f32>(0.25, 0.72, 0.96), vec3<f32>(1.0, 0.56, 0.24), plasmaFactor);
     let col = mix(glassTint * 0.45, vec3<f32>(0.82, 0.94, 1.0), fresnel * 0.75 + edgeGlow * 0.35);
     let alpha = clamp(0.14 + fresnel * 0.42 + edgeGlow * 0.22, 0.12, 0.72);
     return vec4<f32>(col, alpha);
@@ -465,7 +453,10 @@ void main() {
         return;
     }
     float diff = max(dot(N, L), 0.18);
-    vec3 lit = vColor * diff * uSkyZenith.w * 0.75 + vColor * 0.22;
+    float atmo = clamp(uSunDirFlags.w, 0.0, 1.0);
+    float plasma = smoothstep(0.05, 0.32, atmo) * (1.0 - smoothstep(0.62, 0.92, atmo));
+    vec3 sunTint = mix(vec3(0.96, 0.97, 1.0), vec3(1.0, 0.58, 0.28), plasma);
+    vec3 lit = vColor * diff * sunTint * uSkyZenith.w * 0.75 + vColor * 0.22;
     fragColor = vec4(pow(clamp(lit, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), 1.0);
 }`;
 
@@ -717,26 +708,26 @@ export class Level2ShipRenderer
         }
     }
 
-    _envLighting(regime)
+    _envLighting(sim)
     {
-        if (regime === "space")
-        {
-            return {
-                envCode: 0,
-                sunDir: vNorm([0.62, -0.52, 0.44]),
-                horizon: [0.02, 0.04, 0.08],
-                zenith: [0.01, 0.015, 0.03],
-                exposure: 1.15,
-                sunIntensity: 2.9,
-            };
-        }
+        const atmo = Math.max(0.0, Math.min(1.0, sim.atmoDensity ?? 0.0));
+        const plasma = Math.max(0.0, Math.min(1.0, (atmo - 0.05) / 0.27)) * (1.0 - Math.max(0.0, Math.min(1.0, (atmo - 0.62) / 0.30)));
+        const tropo = Math.max(0.0, Math.min(1.0, (atmo - 0.55) / 0.42));
+
+        const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        let horizon = lerp3([0.02, 0.04, 0.08], [0.76, 0.34, 0.14], plasma);
+        horizon = lerp3(horizon, [0.56, 0.74, 0.92], tropo);
+
+        let zenith = lerp3([0.01, 0.015, 0.03], [0.16, 0.14, 0.24], plasma);
+        zenith = lerp3(zenith, [0.14, 0.32, 0.62], tropo);
+
         return {
-            envCode: 1,
-            sunDir: vNorm([0.56, -0.45, 0.36]),
-            horizon: [0.76, 0.34, 0.14],
-            zenith: [0.16, 0.14, 0.24],
-            exposure: 1.12,
-            sunIntensity: 2.7,
+            atmo,
+            sunDir: vNorm([0.62 - 0.06 * atmo, -0.52 + 0.07 * atmo, 0.44 - 0.08 * atmo]),
+            horizon,
+            zenith,
+            exposure: 1.15 - 0.04 * plasma + 0.03 * tropo,
+            sunIntensity: 2.9 - 0.2 * plasma + 0.15 * tropo,
         };
     }
 
@@ -751,7 +742,7 @@ export class Level2ShipRenderer
         const view = mat4LookAt(sim.camPos, target, [0, 0, 1]);
         const viewProj = mat4Mul(proj, view);
         const invViewProj = mat4Invert(viewProj);
-        const env = this._envLighting(sim.regime);
+        const env = this._envLighting(sim);
 
         const focusX = Math.max(-320.0, Math.min(320.0, sim.camPos[0]));
         const shadowTarget = [focusX, 0.0, 5.0];
@@ -770,7 +761,7 @@ export class Level2ShipRenderer
             fullArr.set(invViewProj, 16);
             fullArr.set(lightViewProj, 32);
             fullArr.set([sim.camPos[0], sim.camPos[1], sim.camPos[2], sim.timeSec], 48);
-            fullArr.set([env.sunDir[0], env.sunDir[1], env.sunDir[2], env.envCode], 52);
+            fullArr.set([env.sunDir[0], env.sunDir[1], env.sunDir[2], env.atmo], 52);
             fullArr.set([env.horizon[0], env.horizon[1], env.horizon[2], env.exposure], 56);
             fullArr.set([env.zenith[0], env.zenith[1], env.zenith[2], env.sunIntensity], 60);
             fullArr.set(sim.slotTransforms, 64);
@@ -885,7 +876,7 @@ export class Level2ShipRenderer
             gl.uniformMatrix4fv(gl.getUniformLocation(this.glProg, "uViewProj"), false, viewProj);
             gl.uniformMatrix4fv(gl.getUniformLocation(this.glProg, "uSlotTransforms[0]"), false, sim.slotTransforms);
             gl.uniform4f(gl.getUniformLocation(this.glProg, "uCamPosTime"), sim.camPos[0], sim.camPos[1], sim.camPos[2], sim.timeSec);
-            gl.uniform4f(gl.getUniformLocation(this.glProg, "uSunDirFlags"), env.sunDir[0], env.sunDir[1], env.sunDir[2], env.envCode);
+            gl.uniform4f(gl.getUniformLocation(this.glProg, "uSunDirFlags"), env.sunDir[0], env.sunDir[1], env.sunDir[2], env.atmo);
             gl.uniform4f(gl.getUniformLocation(this.glProg, "uSkyHorizon"), env.horizon[0], env.horizon[1], env.horizon[2], env.exposure);
             gl.uniform4f(gl.getUniformLocation(this.glProg, "uSkyZenith"), env.zenith[0], env.zenith[1], env.zenith[2], env.sunIntensity);
 
