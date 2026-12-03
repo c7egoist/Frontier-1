@@ -314,7 +314,7 @@ export class GameCentreEngine
         }
     }
 
-    stepAndRender(dtSec, kernel)
+    renderFrame(dtSec, kernel)
     {
         const canvas = this.canvas;
         const ctx = this.ctx;

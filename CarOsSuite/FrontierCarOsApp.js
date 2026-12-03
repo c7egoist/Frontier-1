@@ -16,6 +16,7 @@ import {
 import { ControlVehicleViewport } from "./ControlVehicleViewport.js";
 import { ParticleAtmosphere } from "./ParticleAtmosphere.js";
 import { NavigationMapRenderer, GameCentreEngine } from "./InteractiveCanvases.js";
+import { buildRichAppIconTile, SteerRadarCanvas, TpmsRingCanvas } from "./OsVisualCrafts.js";
 
 function escapeHtml(raw)
 {
@@ -26,32 +27,12 @@ function escapeHtml(raw)
         .replace(/"/g, "&quot;");
 }
 
-function buildAppIconSvg(appId)
-{
-    const icons = {
-        vehicle: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2.5-5h-9L5 12v5z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>`,
-        navigation: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>`,
-        messaging: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
-        games: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="16" cy="11" r="1"/><circle cx="18" cy="13" r="1"/></svg>`,
-        market: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`,
-        feed: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
-        display: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
-        tracktimer: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>`,
-        chargegrid: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
-        sentryvault: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
-        trailatlas: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>`,
-        zenithsky: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>`,
-        driftcoach: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 12l6-6"/></svg>`,
-    };
-    return icons[appId] ?? icons.vehicle;
-}
-
 function buildMagazineSvgArt(article)
 {
     const c = article.accent;
     if (article.id === "aero-sculpt")
     {
-        return `<svg viewBox="0 0 360 150" class="mag-art"><defs><linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c}" stop-opacity="0.35"/><stop offset="100%" stop-color="#131418" stop-opacity="0"/></linearGradient></defs><rect width="360" height="150" rx="12" fill="#0d0f14"/><path d="M18 98 C84 54, 178 44, 342 84" stroke="${c}" stroke-width="2" fill="none"/><path d="M18 112 C96 72, 194 64, 342 98" stroke="${c}" stroke-opacity="0.45" stroke-width="1.2" fill="none"/><path d="M62 108 Q112 72 194 74 L274 86 Q298 94 294 108 Z" fill="url(#gA)" stroke="rgba(255,255,255,0.4)" stroke-width="1.2"/><circle cx="114" cy="110" r="14" fill="#090a0d" stroke="${c}" stroke-width="1.6"/><circle cx="250" cy="110" r="14" fill="#090a0d" stroke="${c}" stroke-width="1.6"/></svg>`;
+        return `<svg viewBox="0 0 360 150" class="mag-art"><defs><linearGradient id="gA" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c}" stop-opacity="0.38"/><stop offset="100%" stop-color="#131418" stop-opacity="0"/></linearGradient></defs><rect width="360" height="150" rx="12" fill="#0d0f14"/><path d="M18 98 C84 54, 178 44, 342 84" stroke="${c}" stroke-width="2" fill="none"/><path d="M18 112 C96 72, 194 64, 342 98" stroke="${c}" stroke-opacity="0.45" stroke-width="1.2" fill="none"/><path d="M62 108 Q112 72 194 74 L274 86 Q298 94 294 108 Z" fill="url(#gA)" stroke="rgba(255,255,255,0.4)" stroke-width="1.2"/><circle cx="114" cy="110" r="14" fill="#090a0d" stroke="${c}" stroke-width="1.6"/><circle cx="250" cy="110" r="14" fill="#090a0d" stroke="${c}" stroke-width="1.6"/></svg>`;
     }
     if (article.id === "solid-state-800v")
     {
@@ -83,7 +64,8 @@ export class FrontierCarOsApplication
         this.viewport = new ControlVehicleViewport(this.vehicleCanvas);
         this.navRenderer = null;
         this.gameEngine = null;
-        this.lastRenderedKey = "";
+        this.steerRadar = null;
+        this.tpmsRing = null;
 
         this._bindGlobalEvents();
         this._renderShellBar();
@@ -91,9 +73,34 @@ export class FrontierCarOsApplication
         requestAnimationFrame((ms) => this._frameLoop(ms));
     }
 
+    _getAllGridApplications()
+    {
+        const k = this.kernel;
+        const otaBadge = k.ota.phase === "available" ? "1" : "";
+        const unreadMsg = k.chatThreads.reduce((acc, t) => acc + (t.unread || 0), 0);
+        const coreApps = [
+            { id: "vehicle",    title: "Vehicle",     badge: otaBadge },
+            { id: "navigation", title: "Navigation",  badge: "" },
+            { id: "messaging",  title: "Messaging",   badge: unreadMsg > 0 ? String(unreadMsg) : "" },
+            { id: "feed",       title: "Feed",        badge: "NEW" },
+            { id: "market",     title: "Play Store",  badge: "" },
+            { id: "games",      title: "Game Centre", badge: "" },
+            { id: "display",    title: "Display",     badge: "" },
+            { id: "ota",        title: "OTA Update",  badge: otaBadge },
+        ];
+        const utilityShortcuts = [
+            { id: "xray",       title: "X-Ray Lab",   badge: k.xrayEnabled ? "ON" : "" },
+            { id: "climate",    title: "Climate",     badge: `${Math.round(k.driverTempC)}°` },
+        ];
+        const installedExtras = MarketInstallableCatalog
+            .filter((a) => k.installedAppIds.has(a.id))
+            .map((a) => ({ id: a.id, title: a.title, badge: "" }));
+
+        return [...coreApps, ...utilityShortcuts, ...installedExtras];
+    }
+
     _bindGlobalEvents()
     {
-        // Top car/OS switcher + global shared quick controls
         this.shellBarEl.addEventListener("click", (ev) => {
             const btn = ev.target.closest("[data-shell-act]");
             if (!btn) return;
@@ -102,10 +109,11 @@ export class FrontierCarOsApplication
             {
                 this.kernel.selectVehicleProfile(btn.dataset.car);
                 this.kernel.activeAppId = "home";
+                this.kernel.homePageIndex = 0;
+                this.kernel.openFolderId = null;
                 this.kernel.launcherOpen = false;
                 this.kernel.lockMode = "unlocked";
-                const accentHex = this.kernel.getActiveAccent().hex;
-                this.particles.emitBurst(0.5, 0.5, accentHex, 34);
+                this.particles.emitBurst(0.5, 0.5, this.kernel.getActiveAccent().hex, 36);
                 this._renderShellBar();
                 this._renderOsInterface(true);
             }
@@ -133,14 +141,13 @@ export class FrontierCarOsApplication
             }
         });
 
-        // Interactive 3D orbit drag & paint-drop directly on the WebGL canvas or transparent center
         let dragging = false;
         let dragMoved = false;
         let lastX = 0;
         let lastY = 0;
 
         this.bezelEl.addEventListener("pointerdown", (ev) => {
-            if (ev.target.closest("button, input, textarea, select, [data-act], .interactive-card")) return;
+            if (ev.target.closest("button, input, textarea, select, [data-act], .interactive-card, .pin-3d-tag, .scrollable")) return;
             dragging = true;
             dragMoved = false;
             lastX = ev.clientX;
@@ -178,7 +185,6 @@ export class FrontierCarOsApplication
             this.kernel.orbitZoomOffset = Math.max(-2.2, Math.min(3.5, this.kernel.orbitZoomOffset + ev.deltaY * 0.003));
         }, { passive: false });
 
-        // Keyboard controls for Game Centre
         window.addEventListener("keydown", (ev) => {
             if (this.kernel.activeAppId !== "games" || !this.gameEngine) return;
             if (ev.key === "ArrowLeft" || ev.key === "a" || ev.key === "A") this.gameEngine.triggerInput("left");
@@ -194,7 +200,6 @@ export class FrontierCarOsApplication
             }
         });
 
-        // Delegated UI events inside OS screen
         this.uiOverlayEl.addEventListener("click", (ev) => this._handleUiClick(ev));
         this.uiOverlayEl.addEventListener("input", (ev) => this._handleUiInput(ev));
     }
@@ -205,6 +210,38 @@ export class FrontierCarOsApplication
         const nx = Math.max(0.05, Math.min(0.95, (ev.clientX - rect.left) / rect.width));
         const ny = Math.max(0.05, Math.min(0.95, (ev.clientY - rect.top) / rect.height));
         this.particles.emitBurst(nx, ny, this.kernel.getActiveAccent().hex, 16);
+    }
+
+    _openApplicationById(id)
+    {
+        this.kernel.launcherOpen = false;
+        this.kernel.controlDrawerOpen = false;
+        this.kernel.openFolderId = null;
+
+        if (id === "ota")
+        {
+            this.kernel.activeAppId = "vehicle";
+            this.kernel.vehicleSubTab = "ota";
+        }
+        else if (id === "xray")
+        {
+            this.kernel.xrayEnabled = true;
+            this.kernel.activeAppId = "vehicle";
+            this.kernel.vehicleSubTab = "xray";
+        }
+        else if (id === "climate")
+        {
+            this.kernel.controlDrawerOpen = true;
+        }
+        else if (CoreApplicationList.some((a) => a.id === id))
+        {
+            this.kernel.activeAppId = id;
+        }
+        else
+        {
+            this.kernel.selectedMarketAppId = id;
+            this.kernel.activeAppId = "installed-applet";
+        }
     }
 
     _handleUiClick(ev)
@@ -222,19 +259,30 @@ export class FrontierCarOsApplication
         }
         if (act === "open-app")
         {
-            const id = el.dataset.app;
-            this.kernel.launcherOpen = false;
-            this.kernel.controlDrawerOpen = false;
-            if (CoreApplicationList.some((a) => a.id === id))
-            {
-                this.kernel.activeAppId = id;
-            }
-            else
-            {
-                // Dynamically installed Play Store app opens its live telemetry/utility applet
-                this.kernel.selectedMarketAppId = id;
-                this.kernel.activeAppId = "installed-applet";
-            }
+            this._openApplicationById(el.dataset.app);
+            this._renderOsInterface(true);
+        }
+        else if (act === "home-page")
+        {
+            this.kernel.homePageIndex = Number(el.dataset.page);
+            this._renderOsInterface(true);
+        }
+        else if (act === "open-folder")
+        {
+            this.kernel.openFolderId = this.kernel.openFolderId === el.dataset.folder ? null : el.dataset.folder;
+            this._renderOsInterface(true);
+        }
+        else if (act === "close-folder")
+        {
+            this.kernel.openFolderId = null;
+            this._renderOsInterface(true);
+        }
+        else if (act === "pin-wheel")
+        {
+            this.kernel.selectedTyreIndex = Number(el.dataset.idx);
+            this.kernel.activeAppId = "vehicle";
+            this.kernel.vehicleSubTab = "xray";
+            this.kernel.xrayEnabled = true;
             this._renderOsInterface(true);
         }
         else if (act === "go-home")
@@ -242,6 +290,7 @@ export class FrontierCarOsApplication
             this.kernel.activeAppId = "home";
             this.kernel.launcherOpen = false;
             this.kernel.controlDrawerOpen = false;
+            this.kernel.openFolderId = null;
             this._renderOsInterface(true);
         }
         else if (act === "toggle-launcher")
@@ -500,10 +549,6 @@ export class FrontierCarOsApplication
             const lbl = this.uiOverlayEl.querySelector("#rear-steer-readout");
             if (lbl) lbl.textContent = `${this.kernel.rearSteerDeg > 0 ? "+" : ""}${this.kernel.rearSteerDeg} deg`;
         }
-        else if (act === "xray-slider")
-        {
-            this.kernel.xrayCutawayX = Number(el.value);
-        }
         else if (act === "particle-slider")
         {
             this.kernel.particleIntensity01 = Number(el.value) / 100.0;
@@ -554,7 +599,7 @@ export class FrontierCarOsApplication
         `;
     }
 
-    _renderOsInterface(force = false)
+    _renderOsInterface()
     {
         const k = this.kernel;
         const profile = k.getActiveProfile();
@@ -574,6 +619,8 @@ export class FrontierCarOsApplication
             `;
             this.navRenderer = null;
             this.gameEngine = null;
+            this.steerRadar = null;
+            this.tpmsRing = null;
             return;
         }
 
@@ -592,6 +639,8 @@ export class FrontierCarOsApplication
             `;
             this.navRenderer = null;
             this.gameEngine = null;
+            this.steerRadar = null;
+            this.tpmsRing = null;
             return;
         }
 
@@ -600,10 +649,13 @@ export class FrontierCarOsApplication
         const mainBody = this._buildActiveScreenHtml(profile);
         const launcherOverlay = k.launcherOpen ? this._buildLauncherGridHtml(profile) : "";
         const drawerOverlay = k.controlDrawerOpen ? this._buildControlShadeHtml(profile) : "";
+        const showPins = k.activeAppId === "home" || (k.activeAppId === "vehicle" && (k.vehicleSubTab === "xray" || k.vehicleSubTab === "doors"));
+        const pinOverlay = showPins ? this._build3dCalloutLayerHtml() : "";
 
         this.uiOverlayEl.innerHTML = `
             ${statusBar}
             <div class="os-stage-content ${k.activeAppId === "home" ? "home-transparent" : "app-surface"}">
+                ${pinOverlay}
                 ${mainBody}
             </div>
             ${dockBar}
@@ -611,9 +663,14 @@ export class FrontierCarOsApplication
             ${drawerOverlay}
         `;
 
-        // Wire interactive Canvas sub-apps if mounted
         const navCanvas = this.uiOverlayEl.querySelector("#nav-map-canvas");
         this.navRenderer = navCanvas ? new NavigationMapRenderer(navCanvas) : null;
+
+        const radarCanvas = this.uiOverlayEl.querySelector("#aero-steer-radar-canvas");
+        this.steerRadar = radarCanvas ? new SteerRadarCanvas(radarCanvas) : null;
+
+        const tpmsCanvas = this.uiOverlayEl.querySelector("#terra-tpms-ring-canvas");
+        this.tpmsRing = tpmsCanvas ? new TpmsRingCanvas(tpmsCanvas) : null;
 
         const gameCanvas = this.uiOverlayEl.querySelector("#game-centre-canvas");
         if (gameCanvas)
@@ -633,10 +690,35 @@ export class FrontierCarOsApplication
         }
     }
 
+    _build3dCalloutLayerHtml()
+    {
+        const k = this.kernel;
+        const wheelPins = ["FL", "FR", "RL", "RR"].map((lbl, idx) => `
+            <button class="pin-3d-tag" id="pin-3d-${lbl}" data-act="pin-wheel" data-idx="${idx}" title="Inspect ${lbl} Tyre">
+                <span class="pin-dot"></span>
+                <span class="pin-txt"><b>${lbl}</b> ${k.tyreBar[idx].toFixed(1)} bar</span>
+            </button>
+        `).join("");
+
+        return `
+            <div class="callout-3d-layer" id="callout-3d-layer">
+                ${wheelPins}
+                <button class="pin-3d-tag latch" id="pin-3d-frunk" data-act="toggle-frunk">
+                    <span class="pin-dot"></span>
+                    <span class="pin-txt">Frunk: ${k.frunkOpen ? "OPEN" : "Shut"}</span>
+                </button>
+                <button class="pin-3d-tag latch" id="pin-3d-tailgate" data-act="toggle-tailgate">
+                    <span class="pin-dot"></span>
+                    <span class="pin-txt">Tailgate: ${k.tailgateOpen ? "OPEN" : "Shut"}</span>
+                </button>
+            </div>
+        `;
+    }
+
     _buildStatusHeaderHtml(profile)
     {
         const k = this.kernel;
-        const otaAlert = k.ota.phase === "available" ? `<span class="status-ota-pill" data-act="open-app" data-app="vehicle">OTA v${k.ota.availableVersion}</span>` : "";
+        const otaAlert = k.ota.phase === "available" ? `<span class="status-ota-pill" data-act="open-app" data-app="ota">OTA v${k.ota.availableVersion}</span>` : "";
         return `
             <header class="os-status-bar">
                 <div class="sb-left">
@@ -690,8 +772,7 @@ export class FrontierCarOsApplication
                     </button>
                     ${quickApps.map((a) => `
                         <button class="dock-btn ${k.activeAppId === a.id && !k.launcherOpen ? "active" : ""}" data-act="open-app" data-app="${a.id}" title="${a.label}">
-                            <span class="dock-svg">${buildAppIconSvg(a.id)}</span>
-                            <span class="dock-lbl">${a.label}</span>
+                            <span class="dock-mini-icon">${buildRichAppIconTile(a.id, "", "", profile.osId)}</span>
                         </button>
                     `).join("")}
                     <button class="dock-btn ${k.launcherOpen ? "active" : ""}" data-act="toggle-launcher" title="All Apps">
@@ -729,20 +810,43 @@ export class FrontierCarOsApplication
         return "";
     }
 
+    _buildHomeAppGridPanelHtml(osId, titleLabel, perPage = 8)
+    {
+        const k = this.kernel;
+        const allApps = this._getAllGridApplications();
+        const totalPages = Math.max(1, Math.ceil(allApps.length / perPage));
+        const page = Math.min(k.homePageIndex, totalPages - 1);
+        const slice = allApps.slice(page * perPage, page * perPage + perPage);
+
+        return `
+            <div class="home-appgrid-panel grid-${osId}">
+                <div class="appgrid-header">
+                    <span class="card-kicker">${escapeHtml(titleLabel)}</span>
+                    <div class="appgrid-pager">
+                        ${Array.from({ length: totalPages }, (_, i) => `
+                            <button class="pager-dot ${i === page ? "active" : ""}" data-act="home-page" data-page="${i}" title="Page ${i + 1}"></button>
+                        `).join("")}
+                    </div>
+                </div>
+                <div class="home-appgrid-cells">
+                    ${slice.map((app) => `
+                        <button class="grid-squircle-btn" data-act="open-app" data-app="${app.id}">
+                            ${buildRichAppIconTile(app.id, app.title, app.badge, osId)}
+                        </button>
+                    `).join("")}
+                </div>
+            </div>
+        `;
+    }
+
     // --------------------------------------------------------------------------------------------------------
-    // HOME 1: AERO // HYPEROS (Inspired by 0f40180f + f4a32b90 — Steer-Arc Radar, Segmented Speed/RPM, Left Rail)
+    // HOME 1: AERO // HYPEROS (Steer-Arc Concentric Radar + Telemetry Rail + Prominent 4x2 ARUI App Grid)
     // --------------------------------------------------------------------------------------------------------
     _buildAeroHomeHtml()
     {
         const k = this.kernel;
-        const speedTicks = Array.from({ length: 18 }, (_, i) => {
-            const on = (k.speedKph / 160) * 18 > i;
-            return `<i class="${on ? "on" : ""}"></i>`;
-        }).join("");
-        const rpmTicks = Array.from({ length: 18 }, (_, i) => {
-            const on = (k.rpm / 7500) * 18 > i;
-            return `<i class="${on ? "on" : ""}"></i>`;
-        }).join("");
+        const speedTicks = Array.from({ length: 18 }, (_, i) => `<i class="${(k.speedKph / 160) * 18 > i ? "on" : ""}"></i>`).join("");
+        const rpmTicks = Array.from({ length: 18 }, (_, i) => `<i class="${(k.rpm / 7500) * 18 > i ? "on" : ""}"></i>`).join("");
 
         return `
             <div class="aero-home">
@@ -760,26 +864,20 @@ export class FrontierCarOsApplication
                         <button class="ui-pill" data-act="set-drive" data-profile="${k.driveProfile === "Track" ? "Sport" : "Track"}">
                             Mode: ${k.driveProfile}
                         </button>
-                        <button class="ui-pill" data-act="open-app" data-app="vehicle">Configure & OTA →</button>
+                        <button class="ui-pill" data-act="toggle-overhead">${k.overheadView ? "3/4 View" : "Overhead"}</button>
                     </div>
                 </div>
 
                 <div class="aero-steer-arc">
-                    <div class="arc-ring"></div>
-                    <div class="arc-steer-pill">STEER ${k.frontSteerDeg >= 0 ? "+" : ""}${Math.round(k.frontSteerDeg)}°</div>
-                    <div class="arc-drag-hint">Drag 360°  |  Scroll Zoom</div>
+                    <canvas id="aero-steer-radar-canvas" class="aero-radar-canvas"></canvas>
                 </div>
 
-                <div class="aero-right-cards">
+                <div class="aero-right-column">
+                    ${this._buildHomeAppGridPanelHtml("aero", "COCKPIT APPS", 8)}
                     <div class="mini-hud-card interactive-card" data-act="open-app" data-app="navigation">
                         <span class="card-kicker">ROUTE CORRIDOR</span>
                         <strong>${escapeHtml(NavigationDestinations[k.navRouteIndex].title)}</strong>
                         <small>${NavigationDestinations[k.navRouteIndex].etaMin} min  |  ${NavigationDestinations[k.navRouteIndex].distanceKm} km</small>
-                    </div>
-                    <div class="mini-hud-card interactive-card" data-act="open-app" data-app="feed">
-                        <span class="card-kicker">MAGAZINE FEED</span>
-                        <strong>${escapeHtml(MagazineIssueArticles[0].title.slice(0, 38))}...</strong>
-                        <small>Issue 14  |  Tap to read</small>
                     </div>
                 </div>
 
@@ -789,7 +887,7 @@ export class FrontierCarOsApplication
                         <span class="seg-unit">KM/H</span>
                         <div class="seg-bars">${speedTicks}</div>
                     </div>
-                    <div class="heading-pill">${Math.round(k.headingDeg)}° SE</div>
+                    <div class="heading-pill">${Math.round(k.headingDeg)}° SE  |  Drag 360°</div>
                     <div class="seg-gauge right">
                         <div class="seg-bars">${rpmTicks}</div>
                         <span class="seg-unit">RPM</span>
@@ -801,11 +899,35 @@ export class FrontierCarOsApplication
     }
 
     // --------------------------------------------------------------------------------------------------------
-    // HOME 2: MONOLITH // STUDIO OS (Inspired by 3c28ff11 + 1487924d + d110b0fe + 4fc83145 — Minimal Bento)
+    // HOME 2: MONOLITH // STUDIO OS (Minimalist Bento Widgets + Grouped 2x2 App Folders + Multi-Page App Grid)
     // --------------------------------------------------------------------------------------------------------
     _buildMonolithHomeHtml()
     {
         const k = this.kernel;
+        const folders = [
+            { id: "drive", title: "Drive Suite", apps: ["vehicle", "navigation", "xray", "ota"] },
+            { id: "cabin", title: "Cabin Media", apps: ["feed", "games", "messaging", "market"] },
+        ];
+        const openFolder = folders.find((f) => f.id === k.openFolderId);
+
+        const folderPopupHtml = openFolder ? `
+            <div class="folder-modal-backdrop" data-act="close-folder">
+                <div class="folder-modal-card" onclick="event.stopPropagation()">
+                    <div class="folder-modal-head">
+                        <strong>${escapeHtml(openFolder.title)}</strong>
+                        <button class="ui-pill" data-act="close-folder">✕</button>
+                    </div>
+                    <div class="folder-modal-grid">
+                        ${openFolder.apps.map((aid) => `
+                            <button class="grid-squircle-btn" data-act="open-app" data-app="${aid}">
+                                ${buildRichAppIconTile(aid, aid.toUpperCase(), "", "monolith")}
+                            </button>
+                        `).join("")}
+                    </div>
+                </div>
+            </div>
+        ` : "";
+
         return `
             <div class="monolith-home">
                 <div class="mono-left-col">
@@ -829,22 +951,7 @@ export class FrontierCarOsApplication
                     </div>
 
                     <div class="mono-card">
-                        <div class="mono-card-top"><span>Cabin & Storage</span><span>58.9 / 128 GB</span></div>
-                        <div class="mono-dual-bars">
-                            <div><label>Telemetry</label><div class="slim-bar"><i style="width:46%"></i></div></div>
-                            <div><label>OTA Cache</label><div class="slim-bar"><i style="width:32%"></i></div></div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="mono-right-col">
-                    <div class="mono-search-pill interactive-card" data-act="toggle-launcher">
-                        <span>Search apps, vehicle controls & Feed</span>
-                        <span class="mono-g-dot"></span>
-                    </div>
-
-                    <div class="mono-card">
-                        <div class="mono-card-top"><span>Quick Access</span><span>${k.doorsLocked ? "Locked" : "Ready"}</span></div>
+                        <div class="mono-card-top"><span>Quick Vehicle</span><span>${k.doorsLocked ? "Locked" : "Ready"}</span></div>
                         <div class="mono-action-grid">
                             <button class="mono-tile ${k.honkPulseSec > 0 ? "lit" : ""}" data-act="honk">Honk</button>
                             <button class="mono-tile ${k.summonActive ? "lit" : ""}" data-act="toggle-summon">Summon</button>
@@ -853,20 +960,39 @@ export class FrontierCarOsApplication
                         </div>
                     </div>
 
-                    <div class="mono-card interactive-card" data-act="open-app" data-app="vehicle">
-                        <div class="mono-card-top"><span>Vehicle & OTA Firmware</span><span>v${k.ota.currentVersion}</span></div>
+                    <div class="mono-folder-row">
+                        ${folders.map((f) => `
+                            <button class="mono-folder-card" data-act="open-folder" data-folder="${f.id}">
+                                <div class="folder-2x2">
+                                    ${f.apps.map((aid) => `<span class="mini-sq">${buildRichAppIconTile(aid, "", "", "monolith")}</span>`).join("")}
+                                </div>
+                                <span class="folder-lbl">${escapeHtml(f.title)}</span>
+                            </button>
+                        `).join("")}
+                    </div>
+                </div>
+
+                <div class="mono-right-col">
+                    <div class="mono-search-pill interactive-card" data-act="toggle-launcher">
+                        <span>Search apps, vehicle & Feed</span>
+                        <span class="mono-g-dot"></span>
+                    </div>
+                    ${this._buildHomeAppGridPanelHtml("monolith", "STUDIO APPS", 8)}
+                    <div class="mono-card interactive-card" data-act="open-app" data-app="ota">
+                        <div class="mono-card-top"><span>Firmware Status</span><span>v${k.ota.currentVersion}</span></div>
                         <div class="mono-agenda-list">
-                            <div><i class="dot c1"></i><span>${k.ota.phase === "available" ? `Update v${k.ota.availableVersion} ready` : "Firmware verified"}</span></div>
-                            <div><i class="dot c2"></i><span>${escapeHtml(k.getActivePaint().label)} finish active</span></div>
+                            <div><i class="dot c1"></i><span>${k.ota.phase === "available" ? `OTA v${k.ota.availableVersion} staged` : "All ECUs verified"}</span></div>
+                            <div><i class="dot c2"></i><span>${escapeHtml(k.getActivePaint().label)} finish</span></div>
                         </div>
                     </div>
                 </div>
+                ${folderPopupHtml}
             </div>
         `;
     }
 
     // --------------------------------------------------------------------------------------------------------
-    // HOME 3: TERRA // EXPEDITION OS (Inspired by 7beb2bfb + ea7d9a5c + 1464f9fd — Clinometer Ring + 4x4i + TPMS)
+    // HOME 3: TERRA // EXPEDITION OS (Clinometers + Radial TPMS Ring Canvas + Tactical App Grid)
     // --------------------------------------------------------------------------------------------------------
     _buildTerraHomeHtml()
     {
@@ -874,23 +1000,29 @@ export class FrontierCarOsApplication
         return `
             <div class="terra-home">
                 <div class="terra-left-col">
-                    <div class="terra-clino-card">
-                        <span class="card-kicker">PITCH</span>
-                        <strong class="clino-deg">${k.pitchDeg.toFixed(1)}°</strong>
-                        <div class="clino-line" style="transform: rotate(${k.pitchDeg * 2}deg)"></div>
-                    </div>
-                    <div class="terra-clino-card">
-                        <span class="card-kicker">ROLL</span>
-                        <strong class="clino-deg">${k.rollDeg.toFixed(1)}°</strong>
-                        <div class="clino-line" style="transform: rotate(${k.rollDeg * 2}deg)"></div>
+                    <div class="terra-clino-pair">
+                        <div class="terra-clino-card">
+                            <span class="card-kicker">PITCH</span>
+                            <strong class="clino-deg">${k.pitchDeg.toFixed(1)}°</strong>
+                            <div class="clino-line" style="transform: rotate(${k.pitchDeg * 2}deg)"></div>
+                        </div>
+                        <div class="terra-clino-card">
+                            <span class="card-kicker">ROLL</span>
+                            <strong class="clino-deg">${k.rollDeg.toFixed(1)}°</strong>
+                            <div class="clino-line" style="transform: rotate(${k.rollDeg * 2}deg)"></div>
+                        </div>
                     </div>
                     <div class="terra-diff-card">
-                        <span class="card-kicker">4X4i TORQUE SPLIT</span>
+                        <span class="card-kicker">4X4i TORQUE & CLEARANCE</span>
                         <div class="diff-pills">
                             <span class="diff-badge">FRONT: VECTOR</span>
                             <span class="diff-badge">REAR: LOCKED</span>
                             <span class="diff-badge">LIFT: ${k.rideHeightMm > 0 ? "+" : ""}${k.rideHeightMm} mm</span>
                         </div>
+                    </div>
+                    <div class="terra-tpms-ring-card interactive-card" data-act="open-app" data-app="xray">
+                        <span class="card-kicker">RADIAL TPMS QUAD</span>
+                        <canvas id="terra-tpms-ring-canvas" class="terra-tpms-canvas"></canvas>
                     </div>
                 </div>
 
@@ -901,23 +1033,14 @@ export class FrontierCarOsApplication
                 </div>
 
                 <div class="terra-right-col">
-                    <div class="terra-tpms-card interactive-card" data-act="open-app" data-app="vehicle">
-                        <span class="card-kicker">TPMS QUAD RING</span>
-                        <div class="tpms-mini-grid">
-                            ${["FL", "FR", "RL", "RR"].map((lbl, idx) => {
-                                const bar = k.tyreBar[idx];
-                                const warn = bar < 2.1 || bar > 2.9;
-                                return `<div class="tpms-mini-cell ${warn ? "warn" : ""}"><span>${lbl}</span><strong>${bar.toFixed(1)}</strong></div>`;
-                            }).join("")}
-                        </div>
-                    </div>
+                    ${this._buildHomeAppGridPanelHtml("terra", "EXPEDITION APPS", 8)}
                     <div class="terra-tabs-stack">
                         <button class="ui-pill ${k.overheadView ? "lit" : ""}" data-act="toggle-overhead">Overhead View</button>
                         <button class="ui-pill ${k.xrayEnabled ? "lit" : ""}" data-act="toggle-xray">Chassis X-Ray</button>
                         <button class="ui-pill" data-act="set-ride" data-mm="${k.rideHeightMm >= 40 ? 0 : 48}">
-                            Portal Lift: ${k.rideHeightMm >= 40 ? "MAX +48" : "Standard"}
+                            Portal Lift: ${k.rideHeightMm >= 40 ? "MAX +48" : "Std"}
                         </button>
-                        <button class="ui-pill" data-act="open-app" data-app="vehicle">Full Vehicle Lab →</button>
+                        <button class="ui-pill" data-act="open-app" data-app="vehicle">Vehicle Lab →</button>
                     </div>
                 </div>
             </div>
@@ -1037,7 +1160,6 @@ export class FrontierCarOsApplication
         }
         else
         {
-            // OTA Software & Firmware Updates
             const ota = k.ota;
             const pct = Math.round(ota.progress01 * 100);
             const phaseLabel = {
@@ -1083,8 +1205,8 @@ export class FrontierCarOsApplication
                     <div class="panel-body">${panelHtml}</div>
                 </aside>
                 <div class="vehicle-3d-caption">
-                    <span>${escapeHtml(k.getActivePaint().label)}  |  ${k.xrayEnabled ? "X-Ray Active" : "Studio Orbit"}</span>
-                    <small>${k.vehicleSubTab === "paint" ? "Click 3D body to drop paint wave" : "Drag to orbit 360°"}</small>
+                    <span>${escapeHtml(k.getActivePaint().label)}  |  ${k.xrayEnabled ? "X-Ray Powertrain Active" : "Studio Orbit"}</span>
+                    <small>${k.vehicleSubTab === "paint" ? "Click 3D body to drop paint wave" : "Drag 360°  |  Scroll to Zoom"}</small>
                 </div>
             </div>
         `;
@@ -1247,6 +1369,7 @@ export class FrontierCarOsApplication
     _buildPlayStoreHtml()
     {
         const k = this.kernel;
+        const osId = k.getActiveProfile().osId;
         const cats = ["All", "Driving", "Utilities", "Games"];
         const q = (k.marketSearchQuery || "").toLowerCase();
         const filtered = MarketInstallableCatalog.filter((a) =>
@@ -1298,9 +1421,7 @@ export class FrontierCarOsApplication
                         return `
                             <div class="market-card">
                                 <div class="market-card-top">
-                                    <span class="app-badge-box" style="background:${app.color}22; color:${app.color}; border-color:${app.color}55">
-                                        ${buildAppIconSvg(app.id)}
-                                    </span>
+                                    <span class="mkt-icon-wrap">${buildRichAppIconTile(app.id, "", "", osId)}</span>
                                     <div>
                                         <strong>${escapeHtml(app.title)}</strong>
                                         <small>${escapeHtml(app.developer)}  |  ★ ${app.rating}</small>
@@ -1448,6 +1569,7 @@ export class FrontierCarOsApplication
     _buildInstalledAppletHtml()
     {
         const k = this.kernel;
+        const osId = k.getActiveProfile().osId;
         const app = MarketInstallableCatalog.find((a) => a.id === k.selectedMarketAppId) ?? MarketInstallableCatalog[0];
         return `
             <div class="display-shell">
@@ -1459,9 +1581,7 @@ export class FrontierCarOsApplication
                     </div>
                 </div>
                 <div class="installed-applet-card">
-                    <span class="app-badge-box lg" style="background:${app.color}22; color:${app.color}; border-color:${app.color}55">
-                        ${buildAppIconSvg(app.id)}
-                    </span>
+                    <span class="mkt-icon-wrap lg">${buildRichAppIconTile(app.id, "", "", osId)}</span>
                     <h3>${escapeHtml(app.title)} Active</h3>
                     <p>${escapeHtml(app.summary)}</p>
                     <div class="applet-telemetry">
@@ -1477,29 +1597,21 @@ export class FrontierCarOsApplication
     }
 
     // --------------------------------------------------------------------------------------------------------
-    // LAUNCHER DRAWER & CONTROL SHADE OVERLAYS
+    // FULL-SCREEN APP GRID LAUNCHER DRAWER & CONTROL SHADE
     // --------------------------------------------------------------------------------------------------------
     _buildLauncherGridHtml(profile)
     {
-        const k = this.kernel;
-        const installedExtras = MarketInstallableCatalog.filter((a) => k.installedAppIds.has(a.id));
-        const combined = [
-            ...CoreApplicationList,
-            ...installedExtras.map((a) => ({ id: a.id, title: a.title, subtitle: a.category, color: a.color })),
-        ];
+        const combined = this._getAllGridApplications();
         return `
             <div class="launcher-overlay">
                 <div class="launcher-head">
-                    <span>${escapeHtml(profile.osName)}  //  Applications</span>
+                    <span>${escapeHtml(profile.osName)}  //  App Drawer</span>
                     <button class="ui-pill" data-act="toggle-launcher">Close ✕</button>
                 </div>
                 <div class="launcher-grid">
                     ${combined.map((app) => `
-                        <button class="app-squircle-tile" data-act="open-app" data-app="${app.id}">
-                            <span class="squircle-icon" style="background:linear-gradient(155deg, ${app.color}33, #181a22); border-color:${app.color}55; color:${app.color}">
-                                ${buildAppIconSvg(app.id)}
-                            </span>
-                            <span class="squircle-lbl">${escapeHtml(app.title)}</span>
+                        <button class="grid-squircle-btn launcher-cell" data-act="open-app" data-app="${app.id}">
+                            ${buildRichAppIconTile(app.id, app.title, app.badge, profile.osId)}
                         </button>
                     `).join("")}
                 </div>
@@ -1530,6 +1642,40 @@ export class FrontierCarOsApplication
         `;
     }
 
+    _sync3dCalloutPositions()
+    {
+        const layer = this.uiOverlayEl.querySelector("#callout-3d-layer");
+        if (!layer) return;
+        const anchors = this.viewport.projectedAnchors;
+        const stage = this.uiOverlayEl.querySelector(".os-stage-content");
+        if (!stage) return;
+
+        const rect = stage.getBoundingClientRect();
+        const map = {
+            FL: "pin-3d-FL",
+            FR: "pin-3d-FR",
+            RL: "pin-3d-RL",
+            RR: "pin-3d-RR",
+            frunk: "pin-3d-frunk",
+            tailgate: "pin-3d-tailgate",
+        };
+        for (const [key, domId] of Object.entries(map))
+        {
+            const el = layer.querySelector(`#${domId}`);
+            const a = anchors[key];
+            if (!el || !a || !a.visible)
+            {
+                if (el) el.style.opacity = "0";
+                continue;
+            }
+            // Convert bezel normalized (0..1) into stage-relative px
+            const px = a.nx * rect.width;
+            const py = (a.ny - 0.05) * rect.height;
+            el.style.opacity = "1";
+            el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        }
+    }
+
     _frameLoop(nowMs)
     {
         const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) * 0.001));
@@ -1540,9 +1686,11 @@ export class FrontierCarOsApplication
         this.viewport.renderFrame(dtSec, this.kernel);
 
         if (this.navRenderer) this.navRenderer.renderFrame(dtSec, this.kernel);
-        if (this.gameEngine) this.gameEngine.stepAndRender(dtSec, this.kernel);
+        if (this.steerRadar) this.steerRadar.renderFrame(this.kernel);
+        if (this.tpmsRing) this.tpmsRing.renderFrame(this.kernel);
+        if (this.gameEngine) this.gameEngine.renderFrame(dtSec, this.kernel);
+        this._sync3dCalloutPositions();
 
-        // Live lightweight DOM telemetry updates (no full re-render flicker!)
         this.liveUiTickAccumulator += dtSec;
         if (this.liveUiTickAccumulator >= 0.12)
         {
@@ -1559,11 +1707,10 @@ export class FrontierCarOsApplication
             const aeroPwr = this.uiOverlayEl.querySelector("#aero-pwr-val");
             if (aeroPwr) aeroPwr.textContent = `${Math.round(this.kernel.powerKw)} kW`;
 
-            // Re-render OTA/Market progress bars cleanly when actively downloading
             const otaActive = this.kernel.activeAppId === "vehicle" && this.kernel.vehicleSubTab === "ota" &&
                 (this.kernel.ota.phase === "downloading" || this.kernel.ota.phase === "verifying" || this.kernel.ota.phase === "installing");
             const mktActive = this.kernel.activeAppId === "market" && Object.keys(this.kernel.marketDownloading).length > 0;
-            if (otaActive || mktActive) this._renderOsInterface(true);
+            if (otaActive || mktActive) this._renderOsInterface();
         }
 
         requestAnimationFrame((ms) => this._frameLoop(ms));

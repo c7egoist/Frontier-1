@@ -196,10 +196,69 @@ html, body {
 }
 .dock-btn:hover { background: rgba(255,255,255,0.06); color: #f8fafc; }
 .dock-btn.active { background: rgba(255,255,255,0.09); border-color: rgba(255,255,255,0.14); color: #ffffff; }
-.dock-svg svg { width: 14px; height: 14px; display: block; }
+.dock-mini-icon .rich-squircle { width: 22px; height: 22px; border-radius: 6px; border-width: 1px; box-shadow: none !important; }
+.dock-mini-icon .rich-squircle-svg { width: 13px; height: 13px; }
+.dock-mini-icon .icon-corner-badge { display: none; }
 .dock-dot-home { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; display: block; }
 .dock-grid-9 { display: grid; grid-template-columns: repeat(3, 3px); gap: 2px; }
 .dock-grid-9 i { width: 3px; height: 3px; border-radius: 1px; background: currentColor; display: block; }
+
+/* ============ RICH MULTI-LAYERED APP GRID & ICONS (ARUI + iOS7 + ONEUI) ============ */
+.home-appgrid-panel {
+    padding: 10px 12px; border-radius: 14px;
+    background: rgba(15, 16, 22, 0.84); border: 1px solid var(--border-hair); backdrop-filter: blur(14px);
+    display: flex; flex-direction: column; gap: 8px;
+}
+.home-appgrid-panel.grid-monolith { background: rgba(17, 18, 22, 0.90); }
+.home-appgrid-panel.grid-terra { background: rgba(12, 18, 16, 0.86); border-color: rgba(46, 219, 160, 0.22); }
+.appgrid-header { display: flex; align-items: center; justify-content: space-between; }
+.appgrid-header .card-kicker { margin-bottom: 0; }
+.appgrid-pager { display: flex; align-items: center; gap: 6px; }
+.pager-dot {
+    width: 7px; height: 7px; padding: 0; border-radius: 999px; border: none;
+    background: rgba(255,255,255,0.20); cursor: pointer; transition: all 140ms ease;
+}
+.pager-dot.active { width: 18px; background: var(--accent); }
+.home-appgrid-cells { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px 6px; }
+.grid-squircle-btn {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 2px; background: transparent; border: none; color: #e2e8f0; font: inherit; cursor: pointer;
+}
+.rich-squircle {
+    position: relative; width: 42px; height: 42px; border-radius: 12px; border: 1px solid;
+    display: grid; place-items: center; transition: transform 130ms ease, filter 130ms ease;
+}
+.grid-squircle-btn:hover .rich-squircle { transform: translateY(-2px) scale(1.06); filter: brightness(1.12); }
+.rich-squircle-svg { width: 24px; height: 24px; display: block; }
+.rich-squircle-lbl {
+    font-size: 9px; color: #cbd5e1; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; max-width: 60px;
+}
+.icon-corner-badge {
+    position: absolute; top: -4px; right: -4px; padding: 1px 4px; border-radius: 999px;
+    background: #ef4444; color: #ffffff; font-size: 7.5px; font-weight: 600;
+    border: 1px solid #0b0c10; line-height: 1.1;
+}
+.mkt-icon-wrap .rich-squircle { width: 38px; height: 38px; border-radius: 10px; }
+.mkt-icon-wrap.lg .rich-squircle { width: 52px; height: 52px; border-radius: 15px; }
+.mkt-icon-wrap.lg .rich-squircle-svg { width: 30px; height: 30px; }
+
+/* ============ 3D-TRACKED CALLOUT PINS OVER CONTROLVEHICLE ============ */
+.callout-3d-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+.pin-3d-tag {
+    position: absolute; left: 0; top: 0; pointer-events: auto;
+    display: flex; align-items: center; gap: 5px;
+    padding: 2px 7px; border-radius: 999px;
+    background: rgba(12, 14, 19, 0.84); border: 1px solid rgba(56, 209, 250, 0.45);
+    color: #e2e8f0; font: inherit; font-size: 9px; cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+    transition: border-color 120ms ease, opacity 140ms ease;
+}
+.pin-3d-tag:hover { border-color: #ffffff; background: rgba(20, 24, 34, 0.96); }
+.pin-3d-tag.latch { border-color: rgba(245, 158, 56, 0.55); }
+.pin-3d-tag .pin-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.pin-3d-tag.latch .pin-dot { background: #f59e38; box-shadow: 0 0 6px #f59e38; }
+.pin-3d-tag b { color: var(--accent); font-weight: 500; }
 
 /* Shared Controls & Cards */
 .ui-pill {
@@ -230,12 +289,12 @@ html, body {
 .ui-slider { width: 100%; accent-color: var(--accent); cursor: pointer; }
 
 /* ============ OS 1: AERO HYPEROS HOME ============ */
-.aero-home { position: relative; flex: 1; display: flex; justify-content: space-between; pointer-events: none; }
+.aero-home { position: relative; flex: 1; display: flex; justify-content: space-between; pointer-events: none; z-index: 5; }
 .aero-home * { pointer-events: auto; }
 .aero-left-rail {
-    width: 220px; align-self: flex-start; padding: 12px; border-radius: 14px;
-    background: rgba(15, 16, 21, 0.82); border: 1px solid var(--border-hair); backdrop-filter: blur(12px);
-    display: flex; flex-direction: column; gap: 10px;
+    width: 224px; align-self: flex-start; padding: 12px; border-radius: 14px;
+    background: rgba(15, 16, 21, 0.84); border: 1px solid var(--border-hair); backdrop-filter: blur(12px);
+    display: flex; flex-direction: column; gap: 9px;
 }
 .aero-brand-tag { font-family: "Rajdhani", sans-serif; font-size: 12px; letter-spacing: 0.14em; color: var(--accent); }
 .aero-metric-row { display: flex; justify-content: space-between; padding: 8px; border-radius: 8px; background: rgba(255,255,255,0.03); }
@@ -244,103 +303,123 @@ html, body {
 .aero-quick-pills { display: flex; flex-direction: column; gap: 6px; }
 
 .aero-steer-arc {
-    position: absolute; left: 50%; top: 8px; transform: translateX(-50%);
-    display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none !important;
+    position: absolute; left: 50%; top: 0; transform: translateX(-50%);
+    width: 360px; height: 185px; pointer-events: none !important;
 }
-.arc-ring {
-    width: 240px; height: 42px; border-top: 2px solid rgba(255,255,255,0.18);
-    border-radius: 50% 50% 0 0; opacity: 0.65;
-}
-.arc-steer-pill {
-    margin-top: -34px; padding: 2px 10px; border-radius: 999px;
-    background: rgba(19, 20, 24, 0.85); border: 1px solid var(--accent);
-    font-size: 10px; color: #f8fafc;
-}
-.arc-drag-hint { font-size: 9px; color: rgba(148, 163, 184, 0.72); }
+.aero-radar-canvas { width: 100%; height: 100%; display: block; }
 
-.aero-right-cards { width: 224px; display: flex; flex-direction: column; gap: 8px; align-self: flex-start; }
+.aero-right-column { width: 292px; display: flex; flex-direction: column; gap: 8px; align-self: flex-start; }
 .mini-hud-card {
-    padding: 10px 12px; border-radius: 12px;
-    background: rgba(15, 16, 21, 0.82); border: 1px solid var(--border-hair); backdrop-filter: blur(12px);
+    padding: 9px 12px; border-radius: 12px;
+    background: rgba(15, 16, 21, 0.84); border: 1px solid var(--border-hair); backdrop-filter: blur(12px);
     cursor: pointer; transition: border-color 140ms ease;
 }
 .mini-hud-card:hover { border-color: var(--accent); }
-.mini-hud-card strong { display: block; font-size: 11.5px; color: #f1f5f9; margin-bottom: 2px; }
-.mini-hud-card small { font-size: 9.5px; color: #94a3b8; }
+.mini-hud-card strong { display: block; font-size: 11px; color: #f1f5f9; margin-bottom: 2px; }
+.mini-hud-card small { font-size: 9px; color: #94a3b8; }
 
 .aero-bottom-gauges {
     position: absolute; left: 0; right: 0; bottom: 2px;
     display: flex; align-items: center; justify-content: space-between; pointer-events: none !important;
 }
-.seg-gauge { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 10px; background: rgba(14,15,20,0.78); border: 1px solid rgba(255,255,255,0.07); }
+.seg-gauge { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 10px; background: rgba(14,15,20,0.82); border: 1px solid rgba(255,255,255,0.08); }
 .seg-val { font-family: "Rajdhani", sans-serif; font-size: 20px; color: #f8fafc; letter-spacing: 0.04em; }
 .seg-unit { font-size: 9px; color: #64748b; }
 .seg-bars { display: flex; gap: 2px; }
 .seg-bars i { width: 4px; height: 11px; border-radius: 1px; background: rgba(255,255,255,0.10); display: block; }
 .seg-bars i.on { background: var(--accent); }
 .heading-pill {
-    padding: 4px 12px; border-radius: 999px; background: rgba(14,15,20,0.82);
+    padding: 4px 12px; border-radius: 999px; background: rgba(14,15,20,0.84);
     border: 1px solid rgba(255,255,255,0.08); font-size: 10px; color: #cbd5e1;
 }
 
 /* ============ OS 2: MONOLITH STUDIO HOME ============ */
-.monolith-home { flex: 1; display: flex; justify-content: space-between; align-items: stretch; pointer-events: none; }
+.monolith-home { position: relative; flex: 1; display: flex; justify-content: space-between; align-items: stretch; pointer-events: none; z-index: 5; }
 .monolith-home * { pointer-events: auto; }
-.mono-left-col, .mono-right-col { width: 290px; display: flex; flex-direction: column; gap: 9px; justify-content: center; }
-.mono-date-header { padding: 4px 2px; }
-.mono-day { font-size: 24px; font-weight: 300; letter-spacing: -0.02em; color: #f8fafc; }
-.mono-sub { font-size: 10.5px; color: #94a3b8; margin-top: 2px; }
+.mono-left-col, .mono-right-col { width: 296px; display: flex; flex-direction: column; gap: 8px; justify-content: center; }
+.mono-date-header { padding: 2px 2px; }
+.mono-day { font-size: 22px; font-weight: 300; letter-spacing: -0.02em; color: #f8fafc; }
+.mono-sub { font-size: 10px; color: #94a3b8; margin-top: 2px; }
 .mono-rainbow-hairline {
-    height: 2px; width: 120px; margin-top: 7px; border-radius: 2px;
+    height: 2px; width: 120px; margin-top: 6px; border-radius: 2px;
     background: linear-gradient(90deg, #ef4444, #eab308, #22c55e, #3b82f6);
 }
 .mono-bento-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .mono-card {
-    padding: 10px 12px; border-radius: 14px;
+    padding: 9px 11px; border-radius: 13px;
     background: rgba(17, 18, 22, 0.88); border: 1px solid rgba(255,255,255,0.09); backdrop-filter: blur(14px);
 }
-.mono-card-top { display: flex; justify-content: space-between; font-size: 9.5px; color: #94a3b8; margin-bottom: 6px; }
-.mono-big-stat { font-size: 22px; font-weight: 300; color: #f8fafc; }
+.mono-card-top { display: flex; justify-content: space-between; font-size: 9px; color: #94a3b8; margin-bottom: 4px; }
+.mono-big-stat { font-size: 20px; font-weight: 300; color: #f8fafc; }
 .mono-big-stat small { font-size: 10px; color: #64748b; }
-.mono-charge-bar { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.08); margin-top: 8px; overflow: hidden; }
+.mono-charge-bar { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.08); margin-top: 6px; overflow: hidden; }
 .mono-charge-bar i { display: block; height: 100%; background: linear-gradient(90deg, #16a34a, #4ade80); border-radius: 99px; }
-.mono-sub-foot { font-size: 9.5px; color: #64748b; margin-top: 6px; }
-.mono-dual-bars { display: flex; flex-direction: column; gap: 6px; }
-.mono-dual-bars label { font-size: 9.5px; color: #cbd5e1; display: block; margin-bottom: 2px; }
-.slim-bar { height: 4px; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; }
-.slim-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.mono-sub-foot { font-size: 9px; color: #64748b; margin-top: 5px; }
 
 .mono-search-pill {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 9px 14px; border-radius: 999px;
+    padding: 8px 13px; border-radius: 999px;
     background: rgba(20, 21, 26, 0.90); border: 1px solid rgba(255,255,255,0.12);
-    font-size: 10.5px; color: #94a3b8; cursor: pointer;
+    font-size: 10px; color: #94a3b8; cursor: pointer;
 }
 .mono-g-dot { width: 10px; height: 10px; border-radius: 50%; background: conic-gradient(#ea4335, #fbbc05, #34a853, #4285f4, #ea4335); }
-.mono-action-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mono-action-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .mono-tile {
-    height: 32px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.08);
-    background: #1b1d24; color: #cbd5e1; font: inherit; font-size: 10.5px; cursor: pointer;
+    height: 28px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08);
+    background: #1b1d24; color: #cbd5e1; font: inherit; font-size: 10px; cursor: pointer;
 }
 .mono-tile.lit { border-color: var(--accent); background: var(--accent-soft); color: #fff; }
-.mono-agenda-list { display: flex; flex-direction: column; gap: 6px; font-size: 10.5px; color: #cbd5e1; }
+.mono-agenda-list { display: flex; flex-direction: column; gap: 5px; font-size: 10px; color: #cbd5e1; }
 .mono-agenda-list > div { display: flex; align-items: center; gap: 7px; }
 .mono-agenda-list .dot { width: 6px; height: 6px; border-radius: 50%; display: block; }
 .mono-agenda-list .c1 { background: #38d1fa; }
 .mono-agenda-list .c2 { background: #2edba0; }
 
-/* ============ OS 3: TERRA EXPEDITION HOME ============ */
-.terra-home { position: relative; flex: 1; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
-.terra-home * { pointer-events: auto; }
-.terra-left-col, .terra-right-col { width: 224px; display: flex; flex-direction: column; gap: 8px; }
-.terra-clino-card, .terra-diff-card, .terra-tpms-card {
-    padding: 10px 12px; border-radius: 12px;
-    background: rgba(13, 18, 17, 0.84); border: 1px solid rgba(46, 219, 160, 0.20); backdrop-filter: blur(12px);
+/* Monolith Grouped App Folders (OneUI / iOS style) */
+.mono-folder-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mono-folder-card {
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 13px;
+    background: rgba(20, 21, 27, 0.88); border: 1px solid rgba(255,255,255,0.09);
+    color: #e2e8f0; font: inherit; cursor: pointer; text-align: left;
 }
-.clino-deg { font-size: 22px; font-weight: 400; color: #f8fafc; display: block; }
-.clino-line { height: 2px; width: 100%; background: var(--accent); margin-top: 6px; opacity: 0.7; }
+.mono-folder-card:hover { border-color: var(--accent); }
+.folder-2x2 {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px;
+    padding: 4px; border-radius: 9px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08);
+}
+.mini-sq .rich-squircle { width: 15px; height: 15px; border-radius: 4px; box-shadow: none !important; }
+.mini-sq .rich-squircle-svg { width: 9px; height: 9px; }
+.mini-sq .icon-corner-badge { display: none; }
+.folder-lbl { font-size: 10px; color: #cbd5e1; }
+
+.folder-modal-backdrop {
+    position: absolute; inset: 0; z-index: 12; background: rgba(6, 7, 10, 0.62); backdrop-filter: blur(8px);
+    display: grid; place-items: center;
+}
+.folder-modal-card {
+    width: 310px; padding: 14px; border-radius: 18px;
+    background: rgba(19, 20, 26, 0.96); border: 1px solid rgba(255,255,255,0.14);
+    display: flex; flex-direction: column; gap: 12px;
+}
+.folder-modal-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+.folder-modal-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+
+/* ============ OS 3: TERRA EXPEDITION HOME ============ */
+.terra-home { position: relative; flex: 1; display: flex; justify-content: space-between; align-items: center; pointer-events: none; z-index: 5; }
+.terra-home * { pointer-events: auto; }
+.terra-left-col { width: 236px; display: flex; flex-direction: column; gap: 8px; }
+.terra-right-col { width: 292px; display: flex; flex-direction: column; gap: 8px; }
+.terra-clino-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.terra-clino-card, .terra-diff-card, .terra-tpms-ring-card {
+    padding: 9px 11px; border-radius: 12px;
+    background: rgba(13, 18, 17, 0.86); border: 1px solid rgba(46, 219, 160, 0.22); backdrop-filter: blur(12px);
+}
+.clino-deg { font-size: 20px; font-weight: 400; color: #f8fafc; display: block; }
+.clino-line { height: 2px; width: 100%; background: var(--accent); margin-top: 5px; opacity: 0.75; }
 .diff-pills { display: flex; flex-direction: column; gap: 4px; }
-.diff-badge { font-size: 9.5px; padding: 3px 8px; border-radius: 5px; background: rgba(46,219,160,0.10); color: #a7f3d0; }
+.diff-badge { font-size: 9px; padding: 3px 8px; border-radius: 5px; background: rgba(46,219,160,0.10); color: #a7f3d0; }
+.terra-tpms-ring-card { display: flex; flex-direction: column; align-items: center; cursor: pointer; }
+.terra-tpms-canvas { width: 158px; height: 158px; display: block; }
 
 .terra-center-bezel {
     position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
@@ -356,7 +435,7 @@ html, body {
     font-size: 10px; letter-spacing: 0.12em; padding: 3px 12px; border-radius: 999px;
     background: rgba(10, 14, 13, 0.85); border: 1px solid rgba(46,219,160,0.28); color: #cbd5e1;
 }
-.terra-tabs-stack { display: flex; flex-direction: column; gap: 6px; }
+.terra-tabs-stack { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 
 .tpms-mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; }
 .tpms-mini-cell {
@@ -583,18 +662,10 @@ html, body {
     display: flex; flex-direction: column; gap: 16px;
 }
 .launcher-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; letter-spacing: 0.08em; color: #cbd5e1; }
-.launcher-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; padding-top: 8px; }
-.app-squircle-tile {
-    display: flex; flex-direction: column; align-items: center; gap: 7px;
-    background: transparent; border: none; color: #e2e8f0; font: inherit; cursor: pointer;
-}
-.squircle-icon {
-    width: 56px; height: 56px; border-radius: 16px; border: 1px solid;
-    display: grid; place-items: center; transition: transform 120ms ease;
-}
-.app-squircle-tile:hover .squircle-icon { transform: translateY(-2px) scale(1.04); }
-.squircle-icon svg { width: 24px; height: 24px; }
-.squircle-lbl { font-size: 10px; color: #cbd5e1; }
+.launcher-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px; padding-top: 8px; }
+.launcher-cell .rich-squircle { width: 56px; height: 56px; border-radius: 16px; }
+.launcher-cell .rich-squircle-svg { width: 32px; height: 32px; }
+.launcher-cell .rich-squircle-lbl { font-size: 10.5px; max-width: 84px; }
 
 .shade-backdrop {
     position: absolute; inset: 0; z-index: 10; background: rgba(0, 0, 0, 0.55);

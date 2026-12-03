@@ -280,6 +280,8 @@ export class VehicleTelemetryKernel
     {
         this.activeCarId = "coupe";
         this.activeAppId = "home";
+        this.homePageIndex = 0; // 0 = Main Home + App Grid, 1 = Extended Apps & Quick Utilities
+        this.openFolderId = null; // For Monolith grouped app folder modal
         this.launcherOpen = false;
         this.controlDrawerOpen = false;
         this.lockMode = "unlocked"; // "unlocked" | "locked" | "screensaver"

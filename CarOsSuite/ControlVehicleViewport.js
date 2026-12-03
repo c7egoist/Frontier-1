@@ -1,7 +1,8 @@
 /*============================================================================================================================================
                                                CONTROLVEHICLEVIEWPORT.JS
 ============================================================================================================================================*/
-// Dedicated WebGL2 3D ControlVehicle mesh renderer (decodes ControlVehicleBody/Rim/Tyre.face) with X-Ray, Paint Wave, TPMS & Radar floor
+// Dedicated WebGL2 3D ControlVehicle mesh renderer (decodes ControlVehicleBody/Rim/Tyre.face) with internal X-Ray drivetrain,
+// 3D-to-2D callout anchor projection, volumetric paint wave, and OS-tailored studio/radar floors.
 
 const VehicleHeightRebase = 0.11285;
 const VehicleGroundLift   = 0.53;
@@ -142,7 +143,7 @@ function buildWheelVertices(rimArchive, tyreArchive, mirrorRight)
 
 function buildFloorVertices()
 {
-    const s = 18.0;
+    const s = 22.0;
     const pts = [
         [-s, -s, 0], [ s, -s, 0], [ s,  s, 0],
         [-s, -s, 0], [ s,  s, 0], [-s,  s, 0],
@@ -161,32 +162,58 @@ function buildFloorVertices()
     return out;
 }
 
-function buildUnitBoxVertices(familyCode)
+function appendBoxMesh(arr, cx, cy, cz, hx, hy, hz, fam)
 {
-    const n = [
-        [0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]
-    ];
-    const u = [
-        [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [-1, 0, 0], [1, 0, 0]
-    ];
-    const v = [
-        [0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]
-    ];
-    const out = [];
+    const n = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]];
+    const u = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [-1, 0, 0], [1, 0, 0]];
+    const v = [[0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]];
+    const s = [[hx, hy, hz], [hx, hy, hz], [hy, hz, hx], [hy, hz, hx], [hx, hz, hy], [hx, hz, hy]];
     for (let f = 0; f < 6; f++)
     {
         const pt = (su, sv) => [
-            n[f][0] * 0.5 + u[f][0] * su * 0.5 + v[f][0] * sv * 0.5,
-            n[f][1] * 0.5 + u[f][1] * su * 0.5 + v[f][1] * sv * 0.5,
-            n[f][2] * 0.5 + u[f][2] * su * 0.5 + v[f][2] * sv * 0.5,
+            cx + n[f][0] * s[f][2] + u[f][0] * su * s[f][0] + v[f][0] * sv * s[f][1],
+            cy + n[f][1] * s[f][2] + u[f][1] * su * s[f][0] + v[f][1] * sv * s[f][1],
+            cz + n[f][2] * s[f][2] + u[f][2] * su * s[f][0] + v[f][2] * sv * s[f][1],
         ];
         const a = pt(-1, -1), b = pt(1, -1), c = pt(1, 1), d = pt(-1, 1);
         for (const p of [a, b, c, a, c, d])
         {
-            out.push(p[0], p[1], p[2], n[f][0], n[f][1], n[f][2], familyCode);
+            arr.push(p[0], p[1], p[2], n[f][0], n[f][1], n[f][2], fam);
         }
     }
-    return new Float32Array(out);
+}
+
+function buildXrayPowertrainAssembly()
+{
+    // Detailed internal structural chassis, 800V skateboard battery pack, front/rear inverters & wishbone suspension (1a277bc0 look)
+    const arr = [];
+    // Central high-voltage skateboard battery pack (fam 12 = emerald/cyan tech core)
+    appendBoxMesh(arr, 0.03, 0.0, 0.45, 1.15, 0.64, 0.065, 12);
+    // Longitudinal cell bank ribs (fam 14 = warm amber copper highlights)
+    for (let r = -2; r <= 2; r++)
+    {
+        appendBoxMesh(arr, 0.03, r * 0.22, 0.525, 1.04, 0.035, 0.018, 14);
+    }
+    // Front & Rear Dual-Motor Drive Units
+    appendBoxMesh(arr, 1.727, 0.0, 0.52, 0.24, 0.34, 0.16, 12);
+    appendBoxMesh(arr, -1.668, 0.0, 0.52, 0.28, 0.38, 0.18, 12);
+    // Axle half-shafts & coilover strut towers
+    for (const ax of AxleMounts)
+    {
+        const yMid = ax.mount[1] * 0.52;
+        appendBoxMesh(arr, ax.mount[0], yMid, ax.mount[2], 0.055, 0.44, 0.055, 12);
+        appendBoxMesh(arr, ax.mount[0], ax.mount[1] * 0.80, ax.mount[2] + 0.22, 0.065, 0.065, 0.24, 14);
+        // Brake rotor & caliper inside hub
+        appendBoxMesh(arr, ax.mount[0], ax.mount[1] * 0.90, ax.mount[2], 0.16, 0.025, 0.16, 14);
+    }
+    return new Float32Array(arr);
+}
+
+function buildUnitBoxVertices(familyCode)
+{
+    const arr = [];
+    appendBoxMesh(arr, 0, 0, 0, 0.5, 0.5, 0.5, familyCode);
+    return new Float32Array(arr);
 }
 
 function mat4Identity()
@@ -301,8 +328,8 @@ in vec3 vWorldNormal;
 in float vFamily;
 
 uniform vec3  uCameraPos;
-uniform int   uLayerKind;       // 0 = Vehicle mesh, 1 = Floor disc
-uniform int   uFloorStyle;      // 0 = Aero radar, 1 = Monolith clean studio, 2 = Terra topo disc
+uniform int   uLayerKind;       // 0 = Mesh, 1 = Floor
+uniform int   uFloorStyle;      // 0 = Aero Tiled Radar, 1 = Monolith Studio, 2 = Terra Topo Disc
 uniform int   uHeadlampMode;
 uniform int   uAmberDrl;
 uniform int   uWelcomeCarpet;
@@ -316,6 +343,7 @@ uniform float uPaintWaveRadius;
 uniform float uPaintWaveActive;
 uniform float uXrayActive;
 uniform float uScanlineX;
+uniform float uWheelGlowActive;
 uniform float uWheelHighlightMask;
 uniform float uDoorPulse;
 uniform float uHonkPulse;
@@ -328,7 +356,7 @@ void main()
     vec3 N = normalize(vWorldNormal);
     vec3 V = normalize(uCameraPos - vWorldPos);
     float ndv = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = pow(1.0 - ndv, 3.6);
+    float fresnel = pow(1.0 - ndv, 3.2);
 
     if (uLayerKind == 1)
     {
@@ -340,70 +368,80 @@ void main()
         mounts[2] = vec2(-1.6686,  1.0475);
         mounts[3] = vec2(-1.6686, -1.0475);
 
-        float carMask = smoothstep(2.75, 0.35, length(p * vec2(0.42, 0.94)));
+        float carMask = smoothstep(2.85, 0.35, length(p * vec2(0.42, 0.94)));
         float wheelShadow = 0.0;
+        vec3 wheelGroundGlow = vec3(0.0);
         for (int i = 0; i < 4; i++)
         {
-            wheelShadow += smoothstep(0.66, 0.14, length(p - mounts[i])) * 0.42;
+            float d = length(p - mounts[i]);
+            wheelShadow += smoothstep(0.68, 0.14, d) * 0.45;
+            if (uWheelGlowActive > 0.5)
+            {
+                wheelGroundGlow += vec3(1.0, 0.62, 0.14) * exp(-d * 2.4) * 0.48;
+            }
         }
-        float shadow = clamp(carMask * 0.65 + wheelShadow, 0.0, 0.88);
+        float shadow = clamp(carMask * 0.68 + wheelShadow, 0.0, 0.90);
 
-        // Headlamp ground cone
         vec3 lightPool = vec3(0.0);
         if (uHeadlampMode > 0)
         {
             float fwd = max(0.0, p.x - 2.05);
             float spread = 0.55 + fwd * 0.42;
-            float beam = smoothstep(spread, 0.08, abs(abs(p.y) - 0.68)) * exp(-fwd * 0.24) * step(2.0, p.x);
-            float mult = (uHeadlampMode == 1) ? 0.45 : ((uHeadlampMode == 2) ? 0.85 : 1.35);
-            vec3 bCol = (uHeadlampMode == 3) ? vec3(0.75, 0.92, 1.0) : vec3(0.96, 0.98, 1.0);
-            lightPool += bCol * beam * mult * 0.55;
+            float beam = smoothstep(spread, 0.08, abs(abs(p.y) - 0.68)) * exp(-fwd * 0.22) * step(2.0, p.x);
+            float mult = (uHeadlampMode == 1) ? 0.50 : ((uHeadlampMode == 2) ? 0.92 : 1.45);
+            vec3 bCol = (uHeadlampMode == 3) ? vec3(0.76, 0.94, 1.0) : vec3(0.98, 0.98, 1.0);
+            lightPool += bCol * beam * mult * 0.60;
         }
         if (uWelcomeCarpet > 0)
         {
-            float wing = smoothstep(1.35, 0.15, abs(p.x)) * smoothstep(2.45, 0.95, abs(p.y)) * step(0.95, abs(p.y));
+            float wing = smoothstep(1.42, 0.15, abs(p.x)) * smoothstep(2.55, 0.95, abs(p.y)) * step(0.95, abs(p.y));
             float stripe = 0.55 + 0.45 * cos(p.x * 16.0);
-            lightPool += uAccentRgb * wing * stripe * 0.42;
+            lightPool += uAccentRgb * wing * stripe * 0.48;
         }
 
         if (uFloorStyle == 0)
         {
-            // Aero HyperOS: Concentric steer/proximity radar + crisp grid
+            // Aero HyperOS: Dark tiled studio slab (0f40180f) + Concentric radar rings (f4a32b90) + warm tyre reflections
+            vec2 tileUv = fract(p * 0.85);
+            float tileSeam = 1.0 - smoothstep(0.0, 0.018, min(min(tileUv.x, 1.0 - tileUv.x), min(tileUv.y, 1.0 - tileUv.y)));
             float dist = length(p * vec2(0.76, 1.0));
             float rings = 0.0;
             for (int r = 1; r <= 4; r++)
             {
-                float rr = 2.0 + float(r) * 0.72;
-                rings += (1.0 - smoothstep(0.014, 0.046, abs(dist - rr))) * (0.48 - float(r) * 0.08);
+                float rr = 2.05 + float(r) * 0.70;
+                rings += (1.0 - smoothstep(0.014, 0.044, abs(dist - rr))) * (0.42 - float(r) * 0.07);
             }
-            vec2 g = abs(fract(p * 1.25) - 0.5);
-            float gLine = (1.0 - smoothstep(0.0, 0.02, min(g.x, g.y))) * exp(-radial * 0.28) * 0.14;
-            vec3 col = uAccentRgb * (rings + gLine) + lightPool;
-            float alpha = clamp(shadow * 0.88 + rings * 0.85 + gLine + length(lightPool) * 0.9, 0.0, 0.95) * exp(-radial * 0.10);
-            oFragColor = vec4(col * (1.0 - shadow * 0.65), alpha);
+            vec3 slab = mix(vec3(0.055, 0.058, 0.068), vec3(0.025, 0.027, 0.033), tileSeam * 0.75);
+            vec3 col = slab * (1.0 - shadow * 0.78) + uAccentRgb * rings + wheelGroundGlow + lightPool;
+            float fade = exp(-radial * 0.11);
+            oFragColor = vec4(col * fade, clamp(fade * 0.94, 0.0, 1.0));
             return;
         }
         else if (uFloorStyle == 2)
         {
-            // Terra Expedition: Circular tilted-feel compass & topo elevation disc + cyan/amber cross-section
+            // Terra Expedition: Elevated circular topo-compass disc (7beb2bfb) with glowing cyan cross-section laser line
             float discDist = length(p * vec2(0.84, 1.0));
-            float rim = 1.0 - smoothstep(0.02, 0.08, abs(discDist - 3.25));
-            float innerRing = 1.0 - smoothstep(0.015, 0.05, abs(discDist - 2.35));
-            float topo = 1.0 - smoothstep(0.0, 0.035, abs(fract(sin(p.x * 1.1) * 0.4 + cos(p.y * 1.3) * 0.4 + radial * 0.7) - 0.5));
-            float crossLine = (1.0 - smoothstep(0.01, 0.04, abs(p.x))) * step(discDist, 3.25);
-            vec3 col = uAccentRgb * (rim * 0.75 + innerRing * 0.35 + topo * 0.15)
-                     + vec3(0.22, 0.92, 0.98) * crossLine * 0.7
+            float discMask = 1.0 - smoothstep(3.32, 3.44, discDist);
+            float rim = 1.0 - smoothstep(0.02, 0.09, abs(discDist - 3.24));
+            float innerRing = 1.0 - smoothstep(0.015, 0.05, abs(discDist - 2.38));
+            float topo = 1.0 - smoothstep(0.0, 0.04, abs(fract(sin(p.x * 1.15) * 0.45 + cos(p.y * 1.25) * 0.45 + radial * 0.75) - 0.5));
+            float crossLine = (1.0 - smoothstep(0.01, 0.045, abs(p.x))) * discMask;
+            vec3 discBase = vec3(0.042, 0.056, 0.062) * (1.0 - shadow * 0.65);
+            vec3 col = discBase * discMask
+                     + uAccentRgb * (rim * 0.90 + innerRing * 0.45 + topo * 0.22 * discMask)
+                     + vec3(0.24, 0.94, 1.00) * crossLine * 0.85
+                     + wheelGroundGlow * 0.65
                      + lightPool;
-            float alpha = clamp(shadow * 0.88 + rim * 0.9 + innerRing * 0.5 + topo * 0.18 + crossLine * 0.75 + length(lightPool), 0.0, 0.95) * step(discDist, 3.55);
-            oFragColor = vec4(col * (1.0 - shadow * 0.55), alpha);
+            float alpha = clamp(discMask * 0.92 + rim + length(lightPool), 0.0, 0.98);
+            oFragColor = vec4(col, alpha);
             return;
         }
         else
         {
-            // Monolith Studio: Minimal contact shadow + subtle soft halo
-            float halo = (1.0 - smoothstep(0.015, 0.06, abs(length(p * vec2(0.58, 0.92)) - 2.72))) * 0.22;
-            vec3 col = uAccentRgb * halo + lightPool;
-            float alpha = clamp(shadow * 0.88 + halo + length(lightPool), 0.0, 0.92) * exp(-radial * 0.14);
+            // Monolith Studio: Architectural dark matte floor + subtle studio rim halo
+            float halo = (1.0 - smoothstep(0.015, 0.06, abs(length(p * vec2(0.58, 0.92)) - 2.75))) * 0.28;
+            vec3 col = vec3(0.04, 0.044, 0.052) * (1.0 - shadow * 0.85) + uAccentRgb * halo + lightPool;
+            float alpha = clamp(shadow * 0.88 + halo + length(lightPool), 0.0, 0.94) * exp(-radial * 0.13);
             oFragColor = vec4(col, alpha);
             return;
         }
@@ -412,7 +450,6 @@ void main()
     int fam = int(vFamily + 0.5);
     vec3 albedo = uNewPaintRgb;
     float rough = uNewRoughness;
-    float metal = 0.85;
     float paintWaveEdge = 0.0;
 
     if (fam == 6 || fam == 7 || fam == 9)
@@ -426,32 +463,30 @@ void main()
             paintWaveEdge = exp(-pow((distW - uPaintWaveRadius) / 0.14, 2.0));
         }
     }
-    else if (fam == 4) { albedo = vec3(0.05, 0.06, 0.08); rough = 0.08; metal = 0.2; }
-    else if (fam == 5) { albedo = vec3(0.11, 0.12, 0.14); rough = 0.62; metal = 0.1; }
-    else if (fam == 8) { albedo = vec3(0.70, 0.73, 0.78); rough = 0.18; metal = 0.95; }
-    else if (fam == 10){ albedo = vec3(0.075, 0.078, 0.088); rough = 0.76; metal = 0.05; }
-    else if (fam == 12){ albedo = vec3(0.24, 0.82, 0.98); rough = 0.18; metal = 0.90; } // Internal chassis / struts
-    else if (fam == 13){ albedo = vec3(0.96, 0.60, 0.18); rough = 0.20; metal = 0.85; } // Door/latch beacon
+    else if (fam == 4) { albedo = vec3(0.05, 0.06, 0.08); rough = 0.08; }
+    else if (fam == 5) { albedo = vec3(0.11, 0.12, 0.14); rough = 0.62; }
+    else if (fam == 8) { albedo = vec3(0.74, 0.77, 0.82); rough = 0.16; }
+    else if (fam == 10){ albedo = vec3(0.075, 0.078, 0.088); rough = 0.72; }
+    else if (fam == 12){ albedo = vec3(0.14, 0.86, 0.62); rough = 0.20; } // X-Ray emerald drivetrain
+    else if (fam == 13){ albedo = vec3(0.96, 0.60, 0.18); rough = 0.20; } // Door/latch beacon
+    else if (fam == 14){ albedo = vec3(0.98, 0.58, 0.16); rough = 0.22; } // Amber suspension & battery ribs
 
     // Emissive lamps
-    if (fam == 1 && vWorldPos.x > 1.35)
+    if (fam == 1 && vWorldPos.x > 1.35 && uHeadlampMode > 0)
     {
-        if (uHeadlampMode > 0)
-        {
-            vec3 hCol = (uHeadlampMode == 3) ? vec3(0.84, 0.96, 1.0) : vec3(1.0, 0.98, 0.94);
-            float pwr = (uHeadlampMode == 1) ? 1.4 : ((uHeadlampMode == 2) ? 2.1 : 3.0);
-            oFragColor = vec4(hCol * pwr * (1.0 + uHonkPulse * 0.9), 1.0);
-            return;
-        }
+        vec3 hCol = (uHeadlampMode == 3) ? vec3(0.84, 0.96, 1.0) : vec3(1.0, 0.98, 0.94);
+        float pwr = (uHeadlampMode == 1) ? 1.45 : ((uHeadlampMode == 2) ? 2.15 : 3.10);
+        oFragColor = vec4(hCol * pwr * (1.0 + uHonkPulse * 0.9), 1.0);
+        return;
     }
     if (fam == 2 && vWorldPos.x > 1.25 && uAmberDrl > 0)
     {
-        oFragColor = vec4(vec3(1.0, 0.52, 0.12) * 1.9, 1.0);
+        oFragColor = vec4(vec3(1.0, 0.52, 0.12) * 1.95, 1.0);
         return;
     }
     if (fam == 3 && vWorldPos.x < -1.35)
     {
-        oFragColor = vec4(vec3(1.0, 0.14, 0.18) * (1.6 + uDoorPulse * 0.7), 1.0);
+        oFragColor = vec4(vec3(1.0, 0.14, 0.18) * (1.65 + uDoorPulse * 0.75), 1.0);
         return;
     }
 
@@ -464,31 +499,37 @@ void main()
     float ndlRim = max(dot(N, Lrim), 0.0);
     float ndlTop = max(N.z, 0.0);
 
-    float specPow = mix(92.0, 14.0, rough);
-    float spec1 = pow(max(dot(N, Hkey), 0.0), specPow) * mix(1.35, 0.35, rough);
-    float spec2 = pow(max(dot(N, Hrim), 0.0), specPow * 0.7) * 0.45;
+    float specPow = mix(96.0, 14.0, rough);
+    float spec1 = pow(max(dot(N, Hkey), 0.0), specPow) * mix(1.45, 0.35, rough);
+    float spec2 = pow(max(dot(N, Hrim), 0.0), specPow * 0.7) * 0.48;
     vec3 R = reflect(-V, N);
     float softbox = smoothstep(0.42, 0.96, R.z) * (1.0 - rough * 0.7);
-    vec3 envSky = mix(vec3(0.10, 0.12, 0.16), vec3(0.40, 0.46, 0.56), ndlTop * 0.75 + 0.25);
+    vec3 envSky = mix(vec3(0.11, 0.13, 0.17), vec3(0.42, 0.48, 0.58), ndlTop * 0.75 + 0.25);
 
-    vec3 lit = albedo * (envSky * 0.92 + vec3(1.0, 0.98, 0.95) * ndlKey * 0.88 + uAccentRgb * ndlRim * 0.36 + vec3(0.55, 0.66, 0.84) * ndlTop * 0.25)
-             + vec3(0.95, 0.97, 1.0) * (spec1 + softbox * 0.78)
-             + mix(vec3(0.82, 0.90, 1.0), uAccentRgb, 0.38) * (spec2 + fresnel * 0.68);
+    vec3 lit = albedo * (envSky * 0.92 + vec3(1.0, 0.98, 0.95) * ndlKey * 0.88 + uAccentRgb * ndlRim * 0.38 + vec3(0.55, 0.66, 0.84) * ndlTop * 0.25)
+             + vec3(0.95, 0.97, 1.0) * (spec1 + softbox * 0.82)
+             + mix(vec3(0.82, 0.90, 1.0), uAccentRgb, 0.38) * (spec2 + fresnel * 0.72);
 
     if (paintWaveEdge > 0.01)
     {
         lit += mix(uNewPaintRgb * 1.45 + vec3(0.35), vec3(1.0), 0.4) * paintWaveEdge * 1.55;
     }
 
-    if (uWheelHighlightMask > 0.5 && (fam == 8 || fam == 10))
+    // Glowing amber-gold tyres in X-Ray / TPMS / Aero look (0f40180f)
+    if ((uWheelGlowActive > 0.5 || uWheelHighlightMask > 0.5) && (fam == 8 || fam == 10))
     {
-        float pulse = 0.65 + 0.35 * sin(uTimeSec * 5.0);
-        lit += vec3(1.0, 0.56, 0.16) * (0.45 + fresnel * 0.95) * pulse;
+        float pulse = 0.78 + 0.22 * sin(uTimeSec * 4.2);
+        float mult = uWheelHighlightMask > 0.5 ? 1.25 : 0.72;
+        lit += vec3(1.0, 0.66, 0.14) * (0.28 + fresnel * 1.15) * pulse * mult;
     }
 
     if (fam == 12)
     {
-        lit = mix(vec3(0.14, 0.78, 0.98), vec3(0.98, 0.62, 0.18), 0.25 + 0.25 * sin(uTimeSec * 2.2)) * (0.65 + fresnel * 0.9);
+        lit = mix(vec3(0.12, 0.90, 0.62), vec3(0.24, 0.88, 1.00), 0.4 + 0.3 * sin(uTimeSec * 2.0)) * (0.85 + fresnel * 1.1);
+    }
+    if (fam == 14)
+    {
+        lit = vec3(0.98, 0.62, 0.16) * (0.85 + fresnel * 1.2);
     }
     if (fam == 13)
     {
@@ -500,13 +541,13 @@ void main()
     if (uXrayActive > 0.5 && (fam == 6 || fam == 7 || fam == 9 || fam == 4))
     {
         float scanBand = exp(-pow((vWorldPos.x - uScanlineX) / 0.09, 2.0));
-        float gridX = 1.0 - smoothstep(0.0, 0.03, abs(fract(vWorldPos.x * 4.2) - 0.5));
-        float gridY = 1.0 - smoothstep(0.0, 0.03, abs(fract(vWorldPos.y * 4.2) - 0.5));
+        float gridX = 1.0 - smoothstep(0.0, 0.028, abs(fract(vWorldPos.x * 4.8) - 0.5));
+        float gridY = 1.0 - smoothstep(0.0, 0.028, abs(fract(vWorldPos.y * 4.8) - 0.5));
         float wire = max(gridX, gridY);
         if (vWorldPos.x < uScanlineX)
         {
-            float alpha = clamp(0.16 + fresnel * 0.56 + wire * 0.30, 0.12, 0.76);
-            vec3 xrayCol = mix(lit * 0.38, vec3(0.18, 0.84, 1.0), 0.54 + wire * 0.34);
+            float alpha = clamp(0.12 + fresnel * 0.52 + wire * 0.32, 0.10, 0.72);
+            vec3 xrayCol = mix(lit * 0.32, vec3(0.20, 0.86, 1.0), 0.52 + wire * 0.38);
             xrayCol += vec3(0.35, 0.94, 1.0) * scanBand * 1.65;
             oFragColor = vec4(xrayCol * alpha, alpha);
             return;
@@ -536,6 +577,8 @@ export class ControlVehicleViewport
         this.lastTarget = [0, 0, 0.6];
         this.lastFovRad = 0.42;
         this.lastAspect = 16 / 9;
+        this.lastViewProj = mat4Identity();
+        this.projectedAnchors = {};
 
         if (this.gl)
         {
@@ -587,7 +630,7 @@ export class ControlVehicleViewport
         gl.linkProgram(this.prog);
 
         this.meshes.floor = this.uploadBuffer(buildFloorVertices());
-        this.meshes.xrayChassis = this.uploadBuffer(buildUnitBoxVertices(12));
+        this.meshes.xrayChassis = this.uploadBuffer(buildXrayPowertrainAssembly());
         this.meshes.beaconBox = this.uploadBuffer(buildUnitBoxVertices(13));
     }
 
@@ -615,6 +658,22 @@ export class ControlVehicleViewport
         {
             console.error("Failed to decode ControlVehicle .face archives:", err);
         }
+    }
+
+    projectWorldToScreenNorm(wx, wy, wz)
+    {
+        const m = this.lastViewProj;
+        const cx = m[0] * wx + m[4] * wy + m[8]  * wz + m[12];
+        const cy = m[1] * wx + m[5] * wy + m[9]  * wz + m[13];
+        const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+        if (Math.abs(cw) < 1e-4) return { x: 0.5, y: 0.5, visible: false };
+        const ndcX = cx / cw;
+        const ndcY = cy / cw;
+        return {
+            x: (ndcX * 0.5) + 0.5,
+            y: 0.5 - (ndcY * 0.5),
+            visible: ndcX > -1.05 && ndcX < 1.05 && ndcY > -1.05 && ndcY < 1.05,
+        };
     }
 
     projectPointerToVehicle3D(normX, normY)
@@ -676,7 +735,6 @@ export class ControlVehicleViewport
         const osId = profile.osId;
         const appId = kernel.activeAppId;
 
-        // Determine floor style & crisp camera framing per OS and app
         let floorStyle = osId === "aero" ? 0 : (osId === "terra" ? 2 : 1);
         let goalYaw = 0.62 + kernel.orbitYawOffset;
         let goalPitch = 0.24 + kernel.orbitPitchOffset;
@@ -686,7 +744,6 @@ export class ControlVehicleViewport
 
         if (kernel.lockMode === "screensaver")
         {
-            // Sleek eye-level 3/4 silhouette orbit — never steeply squashed from overhead
             goalYaw = (0.56 + kernel.elapsedSec * 0.12) % (Math.PI * 2.0);
             goalPitch = 0.22;
             goalDist = 8.35;
@@ -698,20 +755,19 @@ export class ControlVehicleViewport
             if (osId === "aero")
             {
                 goalYaw = 0.68 + kernel.orbitYawOffset;
-                goalPitch = 0.26 + kernel.orbitPitchOffset;
-                goalDist = 8.40 + kernel.orbitZoomOffset;
-                goalTarget = [0.08, -0.04, 0.62];
+                goalPitch = 0.25 + kernel.orbitPitchOffset;
+                goalDist = 8.35 + kernel.orbitZoomOffset;
+                goalTarget = [0.06, -0.02, 0.60];
             }
             else if (osId === "monolith")
             {
-                goalYaw = 0.46 + kernel.orbitYawOffset;
-                goalPitch = 0.16 + kernel.orbitPitchOffset;
-                goalDist = 8.90 + kernel.orbitZoomOffset;
-                goalTarget = [-0.15, 0.12, 0.60];
+                goalYaw = 0.44 + kernel.orbitYawOffset;
+                goalPitch = 0.17 + kernel.orbitPitchOffset;
+                goalDist = 8.75 + kernel.orbitZoomOffset;
+                goalTarget = [-0.10, 0.08, 0.60];
             }
             else
             {
-                // Terra Expedition: hero 3/4 view inside circular clinometer ring
                 goalYaw = 0.78 + kernel.orbitYawOffset;
                 goalPitch = (kernel.overheadView ? 1.28 : 0.30) + kernel.orbitPitchOffset;
                 goalDist = 8.65 + kernel.orbitZoomOffset;
@@ -720,7 +776,6 @@ export class ControlVehicleViewport
         }
         else if (appId === "vehicle")
         {
-            // Vehicle Configurator + OTA: cleanly shifted right of the left control rail
             const tab = kernel.vehicleSubTab;
             if (tab === "suspension")
             {
@@ -793,6 +848,16 @@ export class ControlVehicleViewport
         this.lastTarget = [...this.camTarget];
         this.lastFovRad = fovDeg * Math.PI / 180.0;
         this.lastAspect = aspect;
+        this.lastViewProj = vp;
+
+        // Compute projected screen anchors for floating 3D-tracked PSI / latch pins
+        this.projectedAnchors = {};
+        for (const ax of AxleMounts)
+        {
+            this.projectedAnchors[ax.label] = this.projectWorldToScreenNorm(ax.mount[0], ax.mount[1], ax.mount[2] + 0.14);
+        }
+        this.projectedAnchors.frunk = this.projectWorldToScreenNorm(1.88, 0.0, 1.05 + kernel.suspensionHeaveM);
+        this.projectedAnchors.tailgate = this.projectWorldToScreenNorm(-1.92, 0.0, 1.18 + kernel.suspensionHeaveM);
 
         gl.viewport(0, 0, this.canvas.width, this.canvas.height);
         gl.clearColor(0, 0, 0, 0);
@@ -819,19 +884,16 @@ export class ControlVehicleViewport
         const uWaveAct  = gl.getUniformLocation(this.prog, "uPaintWaveActive");
         const uXrayAct  = gl.getUniformLocation(this.prog, "uXrayActive");
         const uScanX    = gl.getUniformLocation(this.prog, "uScanlineX");
+        const uWheelGlw = gl.getUniformLocation(this.prog, "uWheelGlowActive");
         const uWheelHl  = gl.getUniformLocation(this.prog, "uWheelHighlightMask");
         const uDoorPls  = gl.getUniformLocation(this.prog, "uDoorPulse");
         const uHonkPls  = gl.getUniformLocation(this.prog, "uHonkPulse");
         const uTimeSec  = gl.getUniformLocation(this.prog, "uTimeSec");
 
         const accent = kernel.getActiveAccent();
-        const prevPaint = kernel.paintWaveActive
-            ? (kernel.prevPaintIndex !== undefined ? kernel.getActivePaint() : kernel.getActivePaint())
-            : kernel.getActivePaint();
         const newPaint = kernel.getActivePaint();
-        // Resolve prevPaint cleanly
-        import("./VehicleTelemetryKernel.js").then(() => {});
         const prevPreset = kernel.prevPaintIndex;
+        const wheelGlow = (kernel.xrayEnabled || osId === "aero" || (appId === "vehicle" && kernel.vehicleSubTab === "xray")) ? 1.0 : 0.0;
 
         gl.uniformMatrix4fv(uViewProj, false, vp);
         gl.uniform3fv(uCamPos, eye);
@@ -840,8 +902,8 @@ export class ControlVehicleViewport
         gl.uniform1i(uAmber, kernel.amberDrl ? 1 : 0);
         gl.uniform1i(uCarpet, kernel.welcomeCarpet ? 1 : 0);
         gl.uniform3fv(uAccent, accent.rgb);
-        gl.uniform3fv(uPrevCol, this._resolvePaintRgb(kernel, prevPreset));
-        gl.uniform1f(uPrevRgh, this._resolvePaintRough(kernel, prevPreset));
+        gl.uniform3fv(uPrevCol, this._resolvePaintRgb(prevPreset));
+        gl.uniform1f(uPrevRgh, this._resolvePaintRough(prevPreset));
         gl.uniform3fv(uNewCol, newPaint.rgb);
         gl.uniform1f(uNewRgh, newPaint.rough);
         gl.uniform3fv(uWaveOrg, kernel.paintWaveOrigin);
@@ -849,11 +911,12 @@ export class ControlVehicleViewport
         gl.uniform1f(uWaveAct, kernel.paintWaveActive ? 1.0 : 0.0);
         gl.uniform1f(uXrayAct, kernel.xrayEnabled ? 1.0 : 0.0);
         gl.uniform1f(uScanX, kernel.xrayCutawayX);
+        gl.uniform1f(uWheelGlw, wheelGlow);
         gl.uniform1f(uDoorPls, (kernel.frunkOpen || kernel.tailgateOpen || !kernel.doorsLocked) ? 1.0 : 0.0);
         gl.uniform1f(uHonkPls, kernel.honkPulseSec > 0 ? 1.0 : 0.0);
         gl.uniform1f(uTimeSec, kernel.elapsedSec);
 
-        // 1. Floor disc / radar
+        // 1. Floor slab / radar / topo disc
         gl.enable(gl.BLEND);
         gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
@@ -864,35 +927,28 @@ export class ControlVehicleViewport
         gl.depthMask(true);
         gl.disable(gl.BLEND);
 
-        // 2. Internal X-Ray structural spine + axle beams when X-Ray is enabled
+        // 2. Internal X-Ray Powertrain, Battery & Suspension Assembly
         gl.uniform1i(uLayer, 0);
         gl.uniform1f(uWheelHl, 0.0);
-        if (kernel.xrayEnabled)
+        if (kernel.xrayEnabled || (appId === "vehicle" && kernel.vehicleSubTab === "suspension"))
         {
-            const spineM = mat4Multiply(mat4Translate(0.0, 0.0, 0.58 + kernel.suspensionHeaveM), mat4Scale(3.35, 0.22, 0.14));
-            gl.uniformMatrix4fv(uModel, false, spineM);
+            const chassisM = mat4Translate(0.0, 0.0, kernel.suspensionHeaveM * 0.5);
+            gl.uniformMatrix4fv(uModel, false, chassisM);
             gl.bindVertexArray(this.meshes.xrayChassis.vao);
             gl.drawArrays(gl.TRIANGLES, 0, this.meshes.xrayChassis.vertexCount);
-
-            for (const axX of [1.7274, -1.6686])
-            {
-                const axleM = mat4Multiply(mat4Translate(axX, 0.0, 0.52), mat4Scale(0.12, 1.98, 0.10));
-                gl.uniformMatrix4fv(uModel, false, axleM);
-                gl.drawArrays(gl.TRIANGLES, 0, this.meshes.xrayChassis.vertexCount);
-            }
         }
 
-        // 3. Door / Frunk / Tailgate indicator beacons when open
+        // 3. Frunk / Tailgate Beacons
         if (kernel.frunkOpen)
         {
-            const fM = mat4Multiply(mat4Translate(1.88, 0.0, 1.05 + kernel.suspensionHeaveM), mat4Scale(0.24, 0.65, 0.03));
+            const fM = mat4Multiply(mat4Translate(1.88, 0.0, 1.05 + kernel.suspensionHeaveM), mat4Scale(0.26, 0.68, 0.03));
             gl.uniformMatrix4fv(uModel, false, fM);
             gl.bindVertexArray(this.meshes.beaconBox.vao);
             gl.drawArrays(gl.TRIANGLES, 0, this.meshes.beaconBox.vertexCount);
         }
         if (kernel.tailgateOpen)
         {
-            const tM = mat4Multiply(mat4Translate(-1.92, 0.0, 1.18 + kernel.suspensionHeaveM), mat4Scale(0.22, 0.72, 0.03));
+            const tM = mat4Multiply(mat4Translate(-1.92, 0.0, 1.18 + kernel.suspensionHeaveM), mat4Scale(0.24, 0.74, 0.03));
             gl.uniformMatrix4fv(uModel, false, tM);
             gl.bindVertexArray(this.meshes.beaconBox.vao);
             gl.drawArrays(gl.TRIANGLES, 0, this.meshes.beaconBox.vertexCount);
@@ -904,7 +960,7 @@ export class ControlVehicleViewport
         for (let wi = 0; wi < AxleMounts.length; wi++)
         {
             const ax = AxleMounts[wi];
-            const hl = (kernel.activeAppId === "vehicle" && kernel.vehicleSubTab === "xray" && kernel.selectedTyreIndex === wi) ? 1.0 : 0.0;
+            const hl = (appId === "vehicle" && kernel.vehicleSubTab === "xray" && kernel.selectedTyreIndex === wi) ? 1.0 : 0.0;
             gl.uniform1f(uWheelHl, hl);
             let wm = mat4Translate(ax.mount[0], ax.mount[1], ax.mount[2]);
             if (ax.front && Math.abs(frontRad) > 1e-4) wm = mat4Multiply(wm, mat4RotateZ(frontRad));
@@ -917,7 +973,7 @@ export class ControlVehicleViewport
         }
         gl.uniform1f(uWheelHl, 0.0);
 
-        // 5. ControlVehicle Body Shell (with X-Ray alpha blending if enabled)
+        // 5. ControlVehicle Body Shell
         const pitchRad = (kernel.pitchDeg ?? 0) * Math.PI / 180.0 * 0.35;
         const rollRad  = (kernel.rollDeg ?? 0) * Math.PI / 180.0 * 0.35;
         let bodyM = mat4Translate(0.0, 0.0, kernel.suspensionHeaveM);
@@ -940,7 +996,7 @@ export class ControlVehicleViewport
         }
     }
 
-    _resolvePaintRgb(kernel, idx)
+    _resolvePaintRgb(idx)
     {
         const presets = [
             [0.11, 0.12, 0.15], [0.56, 0.60, 0.66], [0.85, 0.88, 0.92], [0.12, 0.25, 0.48],
@@ -949,7 +1005,7 @@ export class ControlVehicleViewport
         return presets[(idx ?? 0) % presets.length];
     }
 
-    _resolvePaintRough(kernel, idx)
+    _resolvePaintRough(idx)
     {
         const roughs = [0.14, 0.16, 0.12, 0.14, 0.13, 0.34, 0.38, 0.14];
         return roughs[(idx ?? 0) % roughs.length];
