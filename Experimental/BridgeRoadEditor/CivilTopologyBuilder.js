@@ -54,35 +54,58 @@ export const PierTypeLabels = [
 ];
 
 export const CenterMarkingLabels = [
-    { id: "double-yellow", label: "Double Solid Yellow" },
-    { id: "dashed-yellow", label: "Dashed Yellow" },
-    { id: "dashed-white",  label: "Dashed White" },
-    { id: "passing-left",  label: "Passing Left (Solid + Dashed)" },
-    { id: "passing-right", label: "Passing Right (Dashed + Solid)" },
-    { id: "solid-yellow",  label: "Single Solid Yellow" },
-    { id: "none",          label: "No Centerline" },
+    { id: "double-yellow",     label: "Double Solid Yellow" },
+    { id: "dashed-yellow",     label: "Dashed Yellow" },
+    { id: "dashed-white",      label: "Dashed White (One-Way)" },
+    { id: "passing-left",      label: "Passing Left (Solid + Dashed)" },
+    { id: "passing-right",     label: "Passing Right (Dashed + Solid)" },
+    { id: "solid-yellow",      label: "Single Solid Yellow" },
+    { id: "two-way-left-turn", label: "Two-Way Left-Turn Lane (TWLTL)" },
+    { id: "diagonal-hatch",    label: "Yellow Diagonal Hatched Median" },
+    { id: "none",              label: "No Centerline" },
 ];
 
 export const EdgeMarkingLabels = [
-    { id: "solid-white",  label: "Solid White Edge" },
-    { id: "rumble-white", label: "Solid White + Rumble Strip" },
-    { id: "yellow-left",  label: "Yellow Left / White Right" },
-    { id: "none",         label: "None" },
+    { id: "solid-white",   label: "Solid White Edge" },
+    { id: "rumble-white",  label: "Solid White + Milled Rumble Strip" },
+    { id: "yellow-left",   label: "Yellow Left / White Right" },
+    { id: "double-white",  label: "Double Solid White (Express)" },
+    { id: "parking-ticks", label: "Dashed Edge + Parking Bays" },
+    { id: "none",          label: "None" },
 ];
 
 export const CrosswalkLabels = [
-    { id: "zebra",   label: "Zebra Stripes" },
-    { id: "ladder",  label: "Continental Ladder" },
-    { id: "stopbar", label: "Stop Bar Only" },
-    { id: "yield",   label: "Yield Shark-Teeth" },
-    { id: "none",    label: "None" },
+    { id: "zebra",      label: "Zebra Stripes + Stop Bar" },
+    { id: "ladder",     label: "Continental Ladder + Stop Bar" },
+    { id: "stopbar",    label: "Stop Bar Only" },
+    { id: "yield",      label: "Yield Shark-Teeth" },
+    { id: "ped-zigzag", label: "Zebra + Ped Zig-Zag Warning" },
+    { id: "none",       label: "None" },
 ];
 
 export const SpecialLaneLabels = [
-    { id: "none",       label: "Standard Asphalt" },
-    { id: "bike-green", label: "Protected Bike Lane (Green)" },
-    { id: "bus-red",    label: "Transit Bus Lane (Red)" },
-    { id: "chevron",    label: "Gore / Shoulder Chevrons" },
+    { id: "none",         label: "Standard Asphalt" },
+    { id: "bike-green",   label: "Protected Bike Lane (Green + Symbols)" },
+    { id: "bus-red",      label: "Transit Bus Lane (Red + Stencils)" },
+    { id: "chevron",      label: "Gore / Shoulder Diagonal Chevrons" },
+    { id: "hov-diamond",  label: "HOV Express Lane (White Diamonds)" },
+    { id: "optical-bars", label: "Optical Speed Warning Bars" },
+];
+
+export const ArrowModeLabels = [
+    { id: "two-way-lanes",  label: "Two-Way Directional Lane Arrows" },
+    { id: "straight",       label: "Straight Ahead Arrows" },
+    { id: "left",           label: "Left Turn Arrows" },
+    { id: "right",          label: "Right Turn Arrows" },
+    { id: "straight-left",  label: "Straight + Left Combo" },
+    { id: "straight-right", label: "Straight + Right Combo" },
+    { id: "none",           label: "No Pavement Arrows" },
+];
+
+export const JunctionMarkingLabels = [
+    { id: "guide-ring", label: "Turning Guide Ring & Hub" },
+    { id: "box-yellow", label: "Yellow Crosshatch Keep-Clear Box" },
+    { id: "clean",      label: "Clean Asphalt" },
 ];
 
 //------------------------------------------------------------------------------------------------------------------------
@@ -359,7 +382,7 @@ export class QuadAccumulator
 //                                        MARKING PARAMETER PACKER
 //------------------------------------------------------------------------------------------------------------------------
 
-function encodeMarkingPack(roadSpec, approachDistM = 999.0)
+function encodeMarkingPack(roadSpec, approachDistM = 999.0, junctionOverride = null)
 {
     const centerMap = {
         "none": 0,
@@ -369,12 +392,16 @@ function encodeMarkingPack(roadSpec, approachDistM = 999.0)
         "passing-left": 4,
         "passing-right": 5,
         "solid-yellow": 6,
+        "two-way-left-turn": 7,
+        "diagonal-hatch": 8,
     };
     const edgeMap = {
         "none": 0,
         "solid-white": 1,
         "rumble-white": 2,
         "yellow-left": 3,
+        "double-white": 4,
+        "parking-ticks": 5,
     };
     const crossMap = {
         "none": 0,
@@ -382,12 +409,29 @@ function encodeMarkingPack(roadSpec, approachDistM = 999.0)
         "ladder": 2,
         "stopbar": 3,
         "yield": 4,
+        "ped-zigzag": 5,
     };
     const specialMap = {
         "none": 0,
         "bike-green": 1,
         "bus-red": 2,
         "chevron": 3,
+        "hov-diamond": 4,
+        "optical-bars": 5,
+    };
+    const arrowMap = {
+        "none": 0,
+        "straight": 1,
+        "left": 2,
+        "right": 3,
+        "straight-left": 4,
+        "straight-right": 5,
+        "two-way-lanes": 6,
+    };
+    const juncMap = {
+        "clean": 0,
+        "guide-ring": 1,
+        "box-yellow": 2,
     };
 
     const centerCode = centerMap[roadSpec.centerMarking || "double-yellow"] ?? 1;
@@ -395,10 +439,16 @@ function encodeMarkingPack(roadSpec, approachDistM = 999.0)
     const edgeCode = edgeMap[roadSpec.edgeMarking || "solid-white"] ?? 1;
     const crossCode = crossMap[roadSpec.crosswalkType || "zebra"] ?? 1;
     const specialCode = specialMap[roadSpec.specialLane || "none"] ?? 0;
-    const arrowBit = roadSpec.turnArrows ? 1 : 0;
 
-    // Pack discrete flags cleanly into integer mantissa (exact for integers < 2^23 in Float32)
-    const packedFlags = edgeCode + crossCode * 8 + specialCode * 64 + arrowBit * 512;
+    let arrowMode = roadSpec.arrowMode;
+    if (!arrowMode) arrowMode = roadSpec.turnArrows ? "two-way-lanes" : "none";
+    const arrowCode = arrowMap[arrowMode] ?? 0;
+    const periodicBit = (roadSpec.periodicArrows ?? true) && arrowCode > 0 ? 1 : 0;
+    const juncStyle = junctionOverride ?? roadSpec.junctionMarking ?? "guide-ring";
+    const juncCode = juncMap[juncStyle] ?? 1;
+
+    // Pack discrete flags cleanly into integer mantissa (< 32768, 100% exact in Float32)
+    const packedFlags = edgeCode + crossCode * 8 + specialCode * 64 + arrowCode * 512 + periodicBit * 4096 + juncCode * 8192;
     return [centerCode, lanes, approachDistM, packedFlags];
 }
 
@@ -670,6 +720,16 @@ function buildMergedJunctionTopology(acc, junction, sampledSpans, quadHalfDivs =
     const centerPos = [junction.x, junction.y, junction.z];
     const centerNormal = [0.0, 0.0, 1.0];
 
+    let maxArmHalfW = 4.5;
+    let juncStyleSpec = arms[0].spec;
+    for (const arm of arms)
+    {
+        const hw = (arm.spec.roadWidthM || 8.5) * 0.5;
+        if (hw > maxArmHalfW) maxArmHalfW = hw;
+        if (arm.spec.junctionMarking === "box-yellow") juncStyleSpec = arm.spec;
+    }
+    const juncMark4 = encodeMarkingPack(juncStyleSpec, 0.0);
+
     for (const arm of arms)
     {
         const span = sampledSpans[arm.spanIdx];
@@ -712,12 +772,12 @@ function buildMergedJunctionTopology(acc, junction, sampledSpans, quadHalfDivs =
             const vIdx = acc.pushVertex(
                 p,
                 smp.up,
-                [sTrim, lat],
+                [p[0] - centerPos[0], p[1] - centerPos[1]],
                 [0.5, 0.5],
                 MatJunctionAsphalt,
-                encodeMarkingPack(arm.spec, 0.0),
+                juncMark4,
                 [0.14, 0.15, 0.16],
-                halfW
+                maxArmHalfW
             );
             arm.asphaltVerts.push(vIdx);
         }
@@ -738,8 +798,9 @@ function buildMergedJunctionTopology(acc, junction, sampledSpans, quadHalfDivs =
         [0.0, 0.0],
         [0.0, 0.0],
         MatJunctionAsphalt,
-        [0, 2, 0.0, 0],
-        [0.14, 0.15, 0.16]
+        juncMark4,
+        [0.14, 0.15, 0.16],
+        maxArmHalfW
     );
 
     // Step 3: Build smooth Quadratic Bezier Fillet Curve between arm[i].ccwEdge (m=0) and arm[i+1].cwEdge (m=2M)
@@ -819,11 +880,12 @@ function buildMergedJunctionTopology(acc, junction, sampledSpans, quadHalfDivs =
                     gridVerts[iu][jv] = acc.pushVertex(
                         p,
                         [0.0, 0.0, 1.0],
-                        [p[0] * 0.25, p[1] * 0.25],
+                        [p[0] - centerPos[0], p[1] - centerPos[1]],
                         [u, v],
                         MatJunctionAsphalt,
-                        [0, 2, 0.0, 0],
-                        [0.14, 0.15, 0.16]
+                        juncMark4,
+                        [0.14, 0.15, 0.16],
+                        maxArmHalfW
                     );
                 }
             }
@@ -861,7 +923,16 @@ function buildMergedJunctionTopology(acc, junction, sampledSpans, quadHalfDivs =
         const rayFMVerts = [centerVert];
         for (let m = 1; m <= M; m++)
         {
-            rayFMVerts.push(acc.pushVertex(rayFM[m], [0, 0, 1], [rayFM[m][0] * 0.25, rayFM[m][1] * 0.25], [0, m / M], MatJunctionAsphalt, [0, 2, 0, 0], [0.14, 0.15, 0.16]));
+            rayFMVerts.push(acc.pushVertex(
+                rayFM[m],
+                [0, 0, 1],
+                [rayFM[m][0] - centerPos[0], rayFM[m][1] - centerPos[1]],
+                [0, m / M],
+                MatJunctionAsphalt,
+                juncMark4,
+                [0.14, 0.15, 0.16],
+                maxArmHalfW
+            ));
         }
 
         if (!armA.centerRayVerts)
@@ -871,7 +942,16 @@ function buildMergedJunctionTopology(acc, junction, sampledSpans, quadHalfDivs =
             {
                 const t = m / M;
                 const p = [lerpScalar(centerPos[0], armACenter[0], t), lerpScalar(centerPos[1], armACenter[1], t), lerpScalar(centerPos[2], armACenter[2], t)];
-                armA.centerRayVerts.push(acc.pushVertex(p, [0, 0, 1], [p[0] * 0.25, p[1] * 0.25], [t, 0], MatJunctionAsphalt, [0, 2, 0, 0], [0.14, 0.15, 0.16]));
+                armA.centerRayVerts.push(acc.pushVertex(
+                    p,
+                    [0, 0, 1],
+                    [p[0] - centerPos[0], p[1] - centerPos[1]],
+                    [t, 0],
+                    MatJunctionAsphalt,
+                    juncMark4,
+                    [0.14, 0.15, 0.16],
+                    maxArmHalfW
+                ));
             }
             armA.centerRayVerts.push(armA.asphaltVerts[M]);
         }
@@ -883,7 +963,16 @@ function buildMergedJunctionTopology(acc, junction, sampledSpans, quadHalfDivs =
             {
                 const t = m / M;
                 const p = [lerpScalar(centerPos[0], armBCenter[0], t), lerpScalar(centerPos[1], armBCenter[1], t), lerpScalar(centerPos[2], armBCenter[2], t)];
-                armB.centerRayVerts.push(acc.pushVertex(p, [0, 0, 1], [p[0] * 0.25, p[1] * 0.25], [t, 0], MatJunctionAsphalt, [0, 2, 0, 0], [0.14, 0.15, 0.16]));
+                armB.centerRayVerts.push(acc.pushVertex(
+                    p,
+                    [0, 0, 1],
+                    [p[0] - centerPos[0], p[1] - centerPos[1]],
+                    [t, 0],
+                    MatJunctionAsphalt,
+                    juncMark4,
+                    [0.14, 0.15, 0.16],
+                    maxArmHalfW
+                ));
             }
             armB.centerRayVerts.push(armB.asphaltVerts[M]);
         }

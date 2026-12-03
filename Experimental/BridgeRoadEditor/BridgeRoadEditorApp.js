@@ -21,6 +21,8 @@ import {
     EdgeMarkingLabels,
     CrosswalkLabels,
     SpecialLaneLabels,
+    ArrowModeLabels,
+    JunctionMarkingLabels,
     buildCivilSceneGeometry,
 } from "./CivilTopologyBuilder.js";
 import { BridgeRoadGpuRenderer } from "./BridgeRoadGpuRenderer.js";
@@ -643,12 +645,24 @@ export class BridgeRoadEditorApp
     {
         const grid = document.getElementById("PresetCardsGrid");
         if (!grid) return;
-        grid.innerHTML = BridgeRoadPresetCatalog.map((p, idx) => `
-            <button type="button" class="pz-choice-btn" data-pick-preset="${idx}" style="flex-direction:column;align-items:flex-start;gap:4px;padding:12px;">
-                <strong style="color:#f8fafc;font-size:12.5px;">${escapeHtml(p.name)}</strong>
-                <span style="color:#94a3b8;font-size:11px;line-height:1.3;">${escapeHtml(p.subtitle)}</span>
-            </button>
-        `).join("");
+        grid.innerHTML = BridgeRoadPresetCatalog.map((p, idx) => {
+            const bridgeSpans = p.spans.filter((s) => s.bridgeType && s.bridgeType !== "none").length;
+            const roadSpans = p.spans.length - bridgeSpans;
+            const tag = bridgeSpans > 0 && roadSpans > 0
+                ? `${roadSpans} Road · ${bridgeSpans} Bridge`
+                : bridgeSpans > 0
+                    ? `${bridgeSpans} Bridge Span${bridgeSpans > 1 ? "s" : ""}`
+                    : `${roadSpans} Road Span${roadSpans > 1 ? "s" : ""}`;
+            return `
+                <button type="button" class="pz-choice-btn" data-pick-preset="${idx}" style="flex-direction:column;align-items:flex-start;gap:4px;padding:11px 12px;">
+                    <div style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;">
+                        <strong style="color:#f8fafc;font-size:12.5px;">${escapeHtml(p.name)}</strong>
+                        <span style="font-size:10px;color:#38bdf8;white-space:nowrap;">${tag}</span>
+                    </div>
+                    <span style="color:#94a3b8;font-size:11px;line-height:1.3;">${escapeHtml(p.subtitle)}</span>
+                </button>
+            `;
+        }).join("");
         grid.addEventListener("click", (e) => {
             const btn = e.target.closest("[data-pick-preset]");
             if (!btn) return;
@@ -918,7 +932,20 @@ export class BridgeRoadEditorApp
         }
         else if (this.inspectorPage === 4)
         {
+            const activeArrow = span.arrowMode || (span.turnArrows ? "two-way-lanes" : "none");
+            const activeJunc = span.junctionMarking || "guide-ring";
+            const periodicOn = span.periodicArrows ?? true;
             bodyHtml = `
+                <div class="pz-card">
+                    <div class="pz-card-title"><span>Quick Marking Kits</span></div>
+                    <div class="pz-grid-2">
+                        <button type="button" class="pz-choice-btn" data-mark-kit="urban-transit">Bus &amp; Ladder City</button>
+                        <button type="button" class="pz-choice-btn" data-mark-kit="highway-hov">Highway HOV + Rumble</button>
+                        <button type="button" class="pz-choice-btn" data-mark-kit="bike-parkway">Bike + Parking Bays</button>
+                        <button type="button" class="pz-choice-btn" data-mark-kit="alpine-pass">Alpine Passing + Bars</button>
+                    </div>
+                </div>
+
                 <div class="pz-card">
                     <div class="pz-card-title"><span>Inlaid Shader Markings (Zero Overlaps)</span></div>
                     <label class="pz-field">
@@ -928,7 +955,7 @@ export class BridgeRoadEditorApp
                         </select>
                     </label>
                     <label class="pz-field">
-                        <span class="pz-field-head"><span>Shoulder Edge Lines</span></span>
+                        <span class="pz-field-head"><span>Shoulder &amp; Edge Markings</span></span>
                         <select data-select="edgeMarking">
                             ${EdgeMarkingLabels.map((e) => `<option value="${e.id}" ${span.edgeMarking === e.id ? "selected" : ""}>${escapeHtml(e.label)}</option>`).join("")}
                         </select>
@@ -945,9 +972,21 @@ export class BridgeRoadEditorApp
                             ${SpecialLaneLabels.map((s) => `<option value="${s.id}" ${span.specialLane === s.id ? "selected" : ""}>${escapeHtml(s.label)}</option>`).join("")}
                         </select>
                     </label>
+                    <label class="pz-field">
+                        <span class="pz-field-head"><span>Directional Lane Arrows</span></span>
+                        <select data-select="arrowMode">
+                            ${ArrowModeLabels.map((a) => `<option value="${a.id}" ${activeArrow === a.id ? "selected" : ""}>${escapeHtml(a.label)}</option>`).join("")}
+                        </select>
+                    </label>
+                    <label class="pz-field">
+                        <span class="pz-field-head"><span>Merged Junction Interior</span></span>
+                        <select data-select="junctionMarking">
+                            ${JunctionMarkingLabels.map((j) => `<option value="${j.id}" ${activeJunc === j.id ? "selected" : ""}>${escapeHtml(j.label)}</option>`).join("")}
+                        </select>
+                    </label>
                     <div class="pz-switch-row">
-                        <span>Approach Turn Arrows</span>
-                        <button type="button" class="pz-toggle ${span.turnArrows ? "on" : ""}" data-toggle="turnArrows">${span.turnArrows ? "ON" : "OFF"}</button>
+                        <span>Periodic Corridor Arrows</span>
+                        <button type="button" class="pz-toggle ${periodicOn ? "on" : ""}" data-toggle="periodicArrows">${periodicOn ? "ON" : "OFF"}</button>
                     </div>
                 </div>
             `;
@@ -1014,9 +1053,58 @@ export class BridgeRoadEditorApp
         this.inspectorEl.querySelectorAll("[data-toggle]").forEach((btn) => {
             btn.addEventListener("click", () => {
                 const k = btn.dataset.toggle;
-                span[k] = !span[k];
+                const cur = k === "periodicArrows" ? (span[k] ?? true) : Boolean(span[k]);
+                span[k] = !cur;
                 this._rebuildSceneGeometry();
                 this._renderOutliner();
+                this._renderInspector();
+            });
+        });
+
+        this.inspectorEl.querySelectorAll("[data-mark-kit]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const kit = btn.dataset.markKit;
+                if (kit === "urban-transit")
+                {
+                    span.centerMarking = "two-way-left-turn";
+                    span.edgeMarking = "solid-white";
+                    span.crosswalkType = "ladder";
+                    span.specialLane = "bus-red";
+                    span.arrowMode = "two-way-lanes";
+                    span.periodicArrows = true;
+                    span.junctionMarking = "box-yellow";
+                }
+                else if (kit === "highway-hov")
+                {
+                    span.centerMarking = "double-yellow";
+                    span.edgeMarking = "rumble-white";
+                    span.crosswalkType = "none";
+                    span.specialLane = "hov-diamond";
+                    span.arrowMode = "two-way-lanes";
+                    span.periodicArrows = true;
+                    span.junctionMarking = "clean";
+                }
+                else if (kit === "bike-parkway")
+                {
+                    span.centerMarking = "diagonal-hatch";
+                    span.edgeMarking = "parking-ticks";
+                    span.crosswalkType = "ped-zigzag";
+                    span.specialLane = "bike-green";
+                    span.arrowMode = "straight-right";
+                    span.periodicArrows = true;
+                    span.junctionMarking = "guide-ring";
+                }
+                else if (kit === "alpine-pass")
+                {
+                    span.centerMarking = "passing-left";
+                    span.edgeMarking = "rumble-white";
+                    span.crosswalkType = "none";
+                    span.specialLane = "optical-bars";
+                    span.arrowMode = "two-way-lanes";
+                    span.periodicArrows = true;
+                    span.junctionMarking = "clean";
+                }
+                this._rebuildSceneGeometry();
                 this._renderInspector();
             });
         });

@@ -77,126 +77,267 @@ fn aaMask(dist : f32, halfWidth : f32, fw : f32) -> f32 {
     return 1.0 - smoothstep(halfWidth - w, halfWidth + w, abs(dist));
 }
 
+fn evalArrowMask(lu : f32, ls : f32, kind : i32, fwU : f32, fwS : f32) -> f32 {
+    var m = 0.0;
+    // Straight arrow (kind 1, 4, 5)
+    if (kind == 1 || kind == 4 || kind == 5) {
+        let stem = aaMask(lu, 0.11, fwU) * select(0.0, 1.0, ls > -1.45 && ls < 0.65);
+        let headT = clamp((1.65 - ls) / 1.15, 0.0, 1.0);
+        let head = select(0.0, 1.0, ls >= 0.50 && ls <= 1.65 && abs(lu) < headT * 0.48);
+        m = max(m, max(stem, head));
+    }
+    // Left-turn branch toward -lu (kind 2, 4)
+    if (kind == 2 || kind == 4) {
+        let stemL = aaMask(lu - 0.18, 0.10, fwU) * select(0.0, 1.0, ls > -1.45 && ls < 0.35);
+        let armL = aaMask(ls - 0.25, 0.11, fwS) * select(0.0, 1.0, lu > -0.68 && lu < 0.26);
+        let headLT = clamp((lu + 1.25) / 0.60, 0.0, 1.0);
+        let headL = select(0.0, 1.0, lu >= -1.25 && lu <= -0.62 && abs(ls - 0.25) < headLT * 0.40);
+        m = max(m, max(stemL, max(armL, headL)));
+    }
+    // Right-turn branch toward +lu (kind 3, 5)
+    if (kind == 3 || kind == 5) {
+        let stemR = aaMask(lu + 0.18, 0.10, fwU) * select(0.0, 1.0, ls > -1.45 && ls < 0.35);
+        let armR = aaMask(ls - 0.25, 0.11, fwS) * select(0.0, 1.0, lu > -0.26 && lu < 0.68);
+        let headRT = clamp((1.25 - lu) / 0.60, 0.0, 1.0);
+        let headR = select(0.0, 1.0, lu >= 0.62 && lu <= 1.25 && abs(ls - 0.25) < headRT * 0.40);
+        m = max(m, max(stemR, max(armR, headR)));
+    }
+    return m;
+}
+
 fn evalRoadMarkings(sM : f32, latM : f32, halfW : f32, mark4 : vec4<f32>, isJunction : bool, fwU : f32, fwS : f32) -> vec4<f32> {
     // Returns rgb + alpha of painted road marking (derivatives precomputed in uniform control flow)
-    let centerCode = i32(round(mark4.x));
-    let lanes = max(1.0, round(mark4.y));
-    let appDist = mark4.z;
-    let flags = i32(round(mark4.w));
+    let centerCode  = i32(round(mark4.x));
+    let lanes       = max(1.0, round(mark4.y));
+    let appDist     = mark4.z;
+    let flags       = i32(round(mark4.w));
 
     let edgeCode    = flags & 7;
     let crossCode   = (flags >> 3) & 7;
     let specialCode = (flags >> 6) & 7;
-    let arrowBit    = (flags >> 9) & 1;
+    let arrowCode   = (flags >> 9) & 7;
+    let periodicBit = (flags >> 12) & 1;
+    let juncCode    = (flags >> 13) & 3;
 
     var paintCol = vec3<f32>(0.0);
     var paintAlpha = 0.0;
 
-    let whitePaint  = vec3<f32>(0.91, 0.91, 0.89);
-    let yellowPaint = vec3<f32>(0.94, 0.72, 0.14);
+    let whitePaint  = vec3<f32>(0.92, 0.92, 0.90);
+    let yellowPaint = vec3<f32>(0.95, 0.73, 0.14);
+    let rumbleDark  = vec3<f32>(0.06, 0.065, 0.072);
 
-    if (!isJunction) {
-        let suppressApproach = smoothstep(3.6, 4.4, appDist);
-
-        // Special colored lane (outer right lane)
-        let laneW = (halfW * 2.0) / lanes;
-        let outerLaneEdge = halfW - min(1.8, laneW * 0.65);
-        if (specialCode == 1 && latM > outerLaneEdge && latM < halfW - 0.15) {
-            paintCol = vec3<f32>(0.10, 0.44, 0.25);
-            paintAlpha = max(paintAlpha, 0.78);
-        } else if (specialCode == 2 && latM > outerLaneEdge && latM < halfW - 0.15) {
-            paintCol = vec3<f32>(0.55, 0.14, 0.12);
-            paintAlpha = max(paintAlpha, 0.78);
-        } else if (specialCode == 3 && abs(latM) > halfW - 1.4) {
-            let diag = fract((sM + abs(latM) * 1.4) * 0.55);
-            if (diag < 0.36) {
-                paintCol = whitePaint;
-                paintAlpha = max(paintAlpha, 0.85);
+    if (isJunction) {
+        let jRadius = max(4.5, halfW * 1.15);
+        let rDist = length(vec2<f32>(sM, latM));
+        if (juncCode == 2) {
+            // Yellow Crosshatch "DO NOT BLOCK" Keep-Clear Box Grid
+            let inBox = max(abs(sM), abs(latM)) < jRadius;
+            let onBorder = abs(max(abs(sM), abs(latM)) - jRadius) < 0.14;
+            if (inBox) {
+                let d1 = aaMask(fract((sM + latM) * 0.42) - 0.5, 0.065, max(fwU, fwS) * 0.45);
+                let d2 = aaMask(fract((sM - latM) * 0.42) - 0.5, 0.065, max(fwU, fwS) * 0.45);
+                let aBox = max(d1, d2) * 0.88;
+                if (aBox > paintAlpha) { paintCol = yellowPaint; paintAlpha = aBox; }
             }
+            if (onBorder) {
+                paintCol = yellowPaint;
+                paintAlpha = max(paintAlpha, 0.92);
+            }
+        } else if (juncCode == 1) {
+            // Dashed White Turning Guide Ring + Yellow Center Hub Ring
+            let ringR = jRadius * 0.62;
+            let ang = atan2(latM, sM);
+            let ringDash = select(0.0, 1.0, fract(ang * 2.546) < 0.52);
+            let aRing = aaMask(rDist - ringR, 0.075, max(fwU, fwS)) * ringDash * 0.85;
+            if (aRing > paintAlpha) { paintCol = whitePaint; paintAlpha = aRing; }
+            let aHub = aaMask(rDist - 1.25, 0.065, max(fwU, fwS)) * 0.80;
+            if (aHub > paintAlpha) { paintCol = yellowPaint; paintAlpha = aHub; }
         }
+        return vec4<f32>(paintCol, clamp(paintAlpha, 0.0, 1.0));
+    }
 
-        // Centerline markings
-        let dashOn = select(0.0, 1.0, fract(sM * 0.10) < 0.36);
-        if (centerCode == 1) {
-            let mL = aaMask(latM + 0.12, 0.055, fwU);
-            let mR = aaMask(latM - 0.12, 0.055, fwU);
-            let a = max(mL, mR) * suppressApproach;
-            if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
-        } else if (centerCode == 2) {
-            let a = aaMask(latM, 0.06, fwU) * dashOn * suppressApproach;
-            if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
-        } else if (centerCode == 3) {
-            let a = aaMask(latM, 0.06, fwU) * dashOn * suppressApproach;
+    let suppressApproach = smoothstep(3.6, 4.4, appDist);
+    let laneW = (halfW * 2.0) / lanes;
+    let outerLaneEdge = halfW - min(1.85, laneW * 0.68);
+    let innerFastCenter = select(halfW * 0.5, laneW * 0.5, lanes >= 4.0);
+
+    // 1) Special Dedicated Corridor Surfaces & Stencils
+    if (specialCode == 1 && latM > outerLaneEdge && latM < halfW - 0.15) {
+        paintCol = vec3<f32>(0.09, 0.46, 0.26);
+        paintAlpha = 0.82;
+        // White buffer line + periodic bike lane diamond symbol
+        let buf = aaMask(latM - outerLaneEdge, 0.06, fwU);
+        if (buf > 0.05) { paintCol = whitePaint; paintAlpha = max(paintAlpha, buf); }
+        let bikeS = (fract(sM / 18.0) - 0.5) * 18.0;
+        let bikeU = latM - 0.5 * (outerLaneEdge + halfW - 0.15);
+        let dDiamond = abs(bikeU) * 1.4 + abs(bikeS) * 0.55;
+        if (dDiamond < 0.65 && dDiamond > 0.48) { paintCol = whitePaint; paintAlpha = 0.95; }
+    } else if (specialCode == 2 && latM > outerLaneEdge && latM < halfW - 0.15) {
+        paintCol = vec3<f32>(0.58, 0.13, 0.12);
+        paintAlpha = 0.82;
+        let buf = aaMask(latM - outerLaneEdge, 0.065, fwU);
+        if (buf > 0.05) { paintCol = whitePaint; paintAlpha = max(paintAlpha, buf); }
+        // Periodic white "BUS" transverse block bar + diamond stencil every 20m
+        let busS = (fract(sM / 20.0) - 0.5) * 20.0;
+        let busU = latM - 0.5 * (outerLaneEdge + halfW - 0.15);
+        if (abs(busS) < 0.85 && abs(busU) < 0.42 && (abs(busS) > 0.68 || abs(busU) > 0.28 || abs(busS) < 0.14)) {
+            paintCol = whitePaint; paintAlpha = 0.94;
+        }
+    } else if (specialCode == 3 && abs(latM) > halfW - 1.45) {
+        // Gore / Shoulder Diagonal Chevrons
+        let diag = fract((sM + abs(latM) * 1.45) * 0.55);
+        if (diag < 0.38) {
+            paintCol = whitePaint;
+            paintAlpha = max(paintAlpha, 0.86);
+        }
+    } else if (specialCode == 4 && lanes >= 4.0) {
+        // HOV Express Lane (inner right fast lane + double-white divider + periodic white HOV diamond)
+        let hovCenter = innerFastCenter;
+        let hovEdge = laneW;
+        let dblBuf = max(aaMask(latM - (hovEdge - 0.08), 0.045, fwU), aaMask(latM - (hovEdge + 0.08), 0.045, fwU));
+        if (dblBuf > paintAlpha) { paintCol = whitePaint; paintAlpha = dblBuf; }
+        let hs = (fract(sM / 22.0) - 0.5) * 22.0;
+        let hu = latM - hovCenter;
+        let dHov = abs(hu) * 1.65 + abs(hs) * 0.52;
+        if (dHov < 0.82 && dHov > 0.60) {
+            paintCol = whitePaint; paintAlpha = max(paintAlpha, 0.94);
+        }
+    } else if (specialCode == 5) {
+        // Optical Speed Warning Bars (transverse bars near lane edges)
+        let phase = fract(sM * 0.22);
+        if (phase < 0.14 && abs(latM) > 0.35 && abs(latM) < halfW - 0.35) {
+            let edgeOnly = select(0.0, 1.0, fract((abs(latM)) / laneW) < 0.22 || fract((abs(latM)) / laneW) > 0.78);
+            if (edgeOnly > 0.5) { paintCol = whitePaint; paintAlpha = max(paintAlpha, 0.88); }
+        }
+    }
+
+    // 2) Centerline Striping (9 civil styles)
+    let dashOn = select(0.0, 1.0, fract(sM * 0.10) < 0.36);
+    if (centerCode == 1) {
+        let a = max(aaMask(latM + 0.12, 0.055, fwU), aaMask(latM - 0.12, 0.055, fwU)) * suppressApproach;
+        if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
+    } else if (centerCode == 2) {
+        let a = aaMask(latM, 0.06, fwU) * dashOn * suppressApproach;
+        if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
+    } else if (centerCode == 3) {
+        let a = aaMask(latM, 0.06, fwU) * dashOn * suppressApproach;
+        if (a > paintAlpha) { paintCol = whitePaint; paintAlpha = a; }
+    } else if (centerCode == 4) {
+        let a = max(aaMask(latM + 0.12, 0.055, fwU), aaMask(latM - 0.12, 0.055, fwU) * dashOn) * suppressApproach;
+        if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
+    } else if (centerCode == 5) {
+        let a = max(aaMask(latM + 0.12, 0.055, fwU) * dashOn, aaMask(latM - 0.12, 0.055, fwU)) * suppressApproach;
+        if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
+    } else if (centerCode == 6) {
+        let a = aaMask(latM, 0.065, fwU) * suppressApproach;
+        if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
+    } else if (centerCode == 7) {
+        // Two-Way Left-Turn Lane (TWLTL): outer solid yellow + inner dashed yellow at +/- 1.35m
+        let outY = max(aaMask(latM + 1.40, 0.05, fwU), aaMask(latM - 1.40, 0.05, fwU));
+        let inY  = max(aaMask(latM + 1.18, 0.05, fwU), aaMask(latM - 1.18, 0.05, fwU)) * dashOn;
+        let a = max(outY, inY) * suppressApproach;
+        if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
+    } else if (centerCode == 8) {
+        // Diagonal Yellow Hatched Median (+/- 0.85m wide)
+        let border = max(aaMask(latM + 0.85, 0.055, fwU), aaMask(latM - 0.85, 0.055, fwU)) * suppressApproach;
+        let inMed = select(0.0, 1.0, abs(latM) < 0.80) * suppressApproach;
+        let hatch = aaMask(fract((sM + latM * 1.1) * 0.45) - 0.5, 0.10, fwS) * inMed;
+        let a = max(border, hatch);
+        if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
+    }
+
+    // 3) Intermediate Lane Dividers
+    let iLanes = i32(lanes);
+    let centerClear = select(0.45, 1.55, centerCode >= 7);
+    for (var l = 1; l < iLanes; l = l + 1) {
+        let uLine = -halfW + f32(l) * laneW;
+        if (abs(uLine) > centerClear) {
+            let a = aaMask(latM - uLine, 0.05, fwU) * dashOn * suppressApproach;
             if (a > paintAlpha) { paintCol = whitePaint; paintAlpha = a; }
-        } else if (centerCode == 4) {
-            let mL = aaMask(latM + 0.12, 0.055, fwU);
-            let mR = aaMask(latM - 0.12, 0.055, fwU) * dashOn;
-            let a = max(mL, mR) * suppressApproach;
-            if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
-        } else if (centerCode == 5) {
-            let mL = aaMask(latM + 0.12, 0.055, fwU) * dashOn;
-            let mR = aaMask(latM - 0.12, 0.055, fwU);
-            let a = max(mL, mR) * suppressApproach;
-            if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
-        } else if (centerCode == 6) {
-            let a = aaMask(latM, 0.065, fwU) * suppressApproach;
-            if (a > paintAlpha) { paintCol = yellowPaint; paintAlpha = a; }
         }
+    }
 
-        // Intermediate lane dividers
-        let iLanes = i32(lanes);
-        for (var l = 1; l < iLanes; l = l + 1) {
-            let uLine = -halfW + f32(l) * laneW;
-            if (abs(uLine) > 0.45) {
-                let a = aaMask(latM - uLine, 0.05, fwU) * dashOn * suppressApproach;
-                if (a > paintAlpha) { paintCol = whitePaint; paintAlpha = a; }
+    // 4) Edge Lines, Milled Rumble Strips, & Parallel Parking Bay Ticks
+    let edgeOffset = halfW - 0.24;
+    if (edgeCode == 1 || edgeCode == 2) {
+        let a = max(aaMask(latM - edgeOffset, 0.06, fwU), aaMask(latM + edgeOffset, 0.06, fwU));
+        if (a > paintAlpha) { paintCol = whitePaint; paintAlpha = a; }
+        if (edgeCode == 2) {
+            // Tactile milled rumble strip grooves just outside white edge line
+            let inRumble = abs(abs(latM) - (edgeOffset + 0.14)) < 0.09;
+            if (inRumble && fract(sM * 2.6) < 0.45) {
+                paintCol = rumbleDark; paintAlpha = max(paintAlpha, 0.72);
             }
         }
+    } else if (edgeCode == 3) {
+        let aL = aaMask(latM + edgeOffset, 0.06, fwU);
+        let aR = aaMask(latM - edgeOffset, 0.06, fwU);
+        if (aL > paintAlpha) { paintCol = yellowPaint; paintAlpha = aL; }
+        if (aR > paintAlpha) { paintCol = whitePaint; paintAlpha = aR; }
+    } else if (edgeCode == 4) {
+        let a = max(
+            max(aaMask(latM - edgeOffset, 0.05, fwU), aaMask(latM - (edgeOffset - 0.16), 0.05, fwU)),
+            max(aaMask(latM + edgeOffset, 0.05, fwU), aaMask(latM + (edgeOffset - 0.16), 0.05, fwU))
+        );
+        if (a > paintAlpha) { paintCol = whitePaint; paintAlpha = a; }
+    } else if (edgeCode == 5) {
+        // Parallel Parking Bay Stall T-ticks along outer 2.1m curb zone
+        let bayLine = max(aaMask(latM - (halfW - 2.1), 0.05, fwU), aaMask(latM + (halfW - 2.1), 0.05, fwU)) * dashOn;
+        let stallTick = aaMask(fract(sM / 6.0) - 0.5, 0.014, fwS * 0.18) * select(0.0, 1.0, abs(latM) > halfW - 2.1 && abs(latM) < halfW - 0.12);
+        let a = max(bayLine, stallTick) * suppressApproach;
+        if (a > paintAlpha) { paintCol = whitePaint; paintAlpha = a; }
+    }
 
-        // Edge lines
-        let edgeOffset = halfW - 0.22;
-        if (edgeCode == 1 || edgeCode == 2) {
-            let a = max(aaMask(latM - edgeOffset, 0.06, fwU), aaMask(latM + edgeOffset, 0.06, fwU));
-            if (a > paintAlpha) { paintCol = whitePaint; paintAlpha = a; }
-        } else if (edgeCode == 3) {
-            let aL = aaMask(latM + edgeOffset, 0.06, fwU);
-            let aR = aaMask(latM - edgeOffset, 0.06, fwU);
-            if (aL > paintAlpha) { paintCol = yellowPaint; paintAlpha = aL; }
-            if (aR > paintAlpha) { paintCol = whitePaint; paintAlpha = aR; }
+    // 5) Junction Approach Crosswalks, Stop Bars, Yield Shark Teeth & Ped Zig-Zags
+    if (appDist < 15.0 && abs(latM) < halfW - 0.30) {
+        if ((crossCode == 1 || crossCode == 2 || crossCode == 5) && appDist > 0.6 && appDist < 3.4) {
+            let stripe = aaMask(fract(latM * 1.1) - 0.5, 0.24, fwU * 1.1);
+            if (stripe > paintAlpha) { paintCol = whitePaint; paintAlpha = stripe; }
+            if (crossCode == 2) {
+                let rail = max(aaMask(appDist - 0.72, 0.12, fwS), aaMask(appDist - 3.28, 0.12, fwS));
+                if (rail > paintAlpha) { paintCol = whitePaint; paintAlpha = rail; }
+            }
         }
+        if (crossCode == 5 && appDist > 4.8 && appDist < 14.5) {
+            // Advance Pedestrian Zig-Zag Warning Stripes along outer edges
+            let zig = (abs(fract(appDist * 0.45) - 0.5) * 2.0 - 0.5) * 0.38;
+            let aZ = max(aaMask(abs(latM) - (halfW - 0.65 + zig), 0.055, fwU), 0.0);
+            if (aZ > paintAlpha) { paintCol = whitePaint; paintAlpha = aZ; }
+        }
+        if (crossCode == 1 || crossCode == 2 || crossCode == 3 || crossCode == 5) {
+            let stopM = aaMask(appDist - 4.4, 0.24, fwS);
+            if (stopM > paintAlpha) { paintCol = whitePaint; paintAlpha = stopM; }
+        }
+        if (crossCode == 4 && appDist > 3.9 && appDist < 4.7) {
+            let toothU = abs(fract(latM * 1.25) - 0.5) * 2.0;
+            let toothH = (appDist - 3.9) / 0.8;
+            if (toothU < toothH) { paintCol = whitePaint; paintAlpha = 0.92; }
+        }
+    }
 
-        // Junction approach crosswalks, stop bars, yield shark teeth, & turn arrows
-        if (appDist < 12.0 && abs(latM) < halfW - 0.35) {
-            // Zebra / Ladder crosswalk in [0.6 .. 3.4] m
-            if ((crossCode == 1 || crossCode == 2) && appDist > 0.6 && appDist < 3.4) {
-                let stripe = aaMask(fract(latM * 1.1) - 0.5, 0.24, fwU * 1.1);
-                if (stripe > paintAlpha) { paintCol = whitePaint; paintAlpha = stripe; }
-                if (crossCode == 2) {
-                    let rail = max(aaMask(appDist - 0.72, 0.12, fwS), aaMask(appDist - 3.28, 0.12, fwS));
-                    if (rail > paintAlpha) { paintCol = whitePaint; paintAlpha = rail; }
-                }
+    // 6) Directional Lane Arrows (at junction approach AND periodic along roadway)
+    if (arrowCode > 0 && abs(latM) < halfW - 0.35 && abs(latM) > select(0.0, 1.45, centerCode >= 7)) {
+        let laneLocal = fract((latM + halfW) / laneW) - 0.5;
+        let lu = laneLocal * laneW;
+        let isTwoWay = (centerCode != 3) && (centerCode != 0);
+        let dirSign = select(1.0, select(-1.0, 1.0, latM >= 0.0), isTwoWay);
+        let effKind = select(arrowCode, 1, arrowCode == 6);
+
+        var showArrow = false;
+        var ls = 0.0;
+        if (appDist > 6.2 && appDist < 10.6) {
+            showArrow = true;
+            ls = (8.4 - appDist) * dirSign;
+        } else if (periodicBit == 1 && appDist > 16.0) {
+            let cycleS = (fract(sM / 34.0) - 0.5) * 34.0;
+            if (abs(cycleS) < 2.2) {
+                showArrow = true;
+                ls = cycleS * dirSign;
             }
-            // Stop bar at [4.15 .. 4.65] m
-            if (crossCode >= 1 && crossCode <= 3) {
-                let stopM = aaMask(appDist - 4.4, 0.24, fwS);
-                if (stopM > paintAlpha) { paintCol = whitePaint; paintAlpha = stopM; }
-            }
-            // Yield shark-teeth triangles
-            if (crossCode == 4 && appDist > 3.9 && appDist < 4.7) {
-                let toothU = abs(fract(latM * 1.25) - 0.5) * 2.0;
-                let toothH = (appDist - 3.9) / 0.8;
-                if (toothU < toothH) { paintCol = whitePaint; paintAlpha = 0.92; }
-            }
-            // Directional straight arrow in right-hand approach lanes
-            if (arrowBit == 1 && appDist > 6.6 && appDist < 10.2) {
-                let laneLocal = fract((latM + halfW) / laneW) - 0.5;
-                let lu = laneLocal * laneW;
-                let stem = aaMask(lu, 0.11, fwU) * select(0.0, 1.0, appDist > 7.8 && appDist < 9.9);
-                let headT = clamp((appDist - 6.6) / 1.4, 0.0, 1.0);
-                let head = select(0.0, 1.0, abs(lu) < headT * 0.48 && appDist < 8.0);
-                let aArr = max(stem, head);
-                if (aArr > paintAlpha) { paintCol = whitePaint; paintAlpha = aArr; }
-            }
+        }
+        if (showArrow) {
+            let aArr = evalArrowMask(lu * dirSign, ls, effKind, fwU, fwS);
+            if (aArr > paintAlpha) { paintCol = whitePaint; paintAlpha = aArr; }
         }
     }
 
@@ -435,104 +576,232 @@ float aaMask(float dist, float hw, float fw) {
     return 1.0 - smoothstep(hw - w, hw + w, abs(dist));
 }
 
-vec4 evalRoadMarkings(float sM, float latM, float halfW, vec4 mark4, bool isJunc) {
-    float fwU = fwidth(latM);
-    float fwS = fwidth(sM);
-    int centerCode = int(floor(mark4.x + 0.5));
-    float lanes = max(1.0, floor(mark4.y + 0.5));
-    float appDist = mark4.z;
-    int flags = int(floor(mark4.w + 0.5));
-    int edgeCode = flags & 7;
-    int crossCode = (flags >> 3) & 7;
+float evalArrowMask(float lu, float ls, int kind, float fwU, float fwS) {
+    float m = 0.0;
+    if (kind == 1 || kind == 4 || kind == 5) {
+        float stem = aaMask(lu, 0.11, fwU) * ((ls > -1.45 && ls < 0.65) ? 1.0 : 0.0);
+        float headT = clamp((1.65 - ls) / 1.15, 0.0, 1.0);
+        float head = (ls >= 0.50 && ls <= 1.65 && abs(lu) < headT * 0.48) ? 1.0 : 0.0;
+        m = max(m, max(stem, head));
+    }
+    if (kind == 2 || kind == 4) {
+        float stemL = aaMask(lu - 0.18, 0.10, fwU) * ((ls > -1.45 && ls < 0.35) ? 1.0 : 0.0);
+        float armL = aaMask(ls - 0.25, 0.11, fwS) * ((lu > -0.68 && lu < 0.26) ? 1.0 : 0.0);
+        float headLT = clamp((lu + 1.25) / 0.60, 0.0, 1.0);
+        float headL = (lu >= -1.25 && lu <= -0.62 && abs(ls - 0.25) < headLT * 0.40) ? 1.0 : 0.0;
+        m = max(m, max(stemL, max(armL, headL)));
+    }
+    if (kind == 3 || kind == 5) {
+        float stemR = aaMask(lu + 0.18, 0.10, fwU) * ((ls > -1.45 && ls < 0.35) ? 1.0 : 0.0);
+        float armR = aaMask(ls - 0.25, 0.11, fwS) * ((lu > -0.26 && lu < 0.68) ? 1.0 : 0.0);
+        float headRT = clamp((1.25 - lu) / 0.60, 0.0, 1.0);
+        float headR = (lu >= 0.62 && lu <= 1.25 && abs(ls - 0.25) < headRT * 0.40) ? 1.0 : 0.0;
+        m = max(m, max(stemR, max(armR, headR)));
+    }
+    return m;
+}
+
+vec4 evalRoadMarkings(float sM, float latM, float halfW, vec4 mark4, bool isJunc, float fwU, float fwS) {
+    int centerCode  = int(floor(mark4.x + 0.5));
+    float lanes     = max(1.0, floor(mark4.y + 0.5));
+    float appDist   = mark4.z;
+    int flags       = int(floor(mark4.w + 0.5));
+    int edgeCode    = flags & 7;
+    int crossCode   = (flags >> 3) & 7;
     int specialCode = (flags >> 6) & 7;
-    int arrowBit = (flags >> 9) & 1;
+    int arrowCode   = (flags >> 9) & 7;
+    int periodicBit = (flags >> 12) & 1;
+    int juncCode    = (flags >> 13) & 3;
 
     vec3 paintCol = vec3(0.0);
     float paintAlpha = 0.0;
-    vec3 whiteP = vec3(0.91, 0.91, 0.89);
-    vec3 yellowP = vec3(0.94, 0.72, 0.14);
+    vec3 whiteP = vec3(0.92, 0.92, 0.90);
+    vec3 yellowP = vec3(0.95, 0.73, 0.14);
+    vec3 rumbleDark = vec3(0.06, 0.065, 0.072);
 
-    if (!isJunc) {
-        float sup = smoothstep(3.6, 4.4, appDist);
-        float laneW = (halfW * 2.0) / lanes;
-        float outerE = halfW - min(1.8, laneW * 0.65);
-        if (specialCode == 1 && latM > outerE && latM < halfW - 0.15) {
-            paintCol = vec3(0.10, 0.44, 0.25); paintAlpha = 0.78;
-        } else if (specialCode == 2 && latM > outerE && latM < halfW - 0.15) {
-            paintCol = vec3(0.55, 0.14, 0.12); paintAlpha = 0.78;
-        } else if (specialCode == 3 && abs(latM) > halfW - 1.4 && fract((sM + abs(latM) * 1.4) * 0.55) < 0.36) {
-            paintCol = whiteP; paintAlpha = 0.85;
+    if (isJunc) {
+        float jRadius = max(4.5, halfW * 1.15);
+        float rDist = length(vec2(sM, latM));
+        if (juncCode == 2) {
+            bool inBox = max(abs(sM), abs(latM)) < jRadius;
+            bool onBorder = abs(max(abs(sM), abs(latM)) - jRadius) < 0.14;
+            if (inBox) {
+                float d1 = aaMask(fract((sM + latM) * 0.42) - 0.5, 0.065, max(fwU, fwS) * 0.45);
+                float d2 = aaMask(fract((sM - latM) * 0.42) - 0.5, 0.065, max(fwU, fwS) * 0.45);
+                float aBox = max(d1, d2) * 0.88;
+                if (aBox > paintAlpha) { paintCol = yellowP; paintAlpha = aBox; }
+            }
+            if (onBorder) { paintCol = yellowP; paintAlpha = max(paintAlpha, 0.92); }
+        } else if (juncCode == 1) {
+            float ringR = jRadius * 0.62;
+            float ang = atan(latM, sM);
+            float ringDash = (fract(ang * 2.546) < 0.52) ? 1.0 : 0.0;
+            float aRing = aaMask(rDist - ringR, 0.075, max(fwU, fwS)) * ringDash * 0.85;
+            if (aRing > paintAlpha) { paintCol = whiteP; paintAlpha = aRing; }
+            float aHub = aaMask(rDist - 1.25, 0.065, max(fwU, fwS)) * 0.80;
+            if (aHub > paintAlpha) { paintCol = yellowP; paintAlpha = aHub; }
         }
-        float dashOn = fract(sM * 0.10) < 0.36 ? 1.0 : 0.0;
-        if (centerCode == 1) {
-            float a = max(aaMask(latM + 0.12, 0.055, fwU), aaMask(latM - 0.12, 0.055, fwU)) * sup;
-            if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
-        } else if (centerCode == 2) {
-            float a = aaMask(latM, 0.06, fwU) * dashOn * sup;
-            if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
-        } else if (centerCode == 3) {
-            float a = aaMask(latM, 0.06, fwU) * dashOn * sup;
-            if (a > paintAlpha) { paintCol = whiteP; paintAlpha = a; }
-        } else if (centerCode == 4) {
-            float a = max(aaMask(latM + 0.12, 0.055, fwU), aaMask(latM - 0.12, 0.055, fwU) * dashOn) * sup;
-            if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
-        } else if (centerCode == 5) {
-            float a = max(aaMask(latM + 0.12, 0.055, fwU) * dashOn, aaMask(latM - 0.12, 0.055, fwU)) * sup;
-            if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
-        } else if (centerCode == 6) {
-            float a = aaMask(latM, 0.065, fwU) * sup;
-            if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
+        return vec4(paintCol, clamp(paintAlpha, 0.0, 1.0));
+    }
+
+    float sup = smoothstep(3.6, 4.4, appDist);
+    float laneW = (halfW * 2.0) / lanes;
+    float outerE = halfW - min(1.85, laneW * 0.68);
+    float innerFastC = (lanes >= 4.0) ? (laneW * 0.5) : (halfW * 0.5);
+
+    if (specialCode == 1 && latM > outerE && latM < halfW - 0.15) {
+        paintCol = vec3(0.09, 0.46, 0.26); paintAlpha = 0.82;
+        float buf = aaMask(latM - outerE, 0.06, fwU);
+        if (buf > 0.05) { paintCol = whiteP; paintAlpha = max(paintAlpha, buf); }
+        float bikeS = (fract(sM / 18.0) - 0.5) * 18.0;
+        float bikeU = latM - 0.5 * (outerE + halfW - 0.15);
+        float dDia = abs(bikeU) * 1.4 + abs(bikeS) * 0.55;
+        if (dDia < 0.65 && dDia > 0.48) { paintCol = whiteP; paintAlpha = 0.95; }
+    } else if (specialCode == 2 && latM > outerE && latM < halfW - 0.15) {
+        paintCol = vec3(0.58, 0.13, 0.12); paintAlpha = 0.82;
+        float buf = aaMask(latM - outerE, 0.065, fwU);
+        if (buf > 0.05) { paintCol = whiteP; paintAlpha = max(paintAlpha, buf); }
+        float busS = (fract(sM / 20.0) - 0.5) * 20.0;
+        float busU = latM - 0.5 * (outerE + halfW - 0.15);
+        if (abs(busS) < 0.85 && abs(busU) < 0.42 && (abs(busS) > 0.68 || abs(busU) > 0.28 || abs(busS) < 0.14)) {
+            paintCol = whiteP; paintAlpha = 0.94;
         }
-        int iLanes = int(lanes);
-        for (int l = 1; l < 6; l++) {
-            if (l >= iLanes) break;
-            float uLine = -halfW + float(l) * laneW;
-            if (abs(uLine) > 0.45) {
-                float a = aaMask(latM - uLine, 0.05, fwU) * dashOn * sup;
-                if (a > paintAlpha) { paintCol = whiteP; paintAlpha = a; }
-            }
-        }
-        float edgeOff = halfW - 0.22;
-        if (edgeCode == 1 || edgeCode == 2) {
-            float a = max(aaMask(latM - edgeOff, 0.06, fwU), aaMask(latM + edgeOff, 0.06, fwU));
-            if (a > paintAlpha) { paintCol = whiteP; paintAlpha = a; }
-        } else if (edgeCode == 3) {
-            float aL = aaMask(latM + edgeOff, 0.06, fwU);
-            float aR = aaMask(latM - edgeOff, 0.06, fwU);
-            if (aL > paintAlpha) { paintCol = yellowP; paintAlpha = aL; }
-            if (aR > paintAlpha) { paintCol = whiteP; paintAlpha = aR; }
-        }
-        if (appDist < 12.0 && abs(latM) < halfW - 0.35) {
-            if ((crossCode == 1 || crossCode == 2) && appDist > 0.6 && appDist < 3.4) {
-                float stripe = aaMask(fract(latM * 1.1) - 0.5, 0.24, fwU * 1.1);
-                if (stripe > paintAlpha) { paintCol = whiteP; paintAlpha = stripe; }
-                if (crossCode == 2) {
-                    float rail = max(aaMask(appDist - 0.72, 0.12, fwS), aaMask(appDist - 3.28, 0.12, fwS));
-                    if (rail > paintAlpha) { paintCol = whiteP; paintAlpha = rail; }
-                }
-            }
-            if (crossCode >= 1 && crossCode <= 3) {
-                float stopM = aaMask(appDist - 4.4, 0.24, fwS);
-                if (stopM > paintAlpha) { paintCol = whiteP; paintAlpha = stopM; }
-            }
-            if (crossCode == 4 && appDist > 3.9 && appDist < 4.7) {
-                float tU = abs(fract(latM * 1.25) - 0.5) * 2.0;
-                if (tU < (appDist - 3.9) / 0.8) { paintCol = whiteP; paintAlpha = 0.92; }
-            }
-            if (arrowBit == 1 && appDist > 6.6 && appDist < 10.2) {
-                float lu = (fract((latM + halfW) / laneW) - 0.5) * laneW;
-                float stem = aaMask(lu, 0.11, fwU) * ((appDist > 7.8 && appDist < 9.9) ? 1.0 : 0.0);
-                float headT = clamp((appDist - 6.6) / 1.4, 0.0, 1.0);
-                float head = (abs(lu) < headT * 0.48 && appDist < 8.0) ? 1.0 : 0.0;
-                float aArr = max(stem, head);
-                if (aArr > paintAlpha) { paintCol = whiteP; paintAlpha = aArr; }
-            }
+    } else if (specialCode == 3 && abs(latM) > halfW - 1.45 && fract((sM + abs(latM) * 1.45) * 0.55) < 0.38) {
+        paintCol = whiteP; paintAlpha = max(paintAlpha, 0.86);
+    } else if (specialCode == 4 && lanes >= 4.0) {
+        float hovEdge = laneW;
+        float dblBuf = max(aaMask(latM - (hovEdge - 0.08), 0.045, fwU), aaMask(latM - (hovEdge + 0.08), 0.045, fwU));
+        if (dblBuf > paintAlpha) { paintCol = whiteP; paintAlpha = dblBuf; }
+        float hs = (fract(sM / 22.0) - 0.5) * 22.0;
+        float hu = latM - innerFastC;
+        float dHov = abs(hu) * 1.65 + abs(hs) * 0.52;
+        if (dHov < 0.82 && dHov > 0.60) { paintCol = whiteP; paintAlpha = max(paintAlpha, 0.94); }
+    } else if (specialCode == 5) {
+        if (fract(sM * 0.22) < 0.14 && abs(latM) > 0.35 && abs(latM) < halfW - 0.35) {
+            float lf = fract(abs(latM) / laneW);
+            if (lf < 0.22 || lf > 0.78) { paintCol = whiteP; paintAlpha = max(paintAlpha, 0.88); }
         }
     }
+
+    float dashOn = fract(sM * 0.10) < 0.36 ? 1.0 : 0.0;
+    if (centerCode == 1) {
+        float a = max(aaMask(latM + 0.12, 0.055, fwU), aaMask(latM - 0.12, 0.055, fwU)) * sup;
+        if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
+    } else if (centerCode == 2) {
+        float a = aaMask(latM, 0.06, fwU) * dashOn * sup;
+        if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
+    } else if (centerCode == 3) {
+        float a = aaMask(latM, 0.06, fwU) * dashOn * sup;
+        if (a > paintAlpha) { paintCol = whiteP; paintAlpha = a; }
+    } else if (centerCode == 4) {
+        float a = max(aaMask(latM + 0.12, 0.055, fwU), aaMask(latM - 0.12, 0.055, fwU) * dashOn) * sup;
+        if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
+    } else if (centerCode == 5) {
+        float a = max(aaMask(latM + 0.12, 0.055, fwU) * dashOn, aaMask(latM - 0.12, 0.055, fwU)) * sup;
+        if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
+    } else if (centerCode == 6) {
+        float a = aaMask(latM, 0.065, fwU) * sup;
+        if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
+    } else if (centerCode == 7) {
+        float outY = max(aaMask(latM + 1.40, 0.05, fwU), aaMask(latM - 1.40, 0.05, fwU));
+        float inY  = max(aaMask(latM + 1.18, 0.05, fwU), aaMask(latM - 1.18, 0.05, fwU)) * dashOn;
+        float a = max(outY, inY) * sup;
+        if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
+    } else if (centerCode == 8) {
+        float border = max(aaMask(latM + 0.85, 0.055, fwU), aaMask(latM - 0.85, 0.055, fwU)) * sup;
+        float inMed = (abs(latM) < 0.80 ? 1.0 : 0.0) * sup;
+        float hatch = aaMask(fract((sM + latM * 1.1) * 0.45) - 0.5, 0.10, fwS) * inMed;
+        float a = max(border, hatch);
+        if (a > paintAlpha) { paintCol = yellowP; paintAlpha = a; }
+    }
+
+    int iLanes = int(lanes);
+    float centerClear = (centerCode >= 7) ? 1.55 : 0.45;
+    for (int l = 1; l < 6; l++) {
+        if (l >= iLanes) break;
+        float uLine = -halfW + float(l) * laneW;
+        if (abs(uLine) > centerClear) {
+            float a = aaMask(latM - uLine, 0.05, fwU) * dashOn * sup;
+            if (a > paintAlpha) { paintCol = whiteP; paintAlpha = a; }
+        }
+    }
+
+    float edgeOff = halfW - 0.24;
+    if (edgeCode == 1 || edgeCode == 2) {
+        float a = max(aaMask(latM - edgeOff, 0.06, fwU), aaMask(latM + edgeOff, 0.06, fwU));
+        if (a > paintAlpha) { paintCol = whiteP; paintAlpha = a; }
+        if (edgeCode == 2 && abs(abs(latM) - (edgeOff + 0.14)) < 0.09 && fract(sM * 2.6) < 0.45) {
+            paintCol = rumbleDark; paintAlpha = max(paintAlpha, 0.72);
+        }
+    } else if (edgeCode == 3) {
+        float aL = aaMask(latM + edgeOff, 0.06, fwU);
+        float aR = aaMask(latM - edgeOff, 0.06, fwU);
+        if (aL > paintAlpha) { paintCol = yellowP; paintAlpha = aL; }
+        if (aR > paintAlpha) { paintCol = whiteP; paintAlpha = aR; }
+    } else if (edgeCode == 4) {
+        float a = max(
+            max(aaMask(latM - edgeOff, 0.05, fwU), aaMask(latM - (edgeOff - 0.16), 0.05, fwU)),
+            max(aaMask(latM + edgeOff, 0.05, fwU), aaMask(latM + (edgeOff - 0.16), 0.05, fwU))
+        );
+        if (a > paintAlpha) { paintCol = whiteP; paintAlpha = a; }
+    } else if (edgeCode == 5) {
+        float bayLine = max(aaMask(latM - (halfW - 2.1), 0.05, fwU), aaMask(latM + (halfW - 2.1), 0.05, fwU)) * dashOn;
+        float stallTick = aaMask(fract(sM / 6.0) - 0.5, 0.014, fwS * 0.18) * ((abs(latM) > halfW - 2.1 && abs(latM) < halfW - 0.12) ? 1.0 : 0.0);
+        float a = max(bayLine, stallTick) * sup;
+        if (a > paintAlpha) { paintCol = whiteP; paintAlpha = a; }
+    }
+
+    if (appDist < 15.0 && abs(latM) < halfW - 0.30) {
+        if ((crossCode == 1 || crossCode == 2 || crossCode == 5) && appDist > 0.6 && appDist < 3.4) {
+            float stripe = aaMask(fract(latM * 1.1) - 0.5, 0.24, fwU * 1.1);
+            if (stripe > paintAlpha) { paintCol = whiteP; paintAlpha = stripe; }
+            if (crossCode == 2) {
+                float rail = max(aaMask(appDist - 0.72, 0.12, fwS), aaMask(appDist - 3.28, 0.12, fwS));
+                if (rail > paintAlpha) { paintCol = whiteP; paintAlpha = rail; }
+            }
+        }
+        if (crossCode == 5 && appDist > 4.8 && appDist < 14.5) {
+            float zig = (abs(fract(appDist * 0.45) - 0.5) * 2.0 - 0.5) * 0.38;
+            float aZ = max(aaMask(abs(latM) - (halfW - 0.65 + zig), 0.055, fwU), 0.0);
+            if (aZ > paintAlpha) { paintCol = whiteP; paintAlpha = aZ; }
+        }
+        if (crossCode == 1 || crossCode == 2 || crossCode == 3 || crossCode == 5) {
+            float stopM = aaMask(appDist - 4.4, 0.24, fwS);
+            if (stopM > paintAlpha) { paintCol = whiteP; paintAlpha = stopM; }
+        }
+        if (crossCode == 4 && appDist > 3.9 && appDist < 4.7) {
+            float tU = abs(fract(latM * 1.25) - 0.5) * 2.0;
+            if (tU < (appDist - 3.9) / 0.8) { paintCol = whiteP; paintAlpha = 0.92; }
+        }
+    }
+
+    if (arrowCode > 0 && abs(latM) < halfW - 0.35 && abs(latM) > (centerCode >= 7 ? 1.45 : 0.0)) {
+        float lu = (fract((latM + halfW) / laneW) - 0.5) * laneW;
+        bool isTwoWay = (centerCode != 3) && (centerCode != 0);
+        float dirSign = isTwoWay ? (latM >= 0.0 ? 1.0 : -1.0) : 1.0;
+        int effKind = (arrowCode == 6) ? 1 : arrowCode;
+        bool showArrow = false;
+        float ls = 0.0;
+        if (appDist > 6.2 && appDist < 10.6) {
+            showArrow = true;
+            ls = (8.4 - appDist) * dirSign;
+        } else if (periodicBit == 1 && appDist > 16.0) {
+            float cycleS = (fract(sM / 34.0) - 0.5) * 34.0;
+            if (abs(cycleS) < 2.2) { showArrow = true; ls = cycleS * dirSign; }
+        }
+        if (showArrow) {
+            float aArr = evalArrowMask(lu * dirSign, ls, effKind, fwU, fwS);
+            if (aArr > paintAlpha) { paintCol = whiteP; paintAlpha = aArr; }
+        }
+    }
+
     return vec4(paintCol, clamp(paintAlpha, 0.0, 1.0));
 }
 
 void main() {
+    float fwS = fwidth(vUv.x);
+    float fwU = fwidth(vUv.y);
+    float fwQ = max(fwidth(vQuadUv.x), fwidth(vQuadUv.y));
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCamPosTime.xyz - vWorldPos);
     vec3 L = normalize(uSunDirMode.xyz);
@@ -556,7 +825,7 @@ void main() {
         float wear = 1.0 - 0.14 * exp(-pow(abs(vUv.y) * 0.45, 2.0));
         albedo = vec3(0.125, 0.130, 0.140) * wear + vec3(grain);
         roughness = 0.78 - grain * 1.4;
-        vec4 mark = evalRoadMarkings(vUv.x, vUv.y, vExtra2.x, vMark4, matId == 10);
+        vec4 mark = evalRoadMarkings(vUv.x, vUv.y, vExtra2.x, vMark4, matId == 10, fwU, fwS);
         albedo = mix(albedo, mark.rgb, mark.a);
         roughness = mix(roughness, 0.42, mark.a);
         if (matId == 0 && fract(vUv.x / 24.0) < 0.008) albedo *= 0.45;
@@ -617,7 +886,6 @@ void main() {
 
     if (renderMode == 1 || renderMode == 3) {
         float qd = min(min(vQuadUv.x, 1.0 - vQuadUv.x), min(vQuadUv.y, 1.0 - vQuadUv.y));
-        float fwQ = max(fwidth(vQuadUv.x), fwidth(vQuadUv.y));
         float wire = 1.0 - smoothstep(0.0, max(0.015, fwQ * 1.45), qd);
         vec3 wireCol = (renderMode == 3) ? vec3(0.04, 0.06, 0.08) : vec3(0.12, 0.82, 0.96);
         lit = mix(lit, wireCol, wire * 0.82);
