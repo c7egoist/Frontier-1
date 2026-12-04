@@ -798,6 +798,27 @@ std::string EncodeSketcherDocument(const SketcherDocument& Document)
     }
     if (!DefaultAppearanceCondition(Document.Appearance)) Root.insert("Appearance", EncodeAppearance(Document.Appearance));
     if (!DefaultSketcherDrawingSheetCondition(Document.DrawingSheet)) Root.insert("DrawingSheet", EncodeDrawingSheet(Document.DrawingSheet));
+    if (Document.ModularComponent.PresentCondition)
+    {
+        // 📝 Modular components save their generator, every control reading and every colour channel, so the file alone
+        //    rebuilds the same body with edited controls (SolidArcModularProps.h).
+        toml::array Readings;
+        for (const auto& [Name, Reading] : Document.ModularComponent.ParameterReadings)
+        {
+            Readings.push_back(toml::table{ { "Name", Name }, { "Reading", Reading } });
+        }
+        toml::array Channels;
+        for (const auto& [Channel, Matcap] : Document.ModularComponent.ColourChannels)
+        {
+            Channels.push_back(toml::table{ { "Channel", Channel }, { "Matcap", Matcap } });
+        }
+        toml::table Modular{ { "PropOrdinal", static_cast<int64_t>(Document.ModularComponent.PropOrdinal) },
+                             { "PropIdentifier", Document.ModularComponent.PropIdentifier },
+                             { "SchemaVersion", static_cast<int64_t>(Document.ModularComponent.SchemaVersion) },
+                             { "Parameters", std::move(Readings) },
+                             { "ColourChannels", std::move(Channels) } };
+        Root.insert("ModularComponent", std::move(Modular));
+    }
     std::ostringstream Stream;
     Stream << "# Sketcher document — feature tree of GeometryProcessing (regenerated on load)\n";
     Stream << Root << "\n";
@@ -832,6 +853,34 @@ SketcherDocumentFile DecodeSketcherDocument(const std::string& Text)
     if (std::string Refusal = DecodeSketcherImagePlanes(Root["ImagePlanes"].as_array(), 1.0, File.ImagePlanes); !Refusal.empty()) { File.Refusal = Refusal; return File; }
     if (std::string Refusal = DecodeAppearance(Root["Appearance"].as_table(), File.Appearance); !Refusal.empty()) { File.Refusal = Refusal; return File; }
     if (std::string Refusal = DecodeDrawingSheet(Root["DrawingSheet"].as_table(), File.DrawingSheet); !Refusal.empty()) { File.Refusal = Refusal; return File; }
+    if (const toml::table* Modular = Root["ModularComponent"].as_table())
+    {
+        // 📝 A modular component whose generator this build no longer has still opens as a plain feature tree: the header
+        //    is kept (a later build rebuilds it), only the Component card stays hidden.
+        ModularComponentHeader& Header = File.ModularComponent;
+        Header.PresentCondition = true;
+        Header.PropOrdinal      = static_cast<int>((*Modular)["PropOrdinal"].value_or(int64_t{ 0 }));
+        Header.PropIdentifier   = (*Modular)["PropIdentifier"].value_or(std::string{});
+        Header.SchemaVersion    = static_cast<int>((*Modular)["SchemaVersion"].value_or(int64_t{ 1 }));
+        if (const toml::array* Readings = (*Modular)["Parameters"].as_array())
+        {
+            for (const toml::node& Entry : *Readings)
+            {
+                const toml::node_view<const toml::node> Reading{ Entry };
+                const std::string Name = Reading["Name"].value_or(std::string{});
+                if (!Name.empty()) Header.ParameterReadings[Name] = Reading["Reading"].value_or(0.0);
+            }
+        }
+        if (const toml::array* Channels = (*Modular)["ColourChannels"].as_array())
+        {
+            for (const toml::node& Entry : *Channels)
+            {
+                const toml::node_view<const toml::node> Channel{ Entry };
+                const std::string Name = Channel["Channel"].value_or(std::string{});
+                if (!Name.empty()) Header.ColourChannels[Name] = Channel["Matcap"].value_or(std::string{});
+            }
+        }
+    }
     if (const toml::array* Parameters = Root["Parameters"].as_array())
     {
         for (const toml::node& Entry : *Parameters)

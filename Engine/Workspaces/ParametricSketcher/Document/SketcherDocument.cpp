@@ -485,7 +485,7 @@ std::string AuthorTile(SketcherDocument& Document, const SketcherConstructReques
 [[nodiscard]] SketcherHistoryEntry Snapshot(const SketcherDocument& Document, const std::string& Label)
 {
     return { Document.Tree, Document.Captions, Label, Document.Appearance, false, std::make_shared<const RegenerationCache>(Document.Replay),
-             Document.SummaryCheckpoint, Document.Summary, Document.Dimensions };
+             Document.SummaryCheckpoint, Document.Summary, Document.Dimensions, Document.ModularComponent };
 }
 
 // 📝 Only the newest entries of each stack keep their checkpoints (memory bound); older ones replay when reached.
@@ -502,8 +502,9 @@ void TrimHistoryReplay(SketcherDocument& Document)
 // 📝 A matcap-only entry swaps the appearance back and keeps the body (and its Revision): no regeneration.
 void Restore(SketcherDocument& Document, SketcherHistoryEntry Entry)
 {
-    Document.Appearance = std::move(Entry.Appearance);
-    Document.Dimensions = std::move(Entry.Dimensions);
+    Document.Appearance       = std::move(Entry.Appearance);
+    Document.Dimensions       = std::move(Entry.Dimensions);
+    Document.ModularComponent = std::move(Entry.Modular);
     if (Entry.AppearanceCondition) return;
     Document.Tree     = std::move(Entry.Tree);
     Document.Captions = std::move(Entry.Captions);
@@ -529,8 +530,9 @@ SketcherCommandOutcome RunAppearanceCommand(SketcherDocument& Document, const st
     Outcome.Refusal = Apply();
     if (!Outcome.Refusal.empty())
     {
-        Document.Appearance  = std::move(Before.Appearance);
-        Document.Dimensions  = std::move(Before.Dimensions);
+        Document.Appearance       = std::move(Before.Appearance);
+        Document.Dimensions       = std::move(Before.Dimensions);
+        Document.ModularComponent = std::move(Before.Modular);
         Outcome.Milliseconds = ElapsedMs(Start);
         return Outcome;
     }
@@ -797,6 +799,7 @@ SketcherDocument CloneSketcherDocument(const SketcherDocument& Source)
     Copy.ReferenceRevision = Source.ReferenceRevision;
     Copy.PreviewPngBytes   = Source.PreviewPngBytes;
     Copy.Appearance = Source.Appearance;
+    Copy.ModularComponent = Source.ModularComponent;
     Copy.DrawingSheet = Source.DrawingSheet;
     Copy.Dimensions = Source.Dimensions;
     Copy.Replay     = Source.Replay;

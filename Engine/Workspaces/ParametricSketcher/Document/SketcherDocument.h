@@ -327,6 +327,20 @@ struct SketcherDimension
     std::string                 Note             = {};                                       // [-]     - Optional prefix / tag ("W", "D", "H")
 };
 
+// 📝 Modular procedural prop header: records which SolidArc prop generator authored this document, the exact
+//    parameter readings it was built from, and the colour channel assignments (channel name → matcap name).
+//    Saved in the .solidarc TOML header ([ModularComponent]) so the file can be re-instantiated with edited
+//    parameters via ConstructModularPropDocument / RebuildModularPropDocument (SolidArcModularProps.h).
+struct ModularComponentHeader
+{
+    bool                              PresentCondition = false;                             // [-] - True when a modular prop generator authored this document
+    int                               PropOrdinal      = -1;                                // [-] - ModularPropOrdinal of the generator (see SolidArcModularProps.h)
+    std::string                       PropIdentifier   = {};                                // [-] - PascalCase prop stem ("StraightStair", "Door", …)
+    int                               SchemaVersion    = 1;                                 // [-] - Generator schema version
+    std::map<std::string, double>     ParameterReadings = {};                               // [-] - Parameter name → reading (lengths in metres, counts, 0/1 booleans)
+    std::map<std::string, std::string> ColourChannels    = {};                               // [-] - Colour channel name → matcap name
+};
+
 struct SketcherHistoryEntry
 {
     GeometrySpace::Parametric::FeatureTree              Tree     = {};                                        // [-] - Tree before the command
@@ -338,6 +352,7 @@ struct SketcherHistoryEntry
     std::shared_ptr<const GeometrySpace::Parametric::ReplayCheckpoint>  SummaryCheckpoint = {};               // [-] - Checkpoint the summary below was measured on
     SketcherBodySummary                                Summary = {};                         // [-] - Body figures then (reused when every step restores)
     std::vector<SketcherDimension>                     Dimensions = {};                      // [-] - Dimension lines before the command
+    ModularComponentHeader                             Modular    = {};                      // [-] - Component generator header before the command
 };
 
 // 📝 Section plane choice (Section card, Alt+S). World planes pass through Offset on their axis; the Face plane is the
@@ -406,6 +421,7 @@ struct SketcherDocument
     uint64_t                                   ReferenceRevision = 0;                        // [-] - Bumped when ReferenceSurfaces geometry changes
     std::vector<uint8_t>                       PreviewPngBytes   = {};                       // [-] - Optional embedded PNG thumbnail for Project Browser
     SketcherAppearance                         Appearance        = {};                       // [-] - Body / face matcaps (saved, undoable)
+    ModularComponentHeader                     ModularComponent  = {};                       // [-] - Modular prop generator header (saved, not in the history)
     SketcherDrawingSheetSettings               DrawingSheet = {};                            // [-] - Alt+D sheet settings (saved, not in the history)
     std::vector<SketcherDimension>             Dimensions   = {};                            // [-] - Persistent 3D CAD dimension annotations (saved, undoable)
     GeometrySpace::Parametric::RegenerationCache                Replay       = {};                            // [-] - Step checkpoints of the last replay (incremental regeneration)
