@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RPM Cluster — Project-Zero HMI Editor</title>
+  <link rel="stylesheet" href="./Workbench/Editor/ProjectZeroEditor.css" />
+</head>
+<body>
+  <!-- Top Project-Zero Control Center Notch -->
+  <button type="button" class="notch-handle" id="TopNotchButton" aria-label="Open Project-Zero Control Center">
+    <svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 0 H200 L185 27 Q180 36 170 36 H30 Q20 36 15 27 Z"></path>
+    </svg>
+    <span>Project-Zero</span>
+  </button>
+
+  <main class="workspace" id="EditorWorkspace">
+    <!--================================================================================================================
+                                              LEFT DOCK: OUTLINER
+    =================================================================================================================-->
+    <section class="dock left" aria-label="Outliner">
+      <header class="tab-strip">
+        <div class="document-tab active">
+          <span class="tab-dot"></span>
+          <span>Hierarchy</span>
+        </div>
+      </header>
+
+      <div class="outliner-heading">
+        <h1>Outliner</h1>
+        <small id="OutlinerSummaryLabel">Sport Chrono G-Meter · 6 layers</small>
+        <button type="button" id="OutlinerMenuButton" aria-label="Outliner actions" title="Outliner options">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.8"></circle>
+            <circle cx="12" cy="12" r="1.8"></circle>
+            <circle cx="19" cy="12" r="1.8"></circle>
+          </svg>
+        </button>
+      </div>
+
+      <div class="stats">
+        <button type="button" id="ShowAllLayersBtn" title="Click to make all cluster layers visible">
+          <span class="status-disc">✓</span>
+          <small>Visible</small>
+          <strong id="StatVisibleCount">6</strong>
+        </button>
+        <button type="button" id="SoloToggleBtn" title="Click to toggle solo on the selected cluster layer">
+          <span class="muted-disc">△</span>
+          <small id="StatHiddenLabel">Hidden</small>
+          <strong id="StatHiddenCount">0</strong>
+        </button>
+      </div>
+
+      <div class="outliner-search">
+        <label>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="m20 20-3.5-3.5"></path>
+          </svg>
+          <input id="OutlinerSearchInput" placeholder="Search   Ctrl+F" autocomplete="off" />
+        </label>
+        <button type="button" id="OutlinerFilterBtn">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M4 6h16M7 12h10M10 18h4"></path>
+          </svg>
+          <span id="OutlinerFilterLabel">Filter</span>
+        </button>
+      </div>
+
+      <div class="filter-chips" id="ActiveFilterChips" hidden></div>
+
+      <div class="outliner-rows" id="OutlinerTreeContainer" role="tree" aria-label="RPM Cluster Hierarchy"></div>
+
+      <footer class="outliner-footer">
+        <span><small>REALTIME</small><b id="FooterFpsText">60 fps</b></span>
+        <span><small>ENCODE</small><b id="FooterEncodeUsText">42 µs</b></span>
+        <span><small>SURFACE</small><b>1280×480</b></span>
+        <span><small>PASS</small><b id="FooterDrawCountText">240 inst</b></span>
+      </footer>
+
+      <div class="divider left" id="LeftDockDivider" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize Outliner"></div>
+    </section>
+
+    <!--================================================================================================================
+                                        CENTRE DOCK: 2D / 3D CLUSTER VIEWPORT
+    =================================================================================================================-->
+    <section class="dock centre" aria-label="Viewport">
+      <header class="tab-strip">
+        <div class="document-tab active">
+          <span>Viewport</span>
+        </div>
+        <div class="tab-strip-spacer"></div>
+        <a class="tab-strip-link" id="OpenSeparatePageLink" href="?page=sport-chrono-gforce" target="_blank" rel="noopener" title="Open this cluster display in its own standalone browser tab">
+          <span>Separate Tab</span>
+          <span>↗</span>
+        </a>
+        <a class="tab-strip-link" href="./TabletHmi.html" title="Open Android Automotive Center-Console Tablet HMI App Suite">
+          <span>Tablet HMI Apps</span>
+        </a>
+        <a class="tab-strip-link" href="./index.html" title="Open full 4-surface 3D Cockpit Workbench">
+          <span>Full Cockpit</span>
+        </a>
+      </header>
+
+      <div class="viewport-toolbar">
+        <div class="viewport-heading-row">
+          <div class="viewport-identity">
+            <span class="viewport-scene-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M4.8 18.2a9 9 0 1 1 14.4 0"></path>
+                <path d="m12 13 4.5-4.5"></path>
+                <circle cx="12" cy="13" r="1.5"></circle>
+              </svg>
+            </span>
+            <div class="viewport-identity-text">
+              <strong id="ViewportClusterTitle">Sport Chrono &amp; G-Meter</strong>
+              <span id="ViewportClusterSubtitle">RPM Cluster · Page 01 of 04 · 1280 × 480 px</span>
+            </div>
+            <span class="viewport-preview-badge">SLANG SDF</span>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="boot-trigger-btn" id="TriggerBootBtn" title="Run Automotive OS Power-On, 6-Channel ECU System Check &amp; Full-Scale Gauge Calibration Sweep (Key: I)">
+              <span class="boot-dot" aria-hidden="true"></span>
+              <span id="TriggerBootLabel">Init / Check</span>
+            </button>
+            <div class="viewport-modes" role="tablist" aria-label="Telemetry mode">
+              <button type="button" class="active" data-mode="EDIT" title="Static authored values from Inspector for pixel-accurate analysis">Edit</button>
+              <button type="button" data-mode="SIM" title="Automated RPM & speed sweep across full scale">Sim</button>
+              <button type="button" data-mode="PLAY" title="Live vehicle physics (WASD / Arrow keys to drive)">Play</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="viewport-action-row">
+          <!-- 2D Flat vs 3D Cockpit Switch -->
+          <div class="viewport-dimension-switch" role="group" aria-label="Viewport dimension">
+            <button type="button" class="active" id="Mode2DBtn" title="Flat pixel-accurate 2D RPM cluster view (Key: 2)">2D Flat</button>
+            <button type="button" id="Mode3DBtn" title="In-cockpit 3D steering-column binnacle view (Key: 3)">3D Cockpit</button>
+          </div>
+
+          <span class="viewport-tool-divider" aria-hidden="true"></span>
+
+          <!-- Separate RPM Cluster Page Switcher -->
+          <button type="button" class="viewport-icon-button" id="PrevPageBtn" title="Previous RPM Cluster Page">‹</button>
+          <div class="viewport-page-pill" title="Load separate RPM cluster display page">
+            <select id="ViewportPageSelect" aria-label="RPM Cluster Page"></select>
+          </div>
+          <button type="button" class="viewport-icon-button" id="NextPageBtn" title="Next RPM Cluster Page">›</button>
+
+          <span class="viewport-tool-divider" aria-hidden="true"></span>
+
+          <!-- GPU Typeface Preset & Custom Font File Picker -->
+          <div class="viewport-font-pill" title="Select GPU SDF Typeface (Michroma, Poppins, Rajdhani, Chakra Petch, or Custom File)">
+            <select id="ViewportFontSelect" aria-label="GPU Cluster Font"></select>
+          </div>
+          <button type="button" class="viewport-zoom-pill" id="LoadCustomFontBtn" title="Load custom font file from disk (.ttf, .otf, .woff, .woff2)">Load Font…</button>
+          <input type="file" id="CustomFontFileInput" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" hidden />
+
+          <span class="viewport-tool-divider" aria-hidden="true"></span>
+
+          <!-- Contextual 2D Zoom or 3D Camera Controls -->
+          <div id="Controls2DGroup" style="display:flex;align-items:center;gap:5px;">
+            <button type="button" class="viewport-zoom-pill" id="ZoomReadoutBtn" title="Click to fit cluster to viewport (Key: F)">Fit · 100%</button>
+            <button type="button" class="viewport-zoom-pill" id="Zoom1to1Btn" title="Snap to exact 1:1 native 1280×480 pixel scale">1:1 px</button>
+          </div>
+
+          <div id="Controls3DGroup" style="display:none;align-items:center;gap:5px;">
+            <div class="viewport-projection">
+              <select id="Camera3DSelect" aria-label="3D Camera Preset">
+                <option value="binnacle">Binnacle Close-Up</option>
+                <option value="column">Steering Column</option>
+                <option value="driver">Driver Eye</option>
+                <option value="oblique">Oblique Angle</option>
+              </select>
+            </div>
+            <button type="button" class="viewport-icon-button" id="ToggleWheel3DBtn" aria-pressed="true" title="Show/hide steering wheel in 3D view">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="12" cy="12" r="8.5"></circle>
+                <circle cx="12" cy="12" r="2.2"></circle>
+                <path d="M3.8 10.5h16.4M12 14.2v6"></path>
+              </svg>
+            </button>
+          </div>
+
+          <div class="viewport-secondary-tools">
+            <button type="button" class="viewport-icon-button" id="ToggleGuidesBtn" aria-pressed="false" title="Toggle 2D safe-frame & center crosshairs (Key: G)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <rect x="3.5" y="3.5" width="17" height="17" rx="2"></rect>
+                <path d="M12 3.5v17M3.5 12h17"></path>
+              </svg>
+            </button>
+            <button type="button" class="viewport-icon-button" id="ToggleBoundsBtn" aria-pressed="true" title="Highlight selected Outliner layer bounds in 2D (Key: B)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"></path>
+                <rect x="8" y="8" width="8" height="8" rx="1"></rect>
+              </svg>
+            </button>
+            <button type="button" class="viewport-icon-button" id="ResetViewBtn" title="Reset 2D pan/zoom or 3D camera orbit (Key: F)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                <path d="M3 3v5h5"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="scene-stage checker-bg" id="SceneStage">
+        <canvas id="ClusterViewportCanvas"></canvas>
+        <svg id="ViewportOverlaySvg" aria-hidden="true"></svg>
+      </div>
+
+      <footer class="viewport-footer">
+        <span>
+          <b class="emerald" id="ViewportStatusMode">2D FLAT</b>
+          &nbsp;·&nbsp; <span id="ViewportStatusPage">PAGE 01 / SPORT CHRONO G-METER</span>
+          &nbsp;·&nbsp; <b id="ViewportStatusPrims">240 / 240 PRIMITIVES</b>
+        </span>
+        <span id="ViewportCursorReadout">CURSOR — , — PX</span>
+      </footer>
+    </section>
+
+    <!--================================================================================================================
+                                              RIGHT DOCK: INSPECTOR
+    =================================================================================================================-->
+    <section class="dock right" aria-label="Inspector">
+      <div class="divider right" id="RightDockDivider" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize Inspector"></div>
+
+      <header class="tab-strip">
+        <div class="document-tab active">
+          <span>Inspector</span>
+        </div>
+      </header>
+
+      <div class="inspector-scroll">
+        <div class="specialized-inspector" id="InspectorContainer"></div>
+      </div>
+
+      <footer class="inspector-footer">
+        <span id="InspectorFooterLeft">Sport Chrono &amp; G-Meter · Surface 02</span>
+        <span id="InspectorFooterRight">Slang WebGL2 · 2× HiDPI</span>
+      </footer>
+    </section>
+  </main>
+
+  <!-- Bottom Cluster Pages Switcher Notch -->
+  <button type="button" class="bottom-notch-handle" id="BottomPagesNotchBtn" aria-label="Browse all separate RPM Cluster pages">
+    <svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 0 H200 L185 27 Q180 36 170 36 H30 Q20 36 15 27 Z"></path>
+    </svg>
+    <span id="BottomNotchLabel">Cluster Pages · 01 / 05</span>
+  </button>
+
+  <!-- Top Project-Zero Control Center Sheet -->
+  <div class="drawer-scrim" id="ControlCenterDrawer" hidden>
+    <div class="control-sheet" role="dialog" aria-label="Project-Zero Control Center">
+      <div class="sheet-header">
+        <div>
+          <h2>Project-Zero Control Center</h2>
+          <small>Slang-Mirrored RPM Instrument Cluster Diagnostics</small>
+        </div>
+        <button type="button" class="sheet-close" data-close-drawer="ControlCenterDrawer">✕</button>
+      </div>
+
+      <div class="dashboard-grid">
+        <button type="button" class="active" id="CcHiDpiBtn">
+          <i>2×</i>
+          <span>HiDPI FBO</span>
+        </button>
+        <button type="button" class="active" id="CcCheckerBtn">
+          <i>⊞</i>
+          <span>2D Checker</span>
+        </button>
+        <button type="button" id="CcGuidesBtn">
+          <i>┼</i>
+          <span>Safe Guides</span>
+        </button>
+        <button type="button" class="active" id="CcBoundsBtn">
+          <i>⊡</i>
+          <span>Layer Bounds</span>
+        </button>
+      </div>
+
+      <label class="field">
+        <span><span>Viewport Render Scale</span><b id="CcRenderScaleText">100%</b></span>
+        <div class="slider-pill">
+          <input type="range" id="CcRenderScaleRange" min="50" max="150" step="5" value="100" style="--fill:50%" />
+        </div>
+      </label>
+
+      <div class="card-actions">
+        <button type="button" id="CcReplayBootBtn">Replay OS Init &amp; Check</button>
+        <button type="button" id="CcResetAllOverridesBtn">Reset All Layer Overrides</button>
+        <button type="button" id="CcExportJsonBtn">Export Diagnostic JSON</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Separate Cluster Pages Sheet -->
+  <div class="drawer-scrim" id="ClusterPagesDrawer" hidden>
+    <div class="pages-sheet" role="dialog" aria-label="Separate RPM Cluster Pages">
+      <div class="sheet-header">
+        <div>
+          <h2>RPM Instrument Cluster Pages</h2>
+          <small>Select a cluster display to analyze here or open any display as a standalone browser page</small>
+        </div>
+        <button type="button" class="sheet-close" data-close-drawer="ClusterPagesDrawer">✕</button>
+      </div>
+      <div class="pages-grid" id="ClusterPagesGrid"></div>
+    </div>
+  </div>
+
+  <!-- Floating Popup Menu Container -->
+  <div id="PopupRoot" hidden></div>
+
+  <script type="module" src="./Workbench/Editor/ClusterEditorApp.js"></script>
+</body>
+</html>

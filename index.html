@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frontier — GPU Vehicle Instrumentation &amp; AR Windshield HUD Workbench</title>
+    <link rel="stylesheet" href="Workbench/Styles/InstrumentationWorkbench.css">
+</head>
+<body>
+    <canvas id="GpuViewportCanvas"></canvas>
+
+    <!-- Top Camera & Real-Time GPU Telemetry Bar -->
+    <header class="top-bar">
+        <div style="display: flex; align-items: center; gap: 10px; pointer-events: auto;">
+            <div class="glass-panel brand-strip">
+                <div class="brand-mark"><i class="fa-solid fa-gauge-high"></i></div>
+                <div>
+                    <div class="brand-title">Frontier Vehicle Instrumentation</div>
+                    <div class="brand-subtitle">4-Surface C++20 / Slang GPU Shaders</div>
+                </div>
+            </div>
+            <button class="options-toggle-btn" id="BtnToggleOptionsDrawer" title="Open / Close VehicleInstrument Options Panel (Key: Tab)">
+                <i class="fa-solid fa-sliders"></i>
+                <span>VehicleInstrument Options</span>
+                <span class="state-pill" id="OptionsStateBadge">OPEN</span>
+            </button>
+            <a class="options-toggle-btn" href="./ClusterEditor.html" style="text-decoration: none;" title="Open Uncluttered Project-Zero RPM Cluster Editor (2D / 3D)">
+                <i class="fa-solid fa-compass-drafting"></i>
+                <span>RPM Cluster Editor</span>
+                <span class="state-pill">2D / 3D</span>
+            </a>
+            <a class="options-toggle-btn" href="./TabletHmi.html" style="text-decoration: none;" title="Open Dedicated Fullscreen Android Automotive Tablet HMI App Suite">
+                <i class="fa-solid fa-tablet-screen-button"></i>
+                <span>Tablet HMI Apps</span>
+                <span class="state-pill">ANDROID</span>
+            </a>
+        </div>
+
+        <nav class="glass-panel camera-bar" aria-label="Viewport Camera Presets">
+            <button class="seg-btn active" data-camera="0"><i class="fa-solid fa-eye"></i> Driver Cockpit</button>
+            <button class="seg-btn" data-camera="5"><i class="fa-solid fa-circle-nodes"></i> 3D Dash Widgets</button>
+            <button class="seg-btn" data-camera="1"><i class="fa-solid fa-tablet-screen-button"></i> HMI Touch Cam</button>
+            <button class="seg-btn" data-camera="6"><i class="fa-solid fa-grip"></i> Tablet 2D Apps</button>
+            <button class="seg-btn" data-camera="2"><i class="fa-solid fa-crosshairs"></i> HUD Collimation</button>
+            <button class="seg-btn" data-camera="3"><i class="fa-solid fa-car-side"></i> Exterior Chase</button>
+            <button class="seg-btn" data-camera="4"><i class="fa-solid fa-layer-group"></i> 4-Surface Studio</button>
+        </nav>
+
+        <div class="glass-panel metrics-strip">
+            <div class="metric-cell">
+                <span class="metric-label">Frame Rate</span>
+                <span class="metric-number accent" id="MetricFps">60 FPS</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric-cell">
+                <span class="metric-label">CPU UI Encode</span>
+                <span class="metric-number" id="MetricCpuEncode">26 us</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric-cell">
+                <span class="metric-label">GPU Primitives</span>
+                <span class="metric-number" id="MetricInstances">940 (3 draws)</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric-cell">
+                <span class="metric-label">PCIe / Tick</span>
+                <span class="metric-number" id="MetricPcieUpload">88.1 KB</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Left Open/Closeable VehicleInstrument Options Drawer (HTML Chrome Only — Outside Vehicle Cluster) -->
+    <aside class="glass-panel inspector-dock" id="InspectorDock">
+        <div class="dock-header">
+            <span class="dock-heading" id="DockToggleHeader"><i class="fa-solid fa-sliders"></i> VehicleInstrument Options</span>
+            <button class="dock-close-btn" id="BtnCloseOptionsDrawer" title="Close Options Drawer (Key: Tab)">
+                <span>Close</span>
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <div class="inspector-body">
+            <!-- Surface 4 — Physical 3D Dashboard Widgets & 1-5s Self-Destructing Popups -->
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Surface 4 · 3D Dash Widgets</span>
+                    <span style="color: var(--accent);">Click 3D Dock / Key U</span>
+                </div>
+                <div class="btn-grid-2" style="margin-bottom: 6px;">
+                    <button class="compact-btn active" data-widgetui="2" title="EV Charging, Emerald Fuel, Amber Oil Service, Roll Clinometer &amp; Liquid-Lightning Cards">
+                        <i class="fa-solid fa-bolt-lightning"></i>
+                        <span>EV &amp; Roll 6</span>
+                    </button>
+                    <button class="compact-btn" data-widgetui="3" title="43 Glowing ISO Automotive Informational Status Lamps on 3D Dash">
+                        <i class="fa-solid fa-lightbulb"></i>
+                        <span>Telltales 43</span>
+                    </button>
+                </div>
+                <div class="btn-grid-3" style="margin-bottom: 6px;">
+                    <button class="compact-btn" data-widgetui="0" title="8 Watch-Ultra Automotive Complications on 3D Dash">
+                        <i class="fa-solid fa-circle-nodes"></i>
+                        <span>Rings 8</span>
+                    </button>
+                    <button class="compact-btn" data-widgetui="1" title="16 Horological &amp; Biometric Complications (4x4 Matrix) on 3D Dash">
+                        <i class="fa-solid fa-stopwatch"></i>
+                        <span>Chrono 16</span>
+                    </button>
+                    <button class="compact-btn" data-widgetui="4" title="Dark-Glass Bento Telemetry Cards on 3D Dash">
+                        <i class="fa-solid fa-table-cells-large"></i>
+                        <span>Bento</span>
+                    </button>
+                </div>
+                <div class="btn-grid-3">
+                    <button class="compact-btn" data-widgetui="5" title="Hybrid Complications + Bento Cards on 3D Dash">
+                        <i class="fa-solid fa-layer-group"></i>
+                        <span>Hybrid</span>
+                    </button>
+                    <button class="compact-btn" data-widgetui="6" title="Clean Dash Display — Only 1-5s Animated Popups">
+                        <i class="fa-solid fa-bell"></i>
+                        <span>Popups</span>
+                    </button>
+                    <button class="compact-btn" data-widgetui="7" title="Standby 3D Dashboard Widget Display">
+                        <i class="fa-solid fa-eye-slash"></i>
+                        <span>Standby</span>
+                    </button>
+                </div>
+
+                <div class="section-label" style="margin-top: 4px;">
+                    <span>Spawn Transient Popup</span>
+                    <span id="ValActivePopups" style="color: var(--amber);">1–5s → Destroyed</span>
+                </div>
+                <div class="btn-grid-3">
+                    <button class="compact-btn" data-spawnpopup="0" title="Spawn Fuel Low Liquid-Wave Popup">
+                        <i class="fa-solid fa-gas-pump"></i>
+                        <span>Fuel Low</span>
+                    </button>
+                    <button class="compact-btn" data-spawnpopup="1" title="Spawn V2X / Crew Chat Speech Popup">
+                        <i class="fa-solid fa-comment-dots"></i>
+                        <span>Crew Chat</span>
+                    </button>
+                    <button class="compact-btn" data-spawnpopup="2" title="Spawn Forward Hazard Triangle Popup">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        <span>Hazard!</span>
+                    </button>
+                    <button class="compact-btn" data-spawnpopup="3" title="Spawn Tire Pressure / Slip Popup">
+                        <i class="fa-solid fa-gauge-high"></i>
+                        <span>Tire PSI</span>
+                    </button>
+                    <button class="compact-btn" data-spawnpopup="4" title="Spawn Chamfered Crimson SOS Octagon Popup">
+                        <i class="fa-solid fa-shield-halved"></i>
+                        <span>SOS Alert</span>
+                    </button>
+                    <button class="compact-btn" data-spawnpopup="5" title="Spawn Energy &amp; Range Forecast Popup">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>Forecast</span>
+                    </button>
+                </div>
+
+                <div class="slider-row" style="margin-top: 2px;">
+                    <div class="slider-top">
+                        <span>Popup Auto-Destroy Lifetime</span>
+                        <span id="ValPopupSec">3.5 s</span>
+                    </div>
+                    <input type="range" id="SliderPopupSec" min="1.0" max="5.0" step="0.5" value="3.5">
+                </div>
+            </div>
+            <!-- NEW: Interactive AR Windshield HUD Scenarios -->
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Surface 1 · AR Windshield Events</span>
+                    <span style="color: var(--accent);">Click HUD / Toggle</span>
+                </div>
+                <div class="btn-grid-3">
+                    <button class="compact-btn active" id="BtnArRoadCarpet" title="Perspective Lane Carpet">
+                        <i class="fa-solid fa-road"></i>
+                        <span>Lane Path</span>
+                    </button>
+                    <button class="compact-btn active" id="BtnArFuelRoute" title="AR Fuel Station Road Carpet (Key: F)">
+                        <i class="fa-solid fa-gas-pump"></i>
+                        <span>Fuel Route</span>
+                    </button>
+                    <button class="compact-btn active" id="BtnArLeadCar" title="75m Ahead Lead Vehicle Lock (Key: L)">
+                        <i class="fa-solid fa-car"></i>
+                        <span>75m Vehicle</span>
+                    </button>
+                    <button class="compact-btn" id="BtnArOncoming" title="Wrong-Lane Oncoming Vehicle Alert (Key: O)">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        <span>Oncoming!</span>
+                    </button>
+                    <button class="compact-btn" id="BtnArLowFuel" title="Interactive Low / Out-of-Fuel HUD Prompt (Key: E)">
+                        <i class="fa-solid fa-gas-pump"></i>
+                        <span>Low Fuel</span>
+                    </button>
+                    <button class="compact-btn" id="BtnArAnimal" title="Bio-LiDAR Animal Crossing Stag Alert (Key: X)">
+                        <i class="fa-solid fa-paw"></i>
+                        <span>Animal Xing</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Surface 2 · Cluster Design (5)</span>
+                    <span style="color: var(--accent);">Keys 1–5 · Init: I</span>
+                </div>
+                <div class="btn-grid-2" style="margin-bottom: 6px;">
+                    <button class="compact-btn" data-cluster="0" title="Sport Chrono Single Dial + Curved Fuel &amp; G-Meter (Key: 1)">
+                        <i class="fa-solid fa-compass-drafting"></i>
+                        <span>Sport G-Meter</span>
+                    </button>
+                    <button class="compact-btn" data-cluster="1" title="Apex Hockey-Stick Dot-Matrix RPM + Octagonal Gear (Key: 2)">
+                        <i class="fa-solid fa-flag-checkered"></i>
+                        <span>Apex Hockey</span>
+                    </button>
+                </div>
+                <div class="btn-grid-2" style="margin-bottom: 6px;">
+                    <button class="compact-btn active" data-cluster="2" title="18k Champagne-Gold &amp; Midnight Horological Mandala Filigree (Key: 3)">
+                        <i class="fa-solid fa-crown"></i>
+                        <span>Gold Mandala</span>
+                    </button>
+                    <button class="compact-btn" data-cluster="3" title="Electric Cobalt Dual-Dial Radar Fans &amp; ISO Telltales (Key: 4)">
+                        <i class="fa-solid fa-car-side"></i>
+                        <span>Cobalt Dual</span>
+                    </button>
+                </div>
+                <button class="compact-btn" data-cluster="4" style="width: 100%; margin-bottom: 6px;" title="Brushed-Titanium 0–10,000 RPM Central Tachometer + 4 Concentric Fluid &amp; Fuel Wings (Key: 5)">
+                    <i class="fa-solid fa-gauge-high"></i>
+                    <span>GT 10K Quad-Wing</span>
+                </button>
+                <button class="compact-btn" id="BtnClusterBootCheck" style="width: 100%;" title="Run Bespoke Black-Screen OS Startup &amp; Full-Scale Cluster Calibration (Key: I)">
+                    <i class="fa-solid fa-power-off"></i>
+                    <span id="LblClusterBootCheck">Ignition · OS System Check (Key: I)</span>
+                </button>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>GPU Typeface &amp; Custom Font</span>
+                    <span id="ValCockpitFont" style="color: var(--accent);">1024² SDF</span>
+                </div>
+                <div style="margin-bottom: 6px;">
+                    <select id="CockpitFontSelect" class="cockpit-font-select" aria-label="GPU Cockpit Typeface"></select>
+                </div>
+                <div class="btn-grid-2">
+                    <button class="compact-btn" id="CockpitLoadFontBtn" title="Load a custom font file (.ttf, .otf, .woff, .woff2) from disk">
+                        <i class="fa-solid fa-microchip"></i>
+                        <span>Load Font File…</span>
+                    </button>
+                    <button class="compact-btn" id="CockpitShellFontBtn" title="Apply active font to HTML Options UI as well">
+                        <i class="fa-solid fa-sliders"></i>
+                        <span>UI Font: Default</span>
+                    </button>
+                </div>
+                <input type="file" id="CockpitFontFileInput" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" hidden>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Surface 3 · Android HMI Apps</span>
+                    <span style="color: var(--accent);">Click 3D / 2D</span>
+                </div>
+                <div class="btn-grid-2" style="margin-bottom: 6px;">
+                    <button class="compact-btn active" data-hmipage="5" title="12-Icon Android Automotive Squircle App Launcher">
+                        <i class="fa-solid fa-grip"></i>
+                        <span>App Grid</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="13" title="Messenger Group &amp; Direct Chat App (Dark/Light Mode, Shared Photos &amp; Live Chat)">
+                        <i class="fa-solid fa-comment-dots"></i>
+                        <span>Messenger</span>
+                    </button>
+                </div>
+                <div class="btn-grid-2" style="margin-bottom: 6px;">
+                    <button class="compact-btn" data-hmipage="6" title="Car Configuration Studio: Lights, Air Suspension &amp; Seating Arrangement">
+                        <i class="fa-solid fa-car-side"></i>
+                        <span>Car Config</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="7" title="Frontier Feed &amp; GT Magazine">
+                        <i class="fa-solid fa-compass"></i>
+                        <span>Feed Mag</span>
+                    </button>
+                </div>
+                <div class="btn-grid-3" style="margin-bottom: 6px;">
+                    <button class="compact-btn" data-hmipage="8" title="Frontier Automotive Market App Store">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>App Store</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="9" title="Playable 60-FPS Arcade Highway Racer (Apex Neon Runner)">
+                        <i class="fa-solid fa-gamepad"></i>
+                        <span>Games</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="10" title="Cockpit Cluster &amp; Widget Theme Studio">
+                        <i class="fa-solid fa-crown"></i>
+                        <span>Themes</span>
+                    </button>
+                </div>
+                <div class="btn-grid-5">
+                    <button class="compact-btn" data-hmipage="0" title="Route Navigation">
+                        <i class="fa-solid fa-compass"></i>
+                        <span>Nav</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="1" title="Vehicle Dynamics &amp; Dyno">
+                        <i class="fa-solid fa-bolt"></i>
+                        <span>Dyn</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="2" title="Cabin Climate">
+                        <i class="fa-solid fa-temperature-half"></i>
+                        <span>Air</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="3" title="Surround Camera &amp; Oscilloscope">
+                        <i class="fa-solid fa-video"></i>
+                        <span>Cam</span>
+                    </button>
+                    <button class="compact-btn" data-hmipage="4" title="Studio Acoustics &amp; Soundstage">
+                        <i class="fa-solid fa-music"></i>
+                        <span>Audio</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Collimated Optics</span>
+                    <span id="ValHudFocal" style="color: var(--accent);">2.4 m</span>
+                </div>
+                <div class="slider-row">
+                    <div class="slider-top">
+                        <span>Virtual Focal Depth</span>
+                        <span id="ValHudGain">115%</span>
+                    </div>
+                    <input type="range" id="SliderHudFocal" min="1.2" max="6.0" step="0.2" value="2.4">
+                </div>
+                <div class="slider-row">
+                    <div class="slider-top">
+                        <span>Combiner Luminance</span>
+                        <span>Gain</span>
+                    </div>
+                    <input type="range" id="SliderHudGain" min="0.5" max="1.8" step="0.05" value="1.15">
+                </div>
+            </div>
+
+            <div class="section-block">
+                <div class="section-label">
+                    <span>Telemetry Source</span>
+                    <span>VR38 6-Speed</span>
+                </div>
+                <div class="btn-grid-2">
+                    <button class="compact-btn" id="BtnAutoLap">
+                        <i class="fa-solid fa-play"></i>
+                        <span>Auto-Apex Lap</span>
+                    </button>
+                    <button class="compact-btn active" id="BtnManualDrive">
+                        <i class="fa-solid fa-gamepad"></i>
+                        <span>Manual WASD</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Bottom Keyboard Hint & Architecture Plan Viewer Link -->
+    <div class="glass-panel bottom-hint">
+        <span><span class="kbd-tag">Tab</span> Options Open/Close</span>
+        <span><span class="kbd-tag">U</span> Widget UI</span>
+        <span><span class="kbd-tag">W A S D</span> Drive</span>
+        <span><span class="kbd-tag">1–4</span> Cluster</span>
+        <span style="color: var(--border-hi);">|</span>
+        <a class="doc-link" href="Documentation/Plans/MarkdownStudioViewer.html" target="_blank">
+            <i class="fa-solid fa-book-open"></i> Architecture Plan
+        </a>
+    </div>
+
+    <script type="module" src="Workbench/Runtime/CockpitGpuWorkbenchApp.js"></script>
+</body>
+</html>

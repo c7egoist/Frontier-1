@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frontier — Android 14 Material You Tablet OS (1280×720 Slang SDF)</title>
+    <link rel="stylesheet" href="Workbench/Styles/InstrumentationWorkbench.css">
+    <style>
+        @font-face {
+            font-family: "DM Sans UI";
+            src: url("./Workbench/Fonts/DMSans-Light.ttf") format("truetype");
+            font-weight: 300;
+            font-style: normal;
+        }
+        @font-face {
+            font-family: "DM Sans UI";
+            src: url("./Workbench/Fonts/DMSans-Regular.ttf") format("truetype");
+            font-weight: 400;
+            font-style: normal;
+        }
+        body {
+            background: #08090a;
+            color: #eef0f3;
+            font-family: "DM Sans UI", "DM Sans", -apple-system, sans-serif;
+            font-weight: 300;
+            overflow: hidden;
+            user-select: none;
+        }
+        .tablet-shell-header {
+            position: fixed;
+            top: 12px;
+            left: 16px;
+            right: 16px;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            pointer-events: none;
+        }
+        .tablet-shell-header > * {
+            pointer-events: auto;
+        }
+        .tablet-shell-header .glass-panel {
+            background: rgba(18, 19, 21, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.065);
+            border-radius: 999px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+        }
+        .tablet-shell-header .seg-btn {
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 999px;
+            color: #8a8d94;
+            font-family: "DM Sans UI", sans-serif;
+            font-weight: 300;
+            font-size: 12px;
+            letter-spacing: 0.01em;
+            padding: 6px 12px;
+        }
+        .tablet-shell-header .seg-btn:hover {
+            color: #eef0f3;
+            background: rgba(255, 255, 255, 0.05);
+        }
+        .tablet-shell-header .seg-btn.active {
+            background: #232529;
+            border-color: rgba(255, 255, 255, 0.08);
+            color: #f4f5f7;
+            font-weight: 400;
+        }
+        .tablet-shell-header .options-toggle-btn {
+            background: rgba(18, 19, 21, 0.92);
+            border: 1px solid rgba(255, 255, 255, 0.065);
+            border-radius: 999px;
+            color: #b8bcc4;
+            font-family: "DM Sans UI", sans-serif;
+            font-weight: 300;
+        }
+        .app-pill-bar {
+            display: flex;
+            align-items: center;
+            gap: 3px;
+            padding: 4px 6px;
+            flex-wrap: wrap;
+        }
+        .tablet-stage-wrap {
+            position: fixed;
+            inset: 66px 18px 18px 18px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .tablet-bezel {
+            position: relative;
+            aspect-ratio: 16 / 9;
+            width: min(100%, calc((100vh - 92px) * (16 / 9)));
+            max-width: 1480px;
+            border-radius: 26px;
+            padding: 9px;
+            background: linear-gradient(160deg, #1d1e22, #0d0e10);
+            box-shadow: 0 28px 80px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.07) inset;
+        }
+        #TabletHmiCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            border-radius: 19px;
+            cursor: default;
+        }
+        #TabletHmiCanvas.interactive-touch {
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <header class="tablet-shell-header">
+        <div style="display: flex; align-items: center; gap: 8px;">
+            <div class="glass-panel brand-strip">
+                <div class="brand-mark"><i class="fa-solid fa-tablet-screen-button"></i></div>
+                <div>
+                    <div class="brand-title">Android 14 Tablet OS</div>
+                    <div class="brand-subtitle">Surface 3 · Material You · 0 km/h Neutral</div>
+                </div>
+            </div>
+            <a class="options-toggle-btn" href="./index.html" style="text-decoration: none;" title="Open Full 4-Surface 3D Cockpit">
+                <i class="fa-solid fa-car-side"></i>
+                <span>3D Cockpit</span>
+            </a>
+            <a class="options-toggle-btn" href="./ClusterEditor.html" style="text-decoration: none;" title="Open 5-Page RPM Cluster Editor">
+                <i class="fa-solid fa-compass-drafting"></i>
+                <span>Cluster Editor</span>
+            </a>
+        </div>
+
+        <nav class="glass-panel app-pill-bar" aria-label="Quick Launch Android Apps">
+            <button class="seg-btn active" data-app="5" data-drawer="0">Home</button>
+            <button class="seg-btn" data-app="5" data-drawer="1">Apps</button>
+            <button class="seg-btn" data-app="1">Chassis &amp; Drivetrain</button>
+            <button class="seg-btn" data-app="6" data-sub="1">Suspension</button>
+            <button class="seg-btn" data-app="3">Sensors</button>
+            <button class="seg-btn" data-app="6" data-sub="0">Lights</button>
+            <button class="seg-btn" data-app="6" data-sub="2">X-Ray Cabin</button>
+            <button class="seg-btn" data-app="13">Messenger</button>
+            <button class="seg-btn" data-app="2">Climate</button>
+            <button class="seg-btn" data-app="0">Maps</button>
+            <button class="seg-btn" data-app="9" data-game="0">Arcade (6)</button>
+            <button class="seg-btn" data-app="9" data-game="3">Lumina 2.5D</button>
+        </nav>
+
+        <div class="glass-panel app-pill-bar">
+            <select id="TabletFontSelect" class="cockpit-font-select" style="width: 158px;" aria-label="Tablet GPU Font"></select>
+            <button class="seg-btn" id="TabletLoadFontBtn" title="Load custom .ttf/.otf/.woff font">Load Font…</button>
+            <input type="file" id="TabletFontFileInput" accept=".ttf,.otf,.woff,.woff2" hidden>
+            <span class="metric-number accent" id="TabletMetricFps" style="padding: 0 8px; font-size: 12px;">60 FPS</span>
+        </div>
+    </header>
+
+    <main class="tablet-stage-wrap">
+        <div class="tablet-bezel">
+            <canvas id="TabletHmiCanvas"></canvas>
+        </div>
+    </main>
+
+    <script type="module" src="./Workbench/Runtime/TabletHmiStandaloneApp.js"></script>
+</body>
+</html>

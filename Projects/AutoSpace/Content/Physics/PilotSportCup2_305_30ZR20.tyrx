@@ -1,0 +1,52 @@
+# GRIT .tyrx Research Tyre Specification (Pacejka MF6.1 + Neo-Hookean Carcass)
+
+[Metadata]
+CompoundIdentifier = "Michelin_PilotSportCup2_305_30ZR20"
+ConstructionCode = "Radial_AramidBelt_DualCompound"
+
+[Dimension]
+SectionWidthMm = 305.0
+AspectRatioPercent = 30.0
+RimDiameterInches = 20.0
+OuterRadiusMeters = 0.50855
+WheelMassKg = 22.0
+WheelInertiaKgM2 = 1.55
+
+[Inflation]
+ColdPressurePsi = 29.0
+NominalPressurePsi = 32.0
+ReferenceCornerLoadN = 4500.0
+
+[Structural]
+VerticalStiffnessNPerM = 240000.0
+VerticalDampingNsPerM = 2800.0
+RelaxationLongMeters = 0.082
+RelaxationLatMeters = 0.075
+CarcassYoungsModulusPa = 4800000.0
+CarcassPoissonRatio = 0.47
+
+[Thermal]
+OptimalTempKelvin = 358.15
+OverheatTempKelvin = 403.15
+ColdGripFloor = 0.85
+InitialTreadDepthMm = 5.4
+RollingResistCoefficient = 0.0108
+
+[PacejkaMF61]
+NominalLoadFz0kN = 6.8
+PCx1 = 1.76
+PDx1 = 1.78
+PDx2 = -0.058
+PEx1 = -0.135
+PBx1 = 20.2
+PCy1 = 1.68
+PDy1 = 1.82
+PDy2 = -0.095
+PEy1 = -1.22
+PBy1 = 18.1
+RBx1 = 12.8
+RCx1 = 1.06
+RBy1 = 10.6
+RCy1 = 1.05
+CamberThrustGain = 0.145
+PneumaticTrailMeters = 0.039

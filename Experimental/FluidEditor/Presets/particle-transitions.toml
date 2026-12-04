@@ -1,0 +1,65 @@
+# Particle Studio · Transitions & Motion — derez cube, cube-to-coins, butterfly dissolve, and obsidian hand halftone.
+
+[Document]
+Format = "frontier-fluid-preset"
+Revision = 2
+SpecificationHash = "885cc8c5a43d9053"
+
+[Scene]
+Id = "preset-particle-transitions"
+Order = 104
+Name = "Particle Studio · Transitions & Motion"
+Family = "Particle Studio"
+Icon = "sparks"
+Summary = "Cube-surface transitions (Derez, Coins, Butterflies) paired with the sculpted Obsidian Hand Halftone effector."
+Boundary = "OpenAll"
+
+[Grid]
+Resolution = [48, 48, 48]
+Size = [6.0, 6.0, 6.0]
+MaxCells = 48
+
+[Render]
+Exposure = 1.0
+Visible = false
+Steps = 64
+Filter = "Linear"
+
+[Debris]
+Enabled = false
+
+[[Volume]]
+Token = "gas-volume"
+Category = 1
+
+[[Volume.Layer]]
+Token = "layer-1"
+Category = 101
+[Volume.Layer.Parameters]
+Advection = 1
+PressureIterations = 24
+VelocityDissipation = 0.992
+DensityDissipation = 0.985
+TemperatureDissipation = 0.975
+FuelDissipation = 0.96
+SceneLoop = 0.0
+
+[[Particle]]
+Template = "derez-cube"
+Name = "Derez Cube"
+Origin = [-3.0, 0.6, 0.0]
+
+[[Particle]]
+Template = "cube-coins"
+Name = "Cube to Coins"
+Origin = [0.0, 0.6, -2.0]
+
+[[Particle]]
+Template = "dissolve-butterflies"
+Name = "Dissolve to Butterflies"
+Origin = [3.0, 0.6, 0.0]
+
+[[Particle]]
+Template = "effector-hand-halftone"
+Name = "Obsidian Hand Halftone"
+Origin = [0.0, 1.6, 1.6]

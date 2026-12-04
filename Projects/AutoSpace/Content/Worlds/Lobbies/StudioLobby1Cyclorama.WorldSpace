@@ -1,0 +1,987 @@
+# Frontier Two-Tier Hybrid .Space Container (Canonical PascalCase TOML Header)
+MaterialPalette = [
+    'Content/Materials/DefaultStudioClay_94a686c7.MaterialSpace',
+    'Content/Materials/StudioCyclorama_c4d380ab.MaterialSpace',
+    'Content/Materials/StudioTiledFloor_79f42f0d.MaterialSpace',
+    'Content/Materials/StudioTiledFloorAlt_1cc77f24.MaterialSpace',
+    'Content/Materials/StudioCeilingRib_a428b94a.MaterialSpace',
+    'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace',
+    'Content/Materials/StudioChromeMetal_58d5b212.MaterialSpace',
+    'Content/Materials/StudioRubberMat_acf3ad19.MaterialSpace',
+    'Content/Materials/StudioEmissiveDiffuser_205d7991.MaterialSpace',
+    'Content/Materials/DynamicEmissiveOrb_0a2c55f5.MaterialSpace',
+    'Content/Materials/StudioUmbrellaSilver_ca35f068.MaterialSpace',
+    'Content/Materials/StudioTetherScreen_9e5033e0.MaterialSpace',
+    'Content/Materials/StudioPelicanCase_3e487a3e.MaterialSpace',
+    'Content/Materials/StudioForestBackdrop_4e663842.MaterialSpace',
+    'Content/Materials/StudioBlackFlag_0d208fbc.MaterialSpace',
+    'Content/Materials/StudioFanHousing_6de73807.MaterialSpace',
+    'Content/Materials/StudioFanBlade_517c129f.MaterialSpace',
+    'Content/Materials/StudioCherryRedTool_bbb2243d.MaterialSpace',
+    'Content/Materials/StudioSafetyYellow_dad0ed18.MaterialSpace',
+    'Content/Materials/StudioConcreteGarage_91244cf1.MaterialSpace',
+    'Content/Materials/StudioTrackAsphalt_0fc73762.MaterialSpace',
+    'Content/Materials/StudioTrackPaintWhite_e5a786f5.MaterialSpace',
+    'Content/Materials/StudioTrackGrass_e528ae46.MaterialSpace',
+    'Content/Materials/StudioStadiumSkyBlue_fe1bfffe.MaterialSpace',
+    'Content/Materials/StudioStadiumSkyDome_1b77a003.MaterialSpace',
+    'Content/Materials/StudioTimberBench_08948952.MaterialSpace',
+    'Content/Materials/VehicleRimAlloy_8d08b2b2.MaterialSpace',
+    'Content/Materials/VehicleGlossCanopy_0bc5d9d4.MaterialSpace',
+    'Content/Materials/VehicleGlass_8f111435.MaterialSpace',
+    'Content/Materials/VehicleIntakePolymer_125306c6.MaterialSpace',
+    'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace',
+    'Content/Materials/VehicleTrimMetal_27892627.MaterialSpace',
+    'Content/Materials/VehicleHeadlightOptic_f3a099e3.MaterialSpace',
+    'Content/Materials/VehicleTaillightOptic_e938b1d3.MaterialSpace',
+    'Content/Materials/VehicleBrakeCaliper_91886f2a.MaterialSpace',
+    'Content/Materials/CockpitCarbonTrim_d46e9073.MaterialSpace',
+    'Content/Materials/CockpitHmiDisplay_e6d142f3.MaterialSpace',
+    'Content/Materials/CockpitClusterDisplay_a2068c8a.MaterialSpace',
+    'Content/Materials/ObsidianGloss_5adfa2f0.MaterialSpace',
+    'Content/Materials/HeroCrimsonCaliper_0290c725.MaterialSpace',
+    'Content/Materials/AlpineGT3White_0161e720.MaterialSpace',
+    'Content/Materials/LiquidTitanium_256421b6.MaterialSpace',
+    'Content/Materials/GoldCaliper_ee38035b.MaterialSpace'
+]
+
+['.DocumentHeader']
+AuthoringWorkspace = 'Frontier.WorldWorkspace'
+BinaryAlignmentBytes = 64
+ContainerExtension = '.WorldSpace'
+DocumentTitle = 'StudioLobby1Cyclorama'
+SchemaVersion = 1
+
+['.EditorCamera']
+CameraOrigin = [ 5.75, -6.4499998092651367, 1.6200000047683716 ]
+FarClipMeters = 5000.0
+NearClipMeters = 0.10000000149011612
+TargetPoint = [ 0.05000000074505806, 0.15000000596046448, 0.77999997138977051 ]
+VerticalFovRadians = 0.61086523532867432
+WorldUpAxis = [ 0.0, 0.0, 1.0 ]
+
+['.WorldEnvironment']
+SkyAtmosphereEnabled = false
+SkyRadiance = [ 0.014000000432133675, 0.017999999225139618, 0.026000000536441803 ]
+SolarAtmosphereEnabled = false
+VolumetricCloudsEnabled = false
+
+['.WorldReferences']
+AreaLuminaireCount = 3
+EnvironmentVolumetricPath = ''
+GeometryPlacementCount = 38
+MeasuredLuminaireCount = 2
+RenderSettingsPath = ''
+SolarPhotometryPath = 'Content/Photometry/StudioLobby1Cyclorama_Solar.PhotometrySpace'
+
+[['.SectionDirectory']]
+ByteLength = 1216
+ChecksumFnv1a64 = '0xE09D2B6043F1C7FB'
+RelativeAlignedOffset = 0
+SectionIdentifier = 'WorldPlacementTransforms'
+SubFormatTag = '.WorldPlacement'
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 0.0, 0.15000000596046448, 0.026000000536441803 ]
+DimensionsMeters = [ 4.7273368835449219, 1.8997111320495605, 1.1076391935348511 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Cyclorama_64d83843.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Hero Coupe Â· Cyclorama'
+PrimaryMaterialPath = 'Content/Materials/ObsidianGloss_5adfa2f0.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -15.999999046325684
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero'
+Subtitle = 'ControlledIntegrator Â· Center hero vehicle under overhead softbox'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.4813860654830933, 0.55338203907012939, 0.4125017523765564 ]
+DimensionsMeters = [ 0.77300363779067993, 0.3008003830909729, 0.77300351858139038 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Cyclorama_Wheel_FL_753a1416.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-hero'
+PlacementTitle = 'Hero Coupe Â· Cyclorama Wheel FL'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -15.999999046325684
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-wheel-fl'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.0425268411636353, -0.97710239887237549, 0.4125017523765564 ]
+DimensionsMeters = [ 0.77300363779067993, 0.3008003830909729, 0.77300351858139038 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Cyclorama_Wheel_FR_e060efa7.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-hero'
+PlacementTitle = 'Hero Coupe Â· Cyclorama Wheel FR'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -15.999999046325684
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-wheel-fr'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -0.9995918869972229, 1.2647910118103027, 0.4125017523765564 ]
+DimensionsMeters = [ 0.77300369739532471, 0.3008003830909729, 0.77300351858139038 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Cyclorama_Wheel_RL_695ecba0.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-hero'
+PlacementTitle = 'Hero Coupe Â· Cyclorama Wheel RL'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -15.999999046325684
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-wheel-rl'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -1.4384511709213257, -0.26569342613220215, 0.4125017523765564 ]
+DimensionsMeters = [ 0.77300369739532471, 0.3008003830909729, 0.77300351858139038 ]
+GeometrySpacePath = 'Content/Geometry/Hero_Coupe_Cyclorama_Wheel_RR_a962cdc3.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-hero'
+PlacementTitle = 'Hero Coupe Â· Cyclorama Wheel RR'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -15.999999046325684
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-hero-wheel-rr'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -12.199999809265137, -4.8000001907348633, 0.0 ]
+DimensionsMeters = [ 4.602933406829834, 1.8497188091278076, 1.0784908533096313 ]
+GeometrySpacePath = 'Content/Geometry/Alpine_GT_Outer_Left_Bay_c831423a.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Alpine GT Â· Outer Left Bay'
+PrimaryMaterialPath = 'Content/Materials/AlpineGT3White_0161e720.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -24.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-gt3'
+Subtitle = 'ControlledIntegrator Â· Parked outside cyclorama on outer slate floor'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -10.716972351074219, -4.6117997169494629, 0.37633064389228821 ]
+DimensionsMeters = [ 0.75266152620315552, 0.29288458824157715, 0.75266128778457642 ]
+GeometrySpacePath = 'Content/Geometry/Alpine_GT_Outer_Left_Bay_Wheel_FL_cefe5565.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-gt3'
+PlacementTitle = 'Alpine GT Â· Outer Left Bay Wheel FL'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -24.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-gt3-wheel-fl'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -11.34752082824707, -6.0280351638793945, 0.37633064389228821 ]
+DimensionsMeters = [ 0.75266152620315552, 0.29288458824157715, 0.75266128778457642 ]
+GeometrySpacePath = 'Content/Geometry/Alpine_GT_Outer_Left_Bay_Wheel_FR_c91a729c.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-gt3'
+PlacementTitle = 'Alpine GT Â· Outer Left Bay Wheel FR'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -24.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-gt3-wheel-fr'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -13.012748718261719, -3.5896539688110352, 0.37633064389228821 ]
+DimensionsMeters = [ 0.75266146659851074, 0.29288458824157715, 0.75266128778457642 ]
+GeometrySpacePath = 'Content/Geometry/Alpine_GT_Outer_Left_Bay_Wheel_RL_21383ae4.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-gt3'
+PlacementTitle = 'Alpine GT Â· Outer Left Bay Wheel RL'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -24.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-gt3-wheel-rl'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -13.64329719543457, -5.005889892578125, 0.37633064389228821 ]
+DimensionsMeters = [ 0.75266146659851074, 0.29288458824157715, 0.75266128778457642 ]
+GeometrySpacePath = 'Content/Geometry/Alpine_GT_Outer_Left_Bay_Wheel_RR_7918cb37.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-gt3'
+PlacementTitle = 'Alpine GT Â· Outer Left Bay Wheel RR'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -24.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-gt3-wheel-rr'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 12.199999809265137, -4.8000001907348633, 0.0 ]
+DimensionsMeters = [ 4.602933406829834, 1.8497188091278076, 1.0784908533096313 ]
+GeometrySpacePath = 'Content/Geometry/Liquid_Tourer_Outer_Right_Bay_4a808a61.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Liquid Tourer Â· Outer Right Bay'
+PrimaryMaterialPath = 'Content/Materials/LiquidTitanium_256421b6.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -156.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-tourer'
+Subtitle = 'ControlledIntegrator Â· Parked outside cyclorama on outer slate floor'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 11.34752082824707, -6.0280351638793945, 0.37633064389228821 ]
+DimensionsMeters = [ 0.75266152620315552, 0.29288458824157715, 0.75266128778457642 ]
+GeometrySpacePath = 'Content/Geometry/Liquid_Tourer_Outer_Right_Bay_Wheel_FL_dc652235.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-tourer'
+PlacementTitle = 'Liquid Tourer Â· Outer Right Bay Wheel FL'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -156.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-tourer-wheel-fl'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 10.716972351074219, -4.6117992401123047, 0.37633064389228821 ]
+DimensionsMeters = [ 0.75266152620315552, 0.29288458824157715, 0.75266128778457642 ]
+GeometrySpacePath = 'Content/Geometry/Liquid_Tourer_Outer_Right_Bay_Wheel_FR_f6693700.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-tourer'
+PlacementTitle = 'Liquid Tourer Â· Outer Right Bay Wheel FR'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -156.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-tourer-wheel-fr'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 13.64329719543457, -5.005889892578125, 0.37633064389228821 ]
+DimensionsMeters = [ 0.75266146659851074, 0.29288458824157715, 0.75266128778457642 ]
+GeometrySpacePath = 'Content/Geometry/Liquid_Tourer_Outer_Right_Bay_Wheel_RL_cd6859f7.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-tourer'
+PlacementTitle = 'Liquid Tourer Â· Outer Right Bay Wheel RL'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -156.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-tourer-wheel-rl'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 13.012748718261719, -3.5896539688110352, 0.37633064389228821 ]
+DimensionsMeters = [ 0.75266146659851074, 0.29288458824157715, 0.75266128778457642 ]
+GeometrySpacePath = 'Content/Geometry/Liquid_Tourer_Outer_Right_Bay_Wheel_RR_b1c090cb.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'vehicle-tourer'
+PlacementTitle = 'Liquid Tourer Â· Outer Right Bay Wheel RR'
+PrimaryMaterialPath = 'Content/Materials/VehicleTireRubber_ad45a874.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -156.0
+SphericalPrimitive = false
+StableIdentifier = 'vehicle-tourer-wheel-rr'
+Subtitle = 'Articulated Wheel Hub Â· Steer + Spin + FEM Tyre'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 0.0, 0.80000001192092896, 0.0 ]
+DimensionsMeters = [ 18.0, 13.5, 7.0 ]
+GeometrySpacePath = 'Content/Geometry/Cyclorama_Infinity_Cove_0b6275c1.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Cyclorama Infinity Cove'
+PrimaryMaterialPath = 'Content/Materials/StudioCyclorama_c4d380ab.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = 0.0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'studio-cyclorama'
+Subtitle = 'Procedural studio.cyclorama Â· seamless matte cove'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = false
+CenterWorld = [ 0.0, -0.0, 0.0 ]
+DimensionsMeters = [ 48.0, 40.0, 0.05000000074505806 ]
+GeometrySpacePath = 'Content/Geometry/Glossy_Slate_Studio_Floor_e73eb65c.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Glossy Slate Studio Floor'
+PrimaryMaterialPath = 'Content/Materials/StudioTiledFloor_79f42f0d.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = 0.0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'studio-floor'
+Subtitle = 'Procedural studio.tiled_floor Â· uniform dark reflective slate floor'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = false
+CenterWorld = [ 0.0, 0.5, 0.0 ]
+DimensionsMeters = [ 34.0, 28.0, 0.71000003814697266 ]
+GeometrySpacePath = 'Content/Geometry/Ribbed_Ceiling_Truss_b6935232.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Ribbed Ceiling & Truss'
+PrimaryMaterialPath = 'Content/Materials/StudioCeilingRib_a428b94a.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = 0.0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'studio-ceiling'
+Subtitle = 'Procedural studio.ceiling_truss Â· overhead grid & steel ribs'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = false
+CenterWorld = [ 0.0, 0.25, 3.9800000190734863 ]
+DimensionsMeters = [ 7.1999998092651367, 4.0010743141174316, 1.3949999809265137 ]
+GeometrySpacePath = 'Content/Geometry/Overhead_Softbox_Bank_cc8e10b5.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Overhead Softbox Bank'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = 0.0
+RotationZDegrees = 0.0
+SphericalPrimitive = false
+StableIdentifier = 'rig-softbox-fixture'
+Subtitle = 'SolidArc B-rep CAD OverheadSoftboxBank.solidarc Â· suspended silk overhead softbox'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -3.6500000953674316, -1.5499999523162842, 0.0 ]
+DimensionsMeters = [ 0.85699206590652466, 0.76230126619338989, 1.8600000143051147 ]
+GeometrySpacePath = 'Content/Geometry/Key_Fresnel_Tripod_69bfc7dc.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Key Fresnel Tripod'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 114.97390747070312
+SphericalPrimitive = false
+StableIdentifier = 'rig-key-tripod'
+Subtitle = 'SolidArc B-rep CAD WheeledLightStand.solidarc Â· 3-riser wheeled junior light stand'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = false
+CenterWorld = [ -3.6500000953674316, -1.5499999523162842, 1.8600000143051147 ]
+DimensionsMeters = [ 0.47653365135192871, 0.61459290981292725, 0.51630330085754395 ]
+GeometrySpacePath = 'Content/Geometry/Barn_Door_Fresnel_Fixture_f8bc113a.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-key-tripod'
+PlacementTitle = 'Barn-Door Fresnel Fixture'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 114.97390747070312
+SphericalPrimitive = false
+StableIdentifier = 'rig-key-fixture'
+Subtitle = 'SolidArc B-rep CAD BarnDoorFresnel.solidarc Â· HMI Fresnel with 4-leaf barn doors'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 3.4500000476837158, -1.8500000238418579, 0.0 ]
+DimensionsMeters = [ 0.85699206590652466, 0.76230126619338989, 1.8600000143051147 ]
+GeometrySpacePath = 'Content/Geometry/Key_Fresnel_Tripod_69bfc7dc.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Umbrella Fill Tripod'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -120.10130310058594
+SphericalPrimitive = false
+StableIdentifier = 'rig-umbrella-tripod'
+Subtitle = 'SolidArc B-rep CAD WheeledLightStand.solidarc Â· wheeled silver fill stand'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = false
+CenterWorld = [ 3.4500000476837158, -1.8500000238418579, 1.8600000143051147 ]
+DimensionsMeters = [ 1.4417543411254883, 0.7644113302230835, 1.435269832611084 ]
+GeometrySpacePath = 'Content/Geometry/Parabolic_Umbrella_Modifier_bcf7c8d4.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-umbrella-tripod'
+PlacementTitle = 'Parabolic Umbrella Modifier'
+PrimaryMaterialPath = 'Content/Materials/StudioUmbrellaSilver_ca35f068.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -120.10130310058594
+SphericalPrimitive = false
+StableIdentifier = 'rig-umbrella-fixture'
+Subtitle = 'SolidArc B-rep CAD ParabolicUmbrella.solidarc Â· 16-facet deep silver bounce modifier'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -4.3499999046325684, 2.6500000953674316, 0.0 ]
+DimensionsMeters = [ 0.85699206590652466, 0.76230126619338989, 1.8600000143051147 ]
+GeometrySpacePath = 'Content/Geometry/Key_Fresnel_Tripod_69bfc7dc.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Back-Left Rim Tripod'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 60.113460540771484
+SphericalPrimitive = false
+StableIdentifier = 'rig-rim-tripod'
+Subtitle = 'SolidArc B-rep CAD WheeledLightStand.solidarc Â· wheeled rim light stand'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = false
+CenterWorld = [ -4.3499999046325684, 2.6500000953674316, 1.8600000143051147 ]
+DimensionsMeters = [ 1.2619999647140503, 0.25271773338317871, 0.8051837682723999 ]
+GeometrySpacePath = 'Content/Geometry/Rim_LED_Panel_Fixture_9e10c072.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-rim-tripod'
+PlacementTitle = 'Rim LED Panel Fixture'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 60.113460540771484
+SphericalPrimitive = false
+StableIdentifier = 'rig-rim-fixture'
+Subtitle = 'SolidArc B-rep CAD LedRimPanel.solidarc Â· RGBWW LED rim panel with louver & DMX'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 4.5500001907348633, 2.4000000953674316, 0.0 ]
+DimensionsMeters = [ 0.85699206590652466, 0.76230126619338989, 1.8600000143051147 ]
+GeometrySpacePath = 'Content/Geometry/Key_Fresnel_Tripod_69bfc7dc.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Back-Right Accent Tripod'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -63.687343597412109
+SphericalPrimitive = false
+StableIdentifier = 'rig-accent-tripod'
+Subtitle = 'SolidArc B-rep CAD WheeledLightStand.solidarc Â· wheeled accent strobe stand'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = false
+CenterWorld = [ 4.5500001907348633, 2.4000000953674316, 1.8600000143051147 ]
+DimensionsMeters = [ 0.97007352113723755, 0.90051215887069702, 0.97150141000747681 ]
+GeometrySpacePath = 'Content/Geometry/Octa_Softbox_Strobe_501fc01b.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-accent-tripod'
+PlacementTitle = 'Octa Softbox Strobe'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -63.687343597412109
+SphericalPrimitive = false
+StableIdentifier = 'rig-accent-fixture'
+Subtitle = 'SolidArc B-rep CAD OctabankStrobe.solidarc Â· 8-sided studio octabank strobe'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -3.25, -5.75, 0.0 ]
+DimensionsMeters = [ 1.1350463628768921, 0.99316108226776123, 1.4135820865631104 ]
+GeometrySpacePath = 'Content/Geometry/Cinema_Tripod_A_f048437f.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Cinema Tripod A'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 151.15194702148438
+SphericalPrimitive = false
+StableIdentifier = 'rig-cam-a-tripod'
+Subtitle = 'SolidArc B-rep CAD FluidHeadTripod.solidarc Â· twin-tube carbon tripod & fluid head'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -3.25, -5.75, 1.3799999952316284 ]
+DimensionsMeters = [ 0.3542235791683197, 0.6661752462387085, 0.34670531749725342 ]
+GeometrySpacePath = 'Content/Geometry/Cinema_Camera_A_4c50b8e9.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-cam-a-tripod'
+PlacementTitle = 'Cinema Camera A'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 151.15194702148438
+SphericalPrimitive = false
+StableIdentifier = 'rig-cam-a-body'
+Subtitle = 'SolidArc B-rep CAD CinemaCamera.solidarc Â· CNC cinema body, PL prime, matte box & SDI monitor'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.4500000476837158, -4.5500001907348633, 0.0 ]
+DimensionsMeters = [ 0.75999999046325684, 2.4419999122619629, 0.086999997496604919 ]
+GeometrySpacePath = 'Content/Geometry/Straight_Cinema_Dolly_Track_8dc6d82d.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Straight Cinema Dolly Track'
+PrimaryMaterialPath = 'Content/Materials/StudioChromeMetal_58d5b212.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 87.999992370605469
+SphericalPrimitive = false
+StableIdentifier = 'rig-dolly-track-straight'
+Subtitle = 'SolidArc B-rep CAD StraightDollyTrack.solidarc Â· 2.40 m Ã˜38 mm stainless twin-rail track'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 0.25073099136352539, -4.5081210136413574, 0.0 ]
+DimensionsMeters = [ 1.5407435894012451, 2.4953799247741699, 0.086999997496604919 ]
+GeometrySpacePath = 'Content/Geometry/Curved_45_Deg_Cinema_Dolly_Track_6fa7872b.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-dolly-track-straight'
+PlacementTitle = 'Curved 45-Deg Cinema Dolly Track'
+PrimaryMaterialPath = 'Content/Materials/StudioChromeMetal_58d5b212.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 87.999992370605469
+SphericalPrimitive = false
+StableIdentifier = 'rig-dolly-track-curved'
+Subtitle = 'SolidArc B-rep CAD CurvedDollyTrack.solidarc Â· R=3.20 m 45-deg car-reveal twin-rail arc'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.0002741813659668, -4.5342955589294434, 0.0 ]
+DimensionsMeters = [ 0.77999997138977051, 0.98580896854400635, 0.89258497953414917 ]
+GeometrySpacePath = 'Content/Geometry/4_Bogie_Cinema_Dolly_Carriage_Bazooka_06c7177d.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-dolly-track-straight'
+PlacementTitle = '4-Bogie Cinema Dolly Carriage & Bazooka'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 87.999992370605469
+SphericalPrimitive = false
+StableIdentifier = 'rig-dolly-carriage'
+Subtitle = 'SolidArc B-rep CAD TrackDollyCarriage.solidarc Â· 16-wheel V-groove skate bogies, push bar & bazooka column'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 1.0002741813659668, -4.5342955589294434, 0.89999997615814209 ]
+DimensionsMeters = [ 0.3542235791683197, 0.65463638305664062, 0.32443979382514954 ]
+GeometrySpacePath = 'Content/Geometry/Dolly_Track_Cinema_Camera_7a2647f9.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-dolly-carriage'
+PlacementTitle = 'Dolly Track Cinema Camera'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -167.94619750976562
+SphericalPrimitive = false
+StableIdentifier = 'rig-dolly-camera'
+Subtitle = 'SolidArc B-rep CAD CinemaCamera.solidarc Â· rolling car-reveal production camera on bazooka riser'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 3.9500000476837158, -5.75, 0.0 ]
+DimensionsMeters = [ 1.1350463628768921, 0.99316108226776123, 1.4135820865631104 ]
+GeometrySpacePath = 'Content/Geometry/Cinema_Tripod_A_f048437f.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Cinema Tripod B'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -146.197998046875
+SphericalPrimitive = false
+StableIdentifier = 'rig-cam-b-tripod'
+Subtitle = 'SolidArc B-rep CAD FluidHeadTripod.solidarc Â· foreground tether fluid-head tripod'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 3.9500000476837158, -5.75, 1.3799999952316284 ]
+DimensionsMeters = [ 0.3542235791683197, 0.66563296318054199, 0.34544414281845093 ]
+GeometrySpacePath = 'Content/Geometry/Medium_Format_Camera_B_f9b4be1b.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+ParentStableIdentifier = 'rig-cam-b-tripod'
+PlacementTitle = 'Medium Format Camera B'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -146.197998046875
+SphericalPrimitive = false
+StableIdentifier = 'rig-cam-b-body'
+Subtitle = 'SolidArc B-rep CAD CinemaCamera.solidarc Â· secondary angle cinema camera'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ 5.9000000953674316, -6.4499998092651367, 0.0 ]
+DimensionsMeters = [ 3.2885351181030273, 1.2299495935440063, 1.0634919404983521 ]
+GeometrySpacePath = 'Content/Geometry/Tether_Workstation_Desk_dc52d8b6.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Tether Workstation & Desk'
+PrimaryMaterialPath = 'Content/Materials/StudioDarkMetal_28d04a44.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = -27.999998092651367
+SphericalPrimitive = false
+StableIdentifier = 'prop-workstation'
+Subtitle = 'Procedural studio.workstation Â· hairpin desk, laptop & flight cases'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 0
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -6.4000000953674316, -6.25, 0.0 ]
+DimensionsMeters = [ 1.4334931373596191, 1.0099495649337769, 0.54199999570846558 ]
+GeometrySpacePath = 'Content/Geometry/Grip_Cases_Floor_Mats_77f8e5a6.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Grip Cases & Floor Mats'
+PrimaryMaterialPath = 'Content/Materials/StudioPelicanCase_3e487a3e.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = -0.0
+RotationZDegrees = 24.0
+SphericalPrimitive = false
+StableIdentifier = 'prop-grip-cases'
+Subtitle = 'Procedural studio.workstation Â· stage-left Pelican cases & cables'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[['.WorldPlacement']]
+AnalyticalShapeCode = 2
+AuthorNotes = 'Loaded from disk-backed Frontier .WorldSpace / .GeometrySpace resource.'
+CastShadows = true
+CenterWorld = [ -1.7216470241546631, 1.1873730421066284, 1.1890370845794678 ]
+DimensionsMeters = [ 0.47999998927116394, 0.47999998927116394, 0.47999998927116394 ]
+GeometrySpacePath = 'Content/Geometry/Dynamic_Emissive_Orb_94c55630.GeometrySpace'
+GlassShell = false
+NonUniformScale = [ 1.0, 1.0, 1.0 ]
+PlacementTitle = 'Dynamic Emissive Orb'
+PrimaryMaterialPath = 'Content/Materials/DynamicEmissiveOrb_0a2c55f5.MaterialSpace'
+PrimitiveShapeOrdinal = 0
+RotationXDegrees = 0.0
+RotationYDegrees = 0.0
+RotationZDegrees = 0.0
+SphericalPrimitive = true
+StableIdentifier = 'fx-emissive-orb'
+Subtitle = 'Live orbiting emissive GI sphere (color-cycling)'
+UniformScale = 1.0
+VisibilityEnabled = true
+
+[[AreaLuminaires]]
+CenterWorld = [ 0.0, 0.25, 3.9800000190734863 ]
+PhotometrySpacePath = 'Content/Photometry/StudioLobby1Cyclorama_AreaLight_1.PhotometrySpace'
+PlacementTitle = 'Overhead Softbox'
+VisibilityEnabled = true
+
+[[AreaLuminaires]]
+CenterWorld = [ 3.1643517017364502, -1.6844067573547363, 2.498859167098999 ]
+PhotometrySpacePath = 'Content/Photometry/StudioLobby1Cyclorama_AreaLight_2.PhotometrySpace'
+PlacementTitle = 'Studio Area Softbox 2'
+VisibilityEnabled = true
+
+[[AreaLuminaires]]
+CenterWorld = [ -4.1457757949829102, 2.5326299667358398, 2.2939908504486084 ]
+PhotometrySpacePath = 'Content/Photometry/StudioLobby1Cyclorama_AreaLight_3.PhotometrySpace'
+PlacementTitle = 'Studio Area Softbox 3'
+VisibilityEnabled = true
+
+[[CameraPresets]]
+CameraOrigin = [ 3.8499999046325684, -5.1500000953674316, 0.85000002384185791 ]
+FarClipMeters = 5000.0
+Label = 'Low Front'
+NearClipMeters = 0.10000000149011612
+TargetPoint = [ -0.10000000149011612, -0.0, 0.72000002861022949 ]
+VerticalFovRadians = 0.5585053563117981
+WorldUpAxis = [ 0.0, 0.0, 1.0 ]
+
+[[CameraPresets]]
+CameraOrigin = [ -5.4499998092651367, -5.4499998092651367, 1.5399999618530273 ]
+FarClipMeters = 5000.0
+Label = 'Rear Quarter'
+NearClipMeters = 0.10000000149011612
+TargetPoint = [ 0.15000000596046448, 0.25, 0.75999999046325684 ]
+VerticalFovRadians = 0.62831854820251465
+WorldUpAxis = [ 0.0, 0.0, 1.0 ]
+
+[[CameraPresets]]
+CameraOrigin = [ 0.15000000596046448, -8.25, 1.2200000286102295 ]
+FarClipMeters = 5000.0
+Label = 'Profile 65mm'
+NearClipMeters = 0.10000000149011612
+TargetPoint = [ 0.0, 0.15000000596046448, 0.77999997138977051 ]
+VerticalFovRadians = 0.43633231520652771
+WorldUpAxis = [ 0.0, 0.0, 1.0 ]
+
+[[CameraPresets]]
+CameraOrigin = [ 5.4000000953674316, -8.1000003814697266, 4.4499998092651367 ]
+FarClipMeters = 5000.0
+Label = 'Overhead Crane'
+NearClipMeters = 0.10000000149011612
+TargetPoint = [ 0.0, 0.40000000596046448, 0.69999998807907104 ]
+VerticalFovRadians = 0.69813168048858643
+WorldUpAxis = [ 0.0, 0.0, 1.0 ]
+
+[[CameraPresets]]
+CameraOrigin = [ -7.4000000953674316, -8.8500003814697266, 1.9199999570846558 ]
+FarClipMeters = 5000.0
+Label = 'Crew BTS'
+NearClipMeters = 0.10000000149011612
+TargetPoint = [ 0.25, 0.40000000596046448, 1.1200000047683716 ]
+VerticalFovRadians = 0.73303830623626709
+WorldUpAxis = [ 0.0, 0.0, 1.0 ]
+
+[[MeasuredLuminaires]]
+BeamAxis = [ 0.85932701826095581, 0.40023446083068848, -0.31838572025299072 ]
+PeakIntensityRgb = [ 16.5, 15.199999809265137, 13.399999618530273 ]
+PhotometrySpacePath = 'Content/Photometry/StudioLobby1Cyclorama_IesLamp_1.PhotometrySpace'
+PlacementTitle = 'Photometric Key Fresnel'
+PositionWorld = [ -3.3329167366027832, -1.4023172855377197, 2.1148653030395508 ]
+RadiusMeters = 0.11999999731779099
+RangeMeters = 22.0
+ZeroAzimuthAxis = [ -0.42220553755760193, 0.90650022029876709, 0.0 ]
+
+[[MeasuredLuminaires]]
+BeamAxis = [ -0.85591089725494385, -0.42325261235237122, -0.29710888862609863 ]
+PeakIntensityRgb = [ 12.5, 13.0, 14.5 ]
+PhotometrySpacePath = 'Content/Photometry/StudioLobby1Cyclorama_IesLamp_2.PhotometrySpace'
+PlacementTitle = 'Photometric Rim Fresnel'
+PositionWorld = [ 4.2507543563842773, 2.252021312713623, 2.3555471897125244 ]
+RadiusMeters = 0.11999999731779099
+RangeMeters = 22.0
+ZeroAzimuthAxis = [ 0.44326907396316528, -0.89638864994049072, 0.0 ]
+# === FRONTIER_BINARY_BOUNDARY ===
+                                 š™>ôýÔ<ÿÿÁXF—@¼)ó?Ç?   ž½?rª?n3Ó>ÿÿÁ‘ãE?‚š>ãE?   …q…?b#z¿n3Ó>ÿÿÁ‘ãE?‚š>ãE?   Aå¿¬ä¡?n3Ó>ÿÿÁ’ãE?‚š>ãE?   +¸¿øˆ¾n3Ó>ÿÿÁ’ãE?‚š>ãE?   33CÁš™™À      ÀÁ;K“@–Ãì?ýŠ?   ¸x+ÁÝ““Ài®À>  ÀÁm®@?øô•>i®@?   r5ÁªåÀÀi®À>  ÀÁm®@?øô•>i®@?   84PÁä¼eÀi®À>  ÀÁl®@?øô•>i®@?   òJZÁ@0 Ài®À>  ÀÁl®@?øô•>i®@?   33CAš™™À      Ã;K“@–Ãì?ýŠ?   r5AªåÀÀi®À>  Ãm®@?øô•>i®@?   ¸x+AÜ““Ài®À>  Ãm®@?øô•>i®@?   òJZA@0 Ài®À>  Ãl®@?øô•>i®@?   84PAä¼eÀi®À>  Ãl®@?øô•>i®@?       ÍÌL?          A  XA  à@          €          @B   BÍÌL=          ?          B  àAÂ5?         €>R¸~@    ffæ@Í€@\²?   š™iÀffÆ¿    ¤òåBÕc[?-&C?{î?   š™iÀffÆ¿{î?¤òåB8üó>öU?t,?   ÍÌ\@ÍÌì¿    Þ3ðÂÕc[?-&C?{î?   ÍÌ\@ÍÌì¿{î?Þ3ðÂh‹¸?v°C?ì¶·?   33‹Àš™)@    /tpBÕc[?-&C?{î?   33‹Àš™)@{î?/tpB7‰¡?8d>† N?   š™‘@š™@    ×¿~ÂÕc[?-&C?{î?   š™‘@š™@{î?×¿~Â½Vx?÷‡f?Q´x?     PÀ  ¸À    æ&C3I‘?Î?~?Bð´?     PÀ  ¸À×£°?æ&CË\µ>vŠ*?\ƒ±>   š™¹?š™‘À    ÿÿ¯B\B?ºI@-²=   Ð_€>‡BÀ    ÿÿ¯B7Å?N´@-²=   ü€?ó‘À    ÿÿ¯B®G?ú]|?s€d?   ü€?ó‘Àfff?:ò'ÃË\µ>@–'?ù¦>   ÍÌ|@  ¸À    °2Ã3I‘?Î?~?Bð´?   ÍÌ|@  ¸À×£°?°2ÃË\µ>ìf*?Þ°>   ÍÌ¼@ffÎÀ    ÿÿßÁ\wR@ýn? ˆ?   ÍÌÌÀ  ÈÀ      ÀA´|·?F?ƒÀ
+?   î^Ü¿×û—?^2˜?    Âõ>Âõ>Âõ>   
