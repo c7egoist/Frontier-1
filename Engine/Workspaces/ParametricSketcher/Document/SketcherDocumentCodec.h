@@ -30,6 +30,7 @@ struct SketcherDocumentFile
     std::vector<SketcherReferenceSurface> ReferenceSurfaces = {};                            // [-] - Embedded compiled reference surfaces
     std::vector<uint8_t>                  PreviewPngBytes   = {};                            // [-] - Embedded studio preview PNG
     SketcherAppearance                    Appearance        = {};                            // [-] - Body / face matcaps
+    SolidArcComponentDefinition           Component         = {};                            // [-] - Reusable procedural controls and colour channels
     SketcherDrawingSheetSettings          DrawingSheet      = {};                            // [-] - Alt+D sheet settings
     std::vector<SketcherDimension>        Dimensions        = {};                            // [-] - Persistent 3D CAD dimension annotations
     std::string                           Refusal           = {};                            // [-] - Parse failure (empty: fine)

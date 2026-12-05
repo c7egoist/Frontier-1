@@ -1142,6 +1142,11 @@ struct SketcherWorkspaceStatus
     std::string                           WrapNote          = {};                            // [-]   - The axes the last wrap used
     std::string                           WrapAutoNote      = {};                            // [-]   - The axes Auto reads from the picks now (empty: the view / popup decides)
     std::array<float, 2>                  FileMenuAnchor    = { 0, 0 };                      // [px]  - Top-left of the file menu (under the Outliner ☰)
+    // 💡 Reusable SolidArc component controls are staged until release so reconstructive B-rep edits remain one command.
+    std::string                           ComponentControlEdit = {};                         // [-]   - Active dimensional/whole control identifier
+    double                                ComponentControlScalar = 0.0;                      // [m|-] - Staged control reading
+    std::string                           ComponentColourEdit = {};                          // [-]   - Active colour-channel identifier
+    std::array<float, 4>                  ComponentColourRgba = {};                          // [0-1] - Staged colour reading
     // 💡 Parametric Variables & Edge Weight Groups Inspector state:
     std::array<char, 64>                  VariableNameText  = { 'B', 'e', 'v', 'e', 'l', 'R', 'a', 'd', 0 }; // [-] - New variable identifier
     double                                VariableValueInit = 0.05;                          // [-]   - Initial literal value for new variable

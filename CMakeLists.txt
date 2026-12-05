@@ -1329,6 +1329,7 @@ set(FRONTIER_ENGINE_SOURCES
     Engine/Workspaces/ParametricSketcher/Document/SketcherBlendDecoder.cpp
     Engine/Workspaces/ParametricSketcher/Document/SketcherCurveImport.cpp
     Engine/Workspaces/ParametricSketcher/Document/SketcherDocument.cpp
+    Engine/Workspaces/ParametricSketcher/Document/SolidArcComponent.cpp
     Engine/Workspaces/ParametricSketcher/Document/SolidArcProductionEquipment.cpp
     Engine/Workspaces/ParametricSketcher/Document/SketcherDocumentCodec.cpp
     Engine/Workspaces/ParametricSketcher/Document/SketcherDrawingSheet.cpp

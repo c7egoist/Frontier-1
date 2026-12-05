@@ -484,8 +484,8 @@ std::string AuthorTile(SketcherDocument& Document, const SketcherConstructReques
 
 [[nodiscard]] SketcherHistoryEntry Snapshot(const SketcherDocument& Document, const std::string& Label)
 {
-    return { Document.Tree, Document.Captions, Label, Document.Appearance, false, std::make_shared<const RegenerationCache>(Document.Replay),
-             Document.SummaryCheckpoint, Document.Summary, Document.Dimensions };
+    return { Document.Tree, Document.Captions, Label, Document.Appearance, Document.Component, false,
+             std::make_shared<const RegenerationCache>(Document.Replay), Document.SummaryCheckpoint, Document.Summary, Document.Dimensions };
 }
 
 // 📝 Only the newest entries of each stack keep their checkpoints (memory bound); older ones replay when reached.
@@ -503,6 +503,7 @@ void TrimHistoryReplay(SketcherDocument& Document)
 void Restore(SketcherDocument& Document, SketcherHistoryEntry Entry)
 {
     Document.Appearance = std::move(Entry.Appearance);
+    Document.Component  = std::move(Entry.Component);
     Document.Dimensions = std::move(Entry.Dimensions);
     if (Entry.AppearanceCondition) return;
     Document.Tree     = std::move(Entry.Tree);
@@ -530,6 +531,7 @@ SketcherCommandOutcome RunAppearanceCommand(SketcherDocument& Document, const st
     if (!Outcome.Refusal.empty())
     {
         Document.Appearance  = std::move(Before.Appearance);
+        Document.Component   = std::move(Before.Component);
         Document.Dimensions  = std::move(Before.Dimensions);
         Outcome.Milliseconds = ElapsedMs(Start);
         return Outcome;
@@ -774,6 +776,7 @@ SketcherCommandOutcome AdoptSketcherPreview(SketcherDocument& Document, Sketcher
     Document.Selection         = std::move(Preview.Selection);
     Document.Revision          = Preview.Revision;
     Document.Appearance        = std::move(Preview.Appearance);
+    Document.Component         = std::move(Preview.Component);
     if (!Preview.Dimensions.empty()) Document.Dimensions = std::move(Preview.Dimensions);
     RefreshSketcherDimensions(Document);
     Document.Replay            = std::move(Preview.Replay);
@@ -797,6 +800,7 @@ SketcherDocument CloneSketcherDocument(const SketcherDocument& Source)
     Copy.ReferenceRevision = Source.ReferenceRevision;
     Copy.PreviewPngBytes   = Source.PreviewPngBytes;
     Copy.Appearance = Source.Appearance;
+    Copy.Component  = Source.Component;
     Copy.DrawingSheet = Source.DrawingSheet;
     Copy.Dimensions = Source.Dimensions;
     Copy.Replay     = Source.Replay;
@@ -1643,6 +1647,70 @@ SketcherCommandOutcome AssignSketcherParameter(SketcherDocument& Document, const
     return RunCommand(Document, Name + " = " + FormatAmount(Value), false, [&]() -> std::string
     {
         if (!AssignFeatureParameter(Document.Tree, Name, Value)) return "no parameter named " + Name;
+        return {};
+    });
+}
+
+SketcherCommandOutcome AssignSolidArcComponentControl(
+    SketcherDocument& Document,
+    const std::string& Identifier,
+    double             Scalar)
+{
+    return RunCommand(Document, "Component " + Identifier + " = " + FormatAmount(Scalar), false, [&]() -> std::string
+    {
+        if (!Document.Component.PresentCondition()) return "the document is not a procedural component";
+        SolidArcComponentDefinition Revised = Document.Component;
+        SolidArcControl* Control = ResolveSolidArcControl(Revised, Identifier);
+        if (Control == nullptr) return "no component control named " + Identifier;
+        if (!std::isfinite(Scalar)) return "component control reading must be finite";
+        if (Control->Category == SolidArcControlCategory::Whole) Scalar = std::round(Scalar);
+        if (Control->Category == SolidArcControlCategory::Toggle) Scalar = Scalar >= 0.5 ? 1.0 : 0.0;
+        if (Scalar < Control->Minimum || Scalar > Control->Maximum)
+            return Identifier + " lies outside " + FormatAmount(Control->Minimum) + " … " + FormatAmount(Control->Maximum);
+        if (Control->Scalar == Scalar) return "component control already has that reading";
+        Control->Scalar = Scalar;
+        if (const std::string Refusal = ValidateSolidArcComponentDefinition(Revised); !Refusal.empty()) return Refusal;
+
+        std::string Diagnostic;
+        SketcherDocument Rebuilt = ConstructSolidArcComponentDocument(Revised, Diagnostic);
+        if (!Diagnostic.empty()) return Diagnostic;
+        Document.Title            = Rebuilt.Title;
+        Document.Tree             = std::move(Rebuilt.Tree);
+        Document.Captions         = std::move(Rebuilt.Captions);
+        Document.Appearance       = std::move(Rebuilt.Appearance);
+        Document.Component        = std::move(Rebuilt.Component);
+        Document.Selection        = {};
+        Document.Replay           = {};
+        Document.SummaryCheckpoint.reset();
+        Document.PreviewPngBytes.clear();
+        return {};
+    }, 0u);
+}
+
+SketcherCommandOutcome AssignSolidArcComponentColour(
+    SketcherDocument&           Document,
+    const std::string&          Identifier,
+    const std::array<float, 4>& DisplayRgba)
+{
+    return RunAppearanceCommand(Document, "Component colour " + Identifier, [&]() -> std::string
+    {
+        if (!Document.Component.PresentCondition()) return "the document is not a procedural component";
+        SolidArcColourChannel* Channel = ResolveSolidArcColourChannel(Document.Component, Identifier);
+        if (Channel == nullptr) return "no component colour channel named " + Identifier;
+        for (float Reading : DisplayRgba)
+        {
+            if (!std::isfinite(Reading) || Reading < 0.0f || Reading > 1.0f)
+                return "component colour readings must lie from zero to one";
+        }
+        if (Channel->DisplayRgba == DisplayRgba) return "component colour already has that reading";
+        Channel->DisplayRgba = DisplayRgba;
+        const std::string MatcapName = "SolidArcChannel." + Identifier;
+        const auto Matcap = std::find_if(
+            Document.Appearance.ColourMatcaps.begin(),
+            Document.Appearance.ColourMatcaps.end(),
+            [&](const SketcherColourMatcap& Candidate) { return Candidate.Name == MatcapName; });
+        if (Matcap == Document.Appearance.ColourMatcaps.end()) return "component colour has no generated matcap layer";
+        Matcap->DisplayRgba = DisplayRgba;
         return {};
     });
 }

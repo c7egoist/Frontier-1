@@ -32,6 +32,7 @@
 
 #include "Engine/Workspaces/ParametricSketcher/Document/SketcherDocumentCodec.h"
 #include "Engine/Workspaces/ParametricSketcher/Document/SketcherSpecimen.h"
+#include "Engine/Workspaces/ParametricSketcher/Document/SolidArcProductionEquipment.h"
 #include "Engine/Workspaces/ParametricSketcher/Document/SketcherCurveImport.h"
 #include "Engine/Constants/MathConstants.h"
 
@@ -364,8 +365,10 @@ void AdoptDocument(SketcherWorkspaceStatus& State, SketcherDocument Document, bo
     State.Isolate            = {};
     State.DimensionTool      = {};
     State.Outliner.AnchorKey = {};
-    State.Document           = std::move(Document);
-    State.FocusedStep        = {};
+    State.Document             = std::move(Document);
+    State.ComponentControlEdit = {};
+    State.ComponentColourEdit  = {};
+    State.FocusedStep          = {};
     State.FocusedReference   = State.Document.ReferenceSurfaces.empty() ? std::string{} : State.Document.ReferenceSurfaces.front().Name;
     RefreshSketcherScene(State, false);
     if (FitCondition)
@@ -407,6 +410,7 @@ bool OpenDocument(SketcherWorkspaceStatus& State, const std::string& Path, bool 
     Document.ReferenceRevision = Document.ReferenceSurfaces.empty() ? 0u : 1u;
     Document.PreviewPngBytes   = File.PreviewPngBytes;
     Document.Appearance        = File.Appearance;
+    Document.Component         = File.Component;
     Document.DrawingSheet      = File.DrawingSheet;
     Document.Dimensions        = File.Dimensions;
     RegenerateSketcherDocument(Document, true);
@@ -14847,7 +14851,9 @@ void DrawPathPopups(SketcherWorkspaceStatus& State)
                                      : ExportCondition ? Compose("Export %d %s body(ies) in millimetres: .step / .stp (STEP AP214, exact B-rep) or .stl (binary facets)", int(ExportCount),
                                                                  State.Document.Selection.Bodies.empty() ? "shown" : "selected")
                                      : OpenCondition   ? std::string("Open a .solidarc document (a .step / .stp or .blend file is imported into this one)")
-                                                       : std::string("Save the document as .solidarc (.step / .stp / .stl exports the bodies instead)");
+                                                       : State.Document.Component.PresentCondition()
+                                                           ? std::string("Save the reusable procedural component as .solidarc, including controls, colour channels and compiled geometry")
+                                                           : std::string("Save the document as .solidarc (.step / .stp / .stl exports the bodies instead)");
             ImGui::TextUnformatted(Prompt.c_str());
             ImGui::SetNextItemWidth(420);
             const bool Entered = ImGui::InputText("##Path", State.PathText.data(), State.PathText.size(), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -14895,6 +14901,32 @@ void DrawPathPopups(SketcherWorkspaceStatus& State)
             Announce(State, "Example: Bracket specimen");
         }
         RegisterWidget(State, "ExampleBracket");
+        ImGui::Separator();
+        ImGui::TextDisabled("SolidArc Procedural Props");
+        if (ImGui::Selectable("Straight Stair · modular dimensions, railing, colours###ExampleStraightStair"))
+        {
+            std::string Diagnostic;
+            SketcherDocument Stair = ConstructSolidArcComponentDocument(CreateSolidArcStraightStairDefinition(), Diagnostic);
+            if (Diagnostic.empty())
+            {
+                AdoptDocument(State, std::move(Stair), true);
+                State.DocumentPath = "Content/SolidArc/Architecture/StraightStair.solidarc";
+                State.DirtyCondition = true;
+                Announce(State, "Procedural component: Straight Stair");
+            }
+            else Announce(State, "Straight Stair refused: " + Diagnostic);
+        }
+        RegisterWidget(State, "ExampleStraightStair");
+        for (const ProductionEquipmentDescriptor& Descriptor : QueryProductionEquipmentDescriptors())
+        {
+            const std::string Label = std::string(Descriptor.Identifier) + "###ExampleSolidArc" + std::string(Descriptor.Identifier);
+            if (ImGui::Selectable(Label.c_str()))
+            {
+                const std::string Path = "Content/SolidArc/ProductionEquipment/" + std::string(Descriptor.ContainerFilename);
+                OpenDocument(State, Path, false);
+            }
+            RegisterWidget(State, ("ExampleSolidArc" + std::string(Descriptor.Identifier)).c_str());
+        }
         ImGui::Separator();
         ImGui::TextDisabled("Blender Vehicle References (GPU Retopology)");
         static const struct { const char* Label; const char* RelPath; const char* WidgetId; } VehicleBlends[] = {
@@ -19319,6 +19351,122 @@ namespace
     }
 } // namespace
 
+void DrawSolidArcComponentCard(SketcherWorkspaceStatus& State)
+{
+    if (!State.Document.Component.PresentCondition()) return;
+    SolidArcComponentDefinition& Component = State.Document.Component;
+    BeginCard(Component.Caption.c_str(), "procedural component");
+    ImGui::TextDisabled("%s · saved inside .solidarc", Component.Category.c_str());
+    ImGui::TextWrapped("Dimensional and toggle edits reconstruct this component on release. Colour channels retain the B-rep geometry.");
+
+    std::string PreviousGroup;
+    for (const SolidArcControl& Control : Component.Controls)
+    {
+        if (!QuerySolidArcControlVisible(Component, Control)) continue;
+        if (Control.Group != PreviousGroup)
+        {
+            if (!PreviousGroup.empty()) ImGui::Spacing();
+            ImGui::TextDisabled("%s", Control.Group.c_str());
+            PreviousGroup = Control.Group;
+        }
+
+        const std::string WidgetKey = "ComponentControl:" + Control.Identifier;
+        if (Control.Category == SolidArcControlCategory::Toggle)
+        {
+            bool Enabled = Control.Scalar >= 0.5;
+            const std::string Label = Control.Caption + "###" + WidgetKey;
+            if (ImGui::Checkbox(Label.c_str(), &Enabled))
+            {
+                const SketcherCommandOutcome Outcome = AssignSolidArcComponentControl(
+                    State.Document,
+                    Control.Identifier,
+                    Enabled ? 1.0 : 0.0);
+                EndCard();
+                Conclude(State, Outcome);
+                return;
+            }
+            RegisterWidget(State, WidgetKey.c_str());
+            continue;
+        }
+
+        const bool Mine = State.ComponentControlEdit == Control.Identifier;
+        double ShownScalar = Mine ? State.ComponentControlScalar : Control.Scalar;
+        const double Minimum = Control.Minimum;
+        const double Maximum = Control.Maximum;
+        const std::string Caption = Control.Caption + (Control.Unit.empty() ? std::string{} : " (" + Control.Unit + ")");
+        const std::string Label = Caption + "###" + WidgetKey;
+        const char* Format = Control.Category == SolidArcControlCategory::Whole ? "%.0f" : "%.3f";
+        ImGui::SetNextItemWidth(-1.0f);
+        const bool Edited = ImGui::DragScalar(
+            Label.c_str(),
+            ImGuiDataType_Double,
+            &ShownScalar,
+            static_cast<float>(Control.Increment),
+            &Minimum,
+            &Maximum,
+            Format,
+            ImGuiSliderFlags_AlwaysClamp);
+        RegisterWidget(State, WidgetKey.c_str());
+        if (Edited)
+        {
+            State.ComponentControlEdit   = Control.Identifier;
+            State.ComponentControlScalar = ShownScalar;
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit() && State.ComponentControlEdit == Control.Identifier)
+        {
+            const double FinalScalar = Control.Category == SolidArcControlCategory::Whole
+                                     ? std::round(State.ComponentControlScalar)
+                                     : State.ComponentControlScalar;
+            State.ComponentControlEdit.clear();
+            if (FinalScalar != Control.Scalar)
+            {
+                const SketcherCommandOutcome Outcome = AssignSolidArcComponentControl(State.Document, Control.Identifier, FinalScalar);
+                EndCard();
+                Conclude(State, Outcome);
+                return;
+            }
+        }
+    }
+
+    if (!Component.ColourChannels.empty())
+    {
+        ImGui::Spacing();
+        ImGui::TextDisabled("Colour channels");
+    }
+    for (const SolidArcColourChannel& Channel : Component.ColourChannels)
+    {
+        if (!QuerySolidArcColourChannelVisible(Component, Channel)) continue;
+        const bool Mine = State.ComponentColourEdit == Channel.Identifier;
+        std::array<float, 4> ShownRgba = Mine ? State.ComponentColourRgba : Channel.DisplayRgba;
+        const std::string WidgetKey = "ComponentColour:" + Channel.Identifier;
+        const std::string Label = Channel.Caption + "###" + WidgetKey;
+        ImGui::SetNextItemWidth(-1.0f);
+        const bool Edited = ImGui::ColorEdit4(
+            Label.c_str(),
+            ShownRgba.data(),
+            ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
+        RegisterWidget(State, WidgetKey.c_str());
+        if (Edited)
+        {
+            State.ComponentColourEdit = Channel.Identifier;
+            State.ComponentColourRgba = ShownRgba;
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit() && State.ComponentColourEdit == Channel.Identifier)
+        {
+            const std::array<float, 4> FinalRgba = State.ComponentColourRgba;
+            State.ComponentColourEdit.clear();
+            if (FinalRgba != Channel.DisplayRgba)
+            {
+                const SketcherCommandOutcome Outcome = AssignSolidArcComponentColour(State.Document, Channel.Identifier, FinalRgba);
+                EndCard();
+                ConcludeAppearance(State, Outcome);
+                return;
+            }
+        }
+    }
+    EndCard();
+}
+
 void DrawVariablesCard(SketcherWorkspaceStatus& State)
 {
     std::vector<FeatureParameter> Variables;
@@ -21323,7 +21471,11 @@ void DrawInspector(SketcherWorkspaceStatus& State, ImVec2 Position, ImVec2 Size,
     SketcherSheet Body;
     Body.Begin();
     const SketcherSelection& Selection = State.Document.Selection;
-    if (State.InspectorTab == SketcherInspectorTab::Geometry) DrawSurfaceOffsetCard(State);
+    if (State.InspectorTab == SketcherInspectorTab::Geometry)
+    {
+        DrawSurfaceOffsetCard(State);
+        DrawSolidArcComponentCard(State);
+    }
     const bool Picked = !Selection.Faces.empty() || !Selection.Edges.empty() || !Selection.Bodies.empty() || !Selection.Curves.empty();
     if (State.Knife.ActiveCondition) DrawKnifeCard(State);
     else if (State.Boolean.ActiveCondition) DrawBooleanCard(State);

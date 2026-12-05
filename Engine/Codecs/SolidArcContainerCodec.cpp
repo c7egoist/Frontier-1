@@ -103,6 +103,21 @@ void CollectDocumentGeometryInputs(
     OutRuntime.DocumentTitle    = Container.DocumentTitle;
     OutRuntime.StableIdentifier = Container.StableIdentifier;
 
+    if (Container.TomlHeader["Component"].as_table() != nullptr)
+    {
+        std::ostringstream AuthoringText;
+        AuthoringText << Container.TomlHeader;
+        const Workspaces::Sketcher::SketcherDocumentFile Parsed =
+            Workspaces::Sketcher::DecodeSketcherDocument(AuthoringText.str());
+        if (!Parsed.Refusal.empty())
+        {
+            OutDiagnostic = "SolidArc component metadata refusal: " + Parsed.Refusal;
+            return false;
+        }
+        OutRuntime.Component        = Parsed.Component;
+        OutRuntime.ComponentPresent = Parsed.Component.PresentCondition();
+    }
+
     if (const toml::table* Summary = Container.TomlHeader["SolidArcCompiledSummary"].as_table())
     {
         OutRuntime.AuditMetrics.SampledPoints =
@@ -428,7 +443,9 @@ bool SolidArcContainerDecoder::DecodeFromBytes(
         return false;
     }
 
-    OutRuntimeDocument.DocumentTitle = Parsed.Title;
+    OutRuntimeDocument.DocumentTitle    = Parsed.Title;
+    OutRuntimeDocument.Component        = Parsed.Component;
+    OutRuntimeDocument.ComponentPresent = Parsed.Component.PresentCondition();
     if (!Options.ReplayLegacyTomlWhenUnbaked || Parsed.Tree.Steps.empty())
     {
         return true;

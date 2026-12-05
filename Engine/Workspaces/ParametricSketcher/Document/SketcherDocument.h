@@ -11,6 +11,7 @@
 
 #include "Engine/Workspaces/ParametricSketcher/Document/SketcherImagePlane.h"
 #include "Engine/Workspaces/ParametricSketcher/Document/SketcherMatcap.h"
+#include "Engine/Workspaces/ParametricSketcher/Document/SolidArcComponent.h"
 #include "Engine/Workspaces/ParametricSketcher/Document/SketcherReferenceSurface.h"
 #include "Engine/GeometrySpace/Parametric/Drawing/DrawingSheet.h"
 #include "Engine/GeometrySpace/Parametric/Feature/FeatureTree.h"
@@ -23,6 +24,7 @@
 #include "Engine/GeometrySpace/Parametric/Sketch/SketchTrim.h"
 #include "Engine/GeometrySpace/Parametric/Connectivity/ModelPartition.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -333,7 +335,8 @@ struct SketcherHistoryEntry
     std::map<std::string, std::string> Captions = {};                                        // [-] - Step captions before the command
     std::string                        Label    = {};                                        // [-] - Command caption
     SketcherAppearance                 Appearance = {};                                      // [-] - Matcaps before the command
-    bool                               AppearanceCondition = false;                          // [-] - Matcap-only entry: restore without regenerating
+    SolidArcComponentDefinition        Component  = {};                                      // [-] - Procedural controls before the command
+    bool                               AppearanceCondition = false;                          // [-] - Appearance/component-only entry: restore without regenerating
     std::shared_ptr<const GeometrySpace::Parametric::RegenerationCache> Replay = {};                          // [-] - Checkpoints then (recent entries only)
     std::shared_ptr<const GeometrySpace::Parametric::ReplayCheckpoint>  SummaryCheckpoint = {};               // [-] - Checkpoint the summary below was measured on
     SketcherBodySummary                                Summary = {};                         // [-] - Body figures then (reused when every step restores)
@@ -406,6 +409,7 @@ struct SketcherDocument
     uint64_t                                   ReferenceRevision = 0;                        // [-] - Bumped when ReferenceSurfaces geometry changes
     std::vector<uint8_t>                       PreviewPngBytes   = {};                       // [-] - Optional embedded PNG thumbnail for Project Browser
     SketcherAppearance                         Appearance        = {};                       // [-] - Body / face matcaps (saved, undoable)
+    SolidArcComponentDefinition                Component         = {};                       // [-] - Reusable procedural controls and colour channels
     SketcherDrawingSheetSettings               DrawingSheet = {};                            // [-] - Alt+D sheet settings (saved, not in the history)
     std::vector<SketcherDimension>             Dimensions   = {};                            // [-] - Persistent 3D CAD dimension annotations (saved, undoable)
     GeometrySpace::Parametric::RegenerationCache                Replay       = {};                            // [-] - Step checkpoints of the last replay (incremental regeneration)
@@ -452,6 +456,19 @@ struct VehicleCurveFile;
 [[nodiscard]] SketcherCommandOutcome ReshapeSketcherSelection(SketcherDocument& Document, const GeometrySpace::Parametric::AffineMapping& Map, const std::string& Verb);
 [[nodiscard]] SketcherCommandOutcome InsetSketcherSelection(SketcherDocument& Document, double Distance, double Depth);
 [[nodiscard]] SketcherCommandOutcome AssignSketcherParameter(SketcherDocument& Document, const std::string& Name, double Value);
+
+// Reconstructive SolidArc component edits: dimensional/whole/toggle controls rebuild the generated B-rep; colour edits
+// replace only the generated matcap layer. Both paths retain one undo entry and persist through `.solidarc`.
+[[nodiscard]] SketcherCommandOutcome AssignSolidArcComponentControl(
+    SketcherDocument& Document,
+    const std::string& Identifier,
+    double             Scalar);
+
+[[nodiscard]] SketcherCommandOutcome AssignSolidArcComponentColour(
+    SketcherDocument&           Document,
+    const std::string&          Identifier,
+    const std::array<float, 4>& DisplayRgba);
+
 [[nodiscard]] SketcherCommandOutcome DeleteSketcherStep(SketcherDocument& Document, const std::string& Label);
 [[nodiscard]] SketcherCommandOutcome ReplaceSketcherTree(SketcherDocument& Document, GeometrySpace::Parametric::FeatureTree Tree,
                                                          std::map<std::string, std::string> Captions, const std::string& Label);

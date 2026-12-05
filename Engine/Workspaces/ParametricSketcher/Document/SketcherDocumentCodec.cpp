@@ -22,6 +22,7 @@
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <sstream>
 
 namespace Frontier::Workspaces::Sketcher
@@ -448,8 +449,8 @@ constexpr int64_t FormatVersion = 1;                                            
 [[nodiscard]] bool DefaultAppearanceCondition(const SketcherAppearance& Appearance)
 {
     return Appearance.BodyMatcap == SketcherStudioMatcap && Appearance.BodyMatcaps.empty() && Appearance.FaceMatcaps.empty() && Appearance.HiddenBodies.empty()
-        && Appearance.CustomMatcaps.empty() && Appearance.HiddenCurves.empty() && Appearance.LockedFigures.empty()
-        && Appearance.RemovedCurves.empty() && Appearance.LiveCutters.empty();
+        && Appearance.CustomMatcaps.empty() && Appearance.ColourMatcaps.empty() && Appearance.HiddenCurves.empty()
+        && Appearance.LockedFigures.empty() && Appearance.RemovedCurves.empty() && Appearance.LiveCutters.empty();
 }
 
 [[nodiscard]] toml::table EncodeAppearance(const SketcherAppearance& Appearance)
@@ -460,10 +461,22 @@ constexpr int64_t FormatVersion = 1;                                            
     for (const auto& [Face, Matcap] : Appearance.FaceMatcaps) Faces.push_back(toml::table{ { "Face", Face }, { "Matcap", Matcap } });
     toml::array Matcaps;
     for (const SketcherCustomMatcap& Custom : Appearance.CustomMatcaps) Matcaps.push_back(toml::table{ { "Name", Custom.Name }, { "Path", Custom.Path } });
+    toml::array ColourMatcaps;
+    for (const SketcherColourMatcap& Colour : Appearance.ColourMatcaps)
+    {
+        ColourMatcaps.push_back(toml::table{
+            { "Name", Colour.Name },
+            { "Caption", Colour.Caption },
+            { "DisplayRgba", toml::array{ Colour.DisplayRgba[0], Colour.DisplayRgba[1], Colour.DisplayRgba[2], Colour.DisplayRgba[3] } },
+            { "Roughness", Colour.Roughness },
+            { "MetallicFraction", Colour.MetallicFraction },
+        });
+    }
     toml::table Table{ { "BodyMatcap", Appearance.BodyMatcap } };
     if (!Bodies.empty()) Table.insert("Bodies", std::move(Bodies));
     if (!Faces.empty()) Table.insert("Faces", std::move(Faces));
     if (!Matcaps.empty()) Table.insert("Matcaps", std::move(Matcaps));
+    if (!ColourMatcaps.empty()) Table.insert("ColourMatcaps", std::move(ColourMatcaps));
     if (!Appearance.HiddenBodies.empty())
     {
         toml::array Hidden;
@@ -511,6 +524,35 @@ constexpr int64_t FormatVersion = 1;                                            
             if (Custom.Name.empty() || Custom.Path.empty()) return "Appearance: every matcap picture needs a Name and a Path";
             if (SketcherMatcapKnownCondition(Appearance, Custom.Name)) return "Appearance: matcap " + Custom.Name + " is named twice";
             Appearance.CustomMatcaps.push_back(std::move(Custom));
+        }
+    }
+    if (const toml::array* ColourMatcaps = (*Table)["ColourMatcaps"].as_array())
+    {
+        for (const toml::node& Entry : *ColourMatcaps)
+        {
+            const toml::node_view<const toml::node> View{ Entry };
+            SketcherColourMatcap Colour {};
+            Colour.Name             = View["Name"].value_or(std::string{});
+            Colour.Caption          = View["Caption"].value_or(Colour.Name);
+            Colour.Roughness        = static_cast<float>(View["Roughness"].value_or(0.45));
+            Colour.MetallicFraction = static_cast<float>(View["MetallicFraction"].value_or(0.0));
+            const toml::array* Rgba = View["DisplayRgba"].as_array();
+            if (Rgba == nullptr || Rgba->size() != 4u) return "Appearance: colour matcap " + Colour.Name + " needs four DisplayRgba readings";
+            for (std::size_t Index = 0u; Index < 4u; ++Index)
+                Colour.DisplayRgba[Index] = static_cast<float>((*Rgba)[Index].value_or(Index == 3u ? 1.0 : 0.0));
+            if (Colour.Name.empty()) return "Appearance: a colour matcap needs a Name";
+            if (SketcherMatcapKnownCondition(Appearance, Colour.Name)) return "Appearance: matcap " + Colour.Name + " is named twice";
+            if (!std::isfinite(Colour.Roughness) || Colour.Roughness < 0.0f || Colour.Roughness > 1.0f ||
+                !std::isfinite(Colour.MetallicFraction) || Colour.MetallicFraction < 0.0f || Colour.MetallicFraction > 1.0f)
+            {
+                return "Appearance: colour matcap " + Colour.Name + " finish readings must lie from zero to one";
+            }
+            for (float Reading : Colour.DisplayRgba)
+            {
+                if (!std::isfinite(Reading) || Reading < 0.0f || Reading > 1.0f)
+                    return "Appearance: colour matcap " + Colour.Name + " RGBA readings must lie from zero to one";
+            }
+            Appearance.ColourMatcaps.push_back(std::move(Colour));
         }
     }
     Appearance.BodyMatcap = (*Table)["BodyMatcap"].value_or(std::string(SketcherStudioMatcap));
@@ -588,6 +630,140 @@ constexpr int64_t FormatVersion = 1;                                            
     return {};
 }
 
+[[nodiscard]] const char* SolidArcControlCategoryLabel(SolidArcControlCategory Category) noexcept
+{
+    switch (Category)
+    {
+    case SolidArcControlCategory::Length: return "Length";
+    case SolidArcControlCategory::Whole:  return "Whole";
+    case SolidArcControlCategory::Toggle: return "Toggle";
+    }
+    return "Length";
+}
+
+[[nodiscard]] toml::table EncodeSolidArcComponent(const SolidArcComponentDefinition& Component)
+{
+    toml::array Controls;
+    for (const SolidArcControl& Control : Component.Controls)
+    {
+        toml::table Entry{
+            { "Identifier", Control.Identifier },
+            { "Caption", Control.Caption },
+            { "Category", SolidArcControlCategoryLabel(Control.Category) },
+            { "Scalar", Control.Scalar },
+            { "Minimum", Control.Minimum },
+            { "Maximum", Control.Maximum },
+            { "Increment", Control.Increment },
+            { "Unit", Control.Unit },
+            { "Group", Control.Group },
+        };
+        if (!Control.VisibilityControl.empty())
+        {
+            Entry.insert("VisibilityControl", Control.VisibilityControl);
+            Entry.insert("VisibilityEnabled", Control.VisibilityEnabled);
+        }
+        Controls.push_back(std::move(Entry));
+    }
+
+    toml::array ColourChannels;
+    for (const SolidArcColourChannel& Channel : Component.ColourChannels)
+    {
+        toml::array BodyKeys;
+        for (const std::string& BodyKey : Channel.BodyKeys) BodyKeys.push_back(BodyKey);
+        toml::table Entry{
+            { "Identifier", Channel.Identifier },
+            { "Caption", Channel.Caption },
+            { "DisplayRgba", toml::array{ Channel.DisplayRgba[0], Channel.DisplayRgba[1], Channel.DisplayRgba[2], Channel.DisplayRgba[3] } },
+            { "Roughness", Channel.Roughness },
+            { "MetallicFraction", Channel.MetallicFraction },
+            { "BodyKeys", std::move(BodyKeys) },
+        };
+        if (!Channel.VisibilityControl.empty())
+        {
+            Entry.insert("VisibilityControl", Channel.VisibilityControl);
+            Entry.insert("VisibilityEnabled", Channel.VisibilityEnabled);
+        }
+        ColourChannels.push_back(std::move(Entry));
+    }
+
+    return toml::table{
+        { "Identifier", Component.Identifier },
+        { "Caption", Component.Caption },
+        { "Category", Component.Category },
+        { "GeneratorIdentifier", Component.GeneratorIdentifier },
+        { "GeneratorVersion", static_cast<int64_t>(Component.GeneratorVersion) },
+        { "Controls", std::move(Controls) },
+        { "ColourChannels", std::move(ColourChannels) },
+    };
+}
+
+[[nodiscard]] std::string DecodeSolidArcComponent(
+    const toml::table*             Table,
+    SolidArcComponentDefinition&   Component)
+{
+    Component = {};
+    if (Table == nullptr) return {};
+    Component.Identifier          = (*Table)["Identifier"].value_or(std::string{});
+    Component.Caption             = (*Table)["Caption"].value_or(std::string{});
+    Component.Category            = (*Table)["Category"].value_or(std::string{});
+    Component.GeneratorIdentifier = (*Table)["GeneratorIdentifier"].value_or(std::string{});
+    const int64_t GeneratorVersion = (*Table)["GeneratorVersion"].value_or(int64_t{ 0 });
+    if (GeneratorVersion < 0 || GeneratorVersion > static_cast<int64_t>(std::numeric_limits<uint32_t>::max()))
+        return "Component.GeneratorVersion is outside the supported integer range";
+    Component.GeneratorVersion = static_cast<uint32_t>(GeneratorVersion);
+
+    if (const toml::array* Controls = (*Table)["Controls"].as_array())
+    {
+        for (const toml::node& Entry : *Controls)
+        {
+            const toml::node_view<const toml::node> View{ Entry };
+            SolidArcControl Control {};
+            Control.Identifier        = View["Identifier"].value_or(std::string{});
+            Control.Caption           = View["Caption"].value_or(std::string{});
+            const std::string Category = View["Category"].value_or(std::string{});
+            if (Category == "Length") Control.Category = SolidArcControlCategory::Length;
+            else if (Category == "Whole") Control.Category = SolidArcControlCategory::Whole;
+            else if (Category == "Toggle") Control.Category = SolidArcControlCategory::Toggle;
+            else return "Component control " + Control.Identifier + " has unknown Category " + Category;
+            Control.Scalar            = View["Scalar"].value_or(0.0);
+            Control.Minimum           = View["Minimum"].value_or(0.0);
+            Control.Maximum           = View["Maximum"].value_or(1.0);
+            Control.Increment         = View["Increment"].value_or(0.01);
+            Control.Unit              = View["Unit"].value_or(std::string{});
+            Control.Group             = View["Group"].value_or(std::string{});
+            Control.VisibilityControl = View["VisibilityControl"].value_or(std::string{});
+            Control.VisibilityEnabled = View["VisibilityEnabled"].value_or(true);
+            Component.Controls.push_back(std::move(Control));
+        }
+    }
+
+    if (const toml::array* Channels = (*Table)["ColourChannels"].as_array())
+    {
+        for (const toml::node& Entry : *Channels)
+        {
+            const toml::node_view<const toml::node> View{ Entry };
+            SolidArcColourChannel Channel {};
+            Channel.Identifier        = View["Identifier"].value_or(std::string{});
+            Channel.Caption           = View["Caption"].value_or(std::string{});
+            Channel.Roughness         = static_cast<float>(View["Roughness"].value_or(0.45));
+            Channel.MetallicFraction  = static_cast<float>(View["MetallicFraction"].value_or(0.0));
+            Channel.VisibilityControl = View["VisibilityControl"].value_or(std::string{});
+            Channel.VisibilityEnabled = View["VisibilityEnabled"].value_or(true);
+            const toml::array* Rgba = View["DisplayRgba"].as_array();
+            if (Rgba == nullptr || Rgba->size() != 4u)
+                return "Component colour channel " + Channel.Identifier + " needs four DisplayRgba readings";
+            for (std::size_t Index = 0u; Index < 4u; ++Index)
+                Channel.DisplayRgba[Index] = static_cast<float>((*Rgba)[Index].value_or(Index == 3u ? 1.0 : 0.0));
+            if (const toml::array* BodyKeys = View["BodyKeys"].as_array())
+            {
+                for (const toml::node& BodyEntry : *BodyKeys) Channel.BodyKeys.push_back(BodyEntry.value_or(std::string{}));
+            }
+            Component.ColourChannels.push_back(std::move(Channel));
+        }
+    }
+    return ValidateSolidArcComponentDefinition(Component);
+}
+
 // 📝 [DrawingSheet] (only when not the defaults): Paper "A4" … "A0", Angle "First" / "Third", Scale (0 = automatic),
 //    Isometric, Section, SectionAxis "X" / "Y" / "Z" / "Face", SectionOffset, SectionFlipped, SectionFace, HiddenLines,
 //    TangentEdges, Dimensions and the title block fields.
@@ -662,6 +838,7 @@ std::string EncodeSketcherDocument(const SketcherDocument& Document)
     for (const FeatureStep& Step : Document.Tree.Steps) Steps.push_back(EncodeStep(Step, Document.Captions));
     toml::table Root{ { "Format", "Sketcher" }, { "FormatVersion", FormatVersion }, { "Title", Document.Title },
                       { "Description", Document.Tree.Description }, { "Parameters", std::move(Parameters) }, { "Steps", std::move(Steps) } };
+    if (Document.Component.PresentCondition()) Root.insert("Component", EncodeSolidArcComponent(Document.Component));
     if (!Document.Tree.EdgeGroups.empty())
     {
         toml::array Groups;
@@ -831,6 +1008,7 @@ SketcherDocumentFile DecodeSketcherDocument(const std::string& Text)
     File.Tree.Description = Root["Description"].value_or(std::string{});
     if (std::string Refusal = DecodeSketcherImagePlanes(Root["ImagePlanes"].as_array(), 1.0, File.ImagePlanes); !Refusal.empty()) { File.Refusal = Refusal; return File; }
     if (std::string Refusal = DecodeAppearance(Root["Appearance"].as_table(), File.Appearance); !Refusal.empty()) { File.Refusal = Refusal; return File; }
+    if (std::string Refusal = DecodeSolidArcComponent(Root["Component"].as_table(), File.Component); !Refusal.empty()) { File.Refusal = Refusal; return File; }
     if (std::string Refusal = DecodeDrawingSheet(Root["DrawingSheet"].as_table(), File.DrawingSheet); !Refusal.empty()) { File.Refusal = Refusal; return File; }
     if (const toml::array* Parameters = Root["Parameters"].as_array())
     {

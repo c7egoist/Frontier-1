@@ -465,6 +465,59 @@ SketcherPicture ComposeSketcherMatcap(const std::string& Name, uint32_t Extent)
     return Picture;
 }
 
+SketcherPicture ComposeSketcherColourMatcap(const SketcherColourMatcap& Description, uint32_t Extent)
+{
+    SketcherPicture Picture;
+    Picture.Path = "colour:" + Description.Name;
+    if (Description.Name.empty())
+    {
+        Picture.Refusal = "colour matcap needs a name";
+        return Picture;
+    }
+    if (Extent < 8 || Extent > 2048)
+    {
+        Picture.Refusal = "matcap extent must lie in 8 … 2048 px";
+        return Picture;
+    }
+    const Colour Tint {
+        std::clamp(static_cast<double>(Description.DisplayRgba[0]), 0.0, 1.0),
+        std::clamp(static_cast<double>(Description.DisplayRgba[1]), 0.0, 1.0),
+        std::clamp(static_cast<double>(Description.DisplayRgba[2]), 0.0, 1.0),
+    };
+    const double Roughness = std::clamp(static_cast<double>(Description.Roughness), 0.0, 1.0);
+    const double Metallic  = std::clamp(static_cast<double>(Description.MetallicFraction), 0.0, 1.0);
+    const Recipe Plastic { Description.Name.c_str(), Description.Caption.c_str(), "Colour", Finish::Plastic, Tint, Roughness, 1.0 };
+    const Recipe Metal   { Description.Name.c_str(), Description.Caption.c_str(), "Colour", Finish::Metal,   Tint, Roughness, 1.0 };
+
+    Picture.Width  = Extent;
+    Picture.Height = Extent;
+    Picture.Pixels.resize(size_t(Extent) * Extent * 4);
+    for (uint32_t Row = 0; Row < Extent; ++Row)
+    {
+        for (uint32_t Column = 0; Column < Extent; ++Column)
+        {
+            double X = 2.0 * (double(Column) + 0.5) / double(Extent) - 1.0;
+            double Y = 1.0 - 2.0 * (double(Row) + 0.5) / double(Extent);
+            const double Radius = std::hypot(X, Y);
+            if (Radius > 0.999)
+            {
+                X *= 0.999 / Radius;
+                Y *= 0.999 / Radius;
+            }
+            const Direction Normal = { X, Y, std::sqrt(std::max(0.0, 1.0 - X * X - Y * Y)) };
+            const Colour Dielectric = Shade(Plastic, Normal, 0.5);
+            const Colour Conductor  = Shade(Metal, Normal, 0.5);
+            const Colour Reading    = Tone(Mix(Dielectric, Conductor, Metallic));
+            uint8_t* Pixel = &Picture.Pixels[(size_t(Row) * Extent + Column) * 4];
+            Pixel[0] = Quantise(Reading.Red);
+            Pixel[1] = Quantise(Reading.Green);
+            Pixel[2] = Quantise(Reading.Blue);
+            Pixel[3] = 255;
+        }
+    }
+    return Picture;
+}
+
 SketcherPicture ComposeSketcherStudioMatcap(uint32_t Extent)
 {
     SketcherPicture Picture;
@@ -561,6 +614,12 @@ std::string SketcherMatcapKey(const SketcherAppearance& Appearance)
 {
     std::string Key;
     for (const SketcherCustomMatcap& Custom : Appearance.CustomMatcaps) Key += Custom.Name + "\t" + Custom.Path + "\n";
+    for (const SketcherColourMatcap& Colour : Appearance.ColourMatcaps)
+    {
+        Key += Colour.Name + "\t" + Colour.Caption;
+        for (float Reading : Colour.DisplayRgba) Key += "\t" + std::to_string(Reading);
+        Key += "\t" + std::to_string(Colour.Roughness) + "\t" + std::to_string(Colour.MetallicFraction) + "\n";
+    }
     return Key;
 }
 
@@ -593,6 +652,22 @@ SketcherMatcapLibrary AssembleSketcherMatcaps(const SketcherAppearance& Appearan
         Library.Captions.push_back(Recipes[Index].Caption);
         Library.Pictures.push_back(Analytic[Index]);
         Library.Refusals.push_back({});
+    }
+    for (const SketcherColourMatcap& Colour : Appearance.ColourMatcaps)
+    {
+        if (Library.Names.size() > SketcherMatcapLayerLimit) break;
+        SketcherPicture Picture = ComposeSketcherColourMatcap(Colour);
+        Library.Names.push_back(Colour.Name);
+        Library.Captions.push_back(Colour.Caption.empty() ? Colour.Name : Colour.Caption);
+        Library.Refusals.push_back(Picture.Refusal);
+        if (!Picture.Refusal.empty())
+        {
+            Picture.Width  = SketcherMatcapExtent;
+            Picture.Height = SketcherMatcapExtent;
+            Picture.Pixels.assign(size_t(SketcherMatcapExtent) * SketcherMatcapExtent * 4, 128);
+            for (size_t Index = 3; Index < Picture.Pixels.size(); Index += 4) Picture.Pixels[Index] = 255;
+        }
+        Library.Pictures.push_back(std::move(Picture));
     }
     for (const SketcherCustomMatcap& Custom : Appearance.CustomMatcaps)
     {
@@ -636,7 +711,17 @@ const std::string& SketcherFaceMatcap(const SketcherAppearance& Appearance, cons
 bool SketcherMatcapKnownCondition(const SketcherAppearance& Appearance, const std::string& Name)
 {
     if (Name == SketcherStudioMatcap || FindBakedRecipe(Name) || FindRecipe(Name)) return true;
-    return std::any_of(Appearance.CustomMatcaps.begin(), Appearance.CustomMatcaps.end(), [&](const SketcherCustomMatcap& Custom) { return Custom.Name == Name; });
+    if (std::any_of(Appearance.ColourMatcaps.begin(), Appearance.ColourMatcaps.end(), [&](const SketcherColourMatcap& Colour)
+        {
+            return Colour.Name == Name;
+        }))
+    {
+        return true;
+    }
+    return std::any_of(Appearance.CustomMatcaps.begin(), Appearance.CustomMatcaps.end(), [&](const SketcherCustomMatcap& Custom)
+    {
+        return Custom.Name == Name;
+    });
 }
 
 } // namespace Frontier::Workspaces::Sketcher
