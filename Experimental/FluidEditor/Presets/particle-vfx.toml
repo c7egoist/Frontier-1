@@ -1,0 +1,65 @@
+# Particle Studio · Fireworks & Confetti — fireworks spectacle, celebratory confetti cannon burst, black hole lensing, and aurora.
+
+[Document]
+Format = "frontier-fluid-preset"
+Revision = 2
+SpecificationHash = "885cc8c5a43d9053"
+
+[Scene]
+Id = "preset-particle-vfx"
+Order = 106
+Name = "Particle Studio · Fireworks & Confetti"
+Family = "Particle Studio"
+Icon = "sparks"
+Summary = "Grand fireworks spectacle, celebratory multi-colour confetti cannon burst, black hole lensing, and aurora borealis."
+Boundary = "OpenAll"
+
+[Grid]
+Resolution = [48, 48, 48]
+Size = [6.0, 6.0, 6.0]
+MaxCells = 48
+
+[Render]
+Exposure = 1.0
+Visible = false
+Steps = 64
+Filter = "Linear"
+
+[Debris]
+Enabled = false
+
+[[Volume]]
+Token = "gas-volume"
+Category = 1
+
+[[Volume.Layer]]
+Token = "layer-1"
+Category = 101
+[Volume.Layer.Parameters]
+Advection = 1
+PressureIterations = 24
+VelocityDissipation = 0.992
+DensityDissipation = 0.985
+TemperatureDissipation = 0.975
+FuelDissipation = 0.96
+SceneLoop = 0.0
+
+[[Particle]]
+Template = "fireworks-spectacle"
+Name = "Fireworks Spectacle"
+Origin = [0.0, 0.2, -1.6]
+
+[[Particle]]
+Template = "confetti"
+Name = "Confetti Burst"
+Origin = [0.0, 0.25, 1.4]
+
+[[Particle]]
+Template = "black-hole"
+Name = "Black Hole Lensing"
+Origin = [-3.0, 2.2, 0.4]
+
+[[Particle]]
+Template = "aurora-borealis"
+Name = "Aurora Borealis"
+Origin = [0.0, 3.6, -2.5]

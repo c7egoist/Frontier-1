@@ -1,0 +1,206 @@
+/*============================================================================================================================================
+                                                               MEGAPLANT.CSS
+============================================================================================================================================*/
+/* Original browser-only factory explorer appearance. */
+
+@font-face{font-family:DMSans;src:url('../../Workbench/Fonts/dm-sans-latin-400-normal.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:DMSans;src:url('../../Workbench/Fonts/dm-sans-latin-500-normal.woff2') format('woff2');font-weight:500 800;font-display:swap}
+@font-face{font-family:Chakra;src:url('../../Workbench/Fonts/ChakraPetch-SemiBold.ttf') format('truetype');font-weight:600;font-display:swap}
+:root{color-scheme:dark;--Ink:#111715;--Panel:rgba(20,27,25,.92);--Line:rgba(208,219,206,.15);--Text:#eeeede;--Muted:#9da79f;--Accent:#ed9259;--Mint:#a5c4b7;--Mono:'Chakra',monospace}
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#141d20;color:var(--Text);font-family:DMSans,Arial,sans-serif;font-size:13px;-webkit-font-smoothing:antialiased}
+button,a,input{-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+button:focus-visible,a:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--Accent);outline-offset:4px}
+button{border:0;background:none}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:hover{color:#fff}
+button[hidden],[hidden]{display:none!important}
+a{color:inherit;text-decoration:none}
+#Viewport{position:fixed;inset:0;background:#1b292f}
+#Viewport canvas{display:block;width:100%;height:100%;touch-action:none;outline:none}
+.ViewportShade{position:fixed;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(9,15,13,.43),transparent 39%,transparent 79%,rgba(9,15,13,.1)),linear-gradient(0deg,rgba(9,15,13,.72),transparent 24%,transparent 75%,rgba(9,15,13,.15))}
+.TopBar{position:fixed;inset:0 0 auto;height:76px;display:flex;align-items:center;padding:0 30px;gap:26px;background:rgba(15,21,19,.95);border-bottom:1px solid var(--Line);z-index:20}
+.Brand{display:flex;align-items:center;gap:12px;flex-shrink:0}
+.Brand svg{width:33px;height:33px}
+.Brand>span{font-family:Chakra,sans-serif;font-size:25px;font-weight:600;line-height:1;letter-spacing:4px}
+.BrandSub{display:block;margin-top:5px;font-family:DMSans,Arial,sans-serif;font-size:7px;letter-spacing:2.2px;color:var(--Muted)}
+.HeaderDivider{width:1px;height:32px;background:var(--Line)}
+.FacilityTitle{font-family:var(--Mono);letter-spacing:1.7px;font-size:12px}
+.FacilityTitle>span{color:var(--Accent)}
+.FacilityTitle small{display:block;margin-top:5px;font-family:DMSans,sans-serif;font-size:8px;letter-spacing:1.4px;color:var(--Muted)}
+.HeaderRight{display:flex;gap:15px;align-items:center;margin-left:auto}
+.LiveIndicator{display:flex;align-items:center;gap:8px;font-family:var(--Mono);font-size:9px;letter-spacing:1px;color:#bbc6bd;margin-right:8px}
+.LiveIndicator i,.BottomBar>span>i{width:5px;height:5px;border-radius:50%;background:#aacdb3;box-shadow:0 0 9px #a5d5ad66;display:inline-block}
+.OutlineButton{display:inline-flex;gap:9px;align-items:center;border:1px solid #79877755;border-radius:3px;padding:9px 13px;font-size:11px;background:#ffffff02;transition:background .18s,border-color .18s}
+.OutlineButton:hover{background:#ffffff0c;border-color:#9caa9288}
+.TinyCount{font-family:var(--Mono);font-size:9px;color:var(--Muted);border-left:1px solid var(--Line);padding-left:8px;margin-left:2px}
+.Icon{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;flex-shrink:0;width:17px;height:17px}
+.Icon svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}
+.IconButton{width:24px;height:30px;display:flex;justify-content:center;align-items:center;color:#b7beb3}
+.IconButton:hover{color:var(--Accent)}
+.LocationHeading{position:fixed;left:32px;top:108px;pointer-events:none;max-width:600px;z-index:3}
+.Eyebrow{font-family:var(--Mono);font-size:9px;letter-spacing:1.7px;display:flex;gap:9px;align-items:center}
+.OrangeRule{width:18px;height:2px;background:var(--Accent)}
+.Version{color:#bac5bb88;letter-spacing:1.1px;margin-left:6px}
+h1{font-size:33px;letter-spacing:-1.5px;font-weight:400;line-height:1.15;margin:13px 0 8px;text-shadow:0 1px 20px #06101466}
+h1>span{color:var(--Accent)}
+.LocationHeading p{margin:0;font-size:11px;color:#b8c3b8;letter-spacing:.1px}
+.LevelNavigation{position:fixed;top:244px;left:32px;width:219px;z-index:5}
+.SectionCaption{display:flex;justify-content:space-between;font-family:var(--Mono);font-size:9px;letter-spacing:1.6px;color:#b4c0b4;border-bottom:1px solid #c8d7bd33;padding-bottom:11px;margin-bottom:3px}
+.SectionCaption>span{color:#9cae9e77}
+.LevelButton{position:relative;width:100%;height:62px;display:flex;align-items:center;text-align:left;border-bottom:1px solid #b7c3b31c;padding:0 9px 0 0;gap:11px;color:#c2cabb;transition:background .2s,padding .2s}
+.LevelButton:hover{background:#141d16a1;padding-left:7px}
+.LevelButton.Active{background:linear-gradient(90deg,#111b16dc,#17211b77);padding-left:10px;border-left:2px solid var(--Accent)}
+.LevelNumber{font-family:var(--Mono);font-size:10px;color:#9da995}
+.Active .LevelNumber{color:var(--Accent)}
+.LevelName{font-size:11px;white-space:nowrap}
+.LevelName small{display:block;font-family:var(--Mono);font-size:7px;letter-spacing:1px;color:#9ba992;margin-top:5px}
+.Elevation{margin-left:auto;font-family:var(--Mono);font-size:9px;color:#a3ad99;white-space:nowrap}
+.LevelArrow{display:none;font-size:12px;color:var(--Accent)}
+.Active .LevelArrow{display:block}
+.Active .Elevation{display:none}
+.LevelFootnote{display:flex;gap:7px;align-items:center;font-size:8px;letter-spacing:.1px;margin-top:12px;color:#a4afa2}
+.LevelFootnote .Icon{width:12px;height:12px;opacity:.7}
+.Inspector{position:fixed;right:30px;bottom:122px;width:276px;background:var(--Panel);border:1px solid #becbb733;border-radius:4px;z-index:8;backdrop-filter:blur(16px);box-shadow:0 10px 35px #0002}
+.InspectorCaption{height:36px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--Line);padding:0 14px;font-family:var(--Mono);font-size:8px;letter-spacing:1.2px;color:#b6c2b0}
+.InspectorCaption>span{display:flex;align-items:center;gap:7px}
+.OrangeSquare{width:5px;height:5px;background:var(--Accent)}
+.PlainButton{font-size:19px;line-height:1;color:#9fa996;padding:3px;min-width:24px}
+.PlainButton:hover{color:var(--Accent)}
+#InspectorContent{padding:16px}
+.EquipmentEyebrow{font-family:var(--Mono);font-size:9px;letter-spacing:1px;color:var(--Accent);margin-bottom:6px}
+.EquipmentName{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.EquipmentName h2{font-weight:400;font-size:21px;margin:0;letter-spacing:-.5px}
+.EquipmentStatus{font-size:7px;letter-spacing:1.3px;padding:4px 6px;border:1px solid #a2c5a244;border-radius:2px;color:#b4cfad;background:#8cb38b0c}
+.EquipmentDescription{font-size:10px;color:#a5afa0;line-height:1.65;margin:9px 0 14px}
+.SpecificationGrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 10px;border-top:1px solid var(--Line);border-bottom:1px solid var(--Line);padding:13px 0;margin-bottom:13px}
+.SpecificationGrid label{display:block;color:#929e8c;font-family:var(--Mono);letter-spacing:1px;font-size:7px;margin-bottom:5px}
+.SpecificationGrid strong{font-size:14px;font-weight:400;color:#d9dfd0}
+.SpecificationGrid small{color:#8f9c88;font-size:9px}
+.PrimaryButton{display:flex;align-items:center;justify-content:space-between;width:100%;border:1px solid #ed9259;border-radius:2px;padding:11px 13px;background:#ed9259;color:#141b15;font-size:10px;font-weight:500;letter-spacing:.3px;transition:background .16s}
+.PrimaryButton:hover{background:#f5aa79;color:#111}
+.PrimaryButton .Icon{width:13px;height:13px}
+.SecondaryControl{display:flex;align-items:center;justify-content:space-between;color:#b1bca8;font-size:9px;width:100%;padding:12px 0 0}
+.SecondaryControl .Icon{width:13px;height:13px}
+.ControlRange{display:block;margin-bottom:12px}
+.ControlRange>span{display:flex;justify-content:space-between;font-size:9px;color:#b5c0aa;margin-bottom:6px}
+.ControlRange output{font-family:var(--Mono);color:var(--Accent)}
+input[type=range]{width:100%;height:3px;margin:5px 0;accent-color:var(--Accent);cursor:pointer}
+.InspectorRestore{position:fixed;right:30px;bottom:122px;background:var(--Panel);z-index:8}
+.EquipmentDrawer{position:fixed;right:30px;top:88px;width:300px;max-height:calc(100vh - 130px);overflow-y:auto;padding:18px;background:#141c17f2;border:1px solid var(--Line);border-radius:4px;z-index:30;backdrop-filter:blur(16px);box-shadow:0 8px 30px #0004;scrollbar-width:thin}
+.DrawerHeading{display:flex;align-items:center;justify-content:space-between;font-size:17px}
+.EquipmentDrawer>p{font-size:10px;color:var(--Muted);margin:5px 0 17px}
+.EquipmentEntry{display:flex;width:100%;gap:12px;align-items:center;text-align:left;border-top:1px solid var(--Line);padding:12px 0}
+.EquipmentEntry:hover .DirectoryName{color:var(--Accent)}
+.DirectoryNumber{color:var(--Accent);font-family:var(--Mono);font-size:10px}
+.DirectoryName{font-size:11px;flex:1}
+.DirectoryName small{display:block;color:#97a28f;font-size:8px;margin-top:4px;letter-spacing:.5px}
+.EquipmentEntry>span:last-child{color:#9baa94}
+.Hotspot{position:fixed;left:0;top:0;display:flex;gap:7px;align-items:center;padding:0;z-index:4;pointer-events:auto;transform:translate(-50%,-50%);font-family:var(--Mono);font-size:8px;letter-spacing:1px;color:#e4eadb;text-shadow:0 1px 6px #000;white-space:nowrap}
+.HotspotDot{width:23px;height:23px;border:1px solid #f1cb8c88;border-radius:50%;display:grid;place-items:center;background:#111b1755;box-shadow:0 0 0 4px #14201822;transition:background .2s,transform .2s}
+.HotspotDot:before{content:'+';font-family:Arial;font-size:14px;color:#f2cb8e}
+.Hotspot:hover .HotspotDot,.Hotspot.Selected .HotspotDot{background:#d68d4d;transform:scale(1.1);border-color:#f4c294}
+.Hotspot:hover .HotspotDot:before,.Hotspot.Selected .HotspotDot:before{color:#111}
+.Hotspot.Selected:after{content:'SELECTED';color:#ecb879;font-size:6px;position:absolute;left:30px;top:23px;letter-spacing:1.5px}
+.PlanPanel{position:fixed;left:32px;bottom:64px;width:194px;z-index:4}
+.PlanCaption{display:flex;justify-content:space-between;font-family:var(--Mono);font-size:8px;letter-spacing:1.3px;color:#adbba7;margin-bottom:8px}
+.PlanCaption span{color:#bfccaf;letter-spacing:1px}
+#FacilityPlan{width:100%;height:115px;background:#101a1455;border:1px solid #a0b59c22;border-radius:2px}
+.PlanSpot{fill:#8d9c87;stroke:#172119;stroke-width:2;cursor:pointer;transition:fill .2s}
+.PlanSpot.Active,.PlanSpot:hover{fill:var(--Accent)}
+.PlanScale{font-family:var(--Mono);font-size:7px;color:#8e9d87;display:flex;align-items:center;gap:7px;margin-top:6px}
+.PlanScale>span:first-child{border:1px solid #8e9d87;border-top:0;height:4px;width:23px;display:inline-block}
+.PlanSize{margin-left:auto}
+.FacilitySpecs{position:fixed;left:254px;bottom:81px;display:flex;gap:25px;z-index:3;font-size:9px;color:#9eaa98;pointer-events:none}
+.FacilitySpecs>span{display:flex;align-items:baseline;gap:5px;max-width:90px;line-height:1.6}
+.FacilitySpecs b{font-family:var(--Mono);font-size:17px;font-weight:600;color:#c5d0ba}
+.ViewToolbar{position:fixed;left:50%;transform:translateX(-50%);bottom:66px;display:flex;align-items:center;gap:3px;height:48px;border:1px solid #b2c3a233;border-radius:4px;background:#141c16ed;padding:5px 7px;z-index:15;backdrop-filter:blur(16px);box-shadow:0 3px 25px #0003}
+.NavigationSwitch{display:flex;border:1px solid #b3c3a21a;border-radius:2px;margin-right:2px;padding:1px}
+.ToolButton{display:flex;gap:6px;align-items:center;justify-content:center;height:33px;padding:0 10px;color:#b6c1aa;font-size:10px;border-radius:2px;white-space:nowrap;transition:background .2s,color .2s}
+.ToolButton .Icon{width:15px;height:15px}
+.ToolButton:hover{background:#b7caa011;color:#fff}
+.ToolButton.Active{background:#d1dec315;color:#e8b487}
+.ToolDivider{height:18px;width:1px;background:#bbcead26;margin:0 3px;flex-shrink:0}
+.NavigationHint{position:fixed;bottom:129px;left:50%;transform:translateX(-50%);font-family:var(--Mono);font-size:7px;letter-spacing:1.2px;color:#b7c4a6;display:flex;align-items:center;gap:7px;white-space:nowrap;z-index:3;pointer-events:none}
+.NavigationHint i{font-style:normal;opacity:.4;margin:0 2px}
+.MouseIcon{width:8px;height:12px;border:1px solid #aebf9f;display:inline-block;border-radius:4px;position:relative}
+.MouseIcon:after{content:'';position:absolute;width:1px;height:3px;top:2px;left:2px;background:#aebf9f}
+.BottomBar{position:fixed;inset:auto 0 0;height:35px;padding:0 30px;display:flex;align-items:center;justify-content:space-between;z-index:20;border-top:1px solid #aac29922;background:#101810da;font-family:var(--Mono);font-size:7px;letter-spacing:1px;color:#8f9f86}
+.BottomBar>span>i{width:4px;height:4px;margin-right:7px}
+.FooterSeparator{margin:0 7px;color:#adc39c55}
+#CameraCoordinates{color:#9caa91;font-size:8px}
+#CameraCoordinates i{font-style:normal;margin:0 5px;color:#718265}
+.FooterRight{color:#c8d5bb}
+.FooterRight>span{color:#819276;margin-left:10px}
+.Toast{position:fixed;top:93px;left:50%;transform:translateX(-50%);border:1px solid #e2a97566;background:#1c281df5;padding:12px 20px;font-size:11px;z-index:60;max-width:calc(100vw - 25px);text-align:center;border-radius:3px;box-shadow:0 6px 22px #0005}
+dialog{background:#161f19;color:var(--Text);border:1px solid #a2b69b4d;border-radius:5px;width:450px;max-width:calc(100vw - 32px);padding:25px;box-shadow:0 20px 120px #0008}
+dialog::backdrop{background:#07110b99;backdrop-filter:blur(7px)}
+.DialogCaption{display:flex;align-items:center;justify-content:space-between;font-family:var(--Mono);font-size:9px;letter-spacing:1.3px;color:#bdbf9e}
+dialog h2{font-weight:400;font-size:30px;margin:22px 0 12px;letter-spacing:-1px}
+dialog p{color:#a5b09a;font-size:11px;line-height:1.8}
+.Shortcut{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--Line);padding:12px 0;font-size:10px;color:#c3cbb8}
+kbd{font-family:var(--Mono);font-size:9px;color:#efb084}
+dialog .DialogNote{font-size:9px;margin:15px 0 20px;color:#8d9d84}
+.CenterReticle{position:fixed;left:50%;top:50%;width:9px;height:9px;border:1px solid #e3e2bb99;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none;z-index:2}
+.LoadingScreen{position:fixed;inset:0;z-index:100;background:#101913;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .7s,visibility .7s}
+.LoadingScreen.Complete{opacity:0;visibility:hidden;pointer-events:none}
+.LoadingMark{font-family:Chakra,monospace;font-size:82px;line-height:1;margin-bottom:23px;color:#f0ebd5;position:relative}
+.LoadingMark>span{position:absolute;right:-28px;bottom:4px;font-size:17px;letter-spacing:0;color:var(--Accent)}
+.LoadingScreen .Eyebrow{font-size:8px;color:#a6b39b;letter-spacing:2.4px}
+.LoadingScreen h2{font-weight:400;font-size:25px;margin:25px 0 10px;letter-spacing:-.6px}
+.LoadingScreen p{font-size:11px;color:#a5b19a;min-height:20px;margin:0 0 18px}
+.LoadingTrack{height:2px;width:225px;background:#52604955}
+.LoadingTrack>span{display:block;background:var(--Accent);width:8%;height:100%;transition:width .4s}
+.LoadingNote{position:absolute;bottom:40px;font-family:var(--Mono);font-size:8px;letter-spacing:2px;color:#7c8e72}
+.FatalError{position:fixed;z-index:120;inset:0;background:#142018;color:#edc9a2;display:grid;place-items:center;text-align:center;padding:10vw;line-height:1.8}
+body.CleanView .TopBar,body.CleanView main>*:not(#EquipmentLabels),body.CleanView .BottomBar,body.CleanView .Hotspot{visibility:hidden}
+@media(min-width:1500px){.LocationHeading{top:118px}.LevelNavigation{top:258px}.Inspector{bottom:135px}.ViewToolbar{bottom:73px}.NavigationHint{bottom:139px}.FacilitySpecs{bottom:84px;left:260px}}
+@media(max-height:760px){.TopBar{height:64px}.LocationHeading{top:87px}.LocationHeading h1{font-size:28px;margin:9px 0 7px}.LevelNavigation{top:202px}.LevelButton{height:51px}.Inspector{bottom:110px}.PlanPanel{bottom:57px}#FacilityPlan{height:91px}.ViewToolbar{bottom:56px}.NavigationHint{bottom:114px}.FacilitySpecs{display:none}}
+@media(max-width:1120px){.HeaderRight{gap:10px}.LiveIndicator{font-size:8px;margin-right:0}.FacilityTitle small{display:none}.TopBar{gap:18px;padding:0 22px}.LocationHeading{left:24px}.LevelNavigation{left:24px;width:197px}.LevelName{font-size:10px}.Elevation{font-size:8px}.PlanPanel{left:24px;width:166px}.FacilitySpecs{display:none}.Inspector{right:22px;width:246px}#InspectorContent{padding:14px}.ViewToolbar{gap:1px}.ToolButton{padding:0 8px;font-size:9px}.BottomBar{padding:0 22px}.NavigationHint{font-size:6px;letter-spacing:1px}}
+@media(max-width:820px){.FacilityTitle{display:none}.HeaderDivider{display:none}.LiveIndicator{font-size:7px}.Brand>span{font-size:23px}.HeaderRight{gap:12px}.TopBar{height:64px}.LocationHeading{top:86px}.LocationHeading h1{font-size:27px}.Version{display:none}.LocationHeading p{max-width:240px;line-height:1.5;font-size:10px}.LevelNavigation{top:194px;width:178px}.LevelButton{height:53px;gap:8px}.LevelName{font-size:9px}.LevelName small{font-size:6px;letter-spacing:.8px}.LevelNumber{font-size:9px}.Elevation{font-size:7px}.LevelFootnote{font-size:7px}.Inspector{width:227px;bottom:112px}.EquipmentName h2{font-size:18px}.EquipmentDescription{font-size:9px}.SpecificationGrid{gap:10px;padding:11px 0}.EquipmentStatus{font-size:6px}.ViewToolbar{bottom:54px}.ToolButton{padding:0 8px}.ToolButton>span:not(.Icon){display:none}.NavigationSwitch .ToolButton>span:not(.Icon){display:inline}.NavigationHint{bottom:111px}.PlanPanel{width:147px;bottom:56px}#FacilityPlan{height:83px}.FooterRight{display:none}.BottomBar{font-size:6px;padding:0 18px}#CameraCoordinates{font-size:7px}.PlanCaption{font-size:7px}.PlanScale{font-size:6px}}
+@media(max-width:600px){.TopBar{padding:0 16px;gap:10px}.Brand svg{width:26px;height:26px}.Brand>span{font-size:21px;letter-spacing:3px}.BrandSub{font-size:6px;letter-spacing:1.6px}.HeaderRight{gap:10px}.LiveIndicator{display:none}.OutlineButton{font-size:10px;padding:8px 10px}.HeaderRight .IconButton{width:18px}.LocationHeading{left:18px;top:86px}.Eyebrow{font-size:7px}.LocationHeading h1{font-size:26px;margin-top:11px}.LocationHeading p{font-size:9px;max-width:285px}.LevelNavigation{left:18px;top:192px;width:150px}.SectionCaption{font-size:7px}.LevelName{font-size:9px}.LevelName small{font-size:5.5px}.Elevation{display:none}.LevelButton{height:49px;padding-right:2px;gap:7px}.Active .LevelArrow{margin-left:auto}.LevelFootnote{display:none}.Inspector{right:14px;bottom:122px;width:208px}.InspectorCaption{font-size:6.5px;padding:0 11px;height:30px;letter-spacing:1px}#InspectorContent{padding:12px}.EquipmentEyebrow{font-size:8px}.EquipmentName h2{font-size:17px}.EquipmentStatus{font-size:5px;padding:4px}.EquipmentDescription{font-size:8px;line-height:1.5;margin:8px 0 10px}.SpecificationGrid{padding:10px 0;gap:9px;margin-bottom:10px}.SpecificationGrid strong{font-size:12px}.SpecificationGrid label{font-size:6px}.SpecificationGrid small{font-size:8px}.PrimaryButton{font-size:9px;padding:10px}.SecondaryControl{font-size:8px;padding-top:9px}.PlanPanel{left:18px;width:120px;bottom:70px}#FacilityPlan{height:75px}.PlanCaption{font-size:6px;letter-spacing:.8px}.PlanScale{font-size:5px}.ViewToolbar{bottom:53px;left:auto;right:14px;transform:none;padding:4px;height:43px;gap:0}.ToolButton{height:30px;padding:0 7px}.ToolButton .Icon{width:13px;height:13px}.ToolButton>span:not(.Icon),.NavigationSwitch .ToolButton>span:not(.Icon){display:none}.ToolDivider{margin:0 2px;height:15px}.NavigationHint{display:none}.BottomBar{padding:0 15px;font-size:5px;height:31px;letter-spacing:.6px}.FooterSeparator{margin:0 3px}#CameraCoordinates{font-size:5px;letter-spacing:.5px}.InspectorRestore{right:14px;bottom:125px;font-size:10px}.EquipmentDrawer{right:14px;top:77px;width:280px}.Hotspot{font-size:7px;gap:5px}.HotspotDot{width:19px;height:19px}.Hotspot.Selected:after{left:24px;top:21px;font-size:5px}.ControlRange>span{font-size:8px}.Toast{font-size:10px;top:76px;max-width:90vw;width:max-content}.FacilitySpecs{display:none}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;scroll-behavior:auto!important}}
+
+/* Compact touch layout keeps the middle of the screen available to the actual 3D facility. */
+.TouchNavigation{display:none;position:fixed;left:18px;bottom:112px;z-index:9;grid-template-columns:repeat(4,36px);gap:4px}
+.TouchNavigation button{height:34px;border:1px solid #b2c3a24d;border-radius:3px;background:#141c16eb;font-family:var(--Mono);font-size:14px;touch-action:none}
+.TouchNavigation button:nth-child(1){grid-column:2}
+.TouchNavigation button:nth-child(2){grid-column:1;grid-row:2}
+.TouchNavigation button:nth-child(3){grid-column:2;grid-row:2}
+.TouchNavigation button:nth-child(4){grid-column:3;grid-row:2}
+.TouchNavigation button:nth-child(5){grid-column:4;grid-row:1;font-size:8px}
+.TouchNavigation button:nth-child(6){grid-column:4;grid-row:2;font-size:7px}
+.TouchNavigation button.Active{background:#ed9259;color:#141c16}
+@media(pointer:coarse){.TouchNavigation{display:grid}}
+@media(max-width:600px){
+    .LevelNavigation{left:14px;right:14px;top:177px;width:auto;display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+    .SectionCaption{grid-column:1/-1;margin:0 0 1px;padding:0 0 7px;font-size:7px}
+    .LevelButton{height:52px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;padding:6px 7px;border:1px solid #c5d5b333;background:#101a1488}
+    .LevelButton.Active,.LevelButton:hover{padding-left:7px}
+    .LevelName{font-size:8px;white-space:normal;line-height:1.3}
+    .LevelNumber{font-size:7px}
+    .LevelName small,.Active .LevelArrow,.PlanPanel{display:none}
+    .Inspector{width:calc(100vw - 28px);bottom:109px;max-height:calc(100dvh - 270px);overflow-y:auto}
+    .EquipmentName h2{font-size:21px}
+    .EquipmentDescription{font-size:10px;line-height:1.6}
+    .InspectorCaption{font-size:8px}
+    .SpecificationGrid{grid-template-columns:repeat(4,1fr)}
+    .SpecificationGrid strong{font-size:13px}
+    .SpecificationGrid small{font-size:8px}
+    .SpecificationGrid label{font-size:5.5px;letter-spacing:.6px;min-height:15px}
+    .ViewToolbar{left:14px;right:14px;transform:none;justify-content:center}
+    .ToolButton{padding:0 12px}
+    .BottomBar>span:first-child{font-size:5px;max-width:54%;line-height:1.7}
+    .EquipmentStatus{font-size:7px}
+    .PrimaryButton{font-size:10px}
+    .TouchNavigation{bottom:157px}
+    .InspectorRestore{bottom:112px}
+}
+@media(max-width:370px){.ToolButton{padding:0 10px}.HeaderRight{gap:6px}.Brand>span{font-size:18px}.LevelName{font-size:7px}}
+
+/* Keep the long crane inspector operable on short displays; its caption remains reachable while scrolling. */
+.Inspector{max-height:calc(100dvh - 226px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.InspectorCaption{position:sticky;top:0;z-index:2;background:#161e1a}
+.FacilitySpecs{left:auto;right:32px;top:108px;bottom:auto;padding:10px 13px;gap:20px;background:#101913c9;border:1px solid #b2c3a222;border-radius:3px;backdrop-filter:blur(12px)}
+@media(max-width:600px){.Inspector{max-height:calc(100dvh - 270px)}}

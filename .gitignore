@@ -1,0 +1,40 @@
+# Third-party fetched packages & toolchains (reproduced via Automation/)
+ExternalPackages/
+EngineContent/FontsArchives/
+
+# Local transient scratchpad & shutdown logs
+_ClaudeScratch/
+.venv/
+Logs/
+
+# Build & packaged output directories
+Build/
+build/
+build-editor/
+Binaries/
+out/
+dist/
+
+# User project local caches/saves
+Projects/*/Saved/
+Saved/
+.cache/
+
+# Editor / OS / Python / Node transient artifacts
+imgui.ini
+__pycache__/
+*.pyc
+node_modules/
+**/node_modules/
+*.log
+.DS_Store
+Thumbs.db
+*.swp
+.env
+.env.local
+_Build/
+Experimental/FrontierEditor/dist/
+
+# Local Project Details / EOS / Photon secrets must never enter source control
+**/ProjectSettings.local.toml
+**/*.secrets.toml

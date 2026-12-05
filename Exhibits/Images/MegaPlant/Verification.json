@@ -1,0 +1,142 @@
+{
+  "Result": "Passed",
+  "Checks": 71,
+  "Cases": [
+    "Standalone file initializes offline with ordinary browser origin security",
+    "Sixteen independent inspectable equipment entries",
+    "Equipment identifiers are unique",
+    "The 3D renderer submits actual facility triangles",
+    "WebGL 2 and four-sample rendering are available",
+    "All embedded fonts load without external resources",
+    "Level 1 reaches its actual camera elevation",
+    "Level 1 selects its equipment group",
+    "Level 2 reaches its actual camera elevation",
+    "Level 2 selects its equipment group",
+    "Level 3 reaches its actual camera elevation",
+    "Level 3 selects its equipment group",
+    "Level 4 reaches its actual camera elevation",
+    "Level 4 selects its equipment group",
+    "Directory exposes all equipment controls",
+    "Directory selection opens equipment inspection",
+    "Robot button initiates calibration",
+    "Robot calibration changes articulated forearm geometry",
+    "Robot cycle finishes and returns its joints",
+    "ARM-01 operation control suspends the selected machine",
+    "ARM-01 suspended mechanical part holds its pose",
+    "ARM-01 resume moves its actual mechanical part",
+    "PRS-01 operation control suspends the selected machine",
+    "PRS-01 suspended mechanical part holds its pose",
+    "PRS-01 resume moves its actual mechanical part",
+    "PMP-01 operation control suspends the selected machine",
+    "PMP-01 suspended mechanical part holds its pose",
+    "PMP-01 resume moves its actual mechanical part",
+    "CNC-01 operation control suspends the selected machine",
+    "CNC-01 suspended mechanical part holds its pose",
+    "CNC-01 resume moves its actual mechanical part",
+    "Conveyor advances its physical cargo by the commanded metre distance",
+    "Global pause freezes mechanical geometry",
+    "Crane range is operable with the keyboard",
+    "All three crane ranges route their numeric targets",
+    "Paused crane accepts targets without silently moving",
+    "Crane moves its rail carriage, trolley and hoist geometry",
+    "Four-fall rope geometry remains connected to the moving load",
+    "Crane lift sequence raises and traverses the actual coupler",
+    "Crane lift sequence finishes at its working drop",
+    "Automatic crane motion updates the displayed hoist target",
+    "Manual crane input cancels its automatic lift sequence",
+    "Manual crane control restores the run-sequence button",
+    "Inspector minimizes without discarding equipment selection",
+    "Inspector restores the selected equipment",
+    "Section control removes real roof geometry",
+    "Roof geometry is restored",
+    "Lighting control changes actual rendered pixels",
+    "Pointer drag orbits the real 3D camera",
+    "Mouse wheel changes the actual viewing distance",
+    "WASD free flight moves the inspection camera",
+    "Free-flight elevation responds to E",
+    "Escape returns from free flight to orbit",
+    "Clickable facility plan travels to the engineering deck",
+    "Number shortcut returns to the production level",
+    "Space resumes paused machinery",
+    "Navigation help opens as an accessible modal",
+    "Escape closes the navigation modal",
+    "Reset returns the current level to its prescribed view",
+    "Fullscreen either opens or reports browser permission restrictions",
+    "Ray picking a 3D machine selects its equipment token",
+    "Capture exports a real PNG at the drawing-buffer resolution",
+    "Narrow touch layout has no horizontal page overflow",
+    "Narrow layout initially leaves the 3D scene unobstructed by inspection",
+    "Equipment inspection opens on a touch display",
+    "Touch free-flight movement controls are available",
+    "Held touch movement moves the actual inspection camera",
+    "Touch release clears its held movement control",
+    "Touch level navigation reaches the engineering deck",
+    "Portable page makes no HTTP, HTTPS or CDN requests",
+    "No JavaScript, shader compilation or missing-resource errors"
+  ],
+  "Browser": "158.0.8127.0",
+  "Rendering": "Chromium WebGL 2 / SwiftShader; not a physical-GPU benchmark",
+  "ConsoleWarnings": [
+    "THREE.WebGLRenderer: KHR_parallel_shader_compile extension not supported."
+  ],
+  "Faults": [],
+  "NetworkRequests": [
+    "file:MegaPlant.html?capture=1",
+    "file:MegaPlant.html?capture=1"
+  ],
+  "Screenshots": [
+    "Production",
+    "Fabrication",
+    "Engineering",
+    "Gantry",
+    "RobotCalibration",
+    "NightShift",
+    "MobileProduction"
+  ],
+  "Scope": "Kinematic visual environment; nominal equipment specifications; no structural, collision or industrial safety certification.",
+  "HtmlSha256": "34912f38ae5ed31f58cadf4bff0503db032424ba2590c17dd6618df99f8a5d78",
+  "Captures": [
+    {
+      "Name": "Production",
+      "Width": 1600,
+      "Height": 1000,
+      "Bytes": 1554315
+    },
+    {
+      "Name": "Fabrication",
+      "Width": 1600,
+      "Height": 1000,
+      "Bytes": 1481102
+    },
+    {
+      "Name": "Engineering",
+      "Width": 1600,
+      "Height": 1000,
+      "Bytes": 1468304
+    },
+    {
+      "Name": "Gantry",
+      "Width": 1600,
+      "Height": 1000,
+      "Bytes": 1541218
+    },
+    {
+      "Name": "RobotCalibration",
+      "Width": 1280,
+      "Height": 800,
+      "Bytes": 980335
+    },
+    {
+      "Name": "NightShift",
+      "Width": 1280,
+      "Height": 800,
+      "Bytes": 925859
+    },
+    {
+      "Name": "MobileProduction",
+      "Width": 390,
+      "Height": 844,
+      "Bytes": 358517
+    }
+  ]
+}
