@@ -1,0 +1,65 @@
+# Particle Studio · Cloth & Foliage — billowing flag, catenary cables, swaying wheat field, and dandelion seeds.
+
+[Document]
+Format = "frontier-fluid-preset"
+Revision = 2
+SpecificationHash = "885cc8c5a43d9053"
+
+[Scene]
+Id = "preset-particle-cloth-foliage"
+Order = 103
+Name = "Particle Studio · Cloth & Foliage"
+Family = "Particle Studio"
+Icon = "sparks"
+Summary = "Interactive cloth & rigging (flag banner, cables & chains) alongside swaying grass field and dandelion puff."
+Boundary = "OpenAll"
+
+[Grid]
+Resolution = [48, 48, 48]
+Size = [6.0, 6.0, 6.0]
+MaxCells = 48
+
+[Render]
+Exposure = 1.0
+Visible = false
+Steps = 64
+Filter = "Linear"
+
+[Debris]
+Enabled = false
+
+[[Volume]]
+Token = "gas-volume"
+Category = 1
+
+[[Volume.Layer]]
+Token = "layer-1"
+Category = 101
+[Volume.Layer.Parameters]
+Advection = 1
+PressureIterations = 24
+VelocityDissipation = 0.992
+DensityDissipation = 0.985
+TemperatureDissipation = 0.975
+FuelDissipation = 0.96
+SceneLoop = 0.0
+
+[[Particle]]
+Template = "flag-banner"
+Name = "Flag Banner"
+Origin = [-2.8, 0.0, 0.0]
+
+[[Particle]]
+Template = "cables-chains"
+Name = "Cables & Chains"
+Origin = [2.6, 2.4, -0.8]
+
+[[Particle]]
+Template = "grass-wheat-field"
+Name = "Grass & Wheat Field"
+Origin = [0.0, 0.0, 0.6]
+
+[[Particle]]
+Template = "dandelion-puff"
+Name = "Dandelion Puff"
+Origin = [1.8, 0.0, 1.6]

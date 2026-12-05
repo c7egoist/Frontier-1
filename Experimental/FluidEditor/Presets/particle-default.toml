@@ -1,0 +1,65 @@
+# Particle Studio · Showcase — bokeh ribbon trails, confetti cannon burst, sparks, and wind-blown leaves.
+
+[Document]
+Format = "frontier-fluid-preset"
+Revision = 2
+SpecificationHash = "885cc8c5a43d9053"
+
+[Scene]
+Id = "preset-particle-default"
+Order = 101
+Name = "Particle Studio · Showcase"
+Family = "Particle Studio"
+Icon = "sparks"
+Summary = "Signature Particle Studio stage: bokeh ribbon trails, celebratory confetti cannon burst, fountain sparks, and wind-blown leaves."
+Boundary = "OpenAll"
+
+[Grid]
+Resolution = [48, 48, 48]
+Size = [6.0, 6.0, 6.0]
+MaxCells = 48
+
+[Render]
+Exposure = 1.0
+Visible = false
+Steps = 64
+Filter = "Linear"
+
+[Debris]
+Enabled = false
+
+[[Volume]]
+Token = "gas-volume"
+Category = 1
+
+[[Volume.Layer]]
+Token = "layer-1"
+Category = 101
+[Volume.Layer.Parameters]
+Advection = 1
+PressureIterations = 24
+VelocityDissipation = 0.992
+DensityDissipation = 0.985
+TemperatureDissipation = 0.975
+FuelDissipation = 0.96
+SceneLoop = 0.0
+
+[[Particle]]
+Template = "bokeh-stream-ribbons"
+Name = "Bokeh Stream Ribbons"
+Origin = [-2.4, 2.0, 0.0]
+
+[[Particle]]
+Template = "confetti"
+Name = "Confetti Burst"
+Origin = [0.0, 0.25, 0.0]
+
+[[Particle]]
+Template = "sparks"
+Name = "Fountain Sparks"
+Origin = [2.6, 0.4, 0.4]
+
+[[Particle]]
+Template = "leaves"
+Name = "Autumn Leaves"
+Origin = [0.0, 3.4, -2.0]
