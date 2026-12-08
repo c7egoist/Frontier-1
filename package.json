@@ -1,0 +1,19 @@
+{
+  "name": "frontier-fish-library",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.171.0"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "^158.0.1",
+    "playwright-core": "^1.65.2",
+    "vite": "^6.0.0"
+  }
+}

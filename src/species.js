@@ -1,0 +1,205 @@
+/* ---------------------------------------------------------------
+   The five library species.
+   Shape keys: [t, fraction-of-body-length]  t = 0 snout → 1 peduncle
+   Texture UV: u = head→tail, v = (1-cos a)/2  (belly→back, mirrored)
+----------------------------------------------------------------*/
+
+export const WORLD = {
+  halfX: 16,
+  halfZ: 16,
+  yMin: 0.9,
+  yMax: 11.4,
+  surfaceY: 12.4,
+};
+
+export const SPECIES = [
+  {
+    id: 'clownfish',
+    name: 'Ocellaris Clownfish',
+    sci: 'Amphiprion ocellaris',
+    origin: 'Indo-Pacific reefs',
+    size: '7–11 cm',
+    temper: 'Bold · curious',
+    blurb:
+      'The famous anemone-dweller. Vivid orange crossed by three pearl-white bands, each rimmed in black, with black-edged fins. It never strays far from its host — the anemone is home, shelter and fortress.',
+    behavior:
+      'Homebody — orbits its anemone in tight nervous loops with rapid pectoral beats, and bolts back to the tentacles the moment anything intrudes on its radius.',
+    tags: ['homebody', 'bold'],
+    ref: 'references/clownfish.jpg',
+    tex: 'textures/clownfish_body.jpg',
+    finTex: 'textures/clownfish_fin.jpg',
+    finUVSwap: false,
+    count: 5,
+    zone: { x: -6, y: 2.6, z: 5.2, r: 4.2 },
+    shape: {
+      L: 1.5,
+      superN: 2.3,
+      spine: 0.01,
+      h: [[0, 0.05], [0.07, 0.165], [0.18, 0.24], [0.34, 0.265], [0.5, 0.25], [0.66, 0.2], [0.82, 0.12], [0.93, 0.062], [1, 0.05]],
+      w: [[0, 0.04], [0.1, 0.125], [0.3, 0.165], [0.5, 0.155], [0.7, 0.115], [0.88, 0.062], [1, 0.05]],
+    },
+    fins: {
+      caudal: { theta: 0.98, fork: 0.16, len: 0.42 },
+      dorsal: { t0: 0.24, t1: 0.78, h: [[0, 0], [0.22, 1], [0.6, 0.88], [1, 0]], scale: 0.3 },
+      anal: { t0: 0.58, t1: 0.88, h: [[0, 0], [0.3, 1], [0.72, 0.72], [1, 0]], scale: 0.24 },
+      pelvic: { t: 0.33, len: 0.24, width: 0.42, drop: 0.9 },
+      pectoral: { t: 0.3, len: 0.24, width: 0.55, sweep: 0.55 },
+    },
+    eye: { u: 0.07, a: 2.0, r: 0.045, iris: '#ef7d17' },
+    swim: { freq: 1.5, ampFrac: 0.05, waveLen: 4.4, speed: 1.45, flutter: 10 },
+    ai: { school: 0.3, sep: 1.2, cohesion: 0.35, wander: 1.05, home: true, homeR: 4.6, yPref: 0.3, dart: 0.55, fleeR: 3.2 },
+  },
+
+  {
+    id: 'bluetang',
+    name: 'Blue Tang',
+    sci: 'Paracanthurus hepatus',
+    origin: 'Indo-Pacific reefs',
+    size: '26–31 cm',
+    temper: 'Social · fast',
+    blurb:
+      'Electric royal-blue body carrying the black “palette” mark and a chrome-yellow tail — the reef’s most recognisable swimmer. Laterally built for bursts between coral heads.',
+    behavior:
+      'Schooler — six individuals hold a loose raft, aligning headings into fast coordinated sweeps that bank together through open water.',
+    tags: ['school', 'fast'],
+    ref: 'references/bluetang.jpg',
+    tex: 'textures/bluetang_body.jpg',
+    finTex: 'textures/bluetang_fin.jpg',
+    finUVSwap: false,
+    caudalColor: '#ffd21e',
+    count: 6,
+    zone: { x: 4.5, y: 6.2, z: -3, r: 6.5 },
+    shape: {
+      L: 1.9,
+      superN: 2.45,
+      spine: 0,
+      h: [[0, 0.03], [0.07, 0.145], [0.18, 0.24], [0.35, 0.275], [0.52, 0.26], [0.7, 0.195], [0.86, 0.105], [0.95, 0.058], [1, 0.05]],
+      w: [[0, 0.026], [0.1, 0.105], [0.3, 0.16], [0.5, 0.155], [0.7, 0.118], [0.9, 0.058], [1, 0.05]],
+    },
+    fins: {
+      caudal: { theta: 1.02, fork: 0.34, len: 0.44 },
+      dorsal: { t0: 0.18, t1: 0.86, h: [[0, 0], [0.18, 0.92], [0.3, 1], [0.7, 0.72], [1, 0]], scale: 0.26 },
+      anal: { t0: 0.5, t1: 0.9, h: [[0, 0], [0.3, 1], [0.7, 0.7], [1, 0]], scale: 0.24 },
+      pelvic: { t: 0.32, len: 0.22, width: 0.4, drop: 0.9 },
+      pectoral: { t: 0.3, len: 0.26, width: 0.5, sweep: 0.6 },
+    },
+    eye: { u: 0.09, a: 1.98, r: 0.038, iris: '#12233d' },
+    swim: { freq: 1.25, ampFrac: 0.055, waveLen: 4.8, speed: 2.3, flutter: 8 },
+    ai: { school: 0.95, sep: 1.0, cohesion: 0.8, wander: 0.8, home: false, homeR: 0, yPref: 0.55, dart: 0.35, fleeR: 4.2 },
+  },
+
+  {
+    id: 'betta',
+    name: 'Siamese Fighting Fish',
+    sci: 'Betta splendens',
+    origin: 'Mekong basin, Thailand',
+    size: '6–7 cm',
+    temper: 'Solitary · proud',
+    blurb:
+      'Deep crimson scaled body trailing an extravagant halfmoon of veiled fins. Every stroke of the pectorals is slow and deliberate — a fish that performs rather than swims.',
+    behavior:
+      'Solitary cruiser — drifts a slow patrol along the bottom half of the tank, occasionally flaring its fins in a stationary display before gliding on.',
+    tags: ['solitary', 'display'],
+    ref: 'references/betta.jpg',
+    tex: 'textures/betta_body.jpg',
+    tint: '#ffe3dd',
+    finTex: 'textures/betta_fin.jpg',
+    finUVSwap: false,
+    count: 1,
+    zone: { x: -4, y: 2.4, z: -6.5, r: 4.5 },
+    shape: {
+      L: 1.3,
+      superN: 2.2,
+      spine: 0.012,
+      h: [[0, 0.055], [0.08, 0.155], [0.2, 0.205], [0.38, 0.22], [0.55, 0.2], [0.72, 0.155], [0.88, 0.095], [1, 0.065]],
+      w: [[0, 0.048], [0.1, 0.105], [0.3, 0.14], [0.5, 0.135], [0.7, 0.105], [0.9, 0.058], [1, 0.05]],
+    },
+    fins: {
+      caudal: { theta: 1.26, fork: 0.07, len: 0.62 },
+      dorsal: { t0: 0.32, t1: 0.74, h: [[0, 0], [0.3, 1], [0.65, 0.9], [1, 0.25]], scale: 0.62 },
+      anal: { t0: 0.42, t1: 0.9, h: [[0, 0], [0.3, 1], [0.7, 0.95], [1, 0.4]], scale: 0.66 },
+      pelvic: { t: 0.3, len: 0.5, width: 0.15, drop: 1.3 },
+      pectoral: { t: 0.29, len: 0.2, width: 0.6, sweep: 0.35 },
+    },
+    eye: { u: 0.085, a: 1.85, r: 0.042, iris: '#2a0a0a' },
+    swim: { freq: 0.85, ampFrac: 0.045, waveLen: 3.6, speed: 0.85, flutter: 6.5 },
+    ai: { school: 0.0, sep: 2.0, cohesion: 0, wander: 0.7, home: false, homeR: 0, yPref: 0.24, dart: 0.3, fleeR: 2.6 },
+  },
+
+  {
+    id: 'koi',
+    name: 'Koi Carp',
+    sci: 'Cyprinus rubrofuscus',
+    origin: 'East Asia · ornamental pond',
+    size: '25–90 cm',
+    temper: 'Docile · social',
+    blurb:
+      'Pearlescent scales broken by tangerine islands and ink-black blotches — each pattern unique, the result of centuries of pond breeding. Built like a torpedo: round, thick, unstoppable.',
+    behavior:
+      'Surface grazer — five individuals cruise lazy wide loops just under the waterline, drifting in and out of formation as they patrol for food.',
+    tags: ['school', 'surface'],
+    ref: 'references/koi.jpg',
+    tex: 'textures/koi_body.jpg',
+    tint: '#fff0dc',
+    finTex: null,
+    vertexFins: true,
+    finTint: '#ef9a4e',
+    count: 5,
+    zone: { x: 2.5, y: 10.2, z: 3.5, r: 7.5 },
+    shape: {
+      L: 3.0,
+      superN: 2.05,
+      spine: 0.015,
+      h: [[0, 0.075], [0.05, 0.122], [0.15, 0.158], [0.35, 0.174], [0.55, 0.17], [0.72, 0.145], [0.87, 0.1], [0.95, 0.078], [1, 0.075]],
+      w: [[0, 0.073], [0.05, 0.12], [0.2, 0.155], [0.4, 0.164], [0.6, 0.155], [0.8, 0.122], [0.93, 0.078], [1, 0.073]],
+    },
+    fins: {
+      caudal: { theta: 0.84, fork: 0.1, len: 0.34 },
+      dorsal: { t0: 0.3, t1: 0.7, h: [[0, 0], [0.15, 1], [0.5, 0.8], [1, 0]], scale: 0.17 },
+      anal: { t0: 0.62, t1: 0.86, h: [[0, 0], [0.4, 1], [1, 0]], scale: 0.14 },
+      pelvic: { t: 0.36, len: 0.17, width: 0.45, drop: 0.85 },
+      pectoral: { t: 0.3, len: 0.22, width: 0.5, sweep: 0.5 },
+      barbels: true,
+    },
+    eye: { u: 0.055, a: 1.57, r: 0.04, iris: '#c9832a' },
+    swim: { freq: 1.0, ampFrac: 0.05, waveLen: 5.2, speed: 1.7, flutter: 7 },
+    ai: { school: 0.55, sep: 1.15, cohesion: 0.55, wander: 0.85, home: false, homeR: 0, yPref: 0.86, dart: 0.3, fleeR: 4.6 },
+  },
+
+  {
+    id: 'angel',
+    name: 'Freshwater Angelfish',
+    sci: 'Pterophyllum scalare',
+    origin: 'Amazon basin',
+    size: 'up to 15 cm tall',
+    temper: 'Graceful · watchful',
+    blurb:
+      'A silver disc crossed by three black bars, with sail-like dorsal and anal fins and thread-thin trailing ventrals. It turns by pivoting on the spot, almost hovering between strokes.',
+    behavior:
+      'Mid-water drifter — four individuals hold a loose pair structure, making slow deliberate strokes and holding station side by side when the current of the tank calms.',
+    tags: ['pair', 'graceful'],
+    ref: 'references/angel.jpg',
+    tex: 'textures/angel_body.jpg',
+    finTex: 'textures/angel_fin.jpg',
+    finUVSwap: true,
+    count: 4,
+    zone: { x: 6.5, y: 4.8, z: -6, r: 4.8 },
+    shape: {
+      L: 1.6,
+      superN: 2.55,
+      spine: 0,
+      h: [[0, 0.035], [0.05, 0.13], [0.13, 0.3], [0.25, 0.44], [0.4, 0.5], [0.55, 0.47], [0.7, 0.38], [0.85, 0.22], [0.95, 0.09], [1, 0.06]],
+      w: [[0, 0.022], [0.08, 0.062], [0.25, 0.1], [0.45, 0.115], [0.65, 0.1], [0.85, 0.056], [1, 0.042]],
+    },
+    fins: {
+      caudal: { theta: 1.0, fork: 0.24, len: 0.5 },
+      dorsal: { t0: 0.16, t1: 0.64, h: [[0, 0], [0.12, 0.75], [0.3, 1], [0.75, 0.6], [1, 0]], scale: 0.72 },
+      anal: { t0: 0.44, t1: 0.88, h: [[0, 0], [0.25, 0.85], [0.45, 1], [0.8, 0.55], [1, 0]], scale: 0.68 },
+      pelvic: { t: 0.28, len: 1.05, width: 0.035, drop: 1.5, threads: true },
+      pectoral: { t: 0.3, len: 0.3, width: 0.4, sweep: 0.35 },
+    },
+    eye: { u: 0.07, a: 1.73, r: 0.04, iris: '#b83a24' },
+    swim: { freq: 1.05, ampFrac: 0.04, waveLen: 4.0, speed: 1.15, flutter: 7.5 },
+    ai: { school: 0.6, sep: 1.25, cohesion: 0.6, wander: 0.75, home: false, homeR: 0, yPref: 0.46, dart: 0.2, fleeR: 3.6 },
+  },
+];
