@@ -251,7 +251,7 @@ struct SheetIn {
     @location(0) pos      : vec3<f32>,
     @location(1) nrm      : vec3<f32>,
     @location(2) uv       : vec2<f32>,
-    @location(3) meta     : vec4<f32>, // x = opacity, y = edgeGlow, z = layerIdx, w = sheetKind
+    @location(3) silkAttr : vec4<f32>, // x = opacity, y = edgeGlow, z = layerIdx, w = sheetKind
 };
 
 struct SheetOut {
@@ -259,7 +259,7 @@ struct SheetOut {
     @location(0) worldPos : vec3<f32>,
     @location(1) normal   : vec3<f32>,
     @location(2) uv       : vec2<f32>,
-    @location(3) meta     : vec4<f32>,
+    @location(3) silkAttr : vec4<f32>,
 };
 
 @vertex
@@ -269,7 +269,7 @@ fn vsSheet(in : SheetIn) -> SheetOut {
     out.worldPos = in.pos;
     out.normal = in.nrm;
     out.uv = in.uv;
-    out.meta = in.meta;
+    out.silkAttr = in.silkAttr;
     return out;
 }
 
@@ -286,7 +286,7 @@ fn fsSheet(in : SheetOut) -> @location(0) vec4<f32> {
     let f2 = abs(sin((wp.x * -21.0 + wp.z * 31.0) + fbm3(wp * 5.7 + 7.1) * 3.5));
     let f3 = abs(sin((wp.y * 37.0 - wp.z * 24.0) + valueNoise3(wp * 11.0) * 2.6));
     let weave = smoothstep(0.62, 0.98, f1) * 0.45 + smoothstep(0.66, 0.99, f2) * 0.40 + smoothstep(0.72, 0.99, f3) * 0.35;
-    let macroClump = fbm3(wp * 2.6 + vec3<f32>(in.meta.z * 3.1));
+    let macroClump = fbm3(wp * 2.6 + vec3<f32>(in.silkAttr.z * 3.1));
 
     // Eroded gossamer holes inside broad sheets for natural ragged look
     let holeErode = smoothstep(0.24, 0.56, macroClump + weave * 0.32);
@@ -300,14 +300,14 @@ fn fsSheet(in : SheetOut) -> @location(0) vec4<f32> {
     silkCol += u.sunColAmb.xyz * (backLit * 0.95 + fresnel * 0.68 + weave * 0.42) * shadow;
 
     // Funnel Retreat (sheetKind == 1): edgeGlow encodes throat depth (1 = deep dark burrow, 0 = bright outer lip)
-    var baseAlpha = in.meta.x * (0.34 + 0.66 * holeErode) * (0.72 + weave * 0.45);
-    if (i32(round(in.meta.w)) == 1) {
-        let throatDark = smoothstep(0.45, 0.95, in.meta.y);
+    var baseAlpha = in.silkAttr.x * (0.34 + 0.66 * holeErode) * (0.72 + weave * 0.45);
+    if (i32(round(in.silkAttr.w)) == 1) {
+        let throatDark = smoothstep(0.45, 0.95, in.silkAttr.y);
         silkCol = mix(silkCol, vec3<f32>(0.02, 0.025, 0.035), throatDark * 0.92);
         baseAlpha = mix(baseAlpha, 0.94, throatDark * 0.78);
     } else {
         // Torn hole rim thickening (Ref 4)
-        baseAlpha += in.meta.y * 0.22;
+        baseAlpha += in.silkAttr.y * 0.22;
     }
 
     let alpha = clamp(baseAlpha * u.fogColShaft.w, 0.03, 0.94);
@@ -321,7 +321,7 @@ struct StrandIn {
     @location(0) pos      : vec3<f32>,
     @location(1) tanDir   : vec3<f32>,
     @location(2) uv       : vec2<f32>, // alongU, acrossV
-    @location(3) meta     : vec4<f32>, // x = thickness, y = opacity, z = layerIdx, w = strandKind
+    @location(3) silkAttr : vec4<f32>, // x = thickness, y = opacity, z = layerIdx, w = strandKind
 };
 
 struct StrandOut {
@@ -329,7 +329,7 @@ struct StrandOut {
     @location(0) worldPos : vec3<f32>,
     @location(1) tangent  : vec3<f32>,
     @location(2) uv       : vec2<f32>,
-    @location(3) meta     : vec4<f32>,
+    @location(3) silkAttr : vec4<f32>,
 };
 
 @vertex
@@ -339,7 +339,7 @@ fn vsStrand(in : StrandIn) -> StrandOut {
     out.worldPos = in.pos;
     out.tangent = in.tanDir;
     out.uv = in.uv;
-    out.meta = in.meta;
+    out.silkAttr = in.silkAttr;
     return out;
 }
 
@@ -366,7 +366,7 @@ fn fsStrand(in : StrandOut) -> @location(0) vec4<f32> {
     var col = vec3<f32>(0.86, 0.90, 0.96) * (sinTL * 0.65 * shadow + 0.35);
     col += u.sunColAmb.xyz * (kSpec + backLit) * shadow;
 
-    let alpha = clamp(in.meta.y * edgeSoft * u.fogColShaft.w, 0.04, 0.92);
+    let alpha = clamp(in.silkAttr.y * edgeSoft * u.fogColShaft.w, 0.04, 0.92);
     let ac = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
     return vec4<f32>(pow(clamp(ac, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)), alpha);
 }
@@ -498,12 +498,12 @@ export class SilkGpuRenderer
                 if (adapter)
                 {
                     this.device = await adapter.requestDevice();
-                    this.ctx = this.canvasEl.getContext("webgpu");
                     this.format = navigator.gpu.getPreferredCanvasFormat();
-                    this.ctx.configure({ device: this.device, format: this.format, alphaMode: "opaque" });
                     const ok = await this._initWebGpu();
                     if (ok)
                     {
+                        this.ctx = this.canvasEl.getContext("webgpu");
+                        this.ctx.configure({ device: this.device, format: this.format, alphaMode: "opaque" });
                         this.backend = "WebGPU";
                         this.onBackendStatus?.("WebGPU");
                         return;
