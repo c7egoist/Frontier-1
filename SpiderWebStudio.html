@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Procedural Spider Web Generation System — 3D WebGPU Node Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #0d0e11; color: #e2e8f0;
+      font-family: "Inter", "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 12px;
+      user-select: none;
+    }
+    .studio-grid {
+      display: grid;
+      grid-template-columns: 288px 1fr 308px;
+      width: 100vw; height: 100vh;
+    }
+    .dock {
+      background: #121317;
+      border-color: rgba(255, 255, 255, 0.08);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .dock.left { border-right: 1px solid rgba(255, 255, 255, 0.08); }
+    .dock.right { border-left: 1px solid rgba(255, 255, 255, 0.08); }
+    .dock-header {
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .dock-title { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: #f8fafc; text-transform: uppercase; }
+    .dock-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+    .dock-scroll { flex: 1; overflow-y: auto; padding: 10px 12px; }
+
+    .node-row {
+      display: flex; align-items: center; gap: 9px;
+      padding: 9px 10px; margin-bottom: 6px; border-radius: 10px;
+      background: #191b20; border: 1px solid rgba(255, 255, 255, 0.06);
+      cursor: pointer; transition: border-color 140ms, background 140ms;
+    }
+    .node-row:hover { background: #20232a; }
+    .node-row.active { background: #242934; border-color: rgba(125, 211, 252, 0.55); }
+    .node-row.muted { opacity: 0.48; }
+    .node-toggle input { width: 15px; height: 15px; accent-color: #7dd3fc; cursor: pointer; }
+    .node-info { flex: 1; min-width: 0; }
+    .node-stage { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; color: #7dd3fc; text-transform: uppercase; }
+    .node-name { font-size: 12px; font-weight: 500; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .node-metric { text-align: right; font-variant-numeric: tabular-nums; }
+    .node-metric span { display: block; font-size: 11.5px; font-weight: 600; color: #e2e8f0; }
+    .node-metric small { font-size: 10px; color: #94a3b8; }
+
+    .card {
+      background: #181a20; border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 12px; padding: 11px 12px; margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+      color: #cbd5e1; margin-bottom: 9px;
+    }
+    .param-row { margin-bottom: 10px; }
+    .param-row:last-child { margin-bottom: 0; }
+    .param-head { display: flex; justify-content: space-between; font-size: 11.5px; color: #cbd5e1; margin-bottom: 4px; }
+    .param-head strong { color: #f8fafc; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: #7dd3fc; cursor: pointer; }
+
+    .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .check-item {
+      display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #cbd5e1;
+      padding: 6px 8px; border-radius: 8px; background: #1f222a; cursor: pointer;
+    }
+    .check-item input { accent-color: #7dd3fc; }
+
+    .seed-row { display: flex; gap: 6px; align-items: center; }
+    .seed-input {
+      flex: 1; background: #101216; border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px; padding: 6px 8px; color: #f8fafc; font-size: 12px;
+    }
+    .btn {
+      appearance: none; border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #23262f; color: #e2e8f0; border-radius: 8px;
+      padding: 7px 10px; font-size: 11.5px; font-weight: 500; cursor: pointer;
+      transition: background 140ms, border-color 140ms;
+    }
+    .btn:hover { background: #2d323e; border-color: rgba(255, 255, 255, 0.25); }
+    .btn.primary { background: #0ea5e9; border-color: #38bdf8; color: #082f49; font-weight: 700; }
+    .btn.primary:hover { background: #38bdf8; }
+    .export-stack { display: flex; flex-direction: column; gap: 6px; }
+
+    .viewport-pane { position: relative; overflow: hidden; background: #07090d; }
+    #WebCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+
+    .vp-top {
+      position: absolute; top: 12px; left: 12px; right: 12px;
+      display: flex; align-items: center; justify-content: space-between; pointer-events: none;
+    }
+    .vp-pill {
+      pointer-events: auto;
+      display: inline-flex; align-items: center; gap: 9px;
+      padding: 7px 13px; border-radius: 999px;
+      background: rgba(14, 16, 22, 0.78); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .badge {
+      font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.18); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .vp-bottom {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 5px;
+      padding: 5px 7px; border-radius: 999px;
+      background: rgba(14, 16, 22, 0.80); backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+    .preset-btn {
+      appearance: none; border: 0; background: transparent; color: #cbd5e1;
+      padding: 6px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
+      cursor: pointer; white-space: nowrap;
+    }
+    .preset-btn:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
+    .preset-btn.active { background: #e2e8f0; color: #0f172a; font-weight: 600; }
+    .vp-hint {
+      position: absolute; bottom: 58px; left: 50%; transform: translateX(-50%);
+      font-size: 11px; color: #cbd5e1; padding: 4px 11px; border-radius: 999px;
+      background: rgba(14, 16, 22, 0.62); border: 1px solid rgba(255, 255, 255, 0.08);
+      pointer-events: none; white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-grid">
+    <!-- LEFT DOCK: PROCEDURAL NODE PIPELINE -->
+    <aside class="dock left">
+      <div class="dock-header">
+        <div>
+          <div class="dock-title">Procedural Node Graph</div>
+          <div class="dock-sub">7-Stage Spider Web Solver</div>
+        </div>
+      </div>
+      <div class="dock-scroll" id="NodeOutlinerList"></div>
+      <div style="padding:10px 12px; border-top:1px solid rgba(255,255,255,0.08);">
+        <div class="card-title" style="margin-bottom:6px;">Generation Seed</div>
+        <div class="seed-row">
+          <input type="number" class="seed-input" id="SeedNumberInput" value="2048" />
+          <button type="button" class="btn primary" id="SeedRandomBtn">New Seed</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER VIEWPORT -->
+    <main class="viewport-pane">
+      <canvas id="WebCanvas"></canvas>
+
+      <div class="vp-top">
+        <div class="vp-pill">
+          <strong style="font-size:12px; letter-spacing:0.03em;">PROCEDURAL SPIDER WEB SYSTEM</strong>
+          <span class="badge" id="BackendBadge">INIT</span>
+          <span style="font-size:11px; color:#94a3b8;" id="StatsBadge">Initializing...</span>
+        </div>
+        <div class="vp-pill">
+          <button type="button" class="btn" id="ResetCamBtn" style="padding:4px 9px;">Reset Camera</button>
+        </div>
+      </div>
+
+      <div class="vp-hint">Drag Look · Scroll Zoom · W/A/S/D Move · Q/E Down/Up · Shift Boost</div>
+
+      <div class="vp-bottom">
+        <button type="button" class="preset-btn active" data-preset="funnel_burrow">1 · Funnel Burrow</button>
+        <button type="button" class="preset-btn" data-preset="brood_canopy">2 · Brood Canopy</button>
+        <button type="button" class="preset-btn" data-preset="sunlit_cavern">3 · Sunlit Cavern</button>
+        <button type="button" class="preset-btn" data-preset="sheet_hollow">4 · Sheet Hollow</button>
+      </div>
+    </main>
+
+    <!-- RIGHT DOCK: NODE INSPECTOR & EXPORT -->
+    <aside class="dock right">
+      <div class="dock-header">
+        <div>
+          <div class="dock-title">Node Inspector</div>
+          <div class="dock-sub" id="InspectorNodeTitle">Select a procedural node</div>
+        </div>
+      </div>
+      <div class="dock-scroll">
+        <div class="card">
+          <div class="card-title">Node Parameters</div>
+          <div id="NodeInspectorBody"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Layer Visibility &amp; Host</div>
+          <div class="check-grid">
+            <label class="check-item"><input type="checkbox" id="ToggleSheets" checked /><span>Silk Sheets</span></label>
+            <label class="check-item"><input type="checkbox" id="ToggleStrands" checked /><span>Spline Strands</span></label>
+            <label class="check-item"><input type="checkbox" id="ToggleMotes" checked /><span>Dew Motes</span></label>
+            <label class="check-item"><input type="checkbox" id="ToggleOrganics" checked /><span>Host Organics</span></label>
+            <label class="check-item" style="grid-column:span 2;"><input type="checkbox" id="ToggleAnchors" /><span>Show Raycast Anchors</span></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">Silk Optics &amp; Sunbeam</div>
+          <div class="param-row">
+            <div class="param-head"><span>Silk Density / Opacity</span><strong id="OpacityVal">1.05</strong></div>
+            <input type="range" id="OpacityRange" min="0.25" max="1.80" step="0.05" value="1.05" />
+          </div>
+          <div class="param-row">
+            <div class="param-head"><span>Cavern Sunbeam Shaft</span><strong id="ShaftVal">0.85</strong></div>
+            <input type="range" id="ShaftRange" min="0.0" max="1.60" step="0.05" value="0.85" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">3D Procedural Export</div>
+          <div class="export-stack">
+            <button type="button" class="btn primary" id="ExportObjBtn">Export 3D Mesh + Curves (.OBJ)</button>
+            <button type="button" class="btn" id="ExportBlenderBtn">Export Blender Geometry Nodes (.PY)</button>
+            <button type="button" class="btn" id="ExportGraphBtn">Export Procedural Graph (.JSON)</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module">
+    import { SpiderWebStudioApp } from "./SpiderWebSystem/SpiderWebStudioApp.js";
+    const app = new SpiderWebStudioApp();
+    app.start();
+  </script>
+</body>
+</html>
