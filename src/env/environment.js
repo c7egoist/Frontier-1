@@ -78,7 +78,8 @@ export class Environment {
     const barkMat = new THREE.MeshStandardMaterial({
       map: barkSet.map, normalMap: barkSet.normalMap,
       normalScale: new THREE.Vector2(1.2, 1.2),
-      roughness: 0.9, metalness: 0.0,
+      color: 0x59483a,
+      roughness: 0.95, metalness: 0.0,
     });
     this.materials = { rockMat, groundMat, barkMat };
 

@@ -147,8 +147,11 @@ const FRAG = /* glsl */`
                    + 0.24 * vnoise(vUv * vec2(22.0, 240.0));
       alpha *= (0.48 + 1.05 * matting) * streak;
       alpha *= edgeFade() * 1.12;
-      // dense silk scatters → membranes read brighter than single strands
-      col *= (0.94 + 0.26 * matting) * shadeTerm() * 1.45;
+      // dense silk scatters → membranes read brighter than single strands;
+      // shade floor keeps backlit membranes glowing instead of crushing black
+      col *= (0.94 + 0.26 * matting) * max(shadeTerm(), 0.55) * 1.45;
+      // extra transmission glow when the sun sits behind the membrane
+      col += base * uSunColor * back * uTranslucency * 0.38;
       alpha = clamp(alpha, 0.0, 1.0);
     #endif
 

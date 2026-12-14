@@ -46,7 +46,7 @@ export function buildGUI(app) {
 
   const fCam = gui.addFolder('Camera');
   const camState = { preset: 'overview' };
-  fCam.add(camState, 'preset', ['overview', 'funnel', 'drape', 'cavity', 'under'])
+  fCam.add(camState, 'preset', ['overview', 'funnel', 'top', 'drape', 'cavity', 'under'])
     .name('View').onChange((v) => app.setPreset(v));
   fCam.add({ randomizeSeed() { p.seed = Math.floor(Math.random() * 99999) + 1; regen(); } }, 'randomizeSeed')
     .name('🎲 Randomize seed');

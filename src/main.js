@@ -109,12 +109,24 @@ const app = {
     spiderManager.populate(params.spiderCount);
   },
   setPreset(name) {
-    const P = PRESETS[name];
+    let P = PRESETS[name];
     if (!P) return;
+    let toP = new THREE.Vector3(...P.pos);
+    let toT = new THREE.Vector3(...P.target);
+    if (name === 'under') {
+      // dynamically frame a spider hanging beneath a sheet
+      const u = spiderManager.spiders.find((s) => s.kind === 'under')
+        || spiderManager.spiders[0];
+      if (u) {
+        const p = u.root.position.clone();
+        toT.copy(p).add(new THREE.Vector3(0, 0.1, 0));
+        toP.copy(p).add(new THREE.Vector3(0.7, -0.75, 0.75));
+      }
+    }
     camTween = {
       t: 0,
       fromP: camera.position.clone(), fromT: controls.target.clone(),
-      toP: new THREE.Vector3(...P.pos), toT: new THREE.Vector3(...P.target),
+      toP, toT,
     };
   },
   cameraState: () => ({ tweening: !!camTween, t: camTween ? camTween.t : 1 }),
