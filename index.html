@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Procedural Spider Web Generator</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d10; }
+  #view { display: block; width: 100vw; height: 100vh; }
+  #vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 5;
+    background: radial-gradient(ellipse at 50% 42%, rgba(0,0,0,0) 52%, rgba(0,0,0,0.38) 100%);
+    mix-blend-mode: multiply;
+  }
+  #hud {
+    position: fixed; left: 14px; bottom: 12px; z-index: 6;
+    color: #cfd6e4; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(8,10,14,0.62); border: 1px solid rgba(140,160,190,0.16);
+    padding: 9px 12px; border-radius: 8px; backdrop-filter: blur(6px);
+    max-width: 340px; letter-spacing: 0.1px;
+  }
+  #hud b { color: #ffffff; font-weight: 600; }
+  #title {
+    position: fixed; left: 14px; top: 12px; z-index: 6;
+    color: #e8edf6; font: 600 14px/1.4 ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: 0.4px; text-shadow: 0 1px 8px rgba(0,0,0,0.8);
+    pointer-events: none;
+  }
+  #title span { display:block; font-weight: 400; font-size: 11px; color: #97a3b8; letter-spacing: 0.2px; }
+  #loading {
+    position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+    background: #0b0d10; color: #aab6cc; font: 13px ui-monospace, monospace;
+    transition: opacity .5s ease;
+  }
+  #loading.hide { opacity: 0; pointer-events: none; }
+  .lil-gui { --width: 300px; --widget-height: 22px; z-index: 8; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./node_modules/three/build/three.module.js",
+    "three/addons/": "./node_modules/three/examples/jsm/",
+    "lil-gui": "./node_modules/lil-gui/dist/lil-gui.esm.js"
+  }
+}
+</script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="vignette"></div>
+  <div id="title">PROCEDURAL SPIDER WEB GENERATOR
+    <span>sheet · funnel · drape · cavity formations — fully procedural</span>
+  </div>
+  <div id="hud">booting…</div>
+  <div id="loading">generating silk…</div>
+  <script type="module" src="./src/main.js"></script>
+  <script>
+    // hide loader once the app reports ready
+    const iv = setInterval(() => {
+      if (window.__APP && window.__APP.ready) {
+        document.getElementById('loading').classList.add('hide');
+        clearInterval(iv);
+      }
+    }, 120);
+  </script>
+</body>
+</html>
