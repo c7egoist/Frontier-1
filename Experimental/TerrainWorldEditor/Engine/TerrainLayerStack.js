@@ -7,13 +7,13 @@
 import { ComputeRegionMaskSdf2D, MakeTerrainUid } from './WorldMask2D.js';
 import {
     GetPathSurfaceType,
-    CanyonBenchProfile,
     GradePathProfile,
     BuildTraversablePath,
     BuildTunnel,
     TunnelFloorYFromEditorPointY,
-    TunnelClearanceFromAmount
-} from './CanyonPathTunnelStudio3.js';
+    TunnelClearanceFromAmount,
+    TunnelAmountFromClearance
+} from './TraversablePathTunnelRuntime.js';
 import {
     createDefaultFractureParams,
     buildFracturedFormation,
@@ -469,8 +469,6 @@ export function CreateTerrainLayer(Type = 'multifractal', Overrides = {})
             maxGrade: Overrides.maxGrade ?? ((Mode === 'path' || Mode === 'tunnel') ? Surf.maxGrade : Mode === 'trail' ? 0.30 : 0.12),
             travelBy: Overrides.travelBy || null, // null -> surface-type default (vehicle+animal / animal+foot)
             pathWidthM: Overrides.pathWidthM ?? null, // traversed width; null -> derived from corridor width at export
-            strataSteps: Overrides.strataSteps ?? 6, // canyon spline cliff-bench beds
-            talusFrac: Overrides.talusFrac ?? 0.20, // canyon spline talus-apron fraction
             canyon3PresetId: Overrides.canyon3PresetId || null,
             points: (Overrides.points || []).map(P => P.slice())
         };
@@ -1013,17 +1011,9 @@ export function EvaluateTerrainRegion(World, Region, PreviewLayerIdForFalloff = 
                     }
                     else if (Mode === 'canyon')
                     {
-                        // Rock Studio 3.0 canyon spline: talus apron + cliff-bench strata
-                        // profile between the carved floor and the standing terrain.
+                        const GorgeProfile = 1.0 - Smoothstep(0.18, 0.95, SDist / HalfW);
                         const FloorY = Has3DElev ? (KnotElevY - Amt) : (CurH - Amt);
-                        const BenchT = CanyonBenchProfile(
-                            Clamp(SDist / HalfW, 0, 1),
-                            Math.max(1, Math.round(Number(Layer.strataSteps) || 6)),
-                            0.34,
-                            Clamp(Number(Layer.talusFrac) || 0.20, 0.03, 0.5)
-                        );
-                        const TargetCanyonH = Mix(FloorY, CurH, BenchT);
-                        Heights[Idx] = Math.max(SlabBottom + 0.6, Mix(CurH, TargetCanyonH, MaskW));
+                        Heights[Idx] = Math.max(SlabBottom + 0.6, Mix(CurH, FloorY, GorgeProfile * MaskW));
                     }
                     else if (Mode === 'river')
                     {
@@ -1153,8 +1143,8 @@ export function EvaluateTerrainRegion(World, Region, PreviewLayerIdForFalloff = 
     const BaseSig = ComputeRegionBaseSignature(World, Region);
 
     // Rock Studio 3.0 export records: graded traversable paths (player vehicle
-    // + animal agents) and tunnel bores with portal/clearance data. Consumed by
-    // the CanyonStudio3D playable scene and serialised into project JSON.
+    // + animal agents) and tunnel bores with portal/clearance data, serialised
+    // into project JSON and consumed by vehicle / animal-agent runtimes.
     const TraversablePaths = [];
     const Tunnels = [];
     for (const Layer of Region.stack)
@@ -2058,116 +2048,11 @@ function Append3DSplineTubeMeshes(Region, PosList, NormList, ColList, AuxList, I
 {
     for (const Layer of Region.stack)
     {
-        if (!Layer.enabled || Layer.type !== 'spline' || (Layer.splineMode !== 'arch3d' && Layer.splineMode !== 'tunnel')) continue;
+        if (!Layer.enabled || Layer.type !== 'spline' || Layer.splineMode !== 'arch3d') continue;
         if (!Layer.points || Layer.points.length < 2) continue;
 
         const Poly = SampleCatmullRomPolyline(Layer.points, 10);
         if (Poly.length < 2) continue;
-
-        // Rock Studio 3.0 tunnel dressing: flat graded floor ribbon (so the bore
-        // is drivable in baked mesh/OBJ) + sandstone portal pillars & lintel.
-        if (Layer.splineMode === 'tunnel')
-        {
-            const TunHalfW = Math.max(4.0, (Number(Layer.width) || 38.0) * 0.5);
-            const ArchH = Math.max(4.0, Number(Layer.amount) || 18.0);
-            const ClearH = ArchH * 1.38;
-            const RingsT = Poly.length;
-            const FloorYAt = P => (Number.isFinite(P[2]) ? P[2] : 25.0) - ArchH * 0.38;
-            const FrameAt = Idx =>
-            {
-                const Cur = Poly[Idx];
-                const Prev = Poly[Math.max(0, Idx - 1)], Next = Poly[Math.min(RingsT - 1, Idx + 1)];
-                let Tx = Next[0] - Prev[0], Ty = FloorYAt(Next) - FloorYAt(Prev), Tz = Next[1] - Prev[1];
-                const Tl = Math.hypot(Tx, Ty, Tz) || 1.0; Tx /= Tl; Ty /= Tl; Tz /= Tl;
-                let Sx = Tz, Sy = 0.0, Sz = -Tx;
-                const Sl = Math.hypot(Sx, Sz) || 1.0; Sx /= Sl; Sz /= Sl;
-                const Ux = Ty * Sz - Tz * Sy, Uy = Tz * Sx - Tx * Sz, Uz = Tx * Sy - Ty * Sx;
-                return { tan: [Tx, Ty, Tz], side: [Sx, Sy, Sz], up: [Ux, Uy, Uz], ox: Cur[0], oy: FloorYAt(Cur), oz: Cur[1] };
-            };
-            const PushOrientedBox = (Origin, F, HS, HU, HT, RGB) =>
-            {
-                const Corner = (Ss, Su, St) => [
-                    Origin[0] + F.side[0] * Ss * HS + F.up[0] * Su * HU + F.tan[0] * St * HT,
-                    Origin[1] + F.side[1] * Ss * HS + F.up[1] * Su * HU + F.tan[1] * St * HT,
-                    Origin[2] + F.side[2] * Ss * HS + F.up[2] * Su * HU + F.tan[2] * St * HT
-                ];
-                // Explicitly wound faces (CCW seen from outside; Side x Up = Tan).
-                const FaceDefs = [
-                    { n: F.tan, v: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
-                    { n: F.tan, flip: true, v: [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1]] },
-                    { n: F.side, v: [[1, -1, -1], [1, -1, 1], [1, 1, 1], [1, 1, -1]] },
-                    { n: F.side, flip: true, v: [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]] },
-                    { n: F.up, v: [[-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]] },
-                    { n: F.up, flip: true, v: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] }
-                ];
-                for (const Face of FaceDefs)
-                {
-                    const Sign = Face.flip ? -1 : 1;
-                    const Nrm = [Face.n[0] * Sign, Face.n[1] * Sign, Face.n[2] * Sign];
-                    const BaseV = PosList.length / 3;
-                    const Quad = Face.flip ? [Face.v[0], Face.v[3], Face.v[2], Face.v[1]] : Face.v;
-                    for (const Cv of Quad)
-                    {
-                        const P = Corner(Cv[0], Cv[1], Cv[2]);
-                        PosList.push(P[0], P[1], P[2]);
-                        NormList.push(Nrm[0], Nrm[1], Nrm[2]);
-                        ColList.push(RGB[0], RGB[1], RGB[2]);
-                        AuxList.push(1.0, 0.6, 0.0, 0.0);
-                    }
-                    IdxList.push(BaseV, BaseV + 1, BaseV + 2, BaseV, BaseV + 2, BaseV + 3);
-                }
-            };
-            // Floor ribbon with darker twin tyre bands.
-            {
-                const Across = [-0.92, -0.38, 0.38, 0.92];
-                const Shades = [0.20, 0.125, 0.125, 0.20];
-                const BaseV = PosList.length / 3;
-                for (let I = 0; I < RingsT; ++I)
-                {
-                    const F = FrameAt(I);
-                    for (let K = 0; K < Across.length; ++K)
-                    {
-                        const Off = Across[K] * TunHalfW;
-                        PosList.push(F.ox + F.side[0] * Off, F.oy + 0.3, F.oz + F.side[2] * Off);
-                        NormList.push(F.up[0], F.up[1], F.up[2]);
-                        ColList.push(Shades[K], Shades[K] * 0.97, Shades[K] * 0.92);
-                        AuxList.push(1.0, 0.0, 0.0, 0.0);
-                    }
-                }
-                const Stride = Across.length;
-                for (let I = 0; I < RingsT - 1; ++I)
-                {
-                    for (let K = 0; K < Stride - 1; ++K)
-                    {
-                        const A = BaseV + I * Stride + K, B = A + Stride;
-                        IdxList.push(A, B, B + 1, A, B + 1, A + 1);
-                    }
-                }
-            }
-            // Portal frames at both ends.
-            for (const EndIdx of [0, RingsT - 1])
-            {
-                const F = FrameAt(EndIdx);
-                const PillarH = ClearH + ArchH * 0.35;
-                const PortalCol = [0.30, 0.23, 0.16];
-                for (const SideSign of [-1, 1])
-                {
-                    const Ctr = [
-                        F.ox + F.side[0] * SideSign * (TunHalfW + 2.4) + F.up[0] * (PillarH * 0.5 - 1.0),
-                        F.oy + F.side[1] * SideSign * (TunHalfW + 2.4) + F.up[1] * (PillarH * 0.5 - 1.0),
-                        F.oz + F.side[2] * SideSign * (TunHalfW + 2.4) + F.up[2] * (PillarH * 0.5 - 1.0)
-                    ];
-                    PushOrientedBox(Ctr, F, 2.4, PillarH * 0.5, 2.6, PortalCol);
-                }
-                const LintelCtr = [
-                    F.ox + F.up[0] * (ClearH + ArchH * 0.16),
-                    F.oy + F.up[1] * (ClearH + ArchH * 0.16),
-                    F.oz + F.up[2] * (ClearH + ArchH * 0.16)
-                ];
-                PushOrientedBox(LintelCtr, F, TunHalfW + 4.8, Math.max(2.0, ArchH * 0.18), 2.8, [0.34, 0.26, 0.18]);
-            }
-            continue;
-        }
 
         const HalfW = Math.max(6.0, (Number(Layer.width) || 68.0) * 0.5);
         const HalfH = Math.max(4.0, (Number(Layer.amount) || 26.0) * 0.5);
@@ -3443,6 +3328,531 @@ export function SeedThreeDemoTerrains(World)
     EvaluateTerrainRegion(World, Region3);
 
     return { masks: [Mask1, Mask2, Mask3], regions: [Region1, Region2, Region3] };
+}
+
+/*==========================================================================================================================================
+                             WORKSPACE CANYON TERRAINS — ROCK STUDIO 3.0 RECIPES (TERRAIN 04 / 05)
+==========================================================================================================================================*/
+/**
+ * Dedicated canyon terrains built *entirely with the workspace's own tools*:
+ *   - `WorldMask2D` painted plateau masks (paintPolygonMeters + computeLayerPaintedBounds)
+ *   - `landform_primitive` layers using existing TerrainLandformPrimitives archetypes
+ *     (`canyons` Core-12 cliff-bench strata, `flat_mesa`, `slot_canyon` 3D overhang)
+ *   - workspace spline modes evaluated by EvaluateTerrainRegion
+ *     (`river`, `path` / `trail` graded corridors, `tunnel` volumetric bore, `arch3d`)
+ *   - `rock_formation` Pure-SDF fractured-rock layers (RockCliff QEF-preset formations)
+ *   - `stratigraphic-beds` + `sim-*` / `rock-placement` simulation layers, synced to the
+ *     GPU erosion engine by SyncGpuEngineFromRegionStack when the simulation runs.
+ * Spline knots for river/roads/trails are traced from the *evaluated workspace
+ * surface* (gorge-bottom / rim-lip scans over Region.runtime), exactly like an
+ * artist stroking splines along the terrain in the 3D Landscape workspace — no
+ * separate terrain generator is involved anywhere in this section.
+ */
+export const CANYON_WORKSPACE_RECIPES = {
+    'grand-canyon': {
+        id: 'grand-canyon', name: 'Grand Canyon', regionName: 'Grand Canyon',
+        regionId: 'terrain-canyon-grand', maskId: 'mask-canyon-grand', kind: 'grand',
+        canyon: { heightM: 255, scaleFreq: 1.35, flatFloor: 0.24, meanderAmp: 0.42, strataSteps: 6, fluteDepth: 0.76, asymmetry: 0.58, wallOverhang: 0.52, detailRoughness: 0.46, seed: 8191 },
+        northMesa: { radiusM: 300, heightM: 292, seed: 7331 },
+        tunnelMesa: { radiusM: 300, heightM: 312, seed: 8111 },
+        slotTributary: true,
+        rockFin: { presetId: 'thermal-90-fin', scaleM: 55, seed: 7331 },
+        rockTwin: { presetId: 'al-naslaa-split', scaleM: 48, seed: 8111 },
+        tunnel: { widthM: 38, clearanceM: 19 }
+    },
+    'zion-canyon': {
+        id: 'zion-canyon', name: 'Zion Canyon', regionName: 'Zion Canyon',
+        regionId: 'terrain-canyon-grand', maskId: 'mask-canyon-grand', kind: 'grand',
+        canyon: { heightM: 302, scaleFreq: 1.50, flatFloor: 0.15, meanderAmp: 0.52, strataSteps: 7, fluteDepth: 0.82, asymmetry: 0.62, wallOverhang: 0.66, detailRoughness: 0.44, seed: 9211 },
+        northMesa: { radiusM: 320, heightM: 330, seed: 7401 },
+        tunnelMesa: { radiusM: 320, heightM: 345, seed: 8201 },
+        slotTributary: true,
+        rockFin: { presetId: 'karst-tafoni-tower', scaleM: 60, seed: 6408 },
+        rockTwin: { presetId: 'frost-wedged-arete', scaleM: 50, seed: 5502 },
+        tunnel: { widthM: 40, clearanceM: 21 }
+    },
+    'box-mesa': {
+        id: 'box-mesa', name: 'Box Mesa Canyon', regionName: 'Box Mesa Canyon',
+        regionId: 'terrain-canyon-grand', maskId: 'mask-canyon-grand', kind: 'grand',
+        canyon: { heightM: 205, scaleFreq: 1.20, flatFloor: 0.34, meanderAmp: 0.16, strataSteps: 5, fluteDepth: 0.60, asymmetry: 0.40, wallOverhang: 0.35, detailRoughness: 0.38, seed: 7331 },
+        northMesa: { radiusM: 340, heightM: 238, seed: 7507 },
+        tunnelMesa: { radiusM: 340, heightM: 292, seed: 8307 },
+        slotTributary: false,
+        rockFin: { presetId: 'cracked-monolith', scaleM: 58, seed: 2188 },
+        rockTwin: { presetId: 'thermal-90-fin', scaleM: 44, seed: 5190 },
+        tunnel: { widthM: 38, clearanceM: 19 }
+    },
+    'slot-canyon': {
+        id: 'slot-canyon', name: 'Slot Canyon', regionName: 'Slot Canyon',
+        regionId: 'terrain-canyon-slot', maskId: 'mask-canyon-slot', kind: 'slot',
+        canyon: { heightM: 178, strataSteps: 5, seed: 7331 },
+        slot: { radiusM: 58, lengthM: 980, heightM: 165, flatFloor: 0.24, meanderAmp: 0.58, wallOverhang: 0.62, seed: 9103 },
+        rockFin: { presetId: 'karst-tafoni-tower', scaleM: 52, seed: 6408 },
+        rockTwin: { presetId: 'cracked-monolith', scaleM: 58, seed: 2188 }
+    }
+};
+
+export function GetCanyonWorkspaceRecipe(RecipeId)
+{
+    return CANYON_WORKSPACE_RECIPES[RecipeId] || CANYON_WORKSPACE_RECIPES['grand-canyon'];
+}
+
+function CanyonRelief(Reg)
+{
+    const Rt = Reg && Reg.runtime;
+    if (!Rt || !Rt.heights) return [0, 0];
+    let Mn = Infinity, Mx = -Infinity;
+    for (let I = 0; I < Rt.heights.length; ++I)
+    {
+        if (Rt.sdf2D && Rt.sdf2D[I] > 0) continue;
+        if (Rt.heights[I] < Mn) Mn = Rt.heights[I];
+        if (Rt.heights[I] > Mx) Mx = Rt.heights[I];
+    }
+    return [Number.isFinite(Mn) ? Mn : 0, Number.isFinite(Mx) ? Mx : 0];
+}
+
+/** Bilinear sample of a region's evaluated workspace heightfield. */
+export function SampleWorkspaceRegionHeight(Reg, Wx, Wz)
+{
+    const Rt = Reg && Reg.runtime, B = Reg && Reg.bounds;
+    if (!Rt || !Rt.heights || !B) return 0;
+    const Fx = Clamp((Wx - B.x) / Math.max(1e-4, Rt.stepX), 0, Rt.nx - 1);
+    const Fz = Clamp((Wz - B.z) / Math.max(1e-4, Rt.stepZ), 0, Rt.nz - 1);
+    const X0 = Math.floor(Fx), Z0 = Math.floor(Fz);
+    const X1 = Math.min(Rt.nx - 1, X0 + 1), Z1 = Math.min(Rt.nz - 1, Z0 + 1);
+    const Tx = Fx - X0, Tz = Fz - Z0;
+    const H00 = Rt.heights[Z0 * Rt.nx + X0], H10 = Rt.heights[Z0 * Rt.nx + X1];
+    const H01 = Rt.heights[Z1 * Rt.nx + X0], H11 = Rt.heights[Z1 * Rt.nx + X1];
+    return (H00 * (1 - Tx) + H10 * Tx) * (1 - Tz) + (H01 * (1 - Tx) + H11 * Tx) * Tz;
+}
+
+function CanyonIsLand(Reg, Wx, Wz)
+{
+    const Rt = Reg && Reg.runtime, B = Reg && Reg.bounds;
+    if (!Rt || !Rt.sdf2D || !B) return true;
+    const Gx = Clamp(Math.round((Wx - B.x) / Rt.stepX), 0, Rt.nx - 1);
+    const Gz = Clamp(Math.round((Wz - B.z) / Rt.stepZ), 0, Rt.nz - 1);
+    return Rt.sdf2D[Gz * Rt.nx + Gx] <= 0;
+}
+
+function CanyonEnsureLandNear(Reg, X, Z)
+{
+    if (CanyonIsLand(Reg, X, Z)) return [Math.round(X), Math.round(Z)];
+    for (let R = 30; R <= 700; R += 30)
+    {
+        for (let A = 0; A < 12; ++A)
+        {
+            const T = (A / 12) * Math.PI * 2;
+            const X2 = X + Math.cos(T) * R, Z2 = Z + Math.sin(T) * R;
+            if (CanyonIsLand(Reg, X2, Z2)) return [Math.round(X2), Math.round(Z2)];
+        }
+    }
+    return [Math.round(X), Math.round(Z)];
+}
+
+/**
+ * Trace the gorge bottom of an evaluated `canyons` landform (azimuth 0°, so the
+ * gorge runs west->east): seed at the centre column's lowest land cell, then walk
+ * outward in both directions searching a local Z window with a max per-step drift.
+ */
+export function TraceWorkspaceCanyonValley(Reg, FxList = [0.06, 0.20, 0.34, 0.48, 0.62, 0.76, 0.90])
+{
+    const B = Reg.bounds;
+    const SeedIdx = Math.floor(FxList.length / 2);
+    const ValleyZ = new Array(FxList.length).fill(null);
+    const WindowLowest = (X, CentreZ, HalfWinM) =>
+    {
+        let BestZ = null, BestY = Infinity;
+        for (let DZ = -HalfWinM; DZ <= HalfWinM; DZ += 8)
+        {
+            const Z = Clamp(CentreZ + DZ, B.z + 16, B.z + B.depth - 16);
+            if (!CanyonIsLand(Reg, X, Z)) continue;
+            const Y = SampleWorkspaceRegionHeight(Reg, X, Z);
+            if (Y < BestY) { BestY = Y; BestZ = Z; }
+        }
+        return BestZ;
+    };
+    const SeedX = B.x + B.width * FxList[SeedIdx];
+    let SeedZ = B.z + B.depth * 0.5, SeedY = Infinity;
+    for (let Fz = 0.05; Fz <= 0.951; Fz += 0.01)
+    {
+        const Z = B.z + B.depth * Fz;
+        if (!CanyonIsLand(Reg, SeedX, Z)) continue;
+        const Y = SampleWorkspaceRegionHeight(Reg, SeedX, Z);
+        if (Y < SeedY) { SeedY = Y; SeedZ = Z; }
+    }
+    ValleyZ[SeedIdx] = SeedZ;
+    const MaxStep = B.depth * 0.13;
+    for (let I = SeedIdx + 1; I < FxList.length; ++I)
+    {
+        let Found = WindowLowest(B.x + B.width * FxList[I], ValleyZ[I - 1], B.depth * 0.20);
+        if (Found === null) Found = ValleyZ[I - 1];
+        ValleyZ[I] = Clamp(Found, ValleyZ[I - 1] - MaxStep, ValleyZ[I - 1] + MaxStep);
+    }
+    for (let I = SeedIdx - 1; I >= 0; --I)
+    {
+        let Found = WindowLowest(B.x + B.width * FxList[I], ValleyZ[I + 1], B.depth * 0.20);
+        if (Found === null) Found = ValleyZ[I + 1];
+        ValleyZ[I] = Clamp(Found, ValleyZ[I + 1] - MaxStep, ValleyZ[I + 1] + MaxStep);
+    }
+    return FxList.map((Fx, I) => [Math.round(B.x + B.width * Fx), Math.round(ValleyZ[I])]);
+}
+
+/** First land Z south/north of the valley reaching 93% of rim relief (the rim lip), else highest land found. */
+function CanyonRimPoint(Reg, X, ValleyZ, FloorY, RimY, Dir)
+{
+    const B = Reg.bounds;
+    const Threshold = FloorY + (RimY - FloorY) * 0.93;
+    for (let D = 130; D <= B.depth * 0.47; D += 6)
+    {
+        const Z = ValleyZ + Dir * D;
+        if (Z < B.z + 26 || Z > B.z + B.depth - 26) break;
+        if (!CanyonIsLand(Reg, X, Z)) continue;
+        if (SampleWorkspaceRegionHeight(Reg, X, Z) >= Threshold) return Math.round(Z);
+    }
+    let BestZ = null, BestY = -Infinity;
+    for (let D = 130; D <= B.depth * 0.47; D += 6)
+    {
+        const Z = ValleyZ + Dir * D;
+        if (Z < B.z + 26 || Z > B.z + B.depth - 26) break;
+        if (!CanyonIsLand(Reg, X, Z)) continue;
+        const Y = SampleWorkspaceRegionHeight(Reg, X, Z);
+        if (Y > BestY) { BestY = Y; BestZ = Z; }
+    }
+    return Math.round(BestZ ?? Clamp(ValleyZ + Dir * B.depth * 0.30, B.z + 40, B.z + B.depth - 40));
+}
+
+/** Zig-zag switchback spline knots between a rim point and a valley point, Y sampled from the evaluated surface. */
+function CanyonSwitchbackKnots(Reg, A, Bp, Legs = 7, SweepM = 95)
+{
+    const DirX = Bp[0] - A[0], DirZ = Bp[1] - A[1];
+    const Len = Math.hypot(DirX, DirZ) || 1;
+    const Px = -DirZ / Len, Pz = DirX / Len;
+    const Pts = [];
+    for (let I = 0; I <= Legs; ++I)
+    {
+        const T = I / Legs;
+        const S = (I === 0 || I === Legs) ? 0 : (I % 2 === 0 ? -1 : 1) * SweepM;
+        const X = A[0] + DirX * T + Px * S;
+        const Z = A[1] + DirZ * T + Pz * S;
+        Pts.push([Math.round(X), Math.round(Z), Math.round(SampleWorkspaceRegionHeight(Reg, X, Z) * 10) / 10]);
+    }
+    return Pts;
+}
+
+/** Existing workspace geology + erosion-simulation layers (synced to GpuErosionEngine5079 by SyncGpuEngineFromRegionStack). */
+function CanyonSimLayers(Recipe, Tag, HydRain = 0.35, HydErosion = 0.7)
+{
+    return [
+        Tag(CreateTerrainLayer('stratigraphic-beds', { name: 'Canyon Stratigraphic Column', strataColumnPreset: 'grand-canyon' })),
+        Tag(CreateTerrainLayer('sim-hydraulic', { name: 'Flash Flood Hydraulics', rainIntensity: HydRain, erosionStrength: HydErosion, sedimentCapacity: 0.6 })),
+        Tag(CreateTerrainLayer('sim-thermal-fracture', { name: 'Talus & Rockfall', talusAngle: 36, rockfallRate: 0.8, boulderDensity: 0.7 })),
+        Tag(CreateTerrainLayer('sim-chemical', { name: 'Desert Varnish Weathering', chemRate: 0.2, chemRust: 0.6 })),
+        Tag(CreateTerrainLayer('sim-wind', { name: 'Aeolian Saltation', windErosionRate: 0.3, windAbrasion: 0.45 })),
+        Tag(CreateTerrainLayer('rock-placement', { name: '6-DOF Talus Boulders', boulderDensity: 0.65, showOutcrops: true }))
+    ];
+}
+
+function ApplyGrandWorkspaceCanyonRecipe(World, Region, Recipe)
+{
+    const B = Region.bounds;
+    const Tag = L => { L.canyon3PresetId = Recipe.id; return L; };
+    const C = Recipe.canyon;
+
+    // Stage 1: the Core-12 `canyons` landform alone — trace valley + rim from its evaluated surface.
+    const CanyonLayer = Tag(CreateTerrainLayer('landform_primitive', {
+        name: `${Recipe.name} · Canyons Landform`,
+        archetype: 'canyons', coverageMode: 'full_terrain', combine: 'replace', azimuthDeg: 0,
+        heightM: C.heightM, scaleFreq: C.scaleFreq, flatFloor: C.flatFloor, meanderAmp: C.meanderAmp,
+        strataSteps: C.strataSteps, fluteDepth: C.fluteDepth, asymmetry: C.asymmetry, wallOverhang: C.wallOverhang,
+        detailRoughness: C.detailRoughness, seed: C.seed,
+        falloff: { mode: 'none', distance: 120, edgeFloor: 1 }
+    }));
+    Region.stack = [CanyonLayer];
+    Region.sdf3DOps = [];
+    EvaluateTerrainRegion(World, Region, CanyonLayer.id);
+    const [FloorY0, RimY0] = CanyonRelief(Region);
+    const Valley = TraceWorkspaceCanyonValley(Region);
+    const ValleyDense = TraceWorkspaceCanyonValley(Region, [0.05, 0.125, 0.20, 0.275, 0.35, 0.425, 0.50, 0.575, 0.65, 0.725, 0.80, 0.875, 0.95]);
+    const RimS = Valley.map(([X, Z]) => [X, CanyonRimPoint(Region, X, Z, FloorY0, RimY0, +1)]);
+    const RimN = Valley.map(([X, Z]) => [X, CanyonRimPoint(Region, X, Z, FloorY0, RimY0, -1)]);
+
+    const MesaC = CanyonEnsureLandNear(Region, Valley[1][0], Clamp(Valley[1][1] - 540, B.z + 220, B.z + B.depth - 220));
+    const TunnelHillC = [Valley[5][0], RimS[5][1]];
+
+    // Stage 2: rim mesa + tunnel mesa (flat_mesa cliff feet = crisp tunnel portals) + slot tributary.
+    const Additions = [
+        Tag(CreateTerrainLayer('landform_primitive', {
+            name: 'North Rim Mesa', archetype: 'flat_mesa', combine: 'smin', biomeOverride: 'grand_canyon',
+            centerX: MesaC[0], centerZ: MesaC[1],
+            radiusM: Recipe.northMesa.radiusM, heightM: Recipe.northMesa.heightM,
+            footprintPower: 3.6, cliffSteepness: 0.88, talusApron: 0.48, strataSteps: 5,
+            detailRoughness: 0.22, blendK: 20, seed: Recipe.northMesa.seed,
+            falloff: { mode: 'none', distance: 100, edgeFloor: 1 }
+        }))
+    ];
+    if (Recipe.slotTributary)
+    {
+        Additions.push(Tag(CreateTerrainLayer('landform_primitive', {
+            name: 'North Slot Tributary', archetype: 'slot_canyon', combine: 'smax_sub', biomeOverride: 'grand_canyon',
+            centerX: Valley[1][0], centerZ: Math.round(Valley[1][1] - 560),
+            radiusM: 42, lengthM: 400, heightM: 115, azimuthDeg: 90,
+            flatFloor: 0.24, meanderAmp: 0.58, wallOverhang: 0.62,
+            detailRoughness: 0.20, blendK: 10, seed: 9103,
+            falloff: { mode: 'none', distance: 80, edgeFloor: 1 }
+        })));
+    }
+    Additions.push(Tag(CreateTerrainLayer('landform_primitive', {
+        name: 'Tunnel Mesa · South Rim', archetype: 'flat_mesa', combine: 'smin', biomeOverride: 'grand_canyon',
+        centerX: TunnelHillC[0], centerZ: TunnelHillC[1],
+        radiusM: Recipe.tunnelMesa.radiusM, heightM: Recipe.tunnelMesa.heightM,
+        footprintPower: 3.4, cliffSteepness: 0.90, talusApron: 0.42, strataSteps: 6,
+        detailRoughness: 0.22, blendK: 18, seed: Recipe.tunnelMesa.seed,
+        falloff: { mode: 'none', distance: 100, edgeFloor: 1 }
+    })));
+    Region.stack = [CanyonLayer, ...Additions];
+    EvaluateTerrainRegion(World, Region);
+
+    // Stage 3: workspace splines traced on the stage-2 surface (XZ from the stage-1 trace).
+    const H = (X, Z) => SampleWorkspaceRegionHeight(Region, X, Z);
+    const Y10 = V => Math.round(V * 10) / 10;
+    // Dense stations that landed under a stage-2 mesa foot are dropped: the
+    // river/road/trail splines bridge the pinch at floor level instead of
+    // spiking up the flank (which also avoids spline overshoot pits).
+    const ValleyFloor = ValleyDense.filter(([X, Z]) => H(X, Z) <= FloorY0 + 45);
+    const ValleyRun = ValleyFloor.length >= 4 ? ValleyFloor : ValleyDense;
+    // Valley knots stay inside the floor band: the graded river/road/trail
+    // carves target knotY-derived profiles.
+    const WithY = List => List.map(([X, Z]) => [X, Z, Y10(Clamp(H(X, Z), 12.0, FloorY0 + 30))]);
+    const OffZ = (List, Dz) => List.map(([X, Z]) => [X, Math.round(Clamp(Z + Dz, B.z + 24, B.z + B.depth - 24))]);
+
+    const River = Tag(CreateTerrainLayer('spline', {
+        name: 'Colorado River Alignment', splineMode: 'river', width: 95, amount: 14, bankSmooth: 0.5, meander: 0.05,
+        seed: 6007, falloff: { mode: 'none', distance: 120, edgeFloor: 1 }, points: WithY(ValleyRun)
+    }));
+    const FloorRoad = Tag(CreateTerrainLayer('spline', {
+        name: 'Canyon Floor Road · Vehicle', splineMode: 'path', surfaceType: 'vehicle_road',
+        width: 30, pathWidthM: 9, maxGrade: 0.12,
+        falloff: { mode: 'none', distance: 120, edgeFloor: 1 }, points: WithY(OffZ(ValleyRun, 26))
+    }));
+    const RiverTrail = Tag(CreateTerrainLayer('spline', {
+        name: 'Riverbank Animal Trail', splineMode: 'trail', surfaceType: 'animal_trail',
+        width: 12, pathWidthM: 2.2, maxGrade: 0.30,
+        falloff: { mode: 'none', distance: 120, edgeFloor: 1 }, points: WithY(OffZ(ValleyRun, -26))
+    }));
+    const Switchback = Tag(CreateTerrainLayer('spline', {
+        name: 'Great Switchback · Animal Climb', splineMode: 'trail', surfaceType: 'switchback',
+        width: 12, pathWidthM: 2.6, maxGrade: 0.24,
+        falloff: { mode: 'none', distance: 120, edgeFloor: 1 },
+        points: CanyonSwitchbackKnots(Region, RimS[4], Valley[3])
+    }));
+
+    // Volumetric tunnel bore through the tunnel mesa, floor at plateau/rim-road height.
+    const TunAmt = TunnelAmountFromClearance(Recipe.tunnel.clearanceM);
+    const TunFloorY = Math.round(H(TunnelHillC[0] - 260, TunnelHillC[1]));
+    const TunY = Y10(TunFloorY + TunAmt * 0.38);
+    const Tunnel = Tag(CreateTerrainLayer('spline', {
+        name: `${Recipe.name} Tunnel · Rim Mesa Bore`, splineMode: 'tunnel', surfaceType: 'tunnel_road',
+        width: Recipe.tunnel.widthM, amount: TunAmt, maxGrade: 0.06,
+        falloff: { mode: 'none', distance: 120, edgeFloor: 1 },
+        points: [
+            [TunnelHillC[0] - 275, TunnelHillC[1], TunY],
+            [TunnelHillC[0], TunnelHillC[1], TunY],
+            [TunnelHillC[0] + 275, TunnelHillC[1], TunY]
+        ]
+    }));
+    const PortalW = [TunnelHillC[0] - 200, TunnelHillC[1], TunFloorY];
+    const PortalE = [TunnelHillC[0] + 200, TunnelHillC[1], TunFloorY];
+    const RimWest = Tag(CreateTerrainLayer('spline', {
+        name: 'South Rim Road West · Vehicle', splineMode: 'path', surfaceType: 'vehicle_road',
+        width: 30, pathWidthM: 9, maxGrade: 0.12,
+        falloff: { mode: 'none', distance: 120, edgeFloor: 1 }, points: [...WithY(RimS.slice(0, 5)), PortalW]
+    }));
+    const EastPts = [PortalE, WithY([RimS[6]])[0]];
+    for (const [ExtraX, ExtraZ] of [
+        [Math.min(B.x + B.width - 70, RimS[6][0] + 150), RimS[6][1] + 140],
+        [Math.min(B.x + B.width - 70, RimS[6][0] + 150), RimS[6][1] - 160],
+        [Math.min(B.x + B.width - 70, RimS[6][0] + 60), RimS[6][1] + 60]
+    ])
+    {
+        if (CanyonIsLand(Region, ExtraX, ExtraZ)) { EastPts.push([ExtraX, ExtraZ, Y10(H(ExtraX, ExtraZ))]); break; }
+    }
+    const RimEast = Tag(CreateTerrainLayer('spline', {
+        name: 'South Rim Road East · Vehicle', splineMode: 'path', surfaceType: 'vehicle_road',
+        width: 30, pathWidthM: 9, maxGrade: 0.12,
+        falloff: { mode: 'none', distance: 120, edgeFloor: 1 }, points: EastPts
+    }));
+
+    // Pure-SDF fractured rock formations placed off the roads (gorge-wall fin + rim megaliths).
+    const FinPos = CanyonEnsureLandNear(Region, Valley[2][0] + 30, Valley[2][1] - 115);
+    const RockFin = Tag(CreateTerrainLayer('rock_formation', {
+        name: 'Navajo Fin · Gorge Floor', worldX: FinPos[0], worldZ: FinPos[1],
+        worldScaleM: Recipe.rockFin.scaleM, yawDeg: 35, embedDepthM: 10,
+        fractureParams: { presetId: Recipe.rockFin.presetId, meshResolution: 52, seed: Recipe.rockFin.seed }
+    }));
+    const TwinPos = CanyonEnsureLandNear(Region, RimS[0][0] + 60, RimS[0][1] + 150);
+    const RockTwin = Tag(CreateTerrainLayer('rock_formation', {
+        name: 'Split Megaliths · West Rim', worldX: TwinPos[0], worldZ: TwinPos[1],
+        worldScaleM: Recipe.rockTwin.scaleM, yawDeg: -20, embedDepthM: 8,
+        fractureParams: { presetId: Recipe.rockTwin.presetId, meshResolution: 52, seed: Recipe.rockTwin.seed }
+    }));
+
+    Region.stack = [CanyonLayer, ...Additions, River, FloorRoad, RiverTrail, Switchback, RimWest, RimEast, Tunnel, RockFin, RockTwin, ...CanyonSimLayers(Recipe, Tag)];
+    Region.name = `Terrain 04 · ${Recipe.regionName}`;
+    EvaluateTerrainRegion(World, Region);
+    return Region;
+}
+
+function ApplySlotWorkspaceCanyonRecipe(World, Region, Recipe)
+{
+    const B = Region.bounds;
+    const Tag = L => { L.canyon3PresetId = Recipe.id; return L; };
+    const Cx = B.x + B.width * 0.5, Cz = B.z + B.depth * 0.5;
+    const S = Recipe.slot;
+
+    const Plateau = Tag(CreateTerrainLayer('landform_primitive', {
+        name: 'Slot Plateau · Flat Mesa', archetype: 'flat_mesa', coverageMode: 'full_terrain', combine: 'replace', biomeOverride: 'grand_canyon',
+        centerX: Math.round(Cx), centerZ: Math.round(Cz),
+        radiusM: Math.round(Math.max(B.width, B.depth) * 0.62), lengthM: Math.round(Math.max(B.width, B.depth) * 0.62),
+        heightM: Recipe.canyon.heightM, footprintPower: 3.4, cliffSteepness: 0.88, talusApron: 0.35,
+        strataSteps: Recipe.canyon.strataSteps, detailRoughness: 0.20, seed: Recipe.canyon.seed,
+        falloff: { mode: 'none', distance: 100, edgeFloor: 1 }
+    }));
+    const SlotLayer = Tag(CreateTerrainLayer('landform_primitive', {
+        name: 'Navajo Slot Canyon · 3D Overhang', archetype: 'slot_canyon', combine: 'smax_sub', biomeOverride: 'grand_canyon',
+        centerX: Math.round(Cx), centerZ: Math.round(Cz),
+        radiusM: S.radiusM, lengthM: S.lengthM, heightM: S.heightM, azimuthDeg: 90,
+        flatFloor: S.flatFloor, meanderAmp: S.meanderAmp, wallOverhang: S.wallOverhang,
+        detailRoughness: 0.20, blendK: 10, seed: S.seed,
+        falloff: { mode: 'none', distance: 80, edgeFloor: 1 }
+    }));
+    Region.stack = [Plateau, SlotLayer];
+    Region.sdf3DOps = [];
+    EvaluateTerrainRegion(World, Region);
+
+    // Trace the slot wash: lowest land per Z station within a window around the slot axis.
+    const H = (X, Z) => SampleWorkspaceRegionHeight(Region, X, Z);
+    const Y10 = V => Math.round(V * 10) / 10;
+    const Stations = [];
+    for (const Fz of [0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90])
+    {
+        const Z = Math.round(B.z + B.depth * Fz);
+        let BestX = Math.round(Cx), BestY = Infinity;
+        for (let DX = -150; DX <= 150; DX += 6)
+        {
+            const X = Math.round(Cx + DX);
+            if (!CanyonIsLand(Region, X, Z)) continue;
+            const Y = H(X, Z);
+            if (Y < BestY) { BestY = Y; BestX = X; }
+        }
+        Stations.push([BestX, Z]);
+    }
+    const WithY = List => List.map(([X, Z]) => [X, Z, Y10(H(X, Z))]);
+    const River = Tag(CreateTerrainLayer('spline', {
+        name: 'Slot Wash River', splineMode: 'river', width: 58, amount: 10, bankSmooth: 0.45, meander: 0.04,
+        seed: 6101, falloff: { mode: 'none', distance: 100, edgeFloor: 1 }, points: WithY(Stations)
+    }));
+    const TrailPts = Stations.map(([X, Z]) =>
+    {
+        const Off = 20;
+        const YOff = H(X + Off, Z);
+        const UseX = (YOff > H(X, Z) + 25) ? X + 8 : X + Off;
+        return [UseX, Z, Y10(H(UseX, Z))];
+    });
+    const Trail = Tag(CreateTerrainLayer('spline', {
+        name: 'Slot Floor Animal Trail', splineMode: 'trail', surfaceType: 'animal_trail',
+        width: 10, pathWidthM: 1.9, maxGrade: 0.30,
+        falloff: { mode: 'none', distance: 100, edgeFloor: 1 }, points: TrailPts
+    }));
+    const ArchStation = Stations[5];
+    const RimYA = H(ArchStation[0] - 175, ArchStation[1]), RimYB = H(ArchStation[0] + 175, ArchStation[1]);
+    const RimYM = Math.min(RimYA, RimYB);
+    const Arch = Tag(CreateTerrainLayer('spline', {
+        name: 'Natural Bridge Arch', splineMode: 'arch3d', width: 48, amount: 30, bankSmooth: 0.62, meander: 0.02,
+        seed: 7103, falloff: { mode: 'none', distance: 100, edgeFloor: 1 },
+        points: [
+            [ArchStation[0] - 175, ArchStation[1], Y10(RimYA + 4)],
+            [ArchStation[0], ArchStation[1], Y10(RimYM + 15)],
+            [ArchStation[0] + 175, ArchStation[1], Y10(RimYB + 4)]
+        ]
+    }));
+    const FinPos = CanyonEnsureLandNear(Region, Stations[1][0] - 95, Stations[1][1] - 40);
+    const RockFin = Tag(CreateTerrainLayer('rock_formation', {
+        name: 'Tafoni Tower · Slot Entrance', worldX: FinPos[0], worldZ: FinPos[1],
+        worldScaleM: Recipe.rockFin.scaleM, yawDeg: 18, embedDepthM: 10,
+        fractureParams: { presetId: Recipe.rockFin.presetId, meshResolution: 52, seed: Recipe.rockFin.seed }
+    }));
+    const TwinPos = CanyonEnsureLandNear(Region, Stations[Stations.length - 1][0] + 100, Stations[Stations.length - 1][1] + 30);
+    const RockTwin = Tag(CreateTerrainLayer('rock_formation', {
+        name: 'Split Megalith · Slot Exit', worldX: TwinPos[0], worldZ: TwinPos[1],
+        worldScaleM: Recipe.rockTwin.scaleM, yawDeg: -30, embedDepthM: 8,
+        fractureParams: { presetId: Recipe.rockTwin.presetId, meshResolution: 52, seed: Recipe.rockTwin.seed }
+    }));
+
+    Region.stack = [Plateau, SlotLayer, River, Trail, Arch, RockFin, RockTwin, ...CanyonSimLayers(Recipe, Tag, 0.55, 0.85)];
+    Region.name = 'Terrain 05 · Slot Canyon';
+    EvaluateTerrainRegion(World, Region);
+    return Region;
+}
+
+/** (Re)builds a workspace canyon terrain's full layer stack from a recipe, in place. Returns the Region. */
+export function ApplyWorkspaceCanyonRecipe(World, Region, RecipeId)
+{
+    const Recipe = GetCanyonWorkspaceRecipe(RecipeId);
+    if (!Region) return null;
+    Region.stack = [];
+    Region.sdf3DOps = [];
+    return Recipe.kind === 'slot'
+        ? ApplySlotWorkspaceCanyonRecipe(World, Region, Recipe)
+        : ApplyGrandWorkspaceCanyonRecipe(World, Region, Recipe);
+}
+
+/** Creates (or rebuilds) the dedicated Terrain 04/05 canyon region for a recipe, with its painted plateau mask. */
+export function BuildWorkspaceCanyonRegion(World, RecipeId)
+{
+    const Recipe = GetCanyonWorkspaceRecipe(RecipeId);
+    let Mask = World.getMaskLayer(Recipe.maskId);
+    if (!Mask)
+    {
+        Mask = World.addMaskLayer({ id: Recipe.maskId, name: Recipe.kind === 'slot' ? 'Mask 05 · Slot Plateau' : 'Mask 04 · Canyon Plateau', color: '#d8846f' });
+        if (Recipe.kind === 'slot')
+        {
+            World.paintPolygonMeters(Mask, [[2650, 3790], [3117, 3983], [3440, 4450], [3117, 4917], [2650, 5110], [2183, 4917], [1860, 4450], [2183, 3983]], false, 0.12, 12101);
+        }
+        else
+        {
+            World.paintPolygonMeters(Mask, [[1950, 1650], [2750, 1550], [3700, 1750], [3850, 2550], [3750, 3350], [2400, 3450], [1950, 2800]], false, 0.16, 12001);
+        }
+    }
+    let Region = World.getRegion(Recipe.regionId);
+    if (!Region)
+    {
+        const Bounds = World.computeLayerPaintedBounds(Mask, 90.0);
+        Region = World.addTerrainRegion({
+            id: Recipe.regionId,
+            name: Recipe.kind === 'slot' ? 'Terrain 05 · Slot Canyon' : `Terrain 04 · ${Recipe.regionName}`,
+            maskLayerId: Mask.id,
+            color: '#f08a5a',
+            bounds: Bounds,
+            resolution: Recipe.kind === 'slot' ? 168 : 176,
+            baseElevation: Recipe.kind === 'slot' ? 6.0 : 8.0,
+            slabThickness: 6.5,
+            shorelineBevel: 0.0,
+            maxRelief: Recipe.kind === 'slot' ? 260.0 : 340.0,
+            stack: []
+        });
+    }
+    Region.canyon3Kind = Recipe.kind;
+    Region.canyon3PresetId = Recipe.id;
+    return ApplyWorkspaceCanyonRecipe(World, Region, Recipe.id);
+}
+
+/** Seeds the two dedicated workspace canyon terrains (Terrain 04 Grand/Zion/Box plateau + Terrain 05 Slot Canyon). */
+export function SeedCanyonTerrains(World)
+{
+    const Grand = BuildWorkspaceCanyonRegion(World, 'grand-canyon');
+    const Slot = BuildWorkspaceCanyonRegion(World, 'slot-canyon');
+    return { regions: [Grand, Slot] };
 }
 
 /**

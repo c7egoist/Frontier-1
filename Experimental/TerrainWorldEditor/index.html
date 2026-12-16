@@ -41,7 +41,6 @@
             "./Engine/Simulation/StratigraphicColumn.js": "./Engine/Simulation/StratigraphicColumn.js?v=20261201k",
             "./Engine/Simulation/WindFieldDebug.js": "./Engine/Simulation/WindFieldDebug.js?v=20261201k",
             "./Engine/Simulation/RockCalving5079.js": "./Engine/Simulation/RockCalving5079.js?v=20261201k",
-            "./Engine/CanyonPathTunnelStudio3.js": "./Engine/CanyonPathTunnelStudio3.js?v=20261216c3",
             "./StudioControls.js": "./StudioControls.js?v=20261201k"
         }
     }
@@ -68,7 +67,6 @@
                 <button class="nav-button" data-ws="split" type="button">Split 2D + 3D <small>3</small></button>
                 <button class="nav-button" data-ws="fracture" type="button">Rock Formation <small>4</small></button>
                 <button class="nav-button" data-ws="rock2" type="button" title="Rock Studio 3.0 — Pure-SDF rock formations, realistic canyons, drivable paths &amp; tunnels">Rock Studio 3.0 <small>5</small></button>
-                <a class="nav-button" href="./CanyonStudio3D.html" target="_blank" style="text-decoration:none" title="Playable canyon: drive the graded roads, walk the animal trails, go through the tunnel">▶ Drive Canyon 3.0</a>
                 <a class="nav-button" href="../SdfSculptEditor/index.html" style="text-decoration:none">3D Clay Studio ↗</a>
             </nav>
 
@@ -194,9 +192,9 @@
                     <div class="landform-pill-strip" id="landform-pill-strip"></div>
                 </div>
 
-                <!-- Rock Studio 3.0: realistic canyon presets + drivable paths (player + animals) + tunnels -->
+                <!-- Rock Studio 3.0: workspace-native canyon terrains (Terrain 04/05) + drivable paths + tunnels -->
                 <div class="landform-stage-bar" id="canyon3-stage-bar" role="toolbar" aria-label="Rock Studio 3.0 Canyon Paths and Tunnels" style="border-top:1px solid rgba(239,244,207,0.12)">
-                    <div class="landform-mode-toggle" title="Rock Studio 3.0 — build a cliff-bench canyon, then drive/walk it in the playable scene">
+                    <div class="landform-mode-toggle" title="Rock Studio 3.0 — workspace-native canyon terrains: canyons/mesa/slot landforms, river + path + trail + tunnel splines, rock formations, sim layers">
                         <span class="lf-mode-btn active" style="cursor:default">Canyon 3.0</span>
                     </div>
                     <select id="canyon3-preset-select" aria-label="Rock Studio 3.0 canyon preset" title="Canyon preset" style="background:#1a1a1a;color:#eff4cf;border:1px solid rgba(239,244,207,.3);border-radius:14px;padding:4px 8px;font-size:11px">
@@ -205,11 +203,11 @@
                         <option value="zion-canyon">Zion Canyon · Switchbacks + Tunnel</option>
                         <option value="box-mesa">Box Canyon · Mesa Tunnel</option>
                     </select>
-                    <button class="sym-pill active" id="canyon3-build-btn" type="button" title="Build the selected canyon landform + canyon-floor vehicle road + river animal trail + rim road + switchback climb + tunnel bore">Build Canyon + Roads + Trail + Tunnel</button>
+                    <button class="sym-pill active" id="canyon3-build-btn" type="button" title="Rebuild Terrain 04/05 from workspace layers: canyon/mesa/slot landforms + river + floor & rim roads + animal trails + switchback + tunnel bore + rock formations + sim layers">Rebuild Canyon Terrain</button>
                     <button class="sym-pill" id="canyon3-add-path-btn" type="button" title="Add a grade-clamped drivable vehicle path spline (12% max grade)">+ Vehicle Path</button>
                     <button class="sym-pill" id="canyon3-add-trail-btn" type="button" title="Add a narrow animal trail spline (ground-hugging, 30% max grade)">+ Animal Trail</button>
-                    <button class="sym-pill" id="canyon3-add-tunnel-btn" type="button" title="Add a volumetric tunnel bore spline with flat drivable floor + portal frames">+ Tunnel Bore</button>
-                    <a class="sym-pill" id="canyon3-drive-link" href="./CanyonStudio3D.html?preset=grand-canyon" target="_blank" style="text-decoration:none" title="Open the playable Rock Studio 3.0 canyon (WSAD drive, animals walk the trails)">▶ Drive / Walk It</a>
+                    <button class="sym-pill" id="canyon3-add-tunnel-btn" type="button" title="Add a volumetric tunnel bore spline with volumetric arch + drivable floor">+ Tunnel Bore</button>
+                    <button class="sym-pill" id="canyon3-open-rock2-btn" type="button" title="Open the Rock Formation 2.0 workspace">Open Rock Formation 2.0</button>
                 </div>
 
                 <!-- Seamless 2D | 3D | Split | Pure-SDF Rock Formation 1.0 & 2.0 Stage -->

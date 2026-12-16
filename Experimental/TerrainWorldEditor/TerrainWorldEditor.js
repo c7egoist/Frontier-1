@@ -27,6 +27,10 @@ import {
     ExportWorldTerrainsObj,
     ExportWorldTerrainsBinaryStl,
     SeedThreeDemoTerrains,
+    SeedCanyonTerrains,
+    BuildWorkspaceCanyonRegion,
+    CANYON_WORKSPACE_RECIPES,
+    GetCanyonWorkspaceRecipe,
     SyncGpuEngineFromRegionStack,
     Clamp
 } from './Engine/TerrainLayerStack.js';
@@ -147,13 +151,10 @@ import {
 } from './Engine/RockCliff/WindRegime.js';
 import { RockFormation2Viewport } from './Engine/RockCliff/RockFormation2Viewport.js';
 import {
-    CANYON3_PRESETS,
-    GetCanyon3Preset,
     GetPathSurfaceType,
-    GenerateSwitchbackPoints,
     TunnelAmountFromClearance,
     TunnelClearanceFromAmount
-} from './Engine/CanyonPathTunnelStudio3.js';
+} from './Engine/TraversablePathTunnelRuntime.js';
 
 const MASK_PALETTE = ['#58b982', '#5ac8fa', '#a3d977', '#e8c27a', '#f0935b', '#d6a2e8'];
 
@@ -171,7 +172,7 @@ const SPLINE_MODES = [
 
 const AUTOSAVE_DB_NAME = 'frontier-terrain-world-studio-db';
 const AUTOSAVE_STORE = 'workspaces';
-const AUTOSAVE_KEY = 'autosave-v2-12landforms';
+const AUTOSAVE_KEY = 'autosave-v3-canyon-terrains';
 
 class TerrainWorldStudioApp
 {
@@ -179,6 +180,9 @@ class TerrainWorldStudioApp
     {
         this.world = new WorldMask2D();
         SeedThreeDemoTerrains(this.world);
+        // Terrain 04 (Grand/Zion/Box canyon) + Terrain 05 (Slot Canyon), built
+        // entirely from workspace layer types — selected by default below.
+        SeedCanyonTerrains(this.world);
 
         const UrlParams = new URLSearchParams(window.location.search);
         const ReqWs = UrlParams.get('ws') || UrlParams.get('mode');
@@ -292,11 +296,11 @@ class TerrainWorldStudioApp
             substepsPerFrame: 2
         };
 
-        this.activeRegionId = this.world.regions[0]?.id || null;
+        // Land on the workspace canyon terrain (Terrain 04/05 per saved recipe) with its floor road selected.
+        const InitReg = this.world.getRegion(GetCanyonWorkspaceRecipe(this.canyon3PresetId).regionId) || this.world.regions[0];
+        this.activeRegionId = InitReg?.id || null;
         this.selectedRegionIds = new Set(this.activeRegionId ? [this.activeRegionId] : []);
-        // Select the Spline layer by default on Terrain 01 so the 3D Gizmo is immediately visible & ready!
-        const InitReg = this.world.regions[0];
-        const InitSpline = InitReg?.stack.find(L => L.type === 'spline');
+        const InitSpline = InitReg?.stack.find(L => L.type === 'spline' && L.splineMode === 'path') || InitReg?.stack.find(L => L.type === 'spline');
         this.activeLayerId = InitSpline?.id || InitReg?.stack[0]?.id || null;
 
         this.undoStack = [];
@@ -1361,10 +1365,11 @@ class TerrainWorldStudioApp
         {
             this.canyon3Params = {
                 presetId: Preset.id,
-                ...Preset.landform,
+                ...Preset.canyon,
                 roadWidth: 30, roadGradePct: 12, roadPathWidthM: 9,
                 trailWidth: 12, trailGradePct: 30, trailPathWidthM: 2.2,
-                tunnelWidth: 38, tunnelClearanceM: 19
+                tunnelWidth: Preset.tunnel ? Preset.tunnel.widthM : 38,
+                tunnelClearanceM: Preset.tunnel ? Preset.tunnel.clearanceM : 19
             };
         }
         return this.canyon3Params;
@@ -1379,152 +1384,31 @@ class TerrainWorldStudioApp
      */
     applyCanyonStudio3Preset(PresetId = 'grand-canyon')
     {
-        const Reg = this.getActiveRegion();
-        if (!Reg) return;
+        const Recipe = GetCanyonWorkspaceRecipe(PresetId);
         this.pushUndoSnapshot();
-        const Preset = GetCanyon3Preset(PresetId);
-        this.canyon3PresetId = Preset.id;
-        const Params = this._canyon3GetParams(Preset);
-        // Keep the drive-scene preset in sync for the ▶ Drive / Walk It link.
-        try { localStorage.setItem('frontier-canyon3-preset', Preset.id); } catch { /* private mode */ }
-        const DriveLink = document.getElementById('canyon3-drive-link');
-        if (DriveLink) DriveLink.href = `./CanyonStudio3D.html?preset=${Preset.id}`;
+        this.canyon3PresetId = Recipe.id;
+        this.canyon3Params = null;
+        try { localStorage.setItem('frontier-canyon3-preset', Recipe.id); } catch { /* private mode */ }
         const PresetSel = document.getElementById('canyon3-preset-select');
-        if (PresetSel) PresetSel.value = Preset.id;
+        if (PresetSel) PresetSel.value = Recipe.id;
 
-        // Replace any previous Studio 3.0 build on this terrain (layers are tagged).
-        Reg.stack = Reg.stack.filter(L => !L || !L.canyon3PresetId);
-
-        const B = Reg.bounds;
-        const LfOverrides = { ...Preset.landform };
-        delete LfOverrides.archetype;
-        for (const K of ['heightM', 'radiusM', 'scaleFreq', 'flatFloor', 'meanderAmp', 'strataSteps', 'fluteDepth', 'asymmetry', 'wallOverhang'])
-        {
-            if (Number.isFinite(Params[K])) LfOverrides[K] = Params[K];
-        }
-        const CanyonLayer = CreateTerrainLayer('landform_primitive', {
-            ...LfOverrides,
-            azimuthDeg: 0, // canyon runs west->east so valley-trace roads below align with the gorge
-            name: `${Preset.name} · Canyon`,
-            archetype: Preset.landform.archetype,
-            coverageMode: 'full_terrain',
-            combine: 'replace',
-            canyon3PresetId: Preset.id
-        });
-        CanyonLayer.canyon3PresetId = Preset.id;
-        Reg.stack.push(CanyonLayer);
-        EvaluateTerrainRegion(this.world, Reg, CanyonLayer.id);
-
-        const H = (X, Z) => this.sampleRegionHeightBilinear(Reg, X, Z);
-        const Y10 = V => Math.round(V * 10) / 10;
-        // Trace the gorge bottom: seed at the centre column's lowest LAND sample
-        // (inside the 2D mask — never the ocean slab), then walk outward in both
-        // directions searching a local Z window so the trace follows the gorge
-        // instead of jumping to distant fjords/lakes column-by-column.
-        const RtLand = Reg.runtime;
-        const IsLand = (X, Z) =>
-        {
-            if (!RtLand || !RtLand.sdf2D) return true;
-            const Gx = Clamp(Math.round((X - B.x) / RtLand.stepX), 0, RtLand.nx - 1);
-            const Gz = Clamp(Math.round((Z - B.z) / RtLand.stepZ), 0, RtLand.nz - 1);
-            return RtLand.sdf2D[Gz * RtLand.nx + Gx] <= 0;
-        };
-        const FxList = [0.06, 0.20, 0.34, 0.48, 0.62, 0.76, 0.90];
-        const SeedIdx = 3;
-        const TraceWindow = (X, CentreZ, HalfWinM) =>
-        {
-            let BestZ = null, BestY = Infinity;
-            for (let DZ = -HalfWinM; DZ <= HalfWinM; DZ += Math.max(8, B.depth * 0.012))
-            {
-                const Z = Clamp(CentreZ + DZ, B.z + 16, B.z + B.depth - 16);
-                if (!IsLand(X, Z)) continue;
-                const Y = H(X, Z);
-                if (Y < BestY) { BestY = Y; BestZ = Z; }
-            }
-            return BestZ;
-        };
-        const ValleyByIdx = new Array(FxList.length).fill(null);
-        {
-            const SeedX = B.x + B.width * FxList[SeedIdx];
-            let SeedZ = B.z + B.depth * 0.5, SeedY = Infinity;
-            for (let Fz = 0.06; Fz <= 0.941; Fz += 0.015)
-            {
-                const Z = B.z + B.depth * Fz;
-                if (!IsLand(SeedX, Z)) continue;
-                const Y = H(SeedX, Z);
-                if (Y < SeedY) { SeedY = Y; SeedZ = Z; }
-            }
-            ValleyByIdx[SeedIdx] = SeedZ;
-            for (let I = SeedIdx + 1; I < FxList.length; ++I)
-            {
-                const Found = TraceWindow(B.x + B.width * FxList[I], ValleyByIdx[I - 1], B.depth * 0.20);
-                ValleyByIdx[I] = Found !== null ? Found : ValleyByIdx[I - 1];
-            }
-            for (let I = SeedIdx - 1; I >= 0; --I)
-            {
-                const Found = TraceWindow(B.x + B.width * FxList[I], ValleyByIdx[I + 1], B.depth * 0.20);
-                ValleyByIdx[I] = Found !== null ? Found : ValleyByIdx[I + 1];
-            }
-        }
-        const ValleyPts = FxList.map((Fx, I) => [Math.round(B.x + B.width * Fx), Math.round(ValleyByIdx[I])]);
-        const WithY = List => List.map(([X, Z]) => [X, Z, Y10(H(X, Z))]);
-        const OffsetZ = (List, Dz) => List.map(([X, Z]) => [X, Clamp(Math.round(Z + Dz), B.z + 24, B.z + B.depth - 24)]);
-        const Tag = L => { L.canyon3PresetId = Preset.id; return L; };
-
-        const FloorRoad = Tag(CreateTerrainLayer('spline', {
-            name: 'Canyon Floor Road · Vehicle', splineMode: 'path', surfaceType: 'vehicle_road',
-            width: Params.roadWidth, pathWidthM: Params.roadPathWidthM, maxGrade: Params.roadGradePct / 100,
-            falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
-            points: WithY(OffsetZ(ValleyPts, B.depth * 0.028))
-        }));
-        const RiverTrail = Tag(CreateTerrainLayer('spline', {
-            name: 'Riverbank Animal Trail', splineMode: 'trail', surfaceType: 'animal_trail',
-            width: Params.trailWidth, pathWidthM: Params.trailPathWidthM, maxGrade: Params.trailGradePct / 100,
-            falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
-            points: WithY(OffsetZ(ValleyPts, -B.depth * 0.028))
-        }));
-        const RimPts = OffsetZ(ValleyPts, B.depth * 0.30);
-        const RimRoad = Tag(CreateTerrainLayer('spline', {
-            name: 'South Rim Road · Vehicle', splineMode: 'path', surfaceType: 'vehicle_road',
-            width: Params.roadWidth, pathWidthM: Params.roadPathWidthM, maxGrade: Params.roadGradePct / 100,
-            falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
-            points: WithY(RimPts)
-        }));
-        const SwitchRaw = GenerateSwitchbackPoints(
-            [RimPts[2][0], RimPts[2][1]], [ValleyPts[3][0], ValleyPts[3][1]],
-            { legs: 7, sweepM: B.width * 0.11 }
-        );
-        const Switchback = Tag(CreateTerrainLayer('spline', {
-            name: 'Great Switchback · Animal Climb', splineMode: 'switchback', surfaceType: 'switchback',
-            width: Params.trailWidth, pathWidthM: 2.6, maxGrade: 0.24,
-            falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
-            points: WithY(SwitchRaw.map(P => [Math.round(P[0]), Math.round(P[1])]))
-        }));
-        // NOTE: splineMode 'switchback' evaluates like a graded path in the stack
-        // (path carve); rename below to the canonical 'trail' mode with switchback surface.
-        Switchback.splineMode = 'trail';
-
-        Reg.stack.push(FloorRoad, RiverTrail, RimRoad, Switchback);
-
-        if (Preset.tunnel)
-        {
-            const TunnelAmount = TunnelAmountFromClearance(Params.tunnelClearanceM || Preset.tunnel.clearanceM);
-            const TunPts = [RimPts[4], RimPts[5], RimPts[6]].map(([X, Z]) => [X, Z, Y10(H(X, Z) + TunnelAmount * 0.38)]);
-            const TunnelLayer = Tag(CreateTerrainLayer('spline', {
-                name: `${Preset.name} Tunnel · Rim Spur Bore`, splineMode: 'tunnel', surfaceType: 'tunnel_road',
-                width: Params.tunnelWidth, amount: TunnelAmount, maxGrade: 0.06,
-                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
-                points: TunPts
-            }));
-            Reg.stack.push(TunnelLayer);
-        }
+        // Builds/rebuilds the dedicated workspace canyon terrain (Terrain 04/05)
+        // purely from workspace layer types — see ApplyWorkspaceCanyonRecipe /
+        // BuildWorkspaceCanyonRegion in TerrainLayerStack.js.
+        const Reg = BuildWorkspaceCanyonRegion(this.world, Recipe.id);
+        if (!Reg) return;
 
         if (this.workspaceMode === '2d' || this.workspaceMode === 'rock2' || this.workspaceMode === 'fracture') this.setWorkspaceMode('3d');
-        this.activeLayerId = FloorRoad.id;
-        this.view3D.activeSplineLayerId = FloorRoad.id;
-        this.view3D.selectedKnotIndex = 0;
+        this._setRegionSelection(Reg.id, [Reg.id]);
+        const Hero = Reg.stack.find(L => L && L.type === 'spline' && (L.splineMode === 'path' || L.splineMode === 'trail'))
+            || Reg.stack.find(L => L && L.type === 'spline');
+        this.activeLayerId = Hero?.id || null;
+        if (Hero)
+        {
+            this.view3D.activeSplineLayerId = Hero.id;
+            this.view3D.selectedKnotIndex = 0;
+        }
         this.view3D.showGizmo = true;
-        EvaluateTerrainRegion(this.world, Reg, FloorRoad.id);
         Reg.meshDirty = true;
         this.map2D.invalidateRegionPreview(Reg.id);
         this.view3D.frameRegion(Reg);
@@ -2004,7 +1888,7 @@ class TerrainWorldStudioApp
         document.getElementById('pill-add-spline')?.addEventListener('click', () => this.addNew3DSplineLayer('grade', '3D Graded Spline Ramp'));
         document.getElementById('dock-new-spline-btn')?.addEventListener('click', () => this.addNew3DSplineLayer('grade', '3D Graded Spline Ramp'));
 
-        // Rock Studio 3.0 stage bar: canyon preset builder + path/trail/tunnel quick-add + drive link.
+        // Rock Studio 3.0 stage bar: workspace canyon terrain builder + path/trail/tunnel quick-add.
         document.getElementById('canyon3-build-btn')?.addEventListener('click', () =>
         {
             const Sel = document.getElementById('canyon3-preset-select');
@@ -2015,10 +1899,9 @@ class TerrainWorldStudioApp
             this.canyon3PresetId = e.target.value;
             this.canyon3Params = null;
             try { localStorage.setItem('frontier-canyon3-preset', e.target.value); } catch { /* private mode */ }
-            const DriveLink = document.getElementById('canyon3-drive-link');
-            if (DriveLink) DriveLink.href = `./CanyonStudio3D.html?preset=${e.target.value}`;
             if (this.inspectorTab === 'canyon3') this.rebuildInspector();
         });
+        document.getElementById('canyon3-open-rock2-btn')?.addEventListener('click', () => this.setWorkspaceMode('rock2'));
         document.getElementById('canyon3-add-path-btn')?.addEventListener('click', () => this.addNew3DSplineLayer('path', 'Drivable Vehicle Path'));
         document.getElementById('canyon3-add-trail-btn')?.addEventListener('click', () => this.addNew3DSplineLayer('trail', 'Animal Trail'));
         document.getElementById('canyon3-add-tunnel-btn')?.addEventListener('click', () => this.addNew3DSplineLayer('tunnel', '3D Mountain Tunnel Bore'));
@@ -2274,9 +2157,11 @@ class TerrainWorldStudioApp
             this.pushUndoSnapshot();
             this._clearAutosave();
             SeedThreeDemoTerrains(this.world);
+            SeedCanyonTerrains(this.world);
             for (const R of this.world.regions) R.meshDirty = true;
             this.map2D.activeMaskLayerId = this.world.maskLayers[0]?.id || null;
-            this._setRegionSelection(this.world.regions[0].id, [this.world.regions[0].id]);
+            const CanyonReg = this.world.getRegion('terrain-canyon-grand') || this.world.regions[0];
+            this._setRegionSelection(CanyonReg.id, [CanyonReg.id]);
             this.map2D.invalidateMaskCache();
             this._syncOceanUI();
             this.map2D.frameAllRegions();
@@ -3727,7 +3612,7 @@ class TerrainWorldStudioApp
 
         // Rock Studio 3.0 traversability card (paths, trails, tunnels, canyon benches)
         const Mode3 = SplineLayer.splineMode;
-        if (Mode3 === 'path' || Mode3 === 'trail' || Mode3 === 'tunnel' || Mode3 === 'canyon')
+        if (Mode3 === 'path' || Mode3 === 'trail' || Mode3 === 'tunnel')
         {
             const TravGroup = MakePropertyGroup('Rock Studio 3.0 · Traversability', 'Spline', 'DRIVE/WALK', true,
                 'Exported in Region.runtime.traversablePaths / .tunnels for the vehicle + animal runtimes.');
@@ -3767,11 +3652,6 @@ class TerrainWorldStudioApp
                 const FloorNote = MakeEl('p', 'property-hint', 'Knot Y is the bore centreline: floor = Y − 0.38 × arch height, crown = Y + arch height. The baked mesh includes the flat floor ribbon + portal frames.');
                 TravGroup.Body.appendChild(FloorNote);
             }
-            if (Mode3 === 'canyon')
-            {
-                TravGroup.Body.appendChild(MakeSliderPillRow('Strata Beds (cliff-bench)', 1, 10, 1, Number(SplineLayer.strataSteps) || 6, 0, 'beds', V => { SplineLayer.strataSteps = V; TriggerSpline(); }));
-                TravGroup.Body.appendChild(MakeSliderPillRow('Talus Apron Fraction', 0.04, 0.45, 0.01, Number(SplineLayer.talusFrac) || 0.2, 2, 't', V => { SplineLayer.talusFrac = V; TriggerSpline(); }));
-            }
             Content.appendChild(TravGroup.Group);
         }
     }
@@ -3781,10 +3661,10 @@ class TerrainWorldStudioApp
     --------------------------------------------------------------------------------------------------------------------------------------*/
     _buildCanyonStudio3Tab(Content, Region)
     {
-        const Preset = GetCanyon3Preset(this.canyon3PresetId);
-        const Params = this._canyon3GetParams(Preset);
+        const Recipe = GetCanyonWorkspaceRecipe(this.canyon3PresetId);
+        const Params = this._canyon3GetParams(Recipe);
         const CanyonLayer = Region.stack.find(L => L && L.enabled !== false && L.type === 'landform_primitive' && L.canyon3PresetId)
-            || Region.stack.find(L => L && L.enabled !== false && L.type === 'landform_primitive' && (L.archetype === 'canyons' || L.archetype === 'slot_canyon'));
+            || Region.stack.find(L => L && L.enabled !== false && L.type === 'landform_primitive' && (L.archetype === 'canyons' || L.archetype === 'slot_canyon' || L.archetype === 'flat_mesa'));
         const RoadLayers = Region.stack.filter(L => L && L.enabled !== false && L.type === 'spline' && L.splineMode === 'path');
         const TrailLayers = Region.stack.filter(L => L && L.enabled !== false && L.type === 'spline' && L.splineMode === 'trail');
         const TunnelLayers = Region.stack.filter(L => L && L.enabled !== false && L.type === 'spline' && L.splineMode === 'tunnel');
@@ -3799,34 +3679,33 @@ class TerrainWorldStudioApp
         if (TrailLayers[0]) { Params.trailWidth = TrailLayers[0].width; Params.trailGradePct = (Number(TrailLayers[0].maxGrade) || 0.30) * 100; }
         if (TunnelLayers[0]) { Params.tunnelWidth = TunnelLayers[0].width; Params.tunnelClearanceM = TunnelClearanceFromAmount(Number(TunnelLayers[0].amount) || 18); }
 
-        // Preset builder card
-        const PresetGroup = MakePropertyGroup('Rock Studio 3.0 · Canyon Preset', 'Mountain', '3.0', true, Preset.desc);
-        PresetGroup.Body.appendChild(MakeSelectRow('Canyon Preset', CANYON3_PRESETS.map(P => [P.name, P.id]), Preset.id, Val =>
+        // Recipe card: rebuilds the dedicated Terrain 04/05 stack from workspace layer types only.
+        const PresetGroup = MakePropertyGroup('Rock Studio 3.0 · Workspace Canyon Terrain', 'Mountain', '3.0', true,
+            'Built only from workspace layers: canyons / flat_mesa / slot_canyon landforms, river + path + trail + tunnel splines, Pure-SDF rock formations, stratigraphic + erosion-sim layers.');
+        PresetGroup.Body.appendChild(MakeSelectRow('Canyon Recipe', Object.values(CANYON_WORKSPACE_RECIPES).map(P => [P.name, P.id]), Recipe.id, Val =>
         {
             this.canyon3PresetId = Val;
             this.canyon3Params = null;
             try { localStorage.setItem('frontier-canyon3-preset', Val); } catch { /* private mode */ }
             const Sel = document.getElementById('canyon3-preset-select');
             if (Sel) Sel.value = Val;
-            const DriveLink = document.getElementById('canyon3-drive-link');
-            if (DriveLink) DriveLink.href = `./CanyonStudio3D.html?preset=${Val}`;
             this.rebuildInspector();
         }));
         const BtnRow1 = MakeEl('div', 'studio-btn-row');
-        const BtnBuild = MakeEl('button', 'button export-button', 'Build Canyon + Roads + Trail + Tunnel');
+        const BtnBuild = MakeEl('button', 'button export-button', 'Rebuild Canyon Terrain Stack');
         BtnBuild.type = 'button';
-        BtnBuild.addEventListener('click', () => this.applyCanyonStudio3Preset(Preset.id));
-        const BtnDrive = MakeEl('a', 'button', '▶ Drive / Walk It');
-        BtnDrive.href = `./CanyonStudio3D.html?preset=${Preset.id}`;
-        BtnDrive.target = '_blank';
-        BtnDrive.style.textDecoration = 'none';
-        BtnRow1.append(BtnBuild, BtnDrive);
+        BtnBuild.addEventListener('click', () => this.applyCanyonStudio3Preset(Recipe.id));
+        const BtnRock2 = MakeEl('button', 'button', 'Rock Formation 2.0 ↗');
+        BtnRock2.type = 'button';
+        BtnRock2.title = 'Open the Rock Formation 2.0 workspace (cliff-spline / boulder / talus stacks)';
+        BtnRock2.addEventListener('click', () => this.setWorkspaceMode('rock2'));
+        BtnRow1.append(BtnBuild, BtnRock2);
         PresetGroup.Body.appendChild(BtnRow1);
         Content.appendChild(PresetGroup.Group);
 
-        // Canyon morphology sliders (live on the built canyon layer when present)
-        const CanyonGroup = MakePropertyGroup('Canyon Morphology · Cliff-Bench Strata', 'Mountain', 'GEOLOGY', true,
-            CanyonLayer ? 'Live-driving the built canyon layer below.' : 'Build the preset first — sliders are stored and applied on build.');
+        // Canyon morphology sliders (live on the built canyon landform layer when present)
+        const CanyonGroup = MakePropertyGroup(Recipe.kind === 'slot' ? 'Slot Plateau Morphology' : 'Canyon Morphology · Cliff-Bench Strata', 'Mountain', 'GEOLOGY', true,
+            CanyonLayer ? 'Live-driving the built canyon landform layer below.' : 'Build the recipe first — sliders are stored and applied on build.');
         const CanyonSlider = (Label, Min, Max, Step, KeyName, Dec, Unit) =>
         {
             CanyonGroup.Body.appendChild(MakeSliderPillRow(Label, Min, Max, Step, Number(Params[KeyName]) || Min, Dec, Unit, V =>
@@ -3835,17 +3714,25 @@ class TerrainWorldStudioApp
                 if (CanyonLayer) { CanyonLayer[KeyName] = V; Trigger(); }
             }));
         };
-        CanyonSlider('Canyon Depth (rim relief)', 60, 420, 2, 'heightM', 0, 'm');
-        CanyonSlider('Strata Beds (hard risers)', 1, 10, 1, 'strataSteps', 0, 'beds');
-        CanyonSlider('Floor Width Fraction', 0.06, 0.55, 0.01, 'flatFloor', 2, 't');
-        CanyonSlider('Meander Amplitude', 0.03, 0.85, 0.01, 'meanderAmp', 2, 'w');
-        CanyonSlider('Wall Fluting', 0.0, 1.0, 0.02, 'fluteDepth', 2, 'w');
-        CanyonSlider('Wall Overhang (3D cavity)', 0.0, 1.0, 0.02, 'wallOverhang', 2, 'w');
+        if (Recipe.kind === 'slot')
+        {
+            CanyonSlider('Plateau Height', 80, 320, 2, 'heightM', 0, 'm');
+            CanyonSlider('Strata Beds (cliff ledges)', 1, 10, 1, 'strataSteps', 0, 'beds');
+        }
+        else
+        {
+            CanyonSlider('Canyon Depth (rim relief)', 60, 420, 2, 'heightM', 0, 'm');
+            CanyonSlider('Strata Beds (hard risers)', 1, 10, 1, 'strataSteps', 0, 'beds');
+            CanyonSlider('Floor Width Fraction', 0.06, 0.55, 0.01, 'flatFloor', 2, 't');
+            CanyonSlider('Meander Amplitude', 0.03, 0.85, 0.01, 'meanderAmp', 2, 'w');
+            CanyonSlider('Wall Fluting', 0.0, 1.0, 0.02, 'fluteDepth', 2, 'w');
+            CanyonSlider('Wall Overhang (3D cavity)', 0.0, 1.0, 0.02, 'wallOverhang', 2, 'w');
+        }
         Content.appendChild(CanyonGroup.Group);
 
         // Paths card (vehicle roads + animal trails, live on built layers)
         const PathGroup = MakePropertyGroup('Paths · Player Vehicles + Animals', 'Spline', 'MAX-GRADE', true,
-            'Profiles are grade-clamped at evaluation: roads stay ≤ slider %, trails hug the ground within their % — always traversable.');
+            'Profiles are grade-clamped at evaluation: roads stay ≤ slider %, trails hug the ground within their %.');
         PathGroup.Body.appendChild(MakeSliderPillRow('Vehicle Road Corridor', 12, 90, 1, Params.roadWidth, 0, 'm', V =>
         {
             Params.roadWidth = V;
@@ -3884,26 +3771,29 @@ class TerrainWorldStudioApp
         PathGroup.Body.appendChild(BtnRow2);
         Content.appendChild(PathGroup.Group);
 
-        // Tunnel card
-        const TunnelGroup = MakePropertyGroup('Tunnel Bore · Rim Spur', 'Arch', 'BORE', true,
-            'Volumetric arched bore with flat graded floor (6%) + portal frames in baked mesh/OBJ.');
-        TunnelGroup.Body.appendChild(MakeSliderPillRow('Bore Width', 10, 110, 1, Params.tunnelWidth, 0, 'm', V =>
+        // Tunnel card (grand recipes only — the slot is genuinely too narrow to bore)
+        if (Recipe.tunnel)
         {
-            Params.tunnelWidth = V;
-            for (const L of TunnelLayers) L.width = V;
-            Trigger();
-        }));
-        TunnelGroup.Body.appendChild(MakeSliderPillRow('Bore Clearance', 6, 70, 1, Params.tunnelClearanceM, 1, 'm', V =>
-        {
-            Params.tunnelClearanceM = V;
-            for (const L of TunnelLayers) L.amount = TunnelAmountFromClearance(V);
-            Trigger();
-        }));
-        Content.appendChild(TunnelGroup.Group);
+            const TunnelGroup = MakePropertyGroup('Tunnel Bore · Rim Mesa', 'Arch', 'BORE', true,
+                'Workspace volumetric tunnel spline: arched bore, flat floor at knot Y − 0.38 × amount, crown at knot Y + amount.');
+            TunnelGroup.Body.appendChild(MakeSliderPillRow('Bore Width', 10, 110, 1, Params.tunnelWidth, 0, 'm', V =>
+            {
+                Params.tunnelWidth = V;
+                for (const L of TunnelLayers) L.width = V;
+                Trigger();
+            }));
+            TunnelGroup.Body.appendChild(MakeSliderPillRow('Bore Clearance', 6, 70, 1, Params.tunnelClearanceM, 1, 'm', V =>
+            {
+                Params.tunnelClearanceM = V;
+                for (const L of TunnelLayers) L.amount = TunnelAmountFromClearance(V);
+                Trigger();
+            }));
+            Content.appendChild(TunnelGroup.Group);
+        }
 
         // Live traversable-data readout from the evaluated runtime
         const DataGroup = MakePropertyGroup('Traversable Data · Runtime Export', 'Spline', 'EXPORT', true,
-            'Region.runtime — streamed to CanyonStudio3D and saved into project JSON / OBJ exports.');
+            'Region.runtime — serialised into project JSON / OBJ exports for vehicle + animal runtimes.');
         const Rt = Region.runtime;
         const AddDataRow = (Badge, Main, Pill) =>
         {
@@ -3922,7 +3812,7 @@ class TerrainWorldStudioApp
                     `${(P.maxAbsGrade * 100).toFixed(1)}%`);
             }
         }
-        else AddDataRow('—', 'No path/trail layers yet — build the preset or press + Vehicle Path.', '');
+        else AddDataRow('—', 'No path/trail layers yet — build the recipe or press + Vehicle Path.', '');
         if (Rt && Rt.tunnels && Rt.tunnels.length)
         {
             for (const T of Rt.tunnels)

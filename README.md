@@ -1,41 +1,42 @@
-# Frontier — Terrain Editor · Rock Studio 3.0
+# Frontier-1
 
-Continued from [`egoistinbox-hue/Frontier` branch `arena/f490d972-frontier`](https://github.com/egoistinbox-hue/Frontier/tree/arena%2Ff490d972-frontier)
-(commit `40ba7d78`), cloned into this repository, and extended with
-**Rock Studio 3.0**: realistic stratified canyons, drivable vehicle paths,
-animal trails/switchbacks, and tunnel bores — in both the SDF Terrain Editor
-and a playable 3D canyon scene.
+Experimental SDF terrain tooling cloned from
+`egoistinbox-hue/Frontier` (branch `arena/f490d972-frontier`), extended with
+**Rock Studio 3.0 — workspace-native canyons**.
 
-> **Clone scope:** the source branch is 619 MB / 3,955 files, most of it binary
-> StudioKit previews (GLB/PNG/.bin). This repo clones the working source for
-> the terrain workspace verbatim — `Experimental/TerrainWorldEditor/` (the
-> 3D Landscape + Rock Studio editor, its RockCliff SDF engine, simulation and
-> proof sheets) and `Experimental/UtahCliffs/` (the earlier drivable-cliff
-> level it builds on) — so the new work sits directly on the real tools
-> instead of a rewrite. The remaining binary-heavy trees of the source repo
-> were intentionally not copied; fetch them from the link above if needed.
+## Terrain World Editor + Rock Studio 3.0
 
-## Open it
+`Experimental/TerrainWorldEditor/` — the full SDF terrain workspace:
+2D mask painting, 3D spline sculpting, landform primitives, Pure-SDF rock
+formations, erosion/weathering sims, OBJ/STL export.
 
-```bash
-python3 -m http.server 8124 --bind 0.0.0.0   # from repo root
+Rock Studio 3.0 builds realistic stratified canyons **with the workspace's
+own tools** (no separate terrain generator):
+
+- **Terrain 04 · Grand Canyon** (`grand-canyon` / `zion-canyon` / `box-mesa`
+  recipes): `canyons` landform cliff-bench strata system, rim mesas, slot
+  tributary, traced river, canyon-floor road, riverbank animal trail,
+  switchback climb, rim roads, and a volumetric **tunnel bore** through the
+  south rim mesa.
+- **Terrain 05 · Slot Canyon**: plateau + volumetric slot canyon with 3D
+  overhangs, wash river, floor trail, natural-bridge arch.
+- Paths are **grade-clamped** (roads ≤ 12 %, trails ≤ 30 %) and exported as
+  `Region.runtime.traversablePaths` / `tunnels` for player vehicles and
+  animal agents.
+
+Open `Experimental/TerrainWorldEditor/index.html` (or serve the repo root
+with any static server), pick a recipe in the **Rock Studio 3.0** stage bar
+and press **Rebuild Canyon Terrain**. See
+`Experimental/TerrainWorldEditor/CANYON_STUDIO_3.md` for the full write-up.
+
+## UtahCliffs reference demo
+
+`Experimental/UtahCliffs/` — three.js cliff-drive demo (vehicle physics +
+terrain) kept as a reference for driving the exported canyon paths.
+
+## Validation
+
+```sh
+node Experimental/TerrainWorldEditor/CanyonWorkspaceValidation.mjs
+node Experimental/TerrainWorldEditor/TerrainWorldValidation.mjs
 ```
-
-- `/` — landing page with links
-- `/Experimental/TerrainWorldEditor/` — **Terrain Editor / Rock Studio 3.0**
-  (3D Landscape workspace → *Canyon 3.0* stage bar → pick a preset →
-  *Build Canyon + Roads + Trail + Tunnel*; inspector tab *Canyon 3.0* for
-  live geology/path/tunnel sliders)
-- `/Experimental/TerrainWorldEditor/CanyonStudio3D.html?preset=grand-canyon`
-  — **playable canyon**: drive the graded roads (WASD), take the tunnel,
-  watch animals walk the trails (`C` cycles vehicle → animal → orbit cameras;
-  presets: `grand-canyon`, `slot-canyon`, `zion-canyon`, `box-mesa`)
-
-## Verify
-
-```bash
-node Experimental/TerrainWorldEditor/CanyonStudio3Validation.mjs   # Studio 3.0 checks
-node Experimental/TerrainWorldEditor/TerrainWorldValidation.mjs    # original 45 editor suites
-```
-
-Full design/data-contract notes: [`Experimental/TerrainWorldEditor/CANYON_STUDIO_3.md`](Experimental/TerrainWorldEditor/CANYON_STUDIO_3.md).
