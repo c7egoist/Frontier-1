@@ -63,5 +63,5 @@ tests/rock-studio-3.test.mjs
   evaluates+meshes the demo (incl. volumetric bricks), exports its network.
 ```
 
-Utah Cliffs (`Experimental/UtahCliffs`) is restored exactly as cloned — it
-is the author's separate low-poly prototype, not part of Studio 3.0.
+Utah Cliffs (`Experimental/UtahCliffs`, `python3 serve.py`) is the separate
+playable proof of the same canyon/paths/tunnels/formations systems.

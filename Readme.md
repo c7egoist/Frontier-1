@@ -17,7 +17,7 @@ separate terrain generators.
 | Path | What |
 |---|---|
 | `Experimental/TerrainWorldEditor/` | **SDF Terrain Studio** — 3D Landscape + Rock Formation workspaces with the **Studio 3.0** tab. The Grand Canyon demo region (Terrain 02) ships pre-composed from native layers. See `ROCK_STUDIO_3.md` in that folder. |
-| `Experimental/UtahCliffs/` | The author's separate low-poly Utah cliff prototype, cloned unmodified. |
+| `Experimental/UtahCliffs/` | Playable Utah cliffs (`python3 serve.py`, port 8126) with the generated canyon, Serpent Tunnel, trails/bison and rock formations. |
 
 > **Provenance note:** the source branch is a ~619 MB / 3,955-file engine
 > tree (mostly binary `.glb/.png/.bin/.solidarc` assets). This repo clones

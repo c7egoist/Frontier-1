@@ -3,8 +3,9 @@
 //   printf '{ "name":"three", "version":"0.160.0", "type":"module", "main":"three.module.min.js", "exports":{".":"./three.module.min.js"} }' > node_modules/three/package.json
 //   node tests/logic.test.mjs
 import {
-  MESAS, ROUTES, BRIDGE, GRAND_ARCH, CHECKPOINTS,
-  surfaceHeight, surfaceAt, deckHeightAt, roadAt,
+  MESAS, ROUTES, BRIDGE, GRAND_ARCH, CHECKPOINTS, TUNNELS, FORMATIONS,
+  surfaceHeight, surfaceAt, deckHeightAt, roadAt, mesaHeight,
+  canyonAt, tunnelAt, tunnelClearanceM, serpentTunnelRuns,
 } from '../src/Terrain.js';
 
 let fail = 0;
@@ -99,6 +100,61 @@ for (const cp of CHECKPOINTS) {
 {
   const road = roadAt(-265, 265);
   check(road && road.d < road.w / 2, 'spawn is on the Canyon Approach road');
+}
+
+// ── Studio 3.0: realistic canyon (terraced walls, talus, wash floor) ────────
+{
+  const floorPt = [-60, 360];            // on the main canyon centreline
+  const rimPt = [-60, 360 - 115];        // u≈1.2 — on the raised rim bench
+  const floorH = surfaceHeight(...floorPt);
+  const rimH = surfaceHeight(...rimPt);
+  check(rimH - floorH > 7, `realistic canyon: rim bench ${rimH.toFixed(1)} m stands ${(rimH - floorH).toFixed(1)} m above the wash floor ${floorH.toFixed(1)} m`);
+  check(canyonAt(...floorPt).inChannel, 'canyon centreline reads as wash channel');
+  check(canyonAt(...rimPt).depthBelowRim < 0.5, 'rim point is at rim level (offset ≈ 0)');
+  // Terraced wall: mid-wall height sits between floor and rim (ledges, not a ramp spike).
+  const midH = surfaceHeight(-60, 360 - 62);
+  check(midH > floorH + 1.5 && midH < rimH - 2, `terraced wall mid-height ${midH.toFixed(1)} m between floor and rim`);
+  check(canyonAt(30, 240).inChannel, 'slot tributary channel climbs the Serpent flank');
+}
+
+// ── Studio 3.0: paths — roads vehicles drive, trails animals walk ───────────
+{
+  const trails = ROUTES.filter((r) => r.kind === 'trail');
+  check(trails.length >= 3, `animal trail network present (${trails.length} trails)`);
+  check(trails.every((r) => r.width <= 4), 'trails are narrow animal tread (≤ 4 m)');
+  const tunRoad = ROUTES.find((r) => r.kind === 'tunnel-road');
+  check(!!tunRoad, 'tunnel-road path exists for vehicles + animals');
+  const floorTrail = trails.find((r) => r.id === 'canyon-floor-trail');
+  const can = canyonAt(floorTrail.pts[2][0], floorTrail.pts[2][1]);
+  check(can.inChannel || can.u < 1, 'canyon floor trail follows the wash');
+  check(roadAt(-60, 345).kind === 'trail', 'path sampler reports trail kind/grip at the wash');
+  check(roadAt(-30, 224).kind === 'tunnel-road', 'path sampler reports tunnel-road at the bore');
+}
+
+// ── Studio 3.0: tunnels — bore through the mesa + arch tunnel on approach ───
+{
+  for (const tun of TUNNELS) {
+    check(tunnelClearanceM(tun) > 4.2, `${tun.name}: clearance ${tunnelClearanceM(tun).toFixed(1)} m fits vehicles`);
+  }
+  const runs = serpentTunnelRuns();
+  check(runs.length >= 1 && runs[0].pts.length >= 3, 'Serpent Tunnel has a buried bore run inside the mesa');
+  // Mid-bore point: mesa covers the road by >5 m, sampler says "inside the bore".
+  const mid = runs[0].pts[Math.floor(runs[0].pts.length / 2)];
+  check(mesaHeight(mid[0], mid[1]) - surfaceHeight(mid[0], mid[1]) > 4,
+    `bore mid-point buried ${ (mesaHeight(mid[0], mid[1]) - surfaceHeight(mid[0], mid[1])).toFixed(1)} m under Serpent Mesa`);
+  check(tunnelAt(mid[0], mid[1])?.id === 'serpent-tunnel', 'tunnelAt identifies the Serpent bore interior');
+  check(tunnelAt(-183, 251)?.id === 'approach-tunnel', 'tunnelAt identifies the Canyon Mouth arch tunnel');
+  // Drive the tunnel road end-to-end: continuous surface, no step > 1.6 m.
+  const pts = sampleLine(route('serpent-tunnel').pts.map(([x, z]) => [x, z]));
+  let y = surfaceHeight(pts[0][0], pts[0][1]), maxStep = 0;
+  for (const [x, z] of pts) { const g = surfaceHeight(x, z); maxStep = Math.max(maxStep, Math.abs(g - y)); y = g; }
+  check(maxStep < 1.6, `tunnel road is one continuous drive through the mesa (max step ${maxStep.toFixed(2)} m)`);
+}
+
+// ── Studio 3.0: rock formations stand clear of every path ───────────────────
+for (const F of FORMATIONS) {
+  const road = roadAt(F.x, F.z);
+  check(!road || road.d > road.w / 2 + 2, `formation ${F.type} at (${F.x},${F.z}) is off the paths`);
 }
 
 console.log(fail ? `\n${fail} FAILURES` : '\nALL PASSED');

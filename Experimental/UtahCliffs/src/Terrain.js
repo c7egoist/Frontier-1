@@ -8,6 +8,15 @@
 //   floor and drives UNDER the Grand Arch on the way home.
 //
 // LOW-POLY MODELLING METHOD:
+//   Studio 3.0 additions (same systems as the Terrain Editor's Rock Studio
+//   3.0 tab): a REALISTIC CANYON (terraced strata walls + talus + wash floor
+//   carved across the southern bench, with a slot tributary), ROCK
+//   FORMATIONS (fin wall, balanced rock, mushroom, spires, slot walls),
+//   shared PATHS (roads vehicles drive + narrow trails bison herds walk),
+//   and TUNNELS — the Serpent Tunnel bores through Serpent Mesa itself and
+//   the Canyon Mouth arch tunnel carries the approach road through a rock
+//   fin. Tunnel floors are the road ribbons underneath real rock roofs.
+//
 //   One analytic heightfield H(x,z) = max(canyon floor + mesa plateaus,
 //   road ribbons). The terrain mesh is a displaced, XZ-jittered grid with
 //   flat shading and height/slope/road vertex colours (strata bands), so the
@@ -65,7 +74,77 @@ export const ROUTES = [
   // …lower branch: dives UNDER the bridge deck, switchbacks to the floor.
   { id: 'y-lower', name: 'Y-Lower · Underpass', width: 8, pts: [[195, -95, 30], [158, -128, 22], [205, -165, 14], [252, -186, 8], [298, -152, 4], [330, -90, 3], [312, -40, 3], [300, -10, 3]] },
   { id: 'home-run', name: 'Grand Arch Home Run', width: 10, pts: [[300, -10, 3], [200, 60, 2], [92, 108, 2], [-30, 170, 2], [-140, 215, 2], [-265, 265, 2]] },
+  // ── Studio 3.0: tunnel road (the shortcut THROUGH Serpent Mesa) ──
+  { id: 'serpent-tunnel', name: 'Serpent Tunnel Road', kind: 'tunnel-road', width: 8, pts: [[-95, 235, 3], [-55, 228, 6], [-15, 222, 10], [10, 218, 14], [30, 215, 17]] },
+  // ── Studio 3.0: animal trails (narrow, gentle — herds walk these; vehicles may too) ──
+  { id: 'canyon-floor-trail', name: 'Canyon Floor Trail', kind: 'trail', width: 3.2, pts: [[-400, 360, 1], [-220, 325, 1], [-60, 345, 1], [160, 310, 1], [400, 280, 1]] },
+  { id: 'canyon-rim-trail', name: 'Canyon Rim Trail', kind: 'trail', width: 3.2, pts: [[-380, 300, 10], [-200, 268, 10], [0, 282, 10], [180, 248, 10], [360, 298, 10]] },
+  { id: 'serpent-summit-trail', name: 'Serpent Summit Trail', kind: 'trail', width: 3.2, pts: [[38, 208, 17], [28, 150, 19], [14, 80, 21], [2, 20, 23], [-10, -5, 24]] },
 ];
+
+// ── Studio 3.0: realistic canyon (terraced strata walls, talus, wash) ───────
+// Main canyon meanders across the southern bench; a slot tributary climbs
+// the Serpent Mesa flank. Rim bench is RAISED first, then the terraced
+// channel is carved below it — a real incised canyon, not a painted stripe.
+export const CANYON = {
+  pts: [[-440, 385], [-260, 335], [-60, 360], [160, 320], [330, 285], [450, 330]],
+  halfW: 95, rimH: 12, depth: 13.5, floorHalfFrac: 0.18, strataSteps: 5,
+};
+export const TRIBUTARY = {
+  pts: [[-60, 360], [-22, 298], [28, 238], [52, 182]],
+  halfW: 36, rimH: 6, depth: 11, floorHalfFrac: 0.10, strataSteps: 6,
+};
+
+function distToPolyline(x, z, pts) {
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz;
+    const tt = L2 ? clamp(((x - ax) * dx + (z - az) * dz) / L2, 0, 1) : 0;
+    best = Math.min(best, Math.hypot(x - (ax + dx * tt), z - (az + dz * tt)));
+  }
+  return best;
+}
+
+// Terraced wall offset ≤ 0 (rim 0 → floor −depth): flat wash, talus apron,
+// then quantised cliff/bench strata ledges — the CanyonProfile algorithm.
+function canyonWallOffset(d, spec) {
+  const u = d / spec.halfW;
+  if (u >= 1.18) return 0;
+  const floorU = spec.floorHalfFrac;
+  if (u <= floorU) return -spec.depth;
+  const talusTopU = floorU + 0.15;
+  if (u <= talusTopU) {
+    const tt = (u - floorU) / (talusTopU - floorU);
+    return -spec.depth + Math.pow(tt, 1.65) * 0.16 * spec.depth;
+  }
+  const tt = clamp((u - talusTopU) / (1 - talusTopU), 0, 1);
+  const steps = spec.strataSteps;
+  const q = Math.floor(tt * steps) / steps;
+  const terr = tt * 0.35 + q * 0.65 + (tt - q) * 0.10;
+  let off = -spec.depth + 0.16 * spec.depth + terr * spec.depth * 0.84;
+  if (u > 1) off *= 1 - sstep((u - 1) / 0.18);
+  return Math.max(-spec.depth, Math.min(0, off));
+}
+
+function applyCanyon(x, z, ground, spec) {
+  const d = distToPolyline(x, z, spec.pts);
+  const u = d / spec.halfW;
+  if (u >= 1.7) return ground;
+  const benchT = sstep(clamp((1.7 - u) / 0.7, 0, 1));       // raised rim bench
+  const off = canyonWallOffset(d, spec);                    // ≤0 channel
+  return Math.max(0.35, ground + spec.rimH * benchT + off);
+}
+
+// Nearest-canyon info for zone naming / colouring / tests.
+export function canyonAt(x, z) {
+  const dMain = distToPolyline(x, z, CANYON.pts);
+  const dTrib = distToPolyline(x, z, TRIBUTARY.pts);
+  const d = Math.min(dMain, dTrib);
+  const spec = dMain <= dTrib ? CANYON : TRIBUTARY;
+  const u = d / spec.halfW;
+  return { dist: d, u, depthBelowRim: -canyonWallOffset(d, spec), inChannel: u < 0.55, spec: dMain <= dTrib ? 'main' : 'tributary' };
+}
 
 // The bridge deck: the ONE surface above the heightfield (upper Y branch
 // crosses OVER the lower branch here). Lower road at the crossing is ~6 m,
@@ -101,9 +180,12 @@ function buildRoadIndex() {
       const n = Math.max(1, Math.ceil(len / 7));
       for (let s = 0; s < n; s++) {
         const t0 = s / n, t1 = (s + 1) / n;
+        const kind = route.kind || 'road';
         const sub = {
           ax: lerp(ax, bx, t0), az: lerp(az, bz, t0), bx: lerp(ax, bx, t1), bz: lerp(az, bz, t1),
           ha: lerp(ha, hb, t0), hb: lerp(ha, hb, t1), w: route.width, route: route.id,
+          kind, surface: route.surface || (kind === 'trail' ? 'animal-trail' : kind === 'tunnel-road' ? 'paved-tunnel' : 'dirt-road'),
+          grip: route.grip ?? (kind === 'trail' ? 6.0 : kind === 'tunnel-road' ? 9.5 : 8.5),
         };
         SUBS.push(sub);
         const minGx = Math.floor((Math.min(sub.ax, sub.bx) - 14) / CELL), maxGx = Math.floor((Math.max(sub.ax, sub.bx) + 14) / CELL);
@@ -125,7 +207,7 @@ function distToSub(x, z, s) {
   let t = L2 ? ((x - s.ax) * dx + (z - s.az) * dz) / L2 : 0;
   t = clamp(t, 0, 1);
   const px = s.ax + dx * t, pz = s.az + dz * t;
-  return { d: Math.hypot(x - px, z - pz), h: lerp(s.ha, s.hb, t), route: s.route, w: s.w };
+  return { d: Math.hypot(x - px, z - pz), h: lerp(s.ha, s.hb, t), route: s.route, w: s.w, kind: s.kind, surface: s.surface, grip: s.grip };
 }
 
 // Nearest road ribbon: { d, h (centreline height), w, route } or null.
@@ -172,7 +254,8 @@ export function floorHeight(x, z) {
 // where it crosses a mesa flank it becomes a cut bench. This is what makes
 // cliff-top roads readable and drivable at speed.
 export function surfaceHeight(x, z) {
-  const ground = floorHeight(x, z) + mesaHeight(x, z);
+  let ground = floorHeight(x, z) + mesaHeight(x, z);
+  ground = applyCanyon(x, z, applyCanyon(x, z, ground, CANYON), TRIBUTARY);
   const road = roadAt(x, z);
   if (!road) return ground;
   const half = road.w / 2, skirt = 9;
@@ -205,8 +288,68 @@ export function surfaceAt(x, z, refY = 0) {
   return best === -Infinity ? Math.min(ground, deck) : best;
 }
 
+// ── Studio 3.0: tunnels ──────────────────────────────────────────────────────
+// A tunnel is a rock roof over a road ribbon: the heightfield trench (the
+// road carve) IS the tunnel floor, an extruded arch-ring tube is the bore,
+// and portal rings mark both ends. Clearance = inner opening crown height
+// of buildArch's profile: springY (0.42h) + hole radius (0.27w).
+export const TUNNELS = [
+  { id: 'serpent-tunnel', name: 'Serpent Tunnel', route: 'serpent-tunnel', w: 11, h: 7.5 },
+  { id: 'approach-tunnel', name: 'Canyon Mouth Arch Tunnel', route: 'approach', w: 10, h: 6.5,
+    a: [-208, 257], b: [-158, 246], ha: 2, hb: 2.2 },
+];
+export function tunnelClearanceM(Tun) { return Tun.h * 0.42 + Tun.w * 0.27; }
+
+// Dense centreline of a route [(x,z,h)…] at ~4 m spacing (for tube building).
+function denseRoute(route, step = 4) {
+  const out = [];
+  for (let i = 1; i < route.pts.length; i++) {
+    const [ax, az, ha] = route.pts[i - 1], [bx, bz, hb] = route.pts[i];
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / step));
+    for (let s = 0; s < n; s++) { const tt = s / n; out.push([lerp(ax, bx, tt), lerp(az, bz, tt), lerp(ha, hb, tt)]); }
+  }
+  out.push(route.pts[route.pts.length - 1].slice());
+  return out;
+}
+
+// Sub-runs of the Serpent Tunnel road where the mesa buries it (cover > 5 m):
+// these get rock tube + portals; the open trench either side stays daylight.
+export function serpentTunnelRuns() {
+  const route = ROUTES.find((r) => r.id === 'serpent-tunnel');
+  const pts = denseRoute(route, 5);
+  const runs = [];
+  let cur = null;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az, ha] = pts[i - 1], [bx, bz, hb] = pts[i];
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2, mh = (ha + hb) / 2;
+    const buried = mesaHeight(mx, mz) - mh > 5.0;
+    if (buried) {
+      if (!cur) cur = { pts: [[ax, az, ha]] };
+      cur.pts.push([bx, bz, hb]);
+    } else if (cur) { runs.push(cur); cur = null; }
+  }
+  if (cur) runs.push(cur);
+  return runs;
+}
+
+export function tunnelAt(x, z) {
+  const road = roadAt(x, z);
+  if (road && road.route === 'serpent-tunnel' && road.d <= road.w / 2 + 1 && mesaHeight(x, z) > road.h + 4.5) {
+    return TUNNELS[0];
+  }
+  const T = TUNNELS[1];
+  const d = distToPolyline(x, z, [T.a, T.b]);
+  if (d <= T.w / 2 + 1) return T;
+  return null;
+}
+
 // Zone naming for the HUD: mesa / road / canyon.
 export function zoneAt(x, z) {
+  const tun = tunnelAt(x, z);
+  if (tun) return `${tun.name} · inside the bore`;
+  const can = canyonAt(x, z);
+  if (can.inChannel) return can.spec === 'tributary' ? 'Slot Tributary · wash floor' : 'Realistic Canyon · wash floor';
+  if (can.u < 1.25 && surfaceHeight(x, z) > 7) return 'Canyon Rim · terraced bench';
   for (const m of MESAS) {
     const dx = (x - m.x) / m.rx, dz = (z - m.z) / m.rz;
     if (dx * dx + dz * dz < 0.85 && surfaceHeight(x, z) > m.h * 0.55) return m.name;
@@ -240,7 +383,8 @@ export function buildTerrainMesh() {
     return s - Math.floor(s);
   };
   const c = new THREE.Color(), sand = new THREE.Color(0xcf9459), track = new THREE.Color(0xdbb47e),
-    trackEdge = new THREE.Color(0xc79a5e), steep = new THREE.Color(0x74401f);
+    trackEdge = new THREE.Color(0xc79a5e), steep = new THREE.Color(0x74401f),
+    wash = new THREE.Color(0xe6c896), pave = new THREE.Color(0x8a7a68);
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i), z = pos.getZ(i);
     // Low-poly jitter (deterministic): crisp facets, no smooth CG look.
@@ -257,9 +401,19 @@ export function buildTerrainMesh() {
     const road = roadAt(x, z);
     if (road) {
       const half = road.w / 2;
-      if (road.d <= half) c.lerp(track, 0.82);
-      else if (road.d <= half + 1.6) c.lerp(trackEdge, 0.5);
+      if (road.kind === 'trail') {
+        if (road.d <= half) c.lerp(track, 0.45);           // faint animal tread
+      } else if (road.kind === 'tunnel-road') {
+        if (road.d <= half) c.lerp(pave, 0.65); // paved tunnel floor
+        else if (road.d <= half + 1.6) c.lerp(trackEdge, 0.5);
+      } else {
+        if (road.d <= half) c.lerp(track, 0.82);
+        else if (road.d <= half + 1.6) c.lerp(trackEdge, 0.5);
+      }
     }
+    // Dry wash: pale sand ribbon along the canyon floor centreline.
+    const can = canyonAt(x, z);
+    if (can.u < (can.spec === 'main' ? 0.20 : 0.16)) c.lerp(wash, 0.55);
     const slope = Math.abs(surfaceHeight(x + 2.5, z) - h) + Math.abs(surfaceHeight(x, z + 2.5) - h);
     if (slope > 2.6) c.lerp(steep, clamp((slope - 2.6) / 5, 0, 0.55));
     const jitter = 0.94 + hash(x * 3.1, z * 2.7) * 0.12;
@@ -396,4 +550,179 @@ export function buildProps(scene) {
       scene.add(rock);
     }
   }
+}
+
+// ── Studio 3.0: tunnel construction (arch-ring tubes + portals over roads) ──
+export function buildTunnels(scene) {
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x9a5636, flatShading: true, roughness: 0.97 });
+  const portalMat = new THREE.MeshStandardMaterial({ color: 0xb4653a, flatShading: true, roughness: 0.95 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x6e3a1f, flatShading: true, roughness: 1 });
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xffc46b, emissive: 0xff9a3c, emissiveIntensity: 1.6 });
+  const group = new THREE.Group();
+  const clearance = (tun) => tun.h * 0.42 + tun.w * 0.27;
+
+  function tubeChunk(a, b, tun, mat, slab) {
+    const [ax, az, ha] = a, [bx, bz, hb] = b;
+    const len = Math.hypot(bx - ax, bz - az);
+    const ang = Math.atan2(bx - ax, bz - az);
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2, mh = (ha + hb) / 2;
+    const ring = buildArch({ w: tun.w, h: tun.h, depth: len + 0.9 }, mat);
+    ring.position.set(mx, mh - 0.35, mz);
+    ring.rotation.y = ang;
+    ring.rotation.x = -Math.atan2(hb - ha, len);
+    group.add(ring);
+    if (slab) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(tun.w + 1.6, 1.3, len + 1.2), mat);
+      cap.position.set(mx, mh + tun.h - 0.1, mz);
+      cap.rotation.y = ang; cap.rotation.x = ring.rotation.x;
+      cap.castShadow = true; cap.receiveShadow = true;
+      group.add(cap);
+    }
+    return { ang, mh, mx, mz };
+  }
+
+  function portal(pt, dirPt, tun) {
+    const ang = Math.atan2(dirPt[0] - pt[0], dirPt[1] - pt[1]);
+    const ring = buildArch({ w: tun.w + 2.4, h: tun.h + 1.7, depth: 2.6 }, portalMat);
+    ring.position.set(pt[0], pt[2] - 0.45, pt[1]);
+    ring.rotation.y = ang;
+    group.add(ring);
+    // Marker stones + amber portal lamps (visible at speed, day or bore-dark).
+    const px = Math.cos(ang), pz = -Math.sin(ang);
+    for (const s of [-1, 1]) {
+      const stone = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, 0.9), darkMat);
+      stone.position.set(pt[0] + px * s * (tun.w / 2 + 0.8), pt[2] + 0.55, pt[1] + pz * s * (tun.w / 2 + 0.8));
+      stone.castShadow = true;
+      group.add(stone);
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.42), lampMat);
+      lamp.position.set(pt[0] + px * s * (tun.w / 2 - 0.4), pt[2] + tun.h * 0.52, pt[1] + pz * s * (tun.w / 2 - 0.4));
+      group.add(lamp);
+    }
+  }
+
+  // 1) Serpent Tunnel: tubes over the buried runs of the tunnel road.
+  const tunS = TUNNELS[0];
+  for (const run of serpentTunnelRuns()) {
+    for (let i = 1; i < run.pts.length; i += 2) {
+      const a = run.pts[i - 1], b = run.pts[Math.min(i + 1, run.pts.length - 1)];
+      tubeChunk(a, b, tunS, rockMat, false);
+      // Crown lamp inside the bore every other chunk.
+      if ((i / 2) % 2 < 1) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.55), lampMat);
+        lamp.position.set((a[0] + b[0]) / 2, (a[2] + b[2]) / 2 + clearance(tunS) - 0.7, (a[1] + b[1]) / 2);
+        group.add(lamp);
+      }
+      if (i + 1 >= run.pts.length - 1) break;
+    }
+    portal(run.pts[0], run.pts[1], tunS);
+    portal(run.pts[run.pts.length - 1], run.pts[run.pts.length - 2], tunS);
+  }
+
+  // 2) Canyon Mouth arch tunnel: the approach road through a rock fin.
+  const tunA = TUNNELS[1];
+  const aPts = [];
+  for (let i = 0; i <= 4; i++) {
+    const tt = i / 4;
+    const x = lerp(tunA.a[0], tunA.b[0], tt), z = lerp(tunA.a[1], tunA.b[1], tt);
+    aPts.push([x, z, lerp(tunA.ha, tunA.hb, tt)]);
+  }
+  for (let i = 1; i < aPts.length; i++) tubeChunk(aPts[i - 1], aPts[i], tunA, rockMat, true);
+  portal(aPts[0], aPts[1], tunA);
+  portal(aPts[aPts.length - 1], aPts[aPts.length - 2], tunA);
+
+  scene.add(group);
+  return group;
+}
+
+// ── Studio 3.0: rock formations (low-poly placed meshes, kept off roads) ────
+export const FORMATIONS = [
+  { type: 'fin-wall', x: -150, z: -80, rotY: 0.8 },
+  { type: 'balanced', x: 165, z: 205, rotY: 0.4 },
+  { type: 'mushroom', x: -285, z: -175, rotY: 1.2 },
+  { type: 'spires', x: 255, z: -315, rotY: 0.2 },
+  { type: 'slot-walls', x: 105, z: -32, rotY: 0.5 },
+  { type: 'hoodoos', x: -60, z: 300, rotY: 0.9 },
+];
+
+export function buildRockFormations(scene) {
+  const mats = STRATA.map((hex) => new THREE.MeshStandardMaterial({ color: hex, flatShading: true, roughness: 0.97 }));
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x6e3a1f, flatShading: true, roughness: 1 });
+  const rand = makeRng(777);
+  const group = new THREE.Group();
+
+  for (const F of FORMATIONS) {
+    const baseY = surfaceHeight(F.x, F.z);
+    const g = new THREE.Group();
+    g.position.set(F.x, baseY, F.z);
+    g.rotation.y = F.rotY;
+
+    if (F.type === 'fin-wall') {
+      // Thin strata wall: chunky segments, crest rising then falling.
+      for (let i = 0; i < 7; i++) {
+        const hgt = 5.5 + Math.sin((i / 6) * Math.PI) * 5.5 + rand() * 0.8;
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(9.5, hgt, 2.4), mats[i % mats.length]);
+        seg.position.set(-27 + i * 9, hgt / 2 - 0.4, (rand() - 0.5) * 0.7);
+        seg.rotation.y = (rand() - 0.5) * 0.06;
+        seg.castShadow = true; seg.receiveShadow = true;
+        g.add(seg);
+      }
+    } else if (F.type === 'balanced') {
+      const ped = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 0), mats[1]);
+      ped.scale.set(1.2, 1.5, 1.2); ped.position.y = 1.4;
+      const boulder = new THREE.Mesh(new THREE.IcosahedronGeometry(2.7, 0), mats[3]);
+      boulder.scale.set(1.35, 0.95, 1.1);
+      boulder.position.set(0.8, 4.3, 0.3); boulder.rotation.set(0.4, 0.9, 0.25);
+      ped.castShadow = boulder.castShadow = true;
+      ped.receiveShadow = boulder.receiveShadow = true;
+      g.add(ped, boulder);
+    } else if (F.type === 'mushroom') {
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.9, 4.6, 7), mats[2]);
+      stem.position.y = 2.3;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 2.7, 1.7, 7), mats[4]);
+      cap.position.y = 5.4;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.9, 3.4), darkMat);
+      slab.position.y = 6.6; slab.rotation.y = 0.4;
+      for (const m of [stem, cap, slab]) { m.castShadow = true; m.receiveShadow = true; g.add(m); }
+    } else if (F.type === 'spires') {
+      for (const [ox, oz, hh, rr] of [[0, 0, 13, 2.2], [6, 3, 9, 1.6], [-5, 4, 7, 1.4]]) {
+        let y = 0, r = rr;
+        for (let i = 0; i < 4; i++) {
+          const lh = hh / 4;
+          const seg = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.72, r, lh, 7), mats[(i + 2) % mats.length]);
+          seg.position.set(ox, y + lh / 2, oz);
+          seg.rotation.y = rand() * 3;
+          seg.castShadow = true;
+          g.add(seg);
+          y += lh; r *= 0.72;
+        }
+      }
+    } else if (F.type === 'slot-walls') {
+      for (const s of [-1, 1]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(26, 8.5, 2.2), s < 0 ? mats[2] : mats[3]);
+        wall.position.set(0, 3.9, s * 3.6);
+        wall.rotation.y = s * 0.05;
+        wall.castShadow = true; wall.receiveShadow = true;
+        g.add(wall);
+      }
+    } else if (F.type === 'hoodoos') {
+      for (const [ox, oz, hh] of [[0, 0, 11], [7, -4, 8], [-6, 3, 6.5]]) {
+        let y = 0, r = 2.4;
+        for (let i = 0; i < 4; i++) {
+          const lh = hh / 4;
+          const seg = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.74, r, lh, 7), mats[(i + ox) % mats.length]);
+          seg.position.set(ox, y + lh / 2, oz);
+          seg.castShadow = true;
+          g.add(seg);
+          y += lh; r *= 0.75;
+        }
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.7, r * 1.3, 1.2, 7), darkMat);
+        cap.position.set(ox, y + 0.6, oz);
+        cap.castShadow = true;
+        g.add(cap);
+      }
+    }
+    group.add(g);
+  }
+  scene.add(group);
+  return group;
 }
