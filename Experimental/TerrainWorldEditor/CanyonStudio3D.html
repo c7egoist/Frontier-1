@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frontier — Rock Studio 3.0 · Drivable Canyon</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#1c0f08;
+    font-family:"Segoe UI", system-ui, sans-serif; color:#f5e6d3; }
+  #app { position:fixed; inset:0; }
+  canvas { display:block; }
+  .panel { position:fixed; z-index:10; background:rgba(24,12,6,.76); border:1px solid rgba(255,176,102,.38);
+    border-radius:10px; padding:10px 14px; backdrop-filter: blur(4px); }
+  #hud { top:14px; left:14px; min-width:238px; }
+  #hud h1 { font-size:15px; margin:0 0 2px; letter-spacing:.16em; color:#ffb066; }
+  #hud .sub { font-size:11px; color:#c9a071; margin-bottom:8px; letter-spacing:.1em; }
+  #hud .row { display:flex; justify-content:space-between; gap:18px; font-size:13px; margin:2px 0; }
+  #hud .row b { color:#fff; font-variant-numeric:tabular-nums; text-align:right; }
+  #hud .zone { color:#ffd9a8; font-weight:600; }
+  #hud .tunnel { color:#7dd7ff; font-weight:700; }
+  #presets { top:14px; right:14px; width:262px; font-size:12px; line-height:1.5; color:#e8cba4; }
+  #presets h2 { font-size:12px; margin:0 0 6px; letter-spacing:.18em; color:#ffb066; }
+  #presets .pbtns { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:7px; }
+  #presets a { color:#1c0f08; background:#ffb066; border-radius:20px; padding:3px 10px; font-size:11px;
+    font-weight:700; text-decoration:none; }
+  #presets a.alt { background:rgba(255,176,102,.18); color:#ffd9a8; border:1px solid rgba(255,176,102,.5); }
+  #presets a.active { background:#eff4cf; }
+  #minimapWrap { bottom:14px; right:14px; padding:8px; }
+  #minimapWrap .cap { font-size:10px; letter-spacing:.2em; color:#c9a071; text-align:center; margin-top:4px; }
+  #controls { bottom:14px; left:14px; font-size:12px; line-height:1.75; color:#e3c298; }
+  #controls b { color:#ffe9c9; background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.18);
+    border-radius:4px; padding:0 5px; font-weight:600; }
+  #loading { top:44%; left:50%; transform:translate(-50%,-50%); font-size:14px; letter-spacing:.22em; color:#ffb066; }
+  #badge { bottom:14px; left:50%; transform:translateX(-50%); font-size:11px; letter-spacing:.14em; color:#c9a071; padding:6px 14px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="hud" class="panel">
+  <h1>ROCK STUDIO 3.0</h1>
+  <div class="sub" id="hudPreset">DRIVABLE CANYON</div>
+  <div class="row"><span>Camera</span><b class="zone" id="hudCam">Chase Vehicle</b></div>
+  <div class="row"><span>Surface</span><b id="hudSurface">—</b></div>
+  <div class="row"><span>Grade</span><b id="hudGrade">0%</b></div>
+  <div class="row"><span>Altitude</span><b id="hudAlt">0 m</b></div>
+  <div class="row"><span>Speed</span><b id="hudSpeed">0 km/h</b></div>
+  <div class="row"><span>Location</span><b class="zone" id="hudZone">Canyon Floor</b></div>
+  <div class="row"><span>Wildlife</span><b id="hudAnimals">—</b></div>
+</div>
+
+<div id="presets" class="panel">
+  <h2>CANYON PRESETS</h2>
+  <div class="pbtns" id="presetBtns"></div>
+  <div id="presetDesc"></div>
+  <div style="margin-top:6px"><a class="alt" href="./index.html">⌂ Terrain Editor / Rock Studio</a></div>
+</div>
+
+<div id="minimapWrap" class="panel">
+  <canvas id="minimap" width="208" height="208"></canvas>
+  <div class="cap">CANYON NETWORK · N UP</div>
+</div>
+
+<div id="loading" class="panel">CARVING CANYON…</div>
+
+<div id="controls" class="panel">
+  <b>W A S D</b> / arrows — drive &nbsp; <b>Space</b> — handbrake<br>
+  <b>C</b> — camera: vehicle → animal → free orbit (drag) &nbsp; <b>R</b> — reset to spawn<br>
+  Drive the floor road, climb the switchback trail on foot cam, or take the rim tunnel.
+</div>
+
+<div id="badge" class="panel">ROCK STUDIO 3.0 · paths graded for vehicles &amp; animals · tunnels bored through rim spurs</div>
+
+<script type="importmap">
+{ "imports": { "three": "../UtahCliffs/vendor/three.module.min.js" } }
+</script>
+<script type="module" src="./CanyonStudio3D.js"></script>
+</body>
+</html>

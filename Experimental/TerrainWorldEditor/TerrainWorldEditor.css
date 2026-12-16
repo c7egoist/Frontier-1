@@ -1,0 +1,1770 @@
+/*==========================================================================================================================================
+                                                      TERRAINWORLDEDITOR.CSS
+==========================================================================================================================================*/
+/* Inherits 100% of Frontier's Experimental Remastered 3D Clay Studio (SdfSculptEditor.css) design system:
+   Obsidian #0b0b0b shell, floating 22px charcoal panels (#121212), trapezoidal tabs, #eff4cf lime-cream highlights,
+   ControlPanel::SliderPill (92px scrubbable value-pill + spherical thumb), KPI trio, and floating viewport tool rails. */
+
+@import url("./Styles/SdfSculptEditor.css");
+
+/* Fix @font-face paths relative to TerrainWorldEditor/ */
+@font-face {
+    font-family: "DM Sans";
+    src: url("./Styles/Fonts/dm-sans-latin-300-normal.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 300;
+    font-display: swap;
+}
+@font-face {
+    font-family: "DM Sans";
+    src: url("./Styles/Fonts/dm-sans-latin-400-normal.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: "DM Sans";
+    src: url("./Styles/Fonts/dm-sans-latin-500-normal.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 500 700;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Font Awesome 6 Free";
+    src: url("./Styles/Fonts/fa-solid-900.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 900;
+    font-display: block;
+}
+
+/*------------------------------------------------------------------------------------------------------------------------
+                                   SEAMLESS 2D | 3D | SPLIT VIEWPORT STAGE LAYOUT
+------------------------------------------------------------------------------------------------------------------------*/
+.terrain-stage-grid {
+    position: relative;
+    flex: 1;
+    min-height: 220px;
+    display: grid;
+    background: #090b0e;
+    overflow: hidden;
+}
+
+.terrain-stage-grid.mode-2d {
+    grid-template-columns: 1fr;
+}
+.terrain-stage-grid.mode-2d .stage-pane-3d,
+.terrain-stage-grid.mode-2d .stage-pane-fracture,
+.terrain-stage-grid.mode-2d .stage-pane-rock2 {
+    display: none !important;
+}
+
+.terrain-stage-grid.mode-3d {
+    grid-template-columns: 1fr;
+}
+.terrain-stage-grid.mode-3d .stage-pane-2d,
+.terrain-stage-grid.mode-3d .stage-pane-fracture,
+.terrain-stage-grid.mode-3d .stage-pane-rock2 {
+    display: none !important;
+}
+
+.terrain-stage-grid.mode-split {
+    grid-template-columns: minmax(240px, 0.94fr) minmax(260px, 1.06fr);
+}
+.terrain-stage-grid.mode-split .stage-pane-2d {
+    border-right: 1px solid var(--line-strong);
+}
+.terrain-stage-grid.mode-split .stage-pane-fracture,
+.terrain-stage-grid.mode-split .stage-pane-rock2 {
+    display: none !important;
+}
+
+.terrain-stage-grid.mode-fracture {
+    grid-template-columns: 1fr;
+}
+.terrain-stage-grid.mode-fracture .stage-pane-2d,
+.terrain-stage-grid.mode-fracture .stage-pane-3d,
+.terrain-stage-grid.mode-fracture .stage-pane-rock2 {
+    display: none !important;
+}
+.terrain-stage-grid.mode-fracture .stage-pane-fracture {
+    display: block;
+}
+
+.terrain-stage-grid.mode-rock2 {
+    grid-template-columns: 1fr;
+}
+.terrain-stage-grid.mode-rock2 .stage-pane-2d,
+.terrain-stage-grid.mode-rock2 .stage-pane-3d,
+.terrain-stage-grid.mode-rock2 .stage-pane-fracture {
+    display: none !important;
+}
+.terrain-stage-grid.mode-rock2 .stage-pane-rock2 {
+    display: block;
+}
+
+.stage-pane {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.stage-pane canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.stage-overlay-canvas {
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* Outliner Indented Child Layer Rows & Action Icons */
+.tree-row.child-layer {
+    margin-left: 16px;
+    height: 35px;
+}
+.tree-row.multi-selected:not(.selected) {
+    background: rgba(126, 200, 255, 0.08);
+    border-color: rgba(126, 200, 255, 0.26);
+}
+.row-end-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-right: 6px;
+}
+.row-mini-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: #7d7d7d;
+}
+.row-mini-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #f0f0f0;
+}
+.row-mini-btn.eye-on {
+    color: var(--live);
+}
+
+/* Quick Add Landform / Spline Cards in Left Library */
+.quick-lib-scroll {
+    padding: 0 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    overflow-y: auto;
+    max-height: 215px;
+    scrollbar-width: none;
+}
+.quick-lib-scroll::-webkit-scrollbar { display: none; }
+
+.quick-add-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 11px;
+    border-radius: 14px;
+    background: #181818;
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    text-align: left;
+}
+.quick-add-card:hover {
+    background: #222222;
+    border-color: var(--line-strong);
+}
+.quick-add-card.featured-spline {
+    background: linear-gradient(135deg, rgba(239, 244, 207, 0.11), rgba(62, 196, 109, 0.08));
+    border-color: rgba(239, 244, 207, 0.28);
+}
+.quick-add-card.featured-spline:hover {
+    background: linear-gradient(135deg, rgba(239, 244, 207, 0.18), rgba(62, 196, 109, 0.13));
+}
+.quick-add-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--warm);
+    flex: none;
+}
+.quick-add-card.featured-spline .quick-add-icon {
+    background: var(--highlight-bg);
+    color: var(--highlight-ink);
+}
+.quick-add-copy {
+    flex: 1;
+    min-width: 0;
+}
+.quick-add-copy strong {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 400;
+    color: #efefef;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.quick-add-copy small {
+    display: block;
+    font-size: 9.5px;
+    color: #7d7d7d;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Inspector Select & Segmented Pill Rows matching SdfSculptEditor */
+.studio-select {
+    width: 100%;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 12px;
+    background: #0d0d0d;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #ececec;
+    font-size: 11.5px;
+}
+
+.studio-btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+.studio-btn-row .button {
+    flex: 1;
+    justify-content: center;
+    height: 30px;
+    font-size: 11px;
+}
+
+/* Boundary Falloff Curve Canvas inside .diagram-wrap */
+.falloff-curve-canvas {
+    width: 100%;
+    height: 96px;
+    display: block;
+    border-radius: 10px;
+    cursor: crosshair;
+}
+
+/* Interactive 3D Spline Knot List inside Spline & Gizmo Tab */
+.knot-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 8px 0;
+}
+.knot-chip-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 12px;
+    background: #141414;
+    border: 1px solid var(--line);
+    font-size: 11px;
+    cursor: pointer;
+}
+.knot-chip-row:hover {
+    background: #1d1d1d;
+}
+.knot-chip-row.active {
+    background: rgba(239, 244, 207, 0.12);
+    border-color: rgba(239, 244, 207, 0.38);
+    color: #ffffff;
+}
+.knot-badge {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.07);
+    color: #d8d8d8;
+    flex: none;
+}
+.knot-chip-row.active .knot-badge {
+    background: var(--highlight-bg);
+    color: var(--highlight-ink);
+}
+.knot-coords {
+    flex: 1;
+    font-variant-numeric: tabular-nums;
+    color: #b5b5b5;
+    font-size: 10.5px;
+}
+.knot-elev-pill {
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(62, 196, 109, 0.14);
+    color: #9be3b5;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+}
+
+/*------------------------------------------------------------------------------------------------------------------------
+   EROSION SIMULATION · SEASONAL HUD · GAEA DATA-MAP / STAMP TEXTURING PANELS
+-------------------------------------------------------------------------------------------------------------------------*/
+.sim-hud-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+    padding: 2px;
+}
+.sim-hud-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 9px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    min-width: 0;
+}
+.sim-hud-cell small {
+    font-size: 9px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8f9299;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sim-hud-cell b {
+    font-size: 11px;
+    font-weight: 500;
+    color: #e6e6e6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+}
+.sim-hud-cell:last-child {
+    grid-column: 1 / -1;
+}
+.data-map-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 2px;
+}
+.data-map-btn {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 9px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.04);
+    color: #cfcfcf;
+    font-size: 10.5px;
+    font-family: inherit;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    min-width: 0;
+}
+.data-map-btn span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.data-map-btn:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
+}
+.data-map-btn.active {
+    background: var(--highlight-bg, #eff4cf);
+    border-color: var(--highlight-bg, #eff4cf);
+    color: var(--highlight-ink, #1c1c14);
+}
+.data-map-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: none;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35) inset;
+}
+
+/*------------------------------------------------------------------------------------------------------------------------
+                                 PURE-SDF FRACTURE LAB VIEWPORT & ARCHETYPE CARDS
+------------------------------------------------------------------------------------------------------------------------*/
+#PaneFracture,
+#CanvasFracture {
+    background: radial-gradient(circle at 50% 42%, #181c24 0%, #0b0d10 100%);
+    width: 100%;
+    height: 100%;
+}
+
+body.ws-fracture .document-dock,
+body.ws-fracture #undo-btn,
+body.ws-fracture #redo-btn,
+body.ws-fracture #import-btn,
+body.ws-fracture #add-button,
+body.ws-fracture #scene-filters,
+body.ws-fracture #quick-library,
+body.ws-fracture #scope-select,
+body.ws-fracture #lens-select,
+body.ws-fracture .sym-cluster,
+body.ws-fracture #toggle-ocean-btn,
+body.ws-fracture #toggle-gizmo-btn,
+body.ws-fracture #toggle-bounds-btn,
+body.ws-fracture #toggle-contours-btn,
+body.ws-fracture .viewport-bar .bar-divider,
+body.ws-fracture .transport,
+body.ws-fracture #reset-demo-btn,
+body.ws-fracture #object-heading .switch,
+body.ws-fracture #inspector-tabs {
+    display: none !important;
+}
+
+body:not(.ws-fracture) #inspector-tabs button[data-itab="fracture"] {
+    display: none !important;
+}
+
+.fracture-floating-bar {
+    position: absolute;
+    bottom: 42px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 999px;
+    background: rgba(16, 17, 20, 0.88);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+    max-width: calc(100% - 24px);
+    flex-wrap: nowrap;
+}
+.fracture-pill-btn {
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.045);
+    color: #d7d7d7;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.fracture-pill-btn:hover {
+    background: rgba(255, 255, 255, 0.11);
+    color: #ffffff;
+}
+.fracture-pill-btn.active {
+    background: #eff4cf;
+    border-color: #eff4cf;
+    color: #161710;
+}
+.fracture-pill-btn.cutaway-on {
+    background: rgba(232, 194, 122, 0.22);
+    border-color: rgba(232, 194, 122, 0.65);
+    color: #f6dca6;
+}
+.fracture-lens-select {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.05);
+    color: #e6e6e6;
+    font-size: 11px;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.fracture-preset-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    padding: 9px 11px;
+    margin-bottom: 6px;
+    border-radius: 13px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.035);
+    color: #dadada;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.fracture-preset-card:hover {
+    background: rgba(255, 255, 255, 0.075);
+    border-color: rgba(255, 255, 255, 0.15);
+}
+.fracture-preset-card.selected {
+    background: rgba(239, 244, 207, 0.11);
+    border-color: rgba(239, 244, 207, 0.52);
+}
+.fracture-preset-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+.fracture-preset-head strong {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #f3f4ef;
+}
+.fracture-preset-card small {
+    font-size: 10.5px;
+    line-height: 1.38;
+    color: #989ca5;
+}
+.fracture-stamp-cta {
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 12px;
+    border: 1px solid #eff4cf;
+    background: #eff4cf;
+    color: #161710;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    transition: filter 0.14s ease;
+}
+.fracture-stamp-cta:hover {
+    filter: brightness(1.06);
+}
+
+/*------------------------------------------------------------------------------------------------------------------------
+                     ROCKFORMATION 2.0 WORKSPACE · COMPOSABLE PURE-SDF PLAIN ROCK LAYER STACK
+------------------------------------------------------------------------------------------------------------------------*/
+#PaneRock2,
+#CanvasRock2 {
+    background: radial-gradient(circle at 50% 42%, #181c24 0%, #0b0d10 100%);
+    width: 100%;
+    height: 100%;
+}
+
+#OverlayRock2 {
+    background: transparent !important;
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* Hide 2D/3D Terrain-specific chrome in RockFormation 2.0 while keeping Undo/Redo, Import, Export, Quick Library,
+   Selected Layer Name & Visibility Switch 100% live and bound to the Layer Stack (zero dead controls). */
+body.ws-rock2 .document-dock,
+body.ws-rock2 #scene-filters,
+body.ws-rock2 #scope-select,
+body.ws-rock2 #lens-select,
+body.ws-rock2 .sym-cluster,
+body.ws-rock2 #toggle-ocean-btn,
+body.ws-rock2 #toggle-gizmo-btn,
+body.ws-rock2 #toggle-bounds-btn,
+body.ws-rock2 #toggle-contours-btn,
+body.ws-rock2 .viewport-bar .bar-divider,
+body.ws-rock2 .transport,
+body.ws-rock2 #inspector-tabs {
+    display: none !important;
+}
+
+body:not(.ws-rock2) #inspector-tabs button[data-itab="rock2"] {
+    display: none !important;
+}
+
+body.ws-rock2 .quick-lib-scroll {
+    max-height: 258px;
+}
+
+.rock2-layer-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: 100%;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.035);
+    color: #e2e2e2;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+.rock2-layer-card:hover {
+    background: rgba(255, 255, 255, 0.072);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+.rock2-layer-card.selected {
+    background: rgba(239, 244, 207, 0.11);
+    border-color: rgba(239, 244, 207, 0.55);
+}
+.rock2-layer-card.muted {
+    opacity: 0.48;
+}
+.rock2-layer-top {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+.rock2-layer-idx {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #b7bcc6;
+    font-variant-numeric: tabular-nums;
+    flex: none;
+}
+.rock2-layer-card.selected .rock2-layer-idx {
+    background: #eff4cf;
+    color: #161710;
+}
+.rock2-tone-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    flex: none;
+}
+.rock2-layer-name {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #f3f4ef;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.rock2-layer-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding-left: 2px;
+}
+.rock2-layer-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    flex-wrap: nowrap;
+}
+.rock2-op-pill {
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 1.5px 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.07);
+    color: #cfd4dc;
+    text-transform: uppercase;
+}
+.rock2-op-pill.op-subtract {
+    background: rgba(240, 147, 91, 0.18);
+    color: #f6b88e;
+}
+.rock2-op-pill.op-smooth_union,
+.rock2-op-pill.op-chamfer_union {
+    background: rgba(90, 200, 250, 0.16);
+    color: #9ddcff;
+}
+.rock2-op-pill.op-intersect {
+    background: rgba(214, 162, 232, 0.18);
+    color: #e6c6f5;
+}
+.rock2-node-tag {
+    font-size: 10px;
+    color: #9398a3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.rock2-gen-pill {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1.5px 5.5px;
+    border-radius: 6px;
+    background: rgba(142, 229, 184, 0.16);
+    border: 1px solid rgba(142, 229, 184, 0.35);
+    color: #9ef0c6;
+    text-transform: uppercase;
+    white-space: nowrap;
+    flex: none;
+}
+.rock2-gen-tabs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+    margin: 4px 0 8px 0;
+}
+.rock2-gen-tabs.cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.rock2-gen-tabs.cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rock2-gen-tabs.cols-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.rock2-gen-tab {
+    padding: 5px 4px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    color: #a9afb9;
+    font-size: 10px;
+    font-weight: 600;
+    text-align: center;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.rock2-gen-tab:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: #ffffff;
+}
+.rock2-gen-tab.active {
+    background: rgba(239, 244, 207, 0.16);
+    border-color: rgba(239, 244, 207, 0.65);
+    color: #eff4cf;
+}
+.rock2-layer-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+}
+.rock2-mini-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 700;
+    color: #8b909a;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+}
+.rock2-mini-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+.rock2-mini-btn:disabled {
+    opacity: 0.25;
+    cursor: default;
+}
+.rock2-mini-btn.solo-on {
+    background: #eff4cf;
+    color: #161710;
+}
+.rock2-mini-btn.eye-on {
+    color: var(--live);
+}
+
+.rock2-swatch-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    margin-top: 6px;
+}
+.rock2-swatch-btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 7px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.035);
+    color: #d4d7dd;
+    font-size: 10px;
+    cursor: pointer;
+    min-width: 0;
+}
+.rock2-swatch-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+.rock2-swatch-btn.active {
+    background: rgba(239, 244, 207, 0.14);
+    border-color: rgba(239, 244, 207, 0.62);
+    color: #ffffff;
+}
+.rock2-swatch-btn i {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.30);
+    flex: none;
+}
+.rock2-swatch-btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rock2-gizmo-rail {
+    position: absolute;
+    left: 14px;
+    top: 52px;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 5px;
+    border-radius: 14px;
+    background: rgba(15, 17, 21, 0.88);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+}
+.rock2-gizmo-tool-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 72px;
+    padding: 5px 8px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.035);
+    color: #cfd4dc;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.rock2-gizmo-tool-btn:hover {
+    background: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+.rock2-gizmo-tool-btn.active {
+    background: #eff4cf;
+    border-color: #eff4cf;
+    color: #141610;
+}
+.rock2-gizmo-tool-btn kbd {
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.09);
+    color: inherit;
+    opacity: 0.78;
+}
+.rock2-gizmo-tool-btn.active kbd {
+    background: rgba(20, 22, 16, 0.14);
+    opacity: 0.92;
+}
+.rock2-gizmo-tool-btn.subtle {
+    justify-content: center;
+    color: #9ca3af;
+    font-size: 10px;
+}
+.rock2-gizmo-tool-btn.scope-inst {
+    background: rgba(56, 189, 248, 0.20);
+    border-color: rgba(125, 211, 252, 0.72);
+    color: #7dd3fc;
+}
+.rock2-gen-tab.has-override {
+    border-color: rgba(56, 189, 248, 0.58);
+    color: #bae6fd;
+}
+.rock2-gen-tab.has-override.active {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: #7dd3fc;
+    color: #e0f2fe;
+}
+.rock2-gen-tab.is-hidden-inst {
+    opacity: 0.55;
+    text-decoration: line-through;
+}
+.rock2-gizmo-rail-sep {
+    height: 1px;
+    margin: 2px 4px;
+    background: rgba(255, 255, 255, 0.10);
+}
+
+/* Phase D · Pure-SDF Modifier Layer Cards (`split_fault`, etc.) */
+.quick-add-card.rock2-mod-add-card {
+    border-color: rgba(245, 158, 11, 0.36);
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.11), rgba(20, 22, 27, 0.85));
+}
+.quick-add-card.rock2-mod-add-card:hover {
+    border-color: rgba(251, 191, 36, 0.72);
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.20), rgba(24, 27, 34, 0.94));
+}
+.preset-badge.mod-badge {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(251, 191, 36, 0.52);
+    color: #fde68a;
+}
+.rock2-layer-card.modifier-card {
+    border-left: 3px solid #f59e0b;
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.08), rgba(255, 255, 255, 0.02));
+}
+.rock2-layer-card.modifier-card.selected {
+    border-color: rgba(251, 191, 36, 0.72);
+    border-left: 3px solid #fbbf24;
+    background: linear-gradient(90deg, rgba(245, 158, 11, 0.16), rgba(239, 244, 207, 0.06));
+}
+.rock2-tone-dot.mod-dot {
+    border-radius: 3px;
+    transform: rotate(45deg);
+    box-shadow: 0 0 6px rgba(245, 158, 11, 0.55);
+}
+.rock2-op-pill.op-modifier {
+    background: rgba(245, 158, 11, 0.20);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    color: #fde68a;
+}
+.rock2-gen-pill.mod-gen-pill {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(125, 211, 252, 0.36);
+    color: #bae6fd;
+}
+
+/* 3D Pure-SDF Brush Sculpting (`sculpt_layer`) + First-Class Crimson Boolean Objects */
+.rock2-gizmo-tool-btn.sculpt-tool-btn.active {
+    background: rgba(52, 211, 153, 0.22);
+    border-color: rgba(110, 231, 183, 0.80);
+    color: #a7f3d0;
+}
+.fracture-pill-btn.bool-ghost-pill.active {
+    background: rgba(244, 63, 94, 0.22);
+    border-color: rgba(251, 113, 133, 0.72);
+    color: #fecdd3;
+}
+.quick-add-card.rock2-sculpt-add-card {
+    border-color: rgba(52, 211, 153, 0.38);
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.13), rgba(20, 22, 27, 0.86));
+}
+.quick-add-card.rock2-sculpt-add-card:hover {
+    border-color: rgba(110, 231, 183, 0.76);
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(24, 27, 34, 0.95));
+}
+.preset-badge.sculpt-badge {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: rgba(110, 231, 183, 0.55);
+    color: #a7f3d0;
+}
+.quick-add-card.rock2-bool-add-card {
+    border-color: rgba(244, 63, 94, 0.42);
+    background: linear-gradient(135deg, rgba(225, 29, 72, 0.14), rgba(20, 22, 27, 0.86));
+}
+.quick-add-card.rock2-bool-add-card:hover {
+    border-color: rgba(251, 113, 133, 0.80);
+    background: linear-gradient(135deg, rgba(225, 29, 72, 0.24), rgba(24, 27, 34, 0.95));
+}
+.preset-badge.bool-badge {
+    background: rgba(225, 29, 72, 0.25);
+    border-color: rgba(251, 113, 133, 0.62);
+    color: #fecdd3;
+}
+.rock2-layer-card.sculpt-card {
+    border-left: 3px solid #10b981;
+    background: linear-gradient(90deg, rgba(16, 185, 129, 0.09), rgba(255, 255, 255, 0.02));
+}
+.rock2-layer-card.sculpt-card.selected {
+    border-color: rgba(110, 231, 183, 0.72);
+    border-left: 3px solid #34d399;
+    background: linear-gradient(90deg, rgba(16, 185, 129, 0.17), rgba(239, 244, 207, 0.06));
+}
+.rock2-tone-dot.sculpt-dot {
+    border-radius: 50%;
+    box-shadow: 0 0 7px rgba(52, 211, 153, 0.65);
+}
+.rock2-op-pill.op-sculpt {
+    background: rgba(16, 185, 129, 0.22);
+    border: 1px solid rgba(110, 231, 183, 0.48);
+    color: #a7f3d0;
+}
+.rock2-layer-card.boolean-card {
+    border-left: 3px solid #f43f5e;
+    background: linear-gradient(90deg, rgba(244, 63, 94, 0.11), rgba(255, 255, 255, 0.02));
+}
+.rock2-layer-card.boolean-card.selected {
+    border-color: rgba(251, 113, 133, 0.80);
+    border-left: 3px solid #fb7185;
+    background: linear-gradient(90deg, rgba(244, 63, 94, 0.20), rgba(255, 255, 255, 0.04));
+}
+.rock2-tone-dot.bool-dot {
+    background: rgba(244, 63, 94, 0.85) !important;
+    box-shadow: 0 0 7px rgba(244, 63, 94, 0.75);
+}
+.rock2-op-pill.op-boolean,
+.rock2-op-pill.op-chamfer_subtract {
+    background: rgba(225, 29, 72, 0.26);
+    border: 1px solid rgba(251, 113, 133, 0.62);
+    color: #fecdd3;
+}
+.rock2-mini-btn.bool-toggle-btn.bool-on {
+    background: rgba(225, 29, 72, 0.32);
+    border-color: rgba(251, 113, 133, 0.78);
+    color: #ffe4e6;
+    font-weight: 700;
+}
+.rock2-bool-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.03);
+    transition: all 0.14s ease;
+}
+.rock2-bool-banner.active {
+    border-color: rgba(251, 113, 133, 0.62);
+    background: linear-gradient(90deg, rgba(225, 29, 72, 0.18), rgba(244, 63, 94, 0.07));
+}
+.rock2-bool-banner-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+.rock2-bool-banner-copy strong {
+    font-size: 11.5px;
+    color: #f3f4f6;
+}
+.rock2-bool-banner.active .rock2-bool-banner-copy strong {
+    color: #ffe4e6;
+}
+.rock2-bool-banner-copy small {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.58);
+}
+.rock2-bool-toggle-pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.06);
+    color: #d1d5db;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.rock2-bool-toggle-pill.active {
+    border-color: #fb7185;
+    background: rgba(225, 29, 72, 0.38);
+    color: #fff1f2;
+}
+.rock2-sculpt-brush-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    margin-bottom: 8px;
+}
+.rock2-sculpt-brush-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 7px 4px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.035);
+    color: #d1d5db;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.rock2-sculpt-brush-btn small {
+    font-size: 9px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.48);
+}
+.rock2-sculpt-brush-btn:hover {
+    border-color: rgba(110, 231, 183, 0.48);
+    background: rgba(16, 185, 129, 0.10);
+}
+.rock2-sculpt-brush-btn.active {
+    border-color: #34d399;
+    background: rgba(16, 185, 129, 0.22);
+    color: #ecfdf5;
+}
+.rock2-sculpt-brush-btn.active small {
+    color: #a7f3d0;
+}
+.rock2-sculpt-brush-btn.erase-brush {
+    border-color: rgba(251, 113, 133, 0.42);
+    background: rgba(225, 29, 72, 0.09);
+}
+.rock2-sculpt-brush-btn.erase-brush:hover {
+    border-color: rgba(251, 113, 133, 0.78);
+    background: rgba(225, 29, 72, 0.18);
+}
+.rock2-sculpt-brush-btn.erase-brush.active {
+    border-color: #fb7185;
+    background: rgba(225, 29, 72, 0.30);
+    color: #fff1f2;
+}
+.rock2-sculpt-brush-btn.erase-brush.active small {
+    color: #fecdd3;
+}
+.rock2-gizmo-tool-btn.erase-tool-btn.active {
+    background: rgba(225, 29, 72, 0.28);
+    border-color: rgba(251, 113, 133, 0.85);
+    color: #ffe4e6;
+}
+.fracture-pill-btn.clean-floaters-pill:hover {
+    border-color: rgba(251, 113, 133, 0.65);
+    color: #ffe4e6;
+}
+.rock2-sculpt-polarity-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.rock2-polarity-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: #d1d5db;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.rock2-polarity-btn.pol-add.active {
+    border-color: #34d399;
+    background: rgba(16, 185, 129, 0.24);
+    color: #ecfdf5;
+}
+.rock2-polarity-btn.pol-sub.active {
+    border-color: #fb7185;
+    background: rgba(225, 29, 72, 0.28);
+    color: #fff1f2;
+}
+
+/* ======================== 12 FULL-SCALE LANDFORM STAGE BAR ======================== */
+.landform-stage-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: rgba(18, 19, 22, 0.96);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+body.ws-fracture .landform-stage-bar,
+body.ws-rock2 .landform-stage-bar {
+    display: none;
+}
+.landform-mode-toggle {
+    display: inline-flex;
+    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+}
+.lf-mode-btn {
+    border: none;
+    background: transparent;
+    color: #9ca3af;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.12s ease;
+}
+.lf-mode-btn.active {
+    background: #eff4cf;
+    color: #111315;
+}
+.landform-pill-strip {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: nowrap;
+}
+.lf-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(255, 255, 255, 0.04);
+    color: #d9dde3;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.lf-pill:hover {
+    border-color: rgba(239, 244, 207, 0.55);
+    background: rgba(239, 244, 207, 0.11);
+    color: #eff4cf;
+}
+.lf-pill.active {
+    border-color: #eff4cf;
+    background: rgba(239, 244, 207, 0.20);
+    color: #eff4cf;
+}
+.lf-pill small {
+    font-size: 9px;
+    opacity: 0.72;
+    letter-spacing: 0.04em;
+}
+
+/* ==========================================================================================================================================
+   ROCKFORMATION 2.0 · DEDICATED WEATHERING & EROSION LAYER STACK (SEPARATE FROM SCENE OUTLINER)
+========================================================================================================================================== */
+.rock2-panel-tabs {
+    display: none;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 5px;
+    padding: 0 12px 10px;
+}
+body.ws-rock2 .rock2-panel-tabs {
+    display: grid;
+}
+.rock2-panel-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 8px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.03);
+    color: #9ca3af;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+.rock2-panel-tab:hover {
+    color: #eef0f4;
+    border-color: rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.06);
+}
+.rock2-panel-tab.active {
+    color: #eff4cf;
+    border-color: rgba(239, 244, 207, 0.55);
+    background: rgba(239, 244, 207, 0.14);
+}
+.rock2-panel-tab[data-r2panel="weathering"].active {
+    color: #fed7aa;
+    border-color: rgba(245, 158, 11, 0.65);
+    background: rgba(245, 158, 11, 0.16);
+}
+.r2-wth-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.24);
+    color: #fbbf24;
+    font-size: 10px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.fracture-pill-btn.weathering-stack-pill {
+    border-color: rgba(245, 158, 11, 0.42);
+    color: #fde68a;
+}
+.fracture-pill-btn.weathering-stack-pill.active,
+.fracture-pill-btn.weathering-stack-pill:hover {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(245, 158, 11, 0.80);
+    color: #fef3c7;
+}
+
+.rock2-wth-preset-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.rock2-wth-preset-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 7px 9px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.03);
+    color: #e5e7eb;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.rock2-wth-preset-btn:hover {
+    border-color: rgba(245, 158, 11, 0.50);
+    background: rgba(245, 158, 11, 0.09);
+}
+.rock2-wth-preset-btn.active {
+    border-color: rgba(245, 158, 11, 0.85);
+    background: rgba(245, 158, 11, 0.17);
+    color: #fef3c7;
+}
+.rock2-wth-preset-btn strong {
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+.rock2-wth-preset-btn span {
+    font-size: 9.5px;
+    color: #9ca3af;
+    letter-spacing: 0.04em;
+    font-weight: 600;
+}
+.rock2-wth-preset-btn.active span {
+    color: #fcd34d;
+}
+
+.rock2-wth-stack-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.rock2-wth-empty {
+    padding: 12px 10px;
+    border-radius: 10px;
+    border: 1px dashed rgba(255, 255, 255, 0.13);
+    background: rgba(255, 255, 255, 0.02);
+    color: #9ca3af;
+    font-size: 11px;
+    line-height: 1.45;
+    text-align: center;
+}
+.rock2-wth-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 7px 8px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(20, 22, 27, 0.85);
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.rock2-wth-card:hover {
+    border-color: rgba(245, 158, 11, 0.42);
+    background: rgba(245, 158, 11, 0.07);
+}
+.rock2-wth-card.selected {
+    border-color: rgba(245, 158, 11, 0.85);
+    background: rgba(245, 158, 11, 0.14);
+}
+.rock2-wth-card.muted {
+    opacity: 0.48;
+}
+.rock2-wth-sim-pill {
+    font-size: 9px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+    letter-spacing: 0.05em;
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.rock2-wth-add-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    margin-top: 4px;
+}
+.rock2-wth-add-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.03);
+    color: #d9dde3;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.rock2-wth-add-btn:hover {
+    border-color: rgba(245, 158, 11, 0.60);
+    background: rgba(245, 158, 11, 0.12);
+    color: #fef3c7;
+}
+.rock2-wth-add-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.rock2-sim-btn-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
+    margin: 6px 0 8px;
+}
+
+/* ==========================================================================================================================================
+   ROCKFORMATION 2.0 · REAL-TIME SIMULATION LAYERS & 5079E133 WIND FLOW DEBUG SUITE
+========================================================================================================================================== */
+.rock2-panel-tab[data-r2panel="simulation"].active {
+    color: #bae6fd;
+    border-color: rgba(56, 189, 248, 0.72);
+    background: rgba(56, 189, 248, 0.17);
+}
+.r2-wth-badge.r2-sim-badge {
+    background: rgba(56, 189, 248, 0.24);
+    color: #7dd3fc;
+}
+
+.fracture-pill-btn.sim-stack-pill {
+    border-color: rgba(56, 189, 248, 0.44);
+    color: #bae6fd;
+}
+.fracture-pill-btn.sim-stack-pill.active,
+.fracture-pill-btn.sim-stack-pill:hover {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: rgba(56, 189, 248, 0.85);
+    color: #e0f2fe;
+}
+
+.fracture-pill-btn.sim-play-pill {
+    border-color: rgba(52, 211, 153, 0.45);
+    color: #a7f3d0;
+    font-weight: 700;
+}
+.fracture-pill-btn.sim-play-pill:hover {
+    background: rgba(52, 211, 153, 0.20);
+    border-color: rgba(52, 211, 153, 0.85);
+    color: #ecfdf5;
+}
+.fracture-pill-btn.sim-play-pill.active {
+    background: rgba(56, 189, 248, 0.26);
+    border-color: #38bdf8;
+    color: #f0f9ff;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.fracture-pill-btn.rain-particles-pill {
+    border-color: rgba(56, 189, 248, 0.42);
+    color: #bae6fd;
+}
+.fracture-pill-btn.rain-particles-pill.active,
+.fracture-pill-btn.rain-particles-pill:hover {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: #38bdf8;
+    color: #f0f9ff;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.30);
+}
+
+.fracture-pill-btn.wind-debug-pill {
+    border-color: rgba(125, 211, 252, 0.36);
+    color: #cbd5e1;
+}
+.fracture-pill-btn.wind-debug-pill.active,
+.fracture-pill-btn.wind-debug-pill:hover {
+    background: rgba(125, 211, 252, 0.20);
+    border-color: rgba(125, 211, 252, 0.82);
+    color: #f0f9ff;
+}
+
+.rock2-season-hero {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    background: linear-gradient(180deg, rgba(16, 28, 39, 0.72), rgba(14, 18, 24, 0.86));
+    margin-bottom: 6px;
+}
+.rock2-season-primary-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    background: rgba(56, 189, 248, 0.16);
+    color: #e0f2fe;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+.rock2-season-primary-btn:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.26);
+    border-color: #7dd3fc;
+}
+.rock2-season-primary-btn.running {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(251, 191, 36, 0.85);
+    color: #fef3c7;
+}
+.rock2-season-primary-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.rock2-season-subrow {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 5px;
+}
+.rock2-season-status {
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: #93c5fd;
+    font-variant-numeric: tabular-nums;
+}
+.rock2-season-io {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 2px;
+}
+.rock2-io-chip {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    color: #cbd5e1;
+}
+.rock2-io-chip.write {
+    background: rgba(56, 189, 248, 0.13);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #bae6fd;
+}
+
+.rock2-sim-card {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 7px 8px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(18, 22, 28, 0.88);
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.rock2-sim-card:hover {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(56, 189, 248, 0.07);
+}
+.rock2-sim-card.selected {
+    border-color: rgba(56, 189, 248, 0.85);
+    background: rgba(56, 189, 248, 0.14);
+}
+.rock2-sim-card.muted {
+    opacity: 0.48;
+}
+.rock2-sim-summary {
+    font-size: 10px;
+    color: #94a3b8;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+}
+
+.rock2-wind-debug-readout {
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: rgba(12, 16, 22, 0.78);
+    border: 1px solid rgba(125, 211, 252, 0.22);
+    color: #dbeafe;
+    font-size: 10.5px;
+    line-height: 1.45;
+    margin-bottom: 7px;
+    font-variant-numeric: tabular-nums;
+}
+.rock2-wind-compass-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+    margin: 6px 0 8px;
+}
+.rock2-wind-compass-btn {
+    padding: 5px 4px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: rgba(255, 255, 255, 0.03);
+    color: #cbd5e1;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.rock2-wind-compass-btn:hover {
+    border-color: rgba(56, 189, 248, 0.58);
+    background: rgba(56, 189, 248, 0.12);
+    color: #f0f9ff;
+}
+.rock2-wind-compass-btn.active {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.24);
+    color: #f0f9ff;
+}
+
+.rock2-wind-legend {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 7px 0 9px;
+    font-size: 9.5px;
+    color: #94a3b8;
+}
+.rock2-wind-legend-bar {
+    flex: 1;
+    height: 7px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #3d7bfd 0%, #65e6b2 45%, #ffd166 75%, #ff7a6b 100%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.rock2-wind-rose-wrap {
+    padding: 8px 9px;
+    border-radius: 9px;
+    background: rgba(12, 15, 20, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    margin-top: 6px;
+}
+.rock2-wind-rose-title {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #94a3b8;
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.rock2-wind-rose-bars {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 4px;
+    align-items: end;
+    height: 48px;
+}
+.rock2-wind-rose-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+    gap: 3px;
+}
+.rock2-wind-rose-bar {
+    width: 100%;
+    min-height: 2px;
+    border-radius: 3px 3px 1px 1px;
+    background: rgba(125, 211, 252, 0.52);
+    transition: height 0.15s ease;
+}
+.rock2-wind-rose-col.prevailing .rock2-wind-rose-bar {
+    background: #fbbf24;
+}
+.rock2-wind-rose-lbl {
+    font-size: 8.5px;
+    color: #94a3b8;
+    font-variant-numeric: tabular-nums;
+}
+.rock2-wind-toggle-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 7px;
+}
+.rock2-subsec-title {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #93c5fd;
+    margin: 9px 0 4px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.rock2-subsec-title:first-child {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+}
+
+.transport {
+    height: auto !important;
+    min-height: 46px;
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    gap: 6px 8px;
+}
+#gpu-sim-transport {
+    gap: 5px;
+    flex-wrap: wrap;
+}
+#gpu-sim-transport select {
+    height: 28px;
+    padding: 0 7px;
+    border-radius: 7px;
+    background: rgba(24, 26, 30, 0.92);
+    color: #e4e8ef;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    font-size: 11px;
+    font-weight: 600;
+}
+#sim-season-pill {
+    min-width: 72px;
+    text-align: center;
+    padding: 3px 7px;
+    border-radius: 999px;
+    background: rgba(239, 244, 207, 0.08);
+    border: 1px solid rgba(239, 244, 207, 0.22);
+    color: #eff4cf;
+    font-size: 10.5px;
+}
+#toggle-wind-btn.active {
+    background: rgba(125, 211, 252, 0.20);
+    border-color: rgba(125, 211, 252, 0.55);
+    color: #bae6fd;
+}

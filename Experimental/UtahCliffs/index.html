@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frontier — Utah Cliffs (HTML prototype)</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#2a1408;
+    font-family:"Segoe UI", system-ui, sans-serif; color:#f5e6d3; }
+  #app { position:fixed; inset:0; }
+  canvas { display:block; }
+  .panel { position:fixed; z-index:10; background:rgba(24,12,6,.74); border:1px solid rgba(255,176,102,.38);
+    border-radius:10px; padding:10px 14px; backdrop-filter: blur(4px); }
+  #hud { top:14px; left:14px; min-width:224px; }
+  #hud h1 { font-size:15px; margin:0 0 2px; letter-spacing:.16em; color:#ffb066; }
+  #hud .sub { font-size:11px; color:#c9a071; margin-bottom:8px; letter-spacing:.1em; }
+  #hud .row { display:flex; justify-content:space-between; gap:18px; font-size:13px; margin:2px 0; }
+  #hud .row b { color:#fff; font-variant-numeric:tabular-nums; text-align:right; }
+  #hud .zone { color:#ffd9a8; font-weight:600; }
+  #design { top:14px; right:14px; width:264px; font-size:12px; line-height:1.55; color:#e8cba4; }
+  #design h2 { font-size:12px; margin:0 0 6px; letter-spacing:.18em; color:#ffb066; }
+  #design b { color:#fff; }
+  #design ul { margin:4px 0 0 16px; padding:0; }
+  #minimapWrap { bottom:14px; right:14px; padding:8px; }
+  #minimapWrap .cap { font-size:10px; letter-spacing:.2em; color:#c9a071; text-align:center; margin-top:4px; }
+  #controls { bottom:14px; left:14px; font-size:12px; line-height:1.75; color:#e3c298; }
+  #controls b { color:#ffe9c9; background:rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.18);
+    border-radius:4px; padding:0 5px; font-weight:600; }
+  #cpToast { top:70px; left:50%; transform:translateX(-50%); font-size:15px; letter-spacing:.12em; color:#ffd9a8;
+    display:none; text-shadow:0 2px 14px rgba(0,0,0,.7); background:rgba(24,12,6,.6); padding:8px 20px; border-radius:8px; }
+  #banner { top:38%; left:50%; transform:translate(-50%,-50%); text-align:center; display:none; padding:20px 38px; }
+  #banner h2 { margin:0 0 6px; font-size:30px; letter-spacing:.2em; color:#ffb066; }
+  #banner p { margin:0; font-size:14px; color:#f5e6d3; }
+  #badge { bottom:14px; left:50%; transform:translateX(-50%); font-size:11px; letter-spacing:.14em; color:#c9a071; padding:6px 14px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="hud" class="panel">
+  <h1>UTAH CLIFFS</h1>
+  <div class="sub">ZONE 2 · DESERT CLIFF NETWORK</div>
+  <div class="row"><span>Zone</span><b class="zone" id="hudZone">Canyon Floor</b></div>
+  <div class="row"><span>Checkpoint</span><b id="hudCp">1 / 10</b></div>
+  <div class="row"><span>Next</span><b id="hudNext">Start</b></div>
+  <div class="row"><span>Altitude</span><b id="hudAlt">0 m</b></div>
+  <div class="row"><span>Speed</span><b id="hudSpeed">0 km/h</b></div>
+  <div class="row"><span>Run time</span><b id="hudTime">0:00.0</b></div>
+  <div class="row"><span>Best lap</span><b id="hudBest">—</b></div>
+</div>
+
+<div id="design" class="panel">
+  <h2>LEVEL DESIGN</h2>
+  <b>Drive the cliff tops, not the floor.</b>
+  <ul>
+    <li><b>3 mesas</b> (Serpent · Sunrise · Arch) + Eagle Perch, joined by <b>narrow neck cliffs</b> to one <b>Trident Hub</b> — a 3-way cliff connector, 5.5 m wide with air on both sides.</li>
+    <li><b>Y-junction</b> on Arch Mesa: UPPER branch crosses a rock <b>bridge over</b> the LOWER branch — you can drive over it, and under it.</li>
+    <li><b>Grand Arch</b> spans the home-run road; switchback climbs, terraced strata cliffs, hoodoos below.</li>
+  </ul>
+</div>
+
+<div id="minimapWrap" class="panel">
+  <canvas id="minimap" width="196" height="196"></canvas>
+  <div class="cap">CLIFF NETWORK · N UP</div>
+</div>
+
+<div id="cpToast"></div>
+
+<div id="banner" class="panel">
+  <h2 id="bannerTitle">LAP COMPLETE</h2>
+  <p id="bannerText">Press <b>R</b> to run it again.</p>
+</div>
+
+<div id="controls" class="panel">
+  <b>W A S D</b> / arrows — drive &nbsp; <b>Space</b> — handbrake<br>
+  <b>R</b> — back to last checkpoint &nbsp; <b>F</b> — free camera &nbsp; <b>M</b> — design panel
+</div>
+
+<div id="badge" class="panel">HTML LEVEL PROTOTYPE · low-poly heightfield cliffs · BUILD v1</div>
+
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
