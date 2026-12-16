@@ -5,7 +5,7 @@
 // edges (gravity + landing) so narrow necks punish careless lines.
 
 import * as THREE from 'three';
-import { surfaceAt, surfaceHeight, roadAt } from './Terrain.js';
+import { surfaceAt, surfaceHeight } from './Terrain.js';
 
 export class Vehicle {
   constructor(scene, x, z, heading) {
@@ -45,16 +45,12 @@ export class Vehicle {
 
     const steerTarget = input.steer * 0.58 / (1.0 + Math.abs(vF) * 0.045);
     this.steerVis += (steerTarget - this.steerVis) * Math.min(1, dt * 9);
+    const grip = input.handbrake ? 4.2 : 8.5;
     if (Math.abs(vF) > 0.05 && this.grounded) {
       const yawRate = (vF / 2.55) * Math.tan(this.steerVis) * (input.handbrake ? 1.25 : 1.0);
       this.heading -= yawRate * dt;
     }
-    // Studio 3.0: the path network surface drives grip — paved tunnel floors
-    // bite hardest, animal trails are looser dirt.
-    const surf = roadAt(this.x, this.z);
-    const surfGrip = surf && surf.d <= surf.w / 2 + 1 ? surf.grip : 8.5;
-    if (surf && surf.kind === 'tunnel-road' && Math.abs(vF) > 17) vF = Math.sign(vF) * 17; // bore speed advisory
-    const latDecay = Math.exp(-(this.grounded ? (input.handbrake ? 4.2 : surfGrip) : 0.4) * dt);
+    const latDecay = Math.exp(-(this.grounded ? grip : 0.4) * dt);
     vLx *= latDecay; vLz *= latDecay;
 
     const nf = this.forward();

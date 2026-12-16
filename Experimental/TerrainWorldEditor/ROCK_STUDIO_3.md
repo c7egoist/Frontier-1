@@ -1,96 +1,67 @@
-# Rock Studio 3.0 — Realistic Canyons · Rock Formations · Paths · Tunnels
+# Rock Studio 3.0 — built with the workspace's own tools
 
-The Terrain Editor workspace (**3D Landscape** + **Rock Formation** studios)
-gains a **Studio 3.0** inspector tab (`?ws=3d&itab=canyon3`) that turns the
-existing spline/landform tools into finished, travelable places.
+Everything here is composed from the Terrain Editor's **native layers** —
+the same landform primitives, splines and Pure-SDF rock layers you build
+with by hand in the 3D Landscape / Rock Formation workspaces. No custom
+terrain generators, no side demos.
 
 ## Run
 
 ```bash
-# from repo root — any static server works (ES modules need http, not file://)
-python3 -m http.server 8000 --bind 0.0.0.0
-# Terrain Editor:  http://localhost:8000/Experimental/TerrainWorldEditor/index.html?ws=3d&itab=canyon3
-# Playable proof:  http://localhost:8000/Experimental/UtahCliffs/index.html
+python3 -m http.server 8000 --bind 0.0.0.0   # from repo root
+# Terrain Editor (3D Landscape, Grand Canyon demo region is pre-built):
+#   http://localhost:8000/Experimental/TerrainWorldEditor/index.html?ws=3d
+# Studio 3.0 tab directly:
+#   http://localhost:8000/Experimental/TerrainWorldEditor/index.html?ws=3d&itab=canyon3
 
-node Experimental/TerrainWorldEditor/tests/rock-studio-3.test.mjs   # Studio 3.0 tests
+node Experimental/TerrainWorldEditor/tests/rock-studio-3.test.mjs   # native-only verification
 node Experimental/TerrainWorldEditor/TerrainWorldValidation.mjs     # full 45-suite regression
 ```
 
-## What's new
+Open **Terrain 02 · Grand Canyon** in 3D Landscape (`2` key / region tabs):
+the demo region now ships as a full native composition —
+`canyons` landform + canyon/river splines + grade rim road & floor trail +
+arch3d natural bridge + tunnel road & bore + three Pure-SDF rim rocks,
+with road/trail/tunnel knot elevations graded (20% / 18% / 14%).
 
-### 1. Realistic canyons (`Engine/CanyonPaths3/CanyonProfile.js`)
-`canyon_realistic` splines carve a true canyon cross-section instead of a
-smooth bowl: flat wash floor → convex **talus apron** → **terraced
-cliff/bench strata wall** (quantised ledges) → rim. Profiles:
-`grand` (wide, 6–7 ledges), `redrock`, `box`, `badlands`, and `slot`
-(hairline floor, near-vertical faceted walls). One-click scenes:
+## The four systems, in native tools
 
-| Preset | Built from |
+| Request | Native workspace tool used |
 |---|---|
-| **Grand Staircase Canyon** | `canyon_realistic` gorge + floor river + rim **road** + floor **animal trail** + `arch3d` natural bridge + mesa/butte/fin/hoodoo formations |
-| **Slot Canyon + Headwall Tunnel** | `slot` canyon + floor trail + headwall mesa + **tunnel bore** with road |
-| **Mesa Tunnel Road** | mesa formation + graded **tunnel road** + coaxial bore + rim animal trail |
+| **Realistic canyons** | `landform_primitive` archetypes `canyons` (terraced strata biome), `flat_mesa`, `stepped_butte`, `slot_canyon` (true-3D overhang walls) + `canyon` spline carve + `river` spline in the floor |
+| **Rock formations** | landform primitives above + `arch3d` spline spans (natural arch / rock bridge) + `rock_formation` Pure-SDF fractured layers (hoodoo tower, cracked monolith, desert fin, balanced rock…) |
+| **Paths animals & players drive on** | `grade` splines — the workspace's cut-&-fill spline: knot elevations (Y-gizmo) flatten the ribbon. Tagged `pathKind` = `road` / `trail` / `tunnel-road` (metadata only) and exported as `frontier-pathnetwork@1` (centrelines, widths, grip, agent routes, junctions) |
+| **Tunnels** | `tunnel` spline — the native volumetric bore (arched roof, flat floor). Paired with a `tunnel-road` grade spline on the same line; clearance = 1.38 × arch height (`amount`), portals recorded in the export |
 
-Swap profile/steps/crispness per spline layer in the Spline & Gizmo tab
-(`canyonProfile`, `strataSteps`, `cliffCrispness`, `talusFrac`, `talusH`,
-`floorHalfFrac`).
+## Studio 3.0 tab (`?itab=canyon3`)
 
-### 2. Rock formations (`Engine/CanyonPaths3/RockFormations3.js`)
-10-type library, placed from the Studio 3.0 tab at sensible spots:
-- **Heightfield** (becomes terrain you can drive/walk on): mesa, butte,
-  hoodoo, spire, fin wall, amphitheatre — `formation_heightfield` layers.
-- **Mesh**: natural arch + rock bridge (`arch3d` volumetric spans — pass
-  under/over), balanced rock + mushroom rock (Pure-SDF fractured layers).
+- **Apply canyon presets** — appends native layer compositions to the active
+  region (undoable, fully editable afterwards):
+  *Grand Staircase Canyon*, *Mesa Tunnel Road*, *Slot Canyon + Tunnel*.
+  (`Engine/RockStudio3/WorkspacePresets.js` — plain `CreateTerrainLayer` calls.)
+- **Place formations** — flat mesa / stepped butte / 3D slot canyon /
+  canyon basin (landforms), natural arch / rock bridge (arch3d spline),
+  hoodoo tower / monolith / desert fin / balanced rock (SDF rock layers).
+- **Add paths** — grade-spline road / animal trail / tunnel road, knot
+  elevations flattened onto the sampled surface; live length + knot-grade
+  list; **Export PathNetwork .JSON**.
+- **Add tunnel bore** — tunnel spline through the region centre.
 
-### 3. Paths animals and players drive on (`Engine/CanyonPaths3/PathNetwork.js`)
-`path` splines are dead-flat **grade-limited** ribbons (packed-earth tread
-tint in the mesh) with a traveller identity (`pathKind`):
-- `road` — vehicles at speed, herds may cross (grip 8.5)
-- `trail` — narrow animal tread, slow vehicles allowed (grip 6.0)
-- `tunnel-road` — paved bore floor (grip 9.5, bore speed advisory)
-
-Every path is grade-checked (roads ≤ 30%, trails ≤ 24%, tunnel roads ≤ 18%);
-the tab lists lengths/grades live. **Export PathNetwork .JSON** downloads a
-`frontier-pathnetwork@1` document: centrelines, widths, surfaces, grips,
-agent routes (who travels where, at what speed/offset), junction
-connections, and tunnel records — load it in-game verbatim. The Utah Cliffs
-demo ships the same idea as live data (`ROUTES` with `kind`).
-
-### 4. Tunnels
-`tunnel` splines bore a true volumetric arch (flat floor, elliptical crown)
-through mesas in the raymarched SDF + watertight mesh. Pair a bore with a
-`tunnel-road` path on the same line and the network records portals +
-**clearance = 1.38 × arch height** (floor is at centreY − 0.38·archH, crown
-at centreY + archH — see `TunnelSegSdf3D` in TerrainLayerStack). The tab
-warns when clearance fails vehicles (aim ≥ 4.2 m) or animals (≥ 2.3 m).
-
-## Architecture
+## Files
 
 ```
-Engine/CanyonPaths3/
-  CanyonProfile.js          terraced/slot profiles, grade limiting, resampling (pure)
-  RockFormations3.js        formation library + heightfield sampler (pure)
-  PathNetwork.js            frontier-pathnetwork@1: paths, tunnels, agents, export (pure)
-  RealisticCanyonPresets.js one-click scenes → editor layers + network
-Engine/TerrainLayerStack.js canyon_realistic + path spline modes,
-                            formation_heightfield evaluation, path tread tint
-TerrainWorldEditor.js       Studio 3.0 inspector tab (presets/place/export)
+Engine/RockStudio3/
+  WorkspacePresets.js   native-layer preset compositions (CreateTerrainLayer only)
+  PathNetwork.js        metadata: measure/export native grade+tunnel splines (no terrain gen)
+Engine/TerrainLayerStack.js
+  spline defaults       pathKind/tunnelId metadata passthrough
+  SeedThreeDemoTerrains Terrain 02 Grand Canyon = full Studio 3.0 native stack,
+                        grades clamped from evaluated heights
+TerrainWorldEditor.js   Studio 3.0 inspector tab (native calls only)
+tests/rock-studio-3.test.mjs
+  Whitelist-checks that every preset/demo layer is a native type+mode,
+  evaluates+meshes the demo (incl. volumetric bricks), exports its network.
 ```
 
-## Utah Cliffs playable proof (`Experimental/UtahCliffs`)
-The same four systems, drivable today:
-- **Realistic canyon** carved across the southern bench (terraced walls,
-  talus, wash) with a slot tributary up the Serpent flank.
-- **Serpent Tunnel** — tube + portals bored through Serpent Mesa over the
-  tunnel road (shortcut vs. the switchback climb), plus the **Canyon Mouth
-  arch tunnel** on the approach. Clearances 6.1 m / 5.4 m, verified.
-- **Paths**: all roads carry `kind/grip/surface`; three **animal trails**
-  (canyon floor wash, canyon rim, Serpent summit). A **bison herd**
-  (`src/Animals.js`) walks them at animal speed with graze pauses.
-- **Formations**: fin wall, balanced rock, mushroom, spire cluster,
-  slot-canyon walls, hoodoo cluster — all verified off-path.
-
-```bash
-cd Experimental/UtahCliffs && python3 serve.py     # or repo-root server above
-node tests/logic.test.mjs                          # 60 original + Studio 3.0 checks
-```
+Utah Cliffs (`Experimental/UtahCliffs`) is restored exactly as cloned — it
+is the author's separate low-poly prototype, not part of Studio 3.0.

@@ -8,11 +8,9 @@ import * as THREE from 'three';
 import {
   MESAS, ROUTES, BRIDGE, GRAND_ARCH, CHECKPOINTS,
   buildTerrainMesh, buildArch, buildBridge, buildProps,
-  buildTunnels, buildRockFormations, TUNNELS,
   surfaceHeight, zoneAt,
 } from './Terrain.js';
 import { Vehicle } from './Vehicle.js';
-import { AnimalHerd } from './Animals.js';
 
 const app = document.getElementById('app');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -43,9 +41,6 @@ scene.add(new THREE.HemisphereLight(0xffd9a8, 0x8a4b28, 0.85));
 scene.add(buildTerrainMesh());
 buildBridge(scene);
 buildProps(scene);
-buildRockFormations(scene);   // Studio 3.0: fin wall, balanced rock, mushroom, spires, slot walls
-buildTunnels(scene);          // Studio 3.0: Serpent Tunnel bore + Canyon Mouth arch tunnel
-const herd = new AnimalHerd(scene); // Studio 3.0: bison walking the trail network
 const archMat = new THREE.MeshStandardMaterial({ color: 0xb4653a, flatShading: true, roughness: 0.96 });
 const grandArch = buildArch(GRAND_ARCH, archMat);
 grandArch.position.set(GRAND_ARCH.x, surfaceHeight(GRAND_ARCH.x, GRAND_ARCH.z) - 0.4, GRAND_ARCH.z);
@@ -143,20 +138,6 @@ function drawMinimap() {
     mm.lineWidth = Math.max(1.4, r.width * 0.215);
     mm.stroke();
   }
-  // Studio 3.0 trails (green, dashed) under the roads.
-  for (const r of ROUTES.filter((q) => q.kind === 'trail')) {
-    mm.beginPath();
-    r.pts.forEach(([x, z], i) => { const [px, py] = W2M(x, z); i ? mm.lineTo(px, py) : mm.moveTo(px, py); });
-    mm.strokeStyle = '#7fae5a'; mm.lineWidth = 2; mm.setLineDash([4, 3]); mm.stroke(); mm.setLineDash([]);
-  }
-  // Studio 3.0 tunnels (dark bore on the route).
-  for (const tun of TUNNELS) {
-    const route = ROUTES.find((q) => q.id === tun.route);
-    if (!route) continue;
-    mm.beginPath();
-    route.pts.forEach(([x, z], i) => { const [px, py] = W2M(x, z); i ? mm.lineTo(px, py) : mm.moveTo(px, py); });
-    mm.strokeStyle = '#2a1408'; mm.lineWidth = 4.5; mm.stroke();
-  }
   // Bridge deck.
   mm.beginPath();
   const [ax, ay] = W2M(BRIDGE.ax, BRIDGE.az), [bx, by] = W2M(BRIDGE.bx, BRIDGE.bz);
@@ -191,7 +172,6 @@ function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
   if (!finished) { car.update(dt, readInput()); runTime += dt; }
-  herd.update(dt, elapsed);
 
   // Checkpoint progression.
   const cp = CHECKPOINTS[cpIndex];

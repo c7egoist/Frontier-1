@@ -10,8 +10,6 @@ import {
     buildFracturedFormation,
     bakeFracturedFormationQefMesh
 } from './RockCliff/PureSdfFractureEngine.js';
-import { canyonOffsetForProfile } from './CanyonPaths3/CanyonProfile.js';
-import { formationHeightAt, createFormation } from './CanyonPaths3/RockFormations3.js';
 import { DEFAULT_EROSION_PARAMS } from './Simulation/ErosionPresets5079.js';
 import { DEFAULT_FROST_PARAMS, createSnowEffectPreset } from './Simulation/FrostWeathering.js';
 import { createStrataColumnPreset } from './Simulation/StratigraphicColumn.js';
@@ -336,7 +334,6 @@ export const LAYER_TYPE_META = {
     spline:         { label: 'Spline Landform', badge: 'SPLINE', glyph: 'Spline', accent: '#3ec46d' },
     sculpt:         { label: 'SDF Sculpt Layer', badge: 'SCULPT', glyph: 'Brush', accent: '#ff7b7b' },
     rock_formation: { label: 'Pure-SDF Fractured Rock', badge: 'SDF ROCK', glyph: 'Boxes', accent: '#eff4cf' },
-    formation_heightfield: { label: 'Rock Formation 3.0 (Mesa/Hoodoo/Fin)', badge: 'FORM 3.0', glyph: 'Mountain', accent: '#f0935b' },
     'stratigraphic-beds': { label: 'Stratigraphic Column (16 Beds)', badge: 'STRATA 3D', glyph: 'Layers', accent: '#e8d06a', isSimulation: true },
     'sim-hydraulic':      { label: 'Rain & Hydraulic Runoff', badge: 'SIM RAIN', glyph: 'Droplets', accent: '#38bdf8', isSimulation: true },
     'sim-cryo-frost':     { label: 'Snow, Glaciers & Frost', badge: 'SIM CRYO', glyph: 'Snowflake', accent: '#a8e6ff', isSimulation: true },
@@ -446,35 +443,15 @@ export function CreateTerrainLayer(Type = 'multifractal', Overrides = {})
     {
         return {
             ...Base,
-            splineMode: Overrides.splineMode ?? 'grade', // 'grade' | 'arch3d' | 'ridge' | 'canyon' | 'canyon_realistic' | 'river' | 'lake' | 'path' | 'tunnel'
+            splineMode: Overrides.splineMode ?? 'grade', // 'grade' | 'arch3d' | 'tunnel' | 'ridge' | 'canyon' | 'river' | 'lake'
             width: Overrides.width ?? 105.0,
             amount: Overrides.amount ?? 32.0, // Vertical offset or arch tube thickness (m)
             bankSmooth: Overrides.bankSmooth ?? 0.62,
             meander: Overrides.meander ?? 0.14,
-            // Rock Studio 3.0: realistic canyon profile + drivable path identity
-            canyonProfile: Overrides.canyonProfile ?? 'grand', // 'grand' | 'redrock' | 'box' | 'badlands' | 'slot'
-            strataSteps: Overrides.strataSteps ?? 6,
-            cliffCrispness: Overrides.cliffCrispness ?? 0.74,
-            talusFrac: Overrides.talusFrac ?? 0.16,
-            talusH: Overrides.talusH ?? 0.16,
-            floorHalfFrac: Overrides.floorHalfFrac ?? 0.16,
-            pathKind: Overrides.pathKind ?? null, // 'road' | 'trail' | 'tunnel-road' (drivable/walkable network)
+            // Studio 3.0 metadata only (no terrain effect): who travels this spline.
+            pathKind: Overrides.pathKind ?? null, // 'road' | 'trail' | 'tunnel-road'
             tunnelId: Overrides.tunnelId ?? null,
             points: (Overrides.points || []).map(P => P.slice())
-        };
-    }
-    if (Type === 'formation_heightfield')
-    {
-        const F = createFormation(Overrides.formationType || 'mesa', Overrides);
-        return {
-            ...Base,
-            formationType: F.type,
-            worldX: Overrides.worldX ?? F.x ?? 0.0,
-            worldZ: Overrides.worldZ ?? F.z ?? 0.0,
-            radiusM: Overrides.radiusM ?? F.radiusM,
-            heightM: Overrides.heightM ?? F.heightM,
-            yawDeg: Overrides.yawDeg ?? F.yawDeg ?? 0.0,
-            elongation: Overrides.elongation ?? F.elongation ?? 1.0
         };
     }
     if (Type === 'rock_formation')
@@ -714,7 +691,6 @@ export function EvaluateTerrainRegion(World, Region, PreviewLayerIdForFalloff = 
     const Heights = new Float32Array(Count);
     const FalloffPreview = new Float32Array(Count);
     const WaterChannel = new Float32Array(Count); // River/lake spline water tint mask
-    const PathChannel = new Float32Array(Count); // Studio 3.0 drivable path packed-earth tint mask
 
     const SeaLevel = World.seaLevel ?? 0.0;
     const SlabBottom = SeaLevel - Math.max(1.5, Number(Region.slabThickness) || 6.5);
@@ -728,7 +704,7 @@ export function EvaluateTerrainRegion(World, Region, PreviewLayerIdForFalloff = 
             nx: Nx, nz: Nz, stepX: StepX, stepZ: StepZ,
             slabBottom: SlabBottom, baseTop: BaseTop,
             coverage: MaskCov, sdf2D: Sdf2D, heights: Heights,
-            falloffMap: FalloffPreview, waterChannel: WaterChannel, pathChannel: PathChannel,
+            falloffMap: FalloffPreview, waterChannel: WaterChannel,
             hasLand: false, maxHeight: SlabBottom, landAreaKm2: 0
         };
         Region.dirty = false;
@@ -859,27 +835,6 @@ export function EvaluateTerrainRegion(World, Region, PreviewLayerIdForFalloff = 
             LandformBox = [MinX, MinZ, MaxX, MaxZ];
         }
 
-        // Rock Studio 3.0 heightfield formations sit on the terrain built so far:
-        // capture the base elevation under the formation centre before carving.
-        let FormationBaseY = BaseTop;
-        let FormationBox = null;
-        let FormationSpec = null;
-        if (Type === 'formation_heightfield')
-        {
-            FormationSpec = {
-                type: Layer.formationType || 'mesa',
-                x: Number(Layer.worldX) || 0, z: Number(Layer.worldZ) || 0,
-                radiusM: Number(Layer.radiusM) || 160, heightM: Number(Layer.heightM) || 60,
-                yawDeg: Number(Layer.yawDeg) || 0, elongation: Number(Layer.elongation) || 1,
-                seed: Seed
-            };
-            const CGx = Clamp(Math.round((FormationSpec.x - B.x) / StepX), 0, Nx - 1);
-            const CGz = Clamp(Math.round((FormationSpec.z - B.z) / StepZ), 0, Nz - 1);
-            FormationBaseY = Heights[CGz * Nx + CGx];
-            const Reach = FormationSpec.radiusM * Math.max(1.2, FormationSpec.elongation) * 1.25;
-            FormationBox = [FormationSpec.x - Reach, FormationSpec.z - Reach, FormationSpec.x + Reach, FormationSpec.z + Reach];
-        }
-
         // Ensure sculpt layer buffer matches grid resolution (bilinearly resampling if resolution changed)
         if (Type === 'sculpt')
         {
@@ -988,32 +943,6 @@ export function EvaluateTerrainRegion(World, Region, PreviewLayerIdForFalloff = 
                         const FloorY = Has3DElev ? (KnotElevY - Amt) : (CurH - Amt);
                         Heights[Idx] = Math.max(SlabBottom + 0.6, Mix(CurH, FloorY, GorgeProfile * MaskW));
                     }
-                    else if (Mode === 'canyon_realistic')
-                    {
-                        // Studio 3.0 realistic canyon: flat wash floor + talus apron +
-                        // terraced cliff/bench strata wall up to the rim (CanyonProfile).
-                        const RimY = Has3DElev ? KnotElevY : CurH;
-                        const Off = canyonOffsetForProfile(Layer.canyonProfile || 'grand', {
-                            dist: SDist, halfWidth: HalfW, depth: Amt,
-                            strataSteps: Number(Layer.strataSteps) || 6,
-                            cliffCrispness: Number(Layer.cliffCrispness) ?? 0.74,
-                            talusFrac: Number(Layer.talusFrac) ?? 0.16,
-                            talusH: Number(Layer.talusH) ?? 0.16,
-                            floorHalfFrac: Number(Layer.floorHalfFrac) ?? 0.16,
-                            seed: Seed
-                        });
-                        Heights[Idx] = Math.max(SlabBottom + 0.6, Mix(CurH, RimY + Off, MaskW));
-                    }
-                    else if (Mode === 'path')
-                    {
-                        // Studio 3.0 drivable path / animal trail: dead-flat graded core
-                        // (vehicles & herds can travel it), shoulder blending to ground.
-                        const TargetY = Has3DElev ? KnotElevY : Mix(BaseTop + Amt * 0.8, BaseTop + 8.0, AlongT);
-                        const FlatCore = 1.0 - Smoothstep(0.30, 0.95, NormD);
-                        const BlendW = Clamp(Mix(Profile, FlatCore, 0.65) * MaskW, 0.0, 1.0);
-                        Heights[Idx] = Math.max(SlabBottom + 0.6, Mix(CurH, TargetY, BlendW));
-                        PathChannel[Idx] = Math.max(PathChannel[Idx], FlatCore * MaskW);
-                    }
                     else if (Mode === 'river')
                     {
                         const BedBase = Has3DElev ? (KnotElevY - Amt * 0.35) : Mix(CurH * 0.55, SeaLevel + 0.6, AlongT);
@@ -1039,18 +968,6 @@ export function EvaluateTerrainRegion(World, Region, PreviewLayerIdForFalloff = 
                     const Res = CombineLandformAtPoint(Layer, LandformInstances, Wx, Wz, CurH, BaseTop, SlabBottom, MaskW * ShoreProtect);
                     Heights[Idx] = Res.height;
                     if (Res.water > 0.01) WaterChannel[Idx] = Math.max(WaterChannel[Idx], Res.water);
-                    continue;
-                }
-
-                if (Type === 'formation_heightfield')
-                {
-                    if (FormationBox && (Wx < FormationBox[0] || Wx > FormationBox[2] || Wz < FormationBox[1] || Wz > FormationBox[3])) continue;
-                    const Fh = formationHeightAt(FormationSpec, Wx, Wz);
-                    if (Fh > 0.01)
-                    {
-                        const Target = Math.max(CurH, FormationBaseY + Fh);
-                        Heights[Idx] = Math.max(SlabBottom + 0.6, Mix(CurH, Target, MaskW));
-                    }
                     continue;
                 }
 
@@ -1162,7 +1079,7 @@ export function EvaluateTerrainRegion(World, Region, PreviewLayerIdForFalloff = 
         topSculptLayerId: TopLiveSculptIdx >= 0 ? Region.stack[TopLiveSculptIdx].id : null,
         baseSignature: BaseSig,
         erosionStale: !!(Region.erosionBaseSig && Region.erosionBaseSig !== BaseSig),
-        falloffMap: FalloffPreview, waterChannel: WaterChannel, pathChannel: PathChannel,
+        falloffMap: FalloffPreview, waterChannel: WaterChannel,
         dominantBiome: DominantBiome,
         hasLand: true, maxHeight: MaxHeight, landAreaKm2: LandAreaKm2
     };
@@ -1496,14 +1413,8 @@ export function ExtractRegionTriangleMesh(World, Region, Options = {})
                 Rt.dominantBiome || 'default', Curvature, Wx, Wz, Math.max(60.0, Rt.maxHeight - SeaLevel)
             );
 
-            let CR = Litho[0], CG = Litho[1], CB = Litho[2];
-            // ---- Studio 3.0 drivable paths: packed-earth tread tint ----
-            if (Rt.pathChannel && Rt.pathChannel[Cell] > 0.01)
-            {
-                const PT = Clamp(Rt.pathChannel[Cell], 0, 1) * 0.78;
-                CR = Mix(CR, 0.60, PT); CG = Mix(CG, 0.47, PT); CB = Mix(CB, 0.32, PT);
-            }
             // ---- Erosion overlays (live simulated surface state) ----
+            let CR = Litho[0], CG = Litho[1], CB = Litho[2];
             const Er = Rt.erosion;
             if (Er && Cell < Er.nx * Er.nz)
             {
@@ -3181,6 +3092,10 @@ export function SeedThreeDemoTerrains(World)
     });
 
     // --- DEMO MASK 2: East Grand Canyon Plateau (Falloff = NONE for sheer cliff-bench strata!) ---
+    // Studio 3.0: this demo region is composed ENTIRELY from native workspace
+    // layers — canyons landform + canyon/river splines + grade-spline rim road
+    // & floor trail + arch3d natural bridge + grade tunnel road with a
+    // volumetric tunnel bore + Pure-SDF fractured rock formations on the rim.
     const Mask2 = World.addMaskLayer({
         id: 'mask-cliffs',
         name: 'Mask 02 · Grand Canyon Plateau',
@@ -3228,6 +3143,145 @@ export function SeedThreeDemoTerrains(World)
                 detailRoughness: 0.46,
                 seed: 8191,
                 falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 }
+            }),
+            // Meandering gorge line carved through the landform (native Canyon spline)
+            CreateTerrainLayer('spline', {
+                name: 'Canyon Gorge Line (Studio 3.0)',
+                splineMode: 'canyon',
+                width: 330.0,
+                amount: 78.0,
+                bankSmooth: 0.42,
+                meander: 0.30,
+                seed: 8227,
+                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
+                points: [
+                    [Bounds2.x + Bounds2.width * 0.06, Bounds2.z + Bounds2.depth * 0.44],
+                    [Bounds2.x + Bounds2.width * 0.30, Bounds2.z + Bounds2.depth * 0.56],
+                    [Bounds2.x + Bounds2.width * 0.54, Bounds2.z + Bounds2.depth * 0.45],
+                    [Bounds2.x + Bounds2.width * 0.76, Bounds2.z + Bounds2.depth * 0.58],
+                    [Bounds2.x + Bounds2.width * 0.96, Bounds2.z + Bounds2.depth * 0.47]
+                ]
+            }),
+            // River in the gorge floor (native River spline, shares the line)
+            CreateTerrainLayer('spline', {
+                name: 'Gorge River (Studio 3.0)',
+                splineMode: 'river',
+                width: 130.0,
+                amount: 10.0,
+                bankSmooth: 0.65,
+                meander: 0.26,
+                seed: 8301,
+                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
+                points: [
+                    [Bounds2.x + Bounds2.width * 0.06, Bounds2.z + Bounds2.depth * 0.44],
+                    [Bounds2.x + Bounds2.width * 0.30, Bounds2.z + Bounds2.depth * 0.56],
+                    [Bounds2.x + Bounds2.width * 0.54, Bounds2.z + Bounds2.depth * 0.45],
+                    [Bounds2.x + Bounds2.width * 0.76, Bounds2.z + Bounds2.depth * 0.58],
+                    [Bounds2.x + Bounds2.width * 0.96, Bounds2.z + Bounds2.depth * 0.47]
+                ]
+            }),
+            // Rim road vehicles drive on (native grade spline = cut & fill to knot elevations)
+            CreateTerrainLayer('spline', {
+                name: 'Rim Road — drivable (Studio 3.0)',
+                splineMode: 'grade',
+                pathKind: 'road',
+                width: 30.0,
+                amount: 34.0,
+                bankSmooth: 0.55,
+                seed: 8411,
+                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
+                points: [
+                    [Bounds2.x + Bounds2.width * 0.05, Bounds2.z + Bounds2.depth * 0.18],
+                    [Bounds2.x + Bounds2.width * 0.30, Bounds2.z + Bounds2.depth * 0.26],
+                    [Bounds2.x + Bounds2.width * 0.55, Bounds2.z + Bounds2.depth * 0.18],
+                    [Bounds2.x + Bounds2.width * 0.80, Bounds2.z + Bounds2.depth * 0.28],
+                    [Bounds2.x + Bounds2.width * 0.96, Bounds2.z + Bounds2.depth * 0.20]
+                ]
+            }),
+            // Animal trail along the gorge floor (native grade spline, narrow)
+            CreateTerrainLayer('spline', {
+                name: 'Gorge Floor Trail — animals (Studio 3.0)',
+                splineMode: 'grade',
+                pathKind: 'trail',
+                width: 16.0,
+                amount: 34.0,
+                bankSmooth: 0.5,
+                seed: 8509,
+                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
+                points: [
+                    [Bounds2.x + Bounds2.width * 0.08, Bounds2.z + Bounds2.depth * 0.50],
+                    [Bounds2.x + Bounds2.width * 0.30, Bounds2.z + Bounds2.depth * 0.61],
+                    [Bounds2.x + Bounds2.width * 0.54, Bounds2.z + Bounds2.depth * 0.51],
+                    [Bounds2.x + Bounds2.width * 0.76, Bounds2.z + Bounds2.depth * 0.63],
+                    [Bounds2.x + Bounds2.width * 0.95, Bounds2.z + Bounds2.depth * 0.53]
+                ]
+            }),
+            // Natural rock bridge spanning the gorge (native arch3d volumetric spline)
+            CreateTerrainLayer('spline', {
+                name: 'Natural Bridge (Studio 3.0)',
+                splineMode: 'arch3d',
+                width: 58.0,
+                amount: 24.0,
+                bankSmooth: 0.4,
+                seed: 8623,
+                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
+                points: [
+                    [Bounds2.x + Bounds2.width * 0.54, Bounds2.z + Bounds2.depth * 0.28],
+                    [Bounds2.x + Bounds2.width * 0.54, Bounds2.z + Bounds2.depth * 0.45],
+                    [Bounds2.x + Bounds2.width * 0.54, Bounds2.z + Bounds2.depth * 0.62]
+                ]
+            }),
+            // Tunnel road + bore through the eastern spur (native grade + tunnel splines)
+            CreateTerrainLayer('spline', {
+                name: 'Spur Tunnel Road — drivable (Studio 3.0)',
+                splineMode: 'grade',
+                pathKind: 'tunnel-road',
+                tunnelId: 'spur-tunnel',
+                width: 28.0,
+                amount: 34.0,
+                bankSmooth: 0.5,
+                seed: 8717,
+                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
+                points: [
+                    [Bounds2.x + Bounds2.width * 0.68, Bounds2.z + Bounds2.depth * 0.80],
+                    [Bounds2.x + Bounds2.width * 0.78, Bounds2.z + Bounds2.depth * 0.82],
+                    [Bounds2.x + Bounds2.width * 0.88, Bounds2.z + Bounds2.depth * 0.81],
+                    [Bounds2.x + Bounds2.width * 0.97, Bounds2.z + Bounds2.depth * 0.79]
+                ]
+            }),
+            CreateTerrainLayer('spline', {
+                name: 'Spur Tunnel Bore (Studio 3.0)',
+                splineMode: 'tunnel',
+                tunnelId: 'spur-tunnel',
+                width: 32.0,
+                amount: 12.0,
+                bankSmooth: 0.35,
+                seed: 8803,
+                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
+                points: [
+                    [Bounds2.x + Bounds2.width * 0.74, Bounds2.z + Bounds2.depth * 0.815],
+                    [Bounds2.x + Bounds2.width * 0.83, Bounds2.z + Bounds2.depth * 0.815],
+                    [Bounds2.x + Bounds2.width * 0.92, Bounds2.z + Bounds2.depth * 0.80]
+                ]
+            }),
+            // Pure-SDF fractured rock formations crowning the rim (native QEF rock layers)
+            CreateTerrainLayer('rock_formation', {
+                name: 'SDF Hoodoo Tower (Studio 3.0)',
+                worldX: Bounds2.x + Bounds2.width * 0.22, worldZ: Bounds2.z + Bounds2.depth * 0.30,
+                worldScaleM: 165.0, yawDeg: 24.0, embedDepthM: 9.0,
+                fractureParams: { presetId: 'karst-tafoni-tower', meshResolution: 64 }
+            }),
+            CreateTerrainLayer('rock_formation', {
+                name: 'SDF Cracked Monolith (Studio 3.0)',
+                worldX: Bounds2.x + Bounds2.width * 0.84, worldZ: Bounds2.z + Bounds2.depth * 0.34,
+                worldScaleM: 185.0, yawDeg: -14.0, embedDepthM: 9.0,
+                fractureParams: { presetId: 'cracked-monolith', meshResolution: 64 }
+            }),
+            CreateTerrainLayer('rock_formation', {
+                name: 'SDF Desert Fin (Studio 3.0)',
+                worldX: Bounds2.x + Bounds2.width * 0.62, worldZ: Bounds2.z + Bounds2.depth * 0.78,
+                worldScaleM: 150.0, yawDeg: 38.0, embedDepthM: 8.0,
+                fractureParams: { presetId: 'thermal-90-fin', meshResolution: 64 }
             })
         ]
     });
@@ -3291,6 +3345,51 @@ export function SeedThreeDemoTerrains(World)
 
     EvaluateTerrainRegion(World, Region1);
     EvaluateTerrainRegion(World, Region2);
+    // Studio 3.0: grade the demo roads/trails/tunnel-road. Their spline knots
+    // were auto-filled from raw canyon heights (up to ~100% knot-to-knot);
+    // clamp knot elevations against the evaluated surface so the grade
+    // ribbons are actually travelable, then re-evaluate the region.
+    {
+        const Rt2 = Region2.runtime;
+        const SampleRt2 = (Wx, Wz) => {
+            const Gx = Clamp(Math.round((Wx - Bounds2.x) / Rt2.stepX), 0, Rt2.nx - 1);
+            const Gz = Clamp(Math.round((Wz - Bounds2.z) / Rt2.stepZ), 0, Rt2.nz - 1);
+            return Rt2.heights[Gz * Rt2.nx + Gx];
+        };
+        const GradeLimit = (Layer, MaxGrade, Lift) => {
+            if (!Layer || !Layer.points) return;
+            for (const Pt of Layer.points) Pt[2] = Math.round((SampleRt2(Pt[0], Pt[1]) + Lift) * 10) / 10;
+            for (let Pass = 0; Pass < 3; Pass++) {
+                for (let i = 1; i < Layer.points.length; i++) {
+                    const d = Math.hypot(Layer.points[i][0] - Layer.points[i - 1][0], Layer.points[i][1] - Layer.points[i - 1][1]);
+                    const MaxDy = MaxGrade * d, Dy = Layer.points[i][2] - Layer.points[i - 1][2];
+                    if (Dy > MaxDy) Layer.points[i][2] = Math.round((Layer.points[i - 1][2] + MaxDy) * 10) / 10;
+                    else if (Dy < -MaxDy) Layer.points[i][2] = Math.round((Layer.points[i - 1][2] - MaxDy) * 10) / 10;
+                }
+                for (let i = Layer.points.length - 2; i >= 0; i--) {
+                    const d = Math.hypot(Layer.points[i + 1][0] - Layer.points[i][0], Layer.points[i + 1][1] - Layer.points[i][1]);
+                    const MaxDy = MaxGrade * d, Dy = Layer.points[i + 1][2] - Layer.points[i][2];
+                    if (Dy > MaxDy) Layer.points[i][2] = Math.round((Layer.points[i + 1][2] - MaxDy) * 10) / 10;
+                    else if (Dy < -MaxDy) Layer.points[i][2] = Math.round((Layer.points[i + 1][2] + MaxDy) * 10) / 10;
+                }
+            }
+        };
+        const RimRoad = Region2.stack.find(L => L.pathKind === 'road');
+        const FloorTrail = Region2.stack.find(L => L.pathKind === 'trail');
+        const TunRoad = Region2.stack.find(L => L.pathKind === 'tunnel-road');
+        const TunBore = Region2.stack.find(L => L.splineMode === 'tunnel');
+        GradeLimit(RimRoad, 0.20, 2.0);
+        GradeLimit(FloorTrail, 0.18, 1.5);
+        GradeLimit(TunRoad, 0.14, 2.0);
+        // Bore centreline rides at road elevation + 0.38*arch (floor aligns with road)
+        if (TunBore && TunRoad) {
+            for (let i = 0; i < TunBore.points.length; i++) {
+                const Pt = TunBore.points[i];
+                TunBore.points[i] = [Pt[0], Pt[1], Math.round((SampleRt2(Pt[0], Pt[1]) + 2.0 + (Number(TunBore.amount) || 12) * 0.38) * 10) / 10];
+            }
+        }
+        EvaluateTerrainRegion(World, Region2);
+    }
     EvaluateTerrainRegion(World, Region3);
 
     return { masks: [Mask1, Mask2, Mask3], regions: [Region1, Region2, Region3] };

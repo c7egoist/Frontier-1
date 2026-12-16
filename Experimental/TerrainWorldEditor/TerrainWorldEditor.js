@@ -148,11 +148,13 @@ import {
 import { RockFormation2Viewport } from './Engine/RockCliff/RockFormation2Viewport.js';
 import {
     ROCK_STUDIO_3_PRESETS,
-    buildRockStudio3Preset,
-    buildPathNetworkFromLayers
-} from './Engine/CanyonPaths3/RealisticCanyonPresets.js';
-import { summarizePathNetwork, tunnelClearanceM } from './Engine/CanyonPaths3/PathNetwork.js';
-import { FORMATION_LIBRARY, createFormation, isHeightfieldFormation } from './Engine/CanyonPaths3/RockFormations3.js';
+    buildRockStudio3Preset
+} from './Engine/RockStudio3/WorkspacePresets.js';
+import {
+    buildPathNetworkFromLayers,
+    summarizePathNetwork,
+    tunnelClearanceM
+} from './Engine/RockStudio3/PathNetwork.js';
 
 const MASK_PALETTE = ['#58b982', '#5ac8fa', '#a3d977', '#e8c27a', '#f0935b', '#d6a2e8'];
 
@@ -163,8 +165,6 @@ const SPLINE_MODES = [
     ['Mountain Crest Uplift (+Height)', 'ridge'],
     ['River Valley (3D Graded Channel)', 'river'],
     ['Canyon Gorge (Deep Carve)', 'canyon'],
-    ['Realistic Terraced Canyon — Studio 3.0', 'canyon_realistic'],
-    ['Drivable Path / Animal Trail — Studio 3.0', 'path'],
     ['Hydrostatic Lake Basin', 'lake']
 ];
 
@@ -1254,7 +1254,7 @@ class TerrainWorldStudioApp
         const P2x = Math.round(B.x + B.width * 0.72), P2z = Math.round(B.z + B.depth * 0.66);
 
         // Give the middle knot a clear initial +42m uplift so the 3D spline & Y-Gizmo effect is immediately dramatic!
-        const MidBoost = SplineMode === 'arch3d' ? 68.0 : (SplineMode === 'canyon' || SplineMode === 'river' ? -18.0 : (SplineMode === 'canyon_realistic' ? 12.0 : (SplineMode === 'path' ? 3.0 : (SplineMode === 'tunnel' ? 26.0 : 42.0))));
+        const MidBoost = SplineMode === 'arch3d' ? 68.0 : (SplineMode === 'canyon' || SplineMode === 'river' ? -18.0 : 42.0);
         const NewSpline = CreateTerrainLayer('spline', {
             name: CustomName,
             splineMode: SplineMode,
@@ -2769,18 +2769,21 @@ class TerrainWorldStudioApp
 
 
     /*======================================================================================================================================
-                             ROCK STUDIO 3.0 — REALISTIC CANYONS · ROCK FORMATIONS · PATHS · TUNNELS
+           ROCK STUDIO 3.0 — built ONLY from native workspace layers:
+           landform_primitive (canyons/mesa/butte/slot), spline grade/canyon/
+           river/arch3d/tunnel, and rock_formation Pure-SDF layers.
     ======================================================================================================================================*/
     _buildCanyon3InspectorTab(Content, Region)
     {
-        const Hint = MakeEl('p', 'property-hint', 'Rock Studio 3.0 turns the 3D Landscape tools into finished places: terraced realistic canyons, a rock-formation library, a graded path network animals walk and players drive, and volumetric tunnel bores with real clearance. Everything exports as one frontier-pathnetwork@1 document.');
-        Content.appendChild(Hint);
+        Content.appendChild(MakeEl('p', 'property-hint',
+            'Rock Studio 3.0 composes finished canyon places from this workspace\u2019s own layers \u2014 landform primitives, canyon/river/grade/arch3d/tunnel splines and Pure-SDF rock formations. No separate terrain system: every result below is a normal editable layer stack (drag knots, Y-gizmo, falloffs, erosion, export).'));
 
-        // ---- 1 · Realistic canyons (one-click scenes from the spline tools) ----
-        const CanyonGroup = MakePropertyGroup('Realistic Canyons', 'Mountain', '3.0', true, 'Terraced cliff/bench strata walls, talus aprons, a river in the floor, rim road + floor animal trail, natural bridge and formations — built from canyon_realistic / river / path / arch3d splines.');
+        // ---- 1 · Realistic canyon scenes (native layer compositions) ----
+        const CanyonGroup = MakePropertyGroup('Realistic Canyons \u00b7 native layers', 'Mountain', '3.0', true,
+            'landform_primitive canyons/flat_mesa/slot_canyon + canyon & river splines + grade roads/trails + arch3d bridge + tunnel bore + SDF rocks.');
         for (const Preset of ROCK_STUDIO_3_PRESETS)
         {
-            const Btn = MakeEl('button', 'button burst-button accent rock3-action-btn', `Apply · ${Preset.name}`);
+            const Btn = MakeEl('button', 'button burst-button accent rock3-action-btn', `Apply \u00b7 ${Preset.name}`);
             Btn.type = 'button';
             Btn.addEventListener('click', () => this._applyRockStudio3Preset(Preset.id));
             CanyonGroup.Body.appendChild(Btn);
@@ -2788,22 +2791,29 @@ class TerrainWorldStudioApp
         }
         Content.appendChild(CanyonGroup.Group);
 
-        // ---- 2 · Rock formations library ----
-        const FormGroup = MakePropertyGroup('Rock Formations 3.0', 'Boxes', `${FORMATION_LIBRARY.length} TYPES`, true, 'Heightfield formations (mesa/butte/hoodoo/spire/fin/amphitheatre) become terrain you can drive on; arches/bridges are volumetric arch3d spans; balanced & mushroom rocks are Pure-SDF fractured meshes.');
+        // ---- 2 · Rock formations (native landform / arch3d / SDF rock tools) ----
+        const FormGroup = MakePropertyGroup('Rock Formations \u00b7 native tools', 'Boxes', 'LAND + SDF', true,
+            'Mesas/buttes/slot canyons are landform primitives; arches/bridges are arch3d splines; hoodoos/fins/balanced rocks are Pure-SDF fractured rock layers.');
         const FormGrid = MakeEl('div', 'rock2-wth-preset-grid');
-        for (const F of FORMATION_LIBRARY)
+        const FormButtons = [
+            ['flat_mesa', 'Flat Mesa'], ['stepped_butte', 'Stepped Butte'], ['slot_canyon', '3D Slot Canyon'], ['canyons', 'Canyon Basin'],
+            ['arch', 'Natural Arch'], ['bridge', 'Rock Bridge'],
+            ['karst-tafoni-tower', 'Hoodoo Tower'], ['cracked-monolith', 'Cracked Monolith'], ['thermal-90-fin', 'Desert Fin'], ['al-naslaa-split', 'Balanced Rock'],
+        ];
+        for (const [FormId, Label] of FormButtons)
         {
-            const Btn = MakeEl('button', 'rock2-wth-preset-btn', F.name);
-            Btn.type = 'button'; Btn.title = F.desc;
-            Btn.addEventListener('click', () => this._placeFormation3(F.id));
+            const Btn = MakeEl('button', 'rock2-wth-preset-btn', Label);
+            Btn.type = 'button';
+            Btn.addEventListener('click', () => this._placeFormation3(FormId));
             FormGrid.appendChild(Btn);
         }
         FormGroup.Body.appendChild(FormGrid);
         Content.appendChild(FormGroup.Group);
 
-        // ---- 3 · Drivable paths (players) + animal trails (herds) ----
-        const PathGroup = MakePropertyGroup('Paths — Animals & Players', 'Spline', 'GRADED', true, 'Paths are dead-flat graded ribbons cut into the terrain (packed-earth tread). Roads carry vehicles, trails carry herds — the same centreline network, exported below. Drag spline knots with the Y-gizmo to regrade.');
-        for (const [Kind, Label] of [['road', '+ Drivable Road Path'], ['trail', '+ Animal Trail'], ['tunnel-road', '+ Tunnel Road Path']])
+        // ---- 3 · Paths: native grade splines (animals walk, players drive) ----
+        const PathGroup = MakePropertyGroup('Paths \u2014 grade splines', 'Spline', 'CUT & FILL', true,
+            'A path is a native grade spline: its knots\u2019 elevations cut/fill the terrain flat. Roads carry vehicles, trails carry herds \u2014 same network, exported below as frontier-pathnetwork@1.');
+        for (const [Kind, Label] of [['road', '+ Drivable Road (grade spline)'], ['trail', '+ Animal Trail (grade spline)'], ['tunnel-road', '+ Tunnel Road Path (grade spline)']])
         {
             const Btn = MakeEl('button', 'button burst-button rock3-action-btn', Label);
             Btn.type = 'button';
@@ -2814,17 +2824,17 @@ class TerrainWorldStudioApp
         const Sum = summarizePathNetwork(Net);
         if (Sum.pathCount === 0)
         {
-            PathGroup.Body.appendChild(MakeEl('p', 'property-hint', 'No paths yet — add a road/trail above or apply a canyon preset.'));
+            PathGroup.Body.appendChild(MakeEl('p', 'property-hint', 'No travelled paths yet \u2014 add a grade road/trail above, or apply a canyon preset. (The Grand Canyon demo region already has some.)'));
         }
         for (const Pth of Sum.paths)
         {
             PathGroup.Body.appendChild(MakeEl('p', 'property-hint rock3-stat-line',
-                `${Pth.kind === 'trail' ? '🐾' : '🚗'} ${Pth.name} · ${Pth.lengthM.toFixed(0)} m · grade ${(Pth.maxGrade * 100).toFixed(0)}%${Pth.tunnelId ? ' · through tunnel' : ''}`));
+                `${Pth.kind === 'trail' ? 'Animals' : 'Drive'} \u00b7 ${Pth.name} \u00b7 ${Pth.lengthM.toFixed(0)} m \u00b7 knot grade ${(Pth.maxGrade * 100).toFixed(0)}%${Pth.tunnelId ? ' \u00b7 through tunnel bore' : ''}`));
         }
         if (Sum.pathCount > 0)
         {
             PathGroup.Body.appendChild(MakeEl('p', 'property-hint rock3-stat-line',
-                `Network: ${Sum.totalLengthM.toFixed(0)} m total · ${Sum.connections} connection(s) · grades ${Sum.allGradesOk ? 'drivable ✓' : '⚠ too steep — drag knots'}`));
+                `Network: ${Sum.totalLengthM.toFixed(0)} m \u00b7 ${Sum.connections} junction(s)`));
         }
         const ExportBtn = MakeEl('button', 'button burst-button accent rock3-action-btn', 'Export PathNetwork .JSON');
         ExportBtn.type = 'button';
@@ -2832,20 +2842,21 @@ class TerrainWorldStudioApp
         PathGroup.Body.appendChild(ExportBtn);
         Content.appendChild(PathGroup.Group);
 
-        // ---- 4 · Tunnels (volumetric bores with portals + clearance) ----
-        const TunGroup = MakePropertyGroup('Tunnels', 'Layers', 'BORE', true, 'A tunnel spline bores a true 3D arched-roof/flat-floor volume through the mesa (raymarched SDF + watertight mesh). Pair it with a tunnel-road path on the same line: vehicles (and animals) drive the path straight through the bore. Clearance = 1.38 × arch height.');
-        const TunBtn = MakeEl('button', 'button burst-button accent rock3-action-btn', '+ Tunnel Bore Through Mesa');
+        // ---- 4 · Tunnels: native volumetric tunnel splines ----
+        const TunGroup = MakePropertyGroup('Tunnels \u00b7 native bore spline', 'Layers', 'BORE', true,
+            'A tunnel spline bores the workspace\u2019s true 3D arched-roof/flat-floor volume through the terrain. Lay a tunnel-road grade spline on the same line and traffic drives straight through. Clearance = 1.38 \u00d7 arch height (amount).');
+        const TunBtn = MakeEl('button', 'button burst-button accent rock3-action-btn', '+ Tunnel Bore (tunnel spline)');
         TunBtn.type = 'button';
         TunBtn.addEventListener('click', () => this._addTunnelBore());
         TunGroup.Body.appendChild(TunBtn);
         if (Sum.tunnelCount === 0)
         {
-            TunGroup.Body.appendChild(MakeEl('p', 'property-hint', 'No tunnel bores yet — the Mesa Tunnel Road / Slot Canyon presets include one, or bore your own above.'));
+            TunGroup.Body.appendChild(MakeEl('p', 'property-hint', 'No tunnel bores in this stack yet \u2014 the Mesa/Slot presets include one, or bore your own above.'));
         }
         for (const Tun of Sum.tunnels)
         {
             TunGroup.Body.appendChild(MakeEl('p', 'property-hint rock3-stat-line',
-                `⛏ ${Tun.name} · clearance ${Tun.clearanceM.toFixed(1)} m · vehicles ${Tun.ok ? '✓' : '✗ too low'}`));
+                `Tunnel \u00b7 ${Tun.name} \u00b7 clearance ${Tun.clearanceM.toFixed(1)} m \u00b7 vehicles ${Tun.ok ? '\u2713' : '\u2717 too low'}`));
         }
         Content.appendChild(TunGroup.Group);
     }
@@ -2868,21 +2879,24 @@ class TerrainWorldStudioApp
         this.rebuildInspector();
         const Preset = ROCK_STUDIO_3_PRESETS.find(P => P.id === PresetId);
         const StatusEl = document.getElementById('status-main');
-        if (StatusEl) StatusEl.textContent = `Studio 3.0 · ${Preset?.name || PresetId} applied (${Built.layers.length} layers)`;
+        if (StatusEl) StatusEl.textContent = `Studio 3.0 \u00b7 ${Preset?.name || PresetId} applied (${Built.layers.length} native layers)`;
     }
 
     _addDrivablePath(Kind)
     {
         const Reg = this.getActiveRegion();
         if (!Reg) return;
-        const Label = Kind === 'trail' ? 'Animal Trail — Studio 3.0' : (Kind === 'tunnel-road' ? 'Tunnel Road Path — Studio 3.0' : 'Drivable Road — Studio 3.0');
-        this.addNew3DSplineLayer('path', Label);
+        const Label = Kind === 'trail' ? 'Animal Trail \u2014 grade spline' : (Kind === 'tunnel-road' ? 'Tunnel Road \u2014 grade spline' : 'Drivable Road \u2014 grade spline');
+        this.addNew3DSplineLayer('grade', Label);
         const Lyr = Reg.stack.find(L => L.id === this.activeLayerId);
         if (Lyr)
         {
             Lyr.pathKind = Kind;
-            Lyr.width = Kind === 'trail' ? 15.0 : (Kind === 'tunnel-road' ? 28.0 : 24.0);
-            Lyr.amount = Kind === 'trail' ? 2.0 : 3.0;
+            Lyr.width = Kind === 'trail' ? 16.0 : (Kind === 'tunnel-road' ? 28.0 : 26.0);
+            // Flatten knot elevations onto the sampled surface (+3 m) so the
+            // grade ribbon follows the terrain instead of floating on a bump.
+            const SampleH = (Wx, Wz) => { try { return this.view3D.sampleTerrainSurfaceY(Reg, Wx, Wz) || 0; } catch (e) { return 0; } };
+            for (const Pt of Lyr.points) Pt[2] = Math.round((SampleH(Pt[0], Pt[1]) + 3.0) * 10) / 10;
             EvaluateTerrainRegion(this.world, Reg, Lyr.id);
             Reg.meshDirty = true;
             this.map2D.invalidateRegionPreview(Reg.id);
@@ -2892,76 +2906,71 @@ class TerrainWorldStudioApp
         this.refreshChrome();
         this.rebuildInspector();
         const StatusEl = document.getElementById('status-main');
-        if (StatusEl) StatusEl.textContent = `Studio 3.0 · ${Label} added — drag knots to regrade, Y-gizmo adjusts height`;
+        if (StatusEl) StatusEl.textContent = `Studio 3.0 \u00b7 ${Label} added \u2014 drag knots / Y-gizmo to regrade`;
     }
 
-    _placeFormation3(TypeId)
+    _placeFormation3(FormId)
     {
         const Reg = this.getActiveRegion();
         if (!Reg) return;
         this.pushUndoSnapshot();
         const B = Reg.bounds;
-        const Count = Reg.stack.filter(L => L.type === 'formation_heightfield' || L.type === 'rock_formation').length;
+        const S = Math.min(B.width, B.depth);
+        const Count = Reg.stack.filter(L => L.type === 'rock_formation' || L.type === 'landform_primitive').length;
         const Ang = Count * 2.39996;
-        const Rad = Math.min(B.width, B.depth) * (0.10 + 0.05 * ((Count * 7) % 3));
+        const Rad = S * (0.10 + 0.05 * ((Count * 7) % 3));
         const Cx = Math.round(B.x + B.width * 0.5 + Math.cos(Ang) * Rad);
         const Cz = Math.round(B.z + B.depth * 0.5 + Math.sin(Ang) * Rad);
+        const Yaw = (Count * 37) % 180;
 
-        if (TypeId === 'arch' || TypeId === 'bridge')
+        const Landforms = ['flat_mesa', 'stepped_butte', 'slot_canyon', 'canyons'];
+        if (Landforms.includes(FormId))
         {
-            this.addNew3DSplineLayer('arch3d', TypeId === 'arch' ? 'Natural Arch — Studio 3.0' : 'Rock Bridge — Studio 3.0');
-            const Lyr = Reg.stack.find(L => L.id === this.activeLayerId);
-            if (Lyr)
-            {
-                Lyr.width = 56.0; Lyr.amount = 22.0;
-                EvaluateTerrainRegion(this.world, Reg, Lyr.id);
-                Reg.meshDirty = true;
-                this.map2D.invalidateRegionPreview(Reg.id);
-            }
-        }
-        else if (!isHeightfieldFormation(TypeId))
-        {
-            const PresetId = TypeId === 'balanced' ? 'al-naslaa-split' : (TypeId === 'mushroom' ? 'karst-tafoni-tower' : 'cracked-monolith');
-            const RockLayer = CreateTerrainLayer('rock_formation', {
-                name: `Formation 3.0 · ${TypeId === 'balanced' ? 'Balanced Rock' : 'Mushroom Rock'}`,
-                worldX: Cx, worldZ: Cz, worldScaleM: 155.0, yawDeg: 20.0, embedDepthM: 8.0,
-                fractureParams: { presetId: PresetId, meshResolution: 64 }
+            const IsSlot = FormId === 'slot_canyon';
+            const Layer = CreateTerrainLayer('landform_primitive', {
+                name: `Formation \u00b7 ${FormId}`,
+                archetype: FormId,
+                combine: IsSlot ? 'smax_sub' : 'smin',
+                centerX: Cx, centerZ: Cz,
+                radiusM: Math.round(IsSlot ? S * 0.06 : S * 0.18),
+                ...(IsSlot ? { lengthM: Math.round(S * 0.40), azimuthDeg: Yaw } : {}),
+                heightM: 150,
+                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
+                seed: 4000 + Count * 131
             });
-            Reg.stack.push(RockLayer);
-            this.activeLayerId = RockLayer.id;
-            EvaluateTerrainRegion(this.world, Reg, RockLayer.id);
-            Reg.meshDirty = true;
-            this.map2D.invalidateRegionPreview(Reg.id);
+            Reg.stack.push(Layer);
+            this.activeLayerId = Layer.id;
+            EvaluateTerrainRegion(this.world, Reg, Layer.id);
+        }
+        else if (FormId === 'arch' || FormId === 'bridge')
+        {
+            this.addNew3DSplineLayer('arch3d', FormId === 'arch' ? 'Natural Arch \u2014 arch3d spline' : 'Rock Bridge \u2014 arch3d spline');
+            const Layer = Reg.stack.find(L => L.id === this.activeLayerId);
+            if (Layer)
+            {
+                Layer.width = 56.0; Layer.amount = 22.0;
+                EvaluateTerrainRegion(this.world, Reg, Layer.id);
+            }
         }
         else
         {
-            const Scale = Math.min(B.width, B.depth);
-            const F = createFormation(TypeId, {
-                x: Cx, z: Cz,
-                radiusM: Math.max(60, Scale * 0.16),
-                heightM: Math.max(30, Scale * 0.07),
-                yawDeg: (Count * 37) % 180,
-                seed: 4000 + Count * 131
+            const Layer = CreateTerrainLayer('rock_formation', {
+                name: `SDF Rock \u00b7 ${FormId}`,
+                worldX: Cx, worldZ: Cz, worldScaleM: 160.0, yawDeg: Yaw, embedDepthM: 9.0,
+                fractureParams: { presetId: FormId, meshResolution: 64 }
             });
-            const FormLayer = CreateTerrainLayer('formation_heightfield', {
-                name: `Formation 3.0 · ${F.type}`,
-                formationType: F.type, worldX: F.x, worldZ: F.z,
-                radiusM: F.radiusM, heightM: F.heightM, yawDeg: F.yawDeg,
-                elongation: F.elongation, seed: F.seed,
-                falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 }
-            });
-            Reg.stack.push(FormLayer);
-            this.activeLayerId = FormLayer.id;
-            EvaluateTerrainRegion(this.world, Reg, FormLayer.id);
-            Reg.meshDirty = true;
-            this.map2D.invalidateRegionPreview(Reg.id);
+            Reg.stack.push(Layer);
+            this.activeLayerId = Layer.id;
+            EvaluateTerrainRegion(this.world, Reg, Layer.id);
         }
+        Reg.meshDirty = true;
+        this.map2D.invalidateRegionPreview(Reg.id);
         this.inspectorTab = 'canyon3';
         this._syncInspectorTabButtons();
         this.refreshChrome();
         this.rebuildInspector();
         const StatusEl = document.getElementById('status-main');
-        if (StatusEl) StatusEl.textContent = `Studio 3.0 · Formation placed: ${TypeId} at (${Cx}, ${Cz})`;
+        if (StatusEl) StatusEl.textContent = `Studio 3.0 \u00b7 Formation placed: ${FormId} at (${Cx}, ${Cz})`;
     }
 
     _addTunnelBore()
@@ -2977,7 +2986,7 @@ class TerrainWorldStudioApp
             return [X, Z, Math.round((SampleH(X, Z) + ArchH * 0.38 + 4.0) * 10) / 10];
         };
         const TunLayer = CreateTerrainLayer('spline', {
-            name: 'Tunnel Bore — Studio 3.0',
+            name: 'Tunnel Bore \u2014 tunnel spline',
             splineMode: 'tunnel', width: 30.0, amount: ArchH, bankSmooth: 0.35,
             falloff: { mode: 'none', distance: 120.0, edgeFloor: 1.0 },
             points: [Pt(0.28, 0.50), Pt(0.50, 0.50), Pt(0.72, 0.50)]
@@ -2993,7 +3002,7 @@ class TerrainWorldStudioApp
         this.refreshChrome();
         this.rebuildInspector();
         const StatusEl = document.getElementById('status-main');
-        if (StatusEl) StatusEl.textContent = `Studio 3.0 · Tunnel bore added · clearance ${tunnelClearanceM(ArchH).toFixed(1)} m · pair with a Tunnel Road Path`;
+        if (StatusEl) StatusEl.textContent = `Studio 3.0 \u00b7 Tunnel bore added \u00b7 clearance ${tunnelClearanceM(ArchH).toFixed(1)} m \u00b7 lay a tunnel-road grade spline on the same line`;
     }
 
     _exportPathNetwork()
@@ -3005,13 +3014,12 @@ class TerrainWorldStudioApp
         if (Sum.pathCount === 0)
         {
             const StatusEl = document.getElementById('status-main');
-            if (StatusEl) StatusEl.textContent = 'Studio 3.0 · No paths to export yet — add a road/trail first';
+            if (StatusEl) StatusEl.textContent = 'Studio 3.0 \u00b7 No grade paths to export yet \u2014 add a road/trail first';
             return;
         }
-        const Text = JSON.stringify(Net, null, 2);
-        this._triggerDownload(new Blob([Text], { type: 'application/json' }), `pathnetwork-${Reg.id}.json`);
+        this._triggerDownload(new Blob([JSON.stringify(Net, null, 2)], { type: 'application/json' }), `pathnetwork-${Reg.id}.json`);
         const StatusEl = document.getElementById('status-main');
-        if (StatusEl) StatusEl.textContent = `Studio 3.0 · Exported ${Sum.pathCount} path(s), ${Sum.totalLengthM.toFixed(0)} m · ${Sum.tunnelCount} tunnel(s)`;
+        if (StatusEl) StatusEl.textContent = `Studio 3.0 \u00b7 Exported ${Sum.pathCount} path(s), ${Sum.totalLengthM.toFixed(0)} m \u00b7 ${Sum.tunnelCount} tunnel(s)`;
     }
 
     /*--------------------------------------------------------------------------------------------------------------------------------------

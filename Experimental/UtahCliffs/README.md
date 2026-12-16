@@ -1,9 +1,5 @@
 # Frontier — Zone 2: Utah Cliffs (HTML level prototype)
 
-> **Studio 3.0 update:** this level is now the playable proof for the Terrain
-> Editor's Rock Studio 3.0 systems — see the **Studio 3.0 additions** section
-> below and `../TerrainWorldEditor/ROCK_STUDIO_3.md`.
-
 A drivable Utah-desert cliff level, built with the same HTML-first workflow as
 Deadwood. The playable route: climb **Serpent Mesa**, cross a **narrow neck
 cliff** to the **Trident Hub**, out the West Neck to **Sunrise Mesa**, back,
@@ -18,7 +14,7 @@ both real.)
 ```bash
 cd Experimental/UtahCliffs
 python3 serve.py          # port 8126, caching disabled
-node tests/logic.test.mjs # level-design verification (topology, drivability, Studio 3.0)
+node tests/logic.test.mjs # level-design verification (topology + drivability)
 ```
 
 ## Level design
@@ -77,34 +73,3 @@ Y-junction topology, hub↔3 mesas connectivity, neck widths ≤ 6 m, plateau
 heights, every route centreline on-ribbon with drivable grades, bridge
 over/under surface selection, upper-branch→deck→perch continuity, Grand Arch
 astride the road, all 10 checkpoints reachable, spawn on-road.
-
-
-## Studio 3.0 additions (canyon · formations · paths · tunnels)
-
-- **Realistic canyon** — a meandering canyon is carved across the southern
-  bench (`CANYON` in `src/Terrain.js`): raised rim bench, terraced
-  cliff/bench strata walls, talus aprons and a pale dry-wash floor, with a
-  narrow slot **tributary** climbing the Serpent Mesa flank. Roads crossing
-  it stay drivable causeways (ribbons carve over the channel).
-- **Serpent Tunnel** — a `tunnel-road` path runs straight through Serpent
-  Mesa; where the mesa buries it (>5 m cover) an extruded arch-ring **tube
-  with portals, marker stones and crown lamps** roofs the road ribbon
-  (`buildTunnels`). Clearance 6.1 m. The switchback climb remains as the
-  open-air alternative — tunnel or climb, your call.
-- **Canyon Mouth arch tunnel** — the approach road passes through a short
-  rock-fin bore (clearance 5.4 m) right at spawn.
-- **Paths for animals and players** — every route now carries
-  `kind/surface/grip`: roads (vehicles), the tunnel road (paved, best grip,
-  bore speed advisory), and three narrow **animal trails** (canyon floor
-  wash, canyon rim bench, Serpent summit). `roadAt()` reports kind/grip and
-  the vehicle physics uses them.
-- **Bison herds** (`src/Animals.js`) — seven low-poly bison walk the trail
-  network at animal speed with lateral offset, slope pitch/roll, trot-leg
-  swing and deterministic graze pauses. Green dashed trails on the minimap.
-- **Rock formations** (`buildRockFormations`) — fin wall, balanced rock,
-  mushroom rock, spire cluster, slot-canyon walls and a hoodoo cluster,
-  all placed clear of every path (test-verified).
-
-Verified by the Studio 3.0 block in `tests/logic.test.mjs`: canyon rim/floor
-relief and terraced mid-wall, trail kinds + sampler reporting, tunnel
-clearance/bore burial/end-to-end continuity, formation off-path checks.
