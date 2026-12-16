@@ -28,6 +28,9 @@ import {
     ExportWorldTerrainsBinaryStl,
     SeedThreeDemoTerrains,
     SeedCanyonTerrains,
+    SeedFrontierWorld,
+    BuildFrontierPathNetwork,
+    FRONTIER_NETWORK_DEFAULTS,
     BuildWorkspaceCanyonRegion,
     CANYON_WORKSPACE_RECIPES,
     GetCanyonWorkspaceRecipe,
@@ -172,7 +175,7 @@ const SPLINE_MODES = [
 
 const AUTOSAVE_DB_NAME = 'frontier-terrain-world-studio-db';
 const AUTOSAVE_STORE = 'workspaces';
-const AUTOSAVE_KEY = 'autosave-v3-canyon-terrains';
+const AUTOSAVE_KEY = 'autosave-v4-frontier-world';
 
 class TerrainWorldStudioApp
 {
@@ -183,6 +186,10 @@ class TerrainWorldStudioApp
         // Terrain 04 (Grand/Zion/Box canyon) + Terrain 05 (Slot Canyon), built
         // entirely from workspace layer types — selected by default below.
         SeedCanyonTerrains(this.world);
+        // Frontier World: 3×3 seam-stitched continuous landscape (7.2 km) with a
+        // procedural path network — alpine/dunes/canyon/slot biomes connected
+        // through border passes.
+        SeedFrontierWorld(this.world);
 
         const UrlParams = new URLSearchParams(window.location.search);
         const ReqWs = UrlParams.get('ws') || UrlParams.get('mode');
@@ -192,9 +199,11 @@ class TerrainWorldStudioApp
         this.outlinerSearch = '';
 
         // ---- Rock Studio 3.0 (realistic canyons + drivable paths + tunnels) ----
-        try { this.canyon3PresetId = localStorage.getItem('frontier-canyon3-preset') || 'grand-canyon'; }
-        catch { this.canyon3PresetId = 'grand-canyon'; }
+        try { this.canyon3PresetId = localStorage.getItem('frontier-canyon3-preset') || 'frontier-world'; }
+        catch { this.canyon3PresetId = 'frontier-world'; }
         this.canyon3Params = null; // cached canyon/path/tunnel slider values for the selected preset
+        try { this.frontierNetControls = { ...FRONTIER_NETWORK_DEFAULTS, ...(JSON.parse(localStorage.getItem('frontier-network-controls') || '{}') || {}) }; }
+        catch { this.frontierNetControls = { ...FRONTIER_NETWORK_DEFAULTS }; }
 
         // ---- Pure-SDF Brittle Fracture & Thermal Cracking Lab State (Rock Formation 1.0) ----
         this.fracture = {
@@ -2158,9 +2167,10 @@ class TerrainWorldStudioApp
             this._clearAutosave();
             SeedThreeDemoTerrains(this.world);
             SeedCanyonTerrains(this.world);
+            SeedFrontierWorld(this.world, this.frontierNetControls);
             for (const R of this.world.regions) R.meshDirty = true;
             this.map2D.activeMaskLayerId = this.world.maskLayers[0]?.id || null;
-            const CanyonReg = this.world.getRegion('terrain-canyon-grand') || this.world.regions[0];
+            const CanyonReg = this.world.getRegion('frontier-r1c1') || this.world.getRegion('terrain-canyon-grand') || this.world.regions[0];
             this._setRegionSelection(CanyonReg.id, [CanyonReg.id]);
             this.map2D.invalidateMaskCache();
             this._syncOceanUI();
@@ -3789,6 +3799,72 @@ class TerrainWorldStudioApp
                 Trigger();
             }));
             Content.appendChild(TunnelGroup.Group);
+        }
+
+        // Frontier World path-network generator (active on world tiles)
+        if (Region.frontierTileKind || Recipe.kind === 'world')
+        {
+            if (!this.frontierNetControls) this.frontierNetControls = { ...FRONTIER_NETWORK_DEFAULTS };
+            const NC = this.frontierNetControls;
+            const NetGroup = MakePropertyGroup('Frontier World · Path Network Generator', 'Spline', 'NETWORK', true,
+                'Procedural routes across all 9 stitched tiles: border passes, valley roads, climbing trails, slot + tunnel connectors. Deterministic (seeded).');
+            const NetWrite = () => { try { localStorage.setItem('frontier-network-controls', JSON.stringify(NC)); } catch { /* private mode */ } };
+            const NetSlider = (Label, Min, Max, Step, KeyName, Dec, Unit) =>
+            {
+                NetGroup.Body.appendChild(MakeSliderPillRow(Label, Min, Max, Step, Number(NC[KeyName]) || Min, Dec, Unit, V => { NC[KeyName] = V; NetWrite(); }));
+            };
+            NetSlider('Route Count (target)', 20, 90, 1, 'pathCount', 0, 'routes');
+            NetSlider('Branching Density', 0, 100, 1, 'branching', 0, '%');
+            NetSlider('Width Scale', 50, 160, 1, 'widthScale', 0, '%');
+            NetSlider('Route Complexity (meander)', 0, 100, 1, 'complexity', 0, 'w');
+            NetSlider('Vehicle Elevation Limit', 0, 500, 5, 'elevationLimit', 0, 'm');
+            NetSlider('Road Roughness', 0, 100, 1, 'roughness', 0, '%');
+            NetSlider('Network Connectivity', 50, 100, 1, 'connectivity', 0, '%');
+            NetGroup.Body.appendChild(MakeSelectRow('Alternative Routes', [['ON · Loop routes between hubs', 'on'], ['OFF · Spokes only', 'off']], NC.altRoutes ? 'on' : 'off', Val => { NC.altRoutes = Val === 'on'; NetWrite(); }));
+            const NetBtnRow = MakeEl('div', 'studio-btn-row');
+            const BtnNet = MakeEl('button', 'button export-button', 'Rebuild Path Network');
+            BtnNet.type = 'button';
+            BtnNet.addEventListener('click', () =>
+            {
+                this.pushUndoSnapshot();
+                if (!this.world.frontierTiles) SeedFrontierWorld(this.world, NC);
+                else BuildFrontierPathNetwork(this.world, NC);
+                for (const T of this.world.frontierTiles || []) T.meshDirty = true;
+                this.map2D.invalidateRegionPreview(Region.id);
+                this.refreshChrome();
+                this.rebuildInspector();
+            });
+            const BtnWorld = MakeEl('button', 'button', 'Rebuild Frontier World');
+            BtnWorld.type = 'button';
+            BtnWorld.addEventListener('click', () =>
+            {
+                this.pushUndoSnapshot();
+                const { center } = SeedFrontierWorld(this.world, NC);
+                this.canyon3PresetId = 'frontier-world';
+                this.canyon3Params = null;
+                try { localStorage.setItem('frontier-canyon3-preset', 'frontier-world'); } catch { /* private mode */ }
+                const Sel = document.getElementById('canyon3-preset-select');
+                if (Sel) Sel.value = 'frontier-world';
+                this._setRegionSelection(center.id, [center.id]);
+                for (const T of this.world.frontierTiles || []) T.meshDirty = true;
+                this.view3D.frameRegion(center);
+                this.inspectorTab = 'canyon3';
+                this._syncInspectorTabButtons();
+                this.refreshChrome();
+                this.rebuildInspector();
+            });
+            NetBtnRow.append(BtnNet, BtnWorld);
+            NetGroup.Body.appendChild(NetBtnRow);
+            const NetStats = this.world.frontierNetworkStats;
+            if (NetStats)
+            {
+                NetGroup.Body.appendChild(MakeEl('div', 'knot-chip-row', [
+                    MakeEl('span', 'knot-badge', '🗺'),
+                    MakeEl('span', 'knot-coords', `${NetStats.edges} routes · ${NetStats.segments} segments · ${(NetStats.totalLengthM / 1000).toFixed(1)} km · ${NetStats.gates} border passes`),
+                    MakeEl('span', 'knot-elev-pill', `${NetStats.nodes} nodes`)
+                ]));
+            }
+            Content.appendChild(NetGroup.Group);
         }
 
         // Live traversable-data readout from the evaluated runtime

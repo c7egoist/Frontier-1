@@ -16,6 +16,9 @@ import {
     CANYON_WORKSPACE_RECIPES,
     GetCanyonWorkspaceRecipe,
     SeedCanyonTerrains,
+    SeedFrontierWorld,
+    SeedThreeDemoTerrains,
+    SampleWorkspaceRegionHeight,
     ApplyWorkspaceCanyonRecipe,
     ExtractRegionTriangleMesh
 } from './Engine/TerrainLayerStack.js';
@@ -218,6 +221,151 @@ for (const Id of ['grand-canyon', 'zion-canyon', 'box-mesa', 'slot-canyon'])
 }
 
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+console.log('\n[8] Frontier World · continuous 3×3 landscape + path network');
+{
+    SeedFrontierWorld(W);
+    const Grid = W.frontierGrid;
+    const Tiles = W.frontierTiles;
+    const WorldStats = W.frontierNetworkStats;
+    const ExpectedKinds = ['alpine', 'highland', 'mesa-country', 'grassland', 'canyon', 'desert', 'savanna', 'slot-country', 'dunes'];
+    Check('9 tiles seeded with the full biome layout', () =>
+    {
+        assert.equal(Tiles.length, 9);
+        ExpectedKinds.forEach((K, I) => assert.equal(Tiles[I].frontierTileKind, K, `tile ${I} kind`));
+    });
+    Check('tile bounds exactly contiguous (no gaps, no overlaps)', () =>
+    {
+        for (let R = 0; R < 3; R++) for (let C = 0; C < 2; C++)
+            assert.equal(Grid[R][C].bounds.x + Grid[R][C].bounds.width, Grid[R][C + 1].bounds.x, `EW seam r${R}c${C}`);
+        for (let R = 0; R < 2; R++) for (let C = 0; C < 3; C++)
+            assert.equal(Grid[R][C].bounds.z + Grid[R][C].bounds.depth, Grid[R + 1][C].bounds.z, `NS seam r${R}c${C}`);
+    });
+    Check('high-resolution grids (world ≥224², Terrain 04 = 256², slot ≥192²)', () =>
+    {
+        for (const T of Tiles) assert.ok(T.runtime.nx >= 224, `${T.id} nx=${T.runtime.nx}`);
+        assert.equal(W.getRegion('terrain-canyon-grand').runtime.nx, 256);
+        assert.ok(W.getRegion('terrain-canyon-slot').runtime.nx >= 192);
+    });
+    const MinRelief = { alpine: 180, highland: 180, 'mesa-country': 140, grassland: 40, canyon: 240, desert: 130, savanna: 30, 'slot-country': 120, dunes: 100 };
+    Check('every biome has real relief and no slab pits', () =>
+    {
+        for (const T of Tiles)
+        {
+            const R = ReliefOf(T);
+            assert.ok(R.relief >= MinRelief[T.frontierTileKind], `${T.id} relief ${R.relief.toFixed(0)}`);
+            assert.ok(R.mn >= -0.5, `${T.id} pit min ${R.mn.toFixed(1)}`);
+        }
+    });
+    Check('seams continuous — worst cross-border step ≤ 8 m', () =>
+    {
+        let Worst = 0;
+        for (let R = 0; R < 3; R++) for (let C = 0; C < 2; C++)
+        {
+            const A = Grid[R][C], B = Grid[R][C + 1], Seam = A.bounds.x + A.bounds.width;
+            for (let z = A.bounds.z + 150; z < A.bounds.z + A.bounds.depth - 150; z += 120)
+                Worst = Math.max(Worst, Math.abs(SampleWorkspaceRegionHeight(A, Seam - 15, z) - SampleWorkspaceRegionHeight(B, Seam + 15, z)));
+        }
+        for (let R = 0; R < 2; R++) for (let C = 0; C < 3; C++)
+        {
+            const A = Grid[R][C], B = Grid[R + 1][C], Seam = A.bounds.z + A.bounds.depth;
+            for (let x = A.bounds.x + 150; x < A.bounds.x + A.bounds.width - 150; x += 120)
+                Worst = Math.max(Worst, Math.abs(SampleWorkspaceRegionHeight(A, x, Seam - 15) - SampleWorkspaceRegionHeight(B, x, Seam + 15)));
+        }
+        assert.ok(Worst <= 8, `worst seam step ${Worst.toFixed(2)} m`);
+    });
+    Check('outer perimeter tapers to coast — no cut-off walls', () =>
+    {
+        let PMax = -Infinity;
+        for (const T of Tiles)
+        {
+            const B = T.bounds, R = T.frontierTile.row, C = T.frontierTile.col;
+            const Probe = (x, z) => { PMax = Math.max(PMax, SampleWorkspaceRegionHeight(T, x, z)); };
+            if (R === 0) for (let x = B.x + 100; x < B.x + B.width; x += 90) Probe(x, B.z + 24);
+            if (R === 2) for (let x = B.x + 100; x < B.x + B.width; x += 90) Probe(x, B.z + B.depth - 24);
+            if (C === 0) for (let z = B.z + 100; z < B.z + B.depth; z += 90) Probe(B.x + 24, z);
+            if (C === 2) for (let z = B.z + 100; z < B.z + B.depth; z += 90) Probe(B.x + B.width - 24, z);
+        }
+        assert.ok(PMax <= 32, `perimeter max height ${PMax.toFixed(1)} m`);
+    });
+    Check('network extensive — routes, length, surface mix', () =>
+    {
+        assert.ok(WorldStats.edges >= 55, `edges ${WorldStats.edges}`);
+        assert.ok(WorldStats.totalLengthM > 60000, `network km ${(WorldStats.totalLengthM / 1000).toFixed(1)}`);
+        assert.ok((WorldStats.bySurface.vehicle_road || 0) >= 15, 'vehicle roads');
+        assert.ok((WorldStats.bySurface.two_track || 0) >= 8, 'two-tracks');
+        assert.ok(((WorldStats.bySurface.animal_trail || 0) + (WorldStats.bySurface.switchback || 0)) >= 12, 'trails');
+    });
+    Check('every route respects its grade class', () =>
+    {
+        for (const T of Tiles) for (const P of T.runtime.traversablePaths || [])
+        {
+            const Lim = P.travelBy.includes('vehicle') ? 0.175 : 0.315;
+            assert.ok(P.maxAbsGrade <= Lim, `${T.id}/${P.name} ${(P.maxAbsGrade * 100).toFixed(1)}%`);
+        }
+    });
+    const AllEndpoints = [];
+    for (const T of Tiles) for (const P of T.runtime.traversablePaths || []) { AllEndpoints.push([P.start.x, P.start.z]); AllEndpoints.push([P.end.x, P.end.z]); }
+    Check('every internal border crossed by at least one path', () =>
+    {
+        const Near = (Line, Lo, Hi, AlongX) => AllEndpoints.some(([x, z]) =>
+            AlongX ? (Math.abs(x - Line) <= 40 && z >= Lo + 80 && z <= Hi - 80)
+                   : (Math.abs(z - Line) <= 40 && x >= Lo + 80 && x <= Hi - 80));
+        for (let R = 0; R < 3; R++) for (let C = 0; C < 2; C++)
+        {
+            const A = Grid[R][C];
+            assert.ok(Near(A.bounds.x + A.bounds.width, A.bounds.z, A.bounds.z + A.bounds.depth, true), `EW border r${R}c${C}`);
+        }
+        for (let R = 0; R < 2; R++) for (let C = 0; C < 3; C++)
+        {
+            const A = Grid[R][C];
+            assert.ok(Near(A.bounds.z + A.bounds.depth, A.bounds.x, A.bounds.x + A.bounds.width, false), `NS border r${R}c${C}`);
+        }
+    });
+    Check('path graph is one connected whole', () =>
+    {
+        const Pts = [...AllEndpoints];
+        // (Endpoints were pushed start,end per path, so consecutive pairs union below.)
+        const Center = W.getRegion('frontier-r1c1');
+        for (const Tn of Center.runtime.tunnels || []) for (const Po of Tn.portals) Pts.push([Po.x, Po.z]);
+        const Parent = Pts.map((_, i) => i);
+        const Find = (i) => { let r = i; while (Parent[r] !== r) r = Parent[r]; return r; };
+        const Union = (a, b) => { const ra = Find(a), rb = Find(b); if (ra !== rb) Parent[ra] = rb; };
+        for (let i = 0; i + 1 < AllEndpoints.length; i += 2) Union(i, i + 1); // each path joins its own ends
+        for (let i = 0; i < Pts.length; i++) for (let j = i + 1; j < Pts.length; j++)
+            if (Math.hypot(Pts[i][0] - Pts[j][0], Pts[i][1] - Pts[j][1]) <= 70) Union(i, j);
+        const Counts = new Map();
+        for (let i = 0; i < Pts.length; i++) Counts.set(Find(i), (Counts.get(Find(i)) || 0) + 1);
+        const Main = Math.max(0, ...Counts.values());
+        assert.ok(Main / Pts.length >= 0.9, `main component ${(Main / Pts.length * 100).toFixed(1)}% of ${Pts.length} endpoints`);
+        const Junctions = new Set(Pts.map(([x, z]) => `${Math.round(x / 70)},${Math.round(z / 70)}`));
+        assert.ok(Junctions.size >= 30, `distinct junctions ${Junctions.size}`);
+    });
+    Check('alternative canyon routes: floor road + rim tunnel both connect', () =>
+    {
+        const Center = W.getRegion('frontier-r1c1');
+        const Tun = (Center.runtime.tunnels || [])[0];
+        assert.ok(Tun && Math.abs(Tun.clearanceM - 19) < 1.5, 'tunnel record');
+        const B = Center.bounds;
+        const Paths = Center.runtime.traversablePaths || [];
+        const Ends = [];
+        for (const P of Paths) { Ends.push(P.start); Ends.push(P.end); }
+        for (const Po of Tun.portals)
+            assert.ok(Ends.some(E => Math.hypot(E.x - Po.x, E.z - Po.z) < 170), 'portal without approach road');
+        assert.ok(Paths.some(P => Math.abs(P.start.x - B.x) < 240 || Math.abs(P.end.x - B.x) < 240), 'floor route reaches west mouth');
+        assert.ok(Paths.some(P => Math.abs(P.start.x - (B.x + B.width)) < 240 || Math.abs(P.end.x - (B.x + B.width)) < 240), 'floor route reaches east mouth');
+    });
+    Check('original demo presets untouched (148/164/160 grids)', () =>
+    {
+        SeedThreeDemoTerrains(W);
+        assert.equal(W.getRegion('terrain-highland').runtime.nx, 148);
+        assert.equal(W.getRegion('terrain-cliffs').runtime.nx, 164);
+        assert.equal(W.getRegion('terrain-atoll').runtime.nx, 160);
+    });
+    console.log(`    world: ${WorldStats.edges} routes · ${(WorldStats.totalLengthM / 1000).toFixed(1)} km · ${WorldStats.gates} passes · ${WorldStats.nodes} nodes`);
+}
+
 const Failed = Results.filter(r => !r[0]);
 console.log(`\n${Results.length - Failed.length}/${Results.length} checks passed`);
 if (Failed.length)

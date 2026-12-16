@@ -29,6 +29,16 @@ with any static server), pick a recipe in the **Rock Studio 3.0** stage bar
 and press **Rebuild Canyon Terrain**. See
 `Experimental/TerrainWorldEditor/CANYON_STUDIO_3.md` for the full write-up.
 
+The **`frontier-world`** recipe (default on load) builds a 7.2 km × 7.2 km
+continuous landscape from nine seam-stitched tiles — alpine headwaters,
+highland passes, mesa country, river grasslands, the Grand Canyon tile,
+red desert, savanna lake shore, slot country and a dune erg — with
+bounds-tapered borders flowing into ocean horizons, rivers chained through
+border passes, and a procedural network of ~73 connected routes (vehicle
+roads, two-tracks, climbing trails, switchbacks, slot/tunnel connectors)
+whose density, width, roughness, elevation limits and branching are
+controllable from the Canyon 3.0 tab.
+
 ## UtahCliffs reference demo
 
 `Experimental/UtahCliffs/` — three.js cliff-drive demo (vehicle physics +

@@ -3382,6 +3382,12 @@ export const CANYON_WORKSPACE_RECIPES = {
         rockTwin: { presetId: 'thermal-90-fin', scaleM: 44, seed: 5190 },
         tunnel: { widthM: 38, clearanceM: 19 }
     },
+    'frontier-world': {
+        id: 'frontier-world', name: 'Frontier World · 3×3', regionName: 'Frontier World',
+        regionId: 'frontier-r1c1', maskId: 'mask-frontier-r1c1', kind: 'world',
+        canyon: { heightM: 255, strataSteps: 6, flatFloor: 0.24, meanderAmp: 0.42, fluteDepth: 0.76, wallOverhang: 0.52 },
+        tunnel: { widthM: 38, clearanceM: 19 }
+    },
     'slot-canyon': {
         id: 'slot-canyon', name: 'Slot Canyon', regionName: 'Slot Canyon',
         regionId: 'terrain-canyon-slot', maskId: 'mask-canyon-slot', kind: 'slot',
@@ -3811,6 +3817,11 @@ export function ApplyWorkspaceCanyonRecipe(World, Region, RecipeId)
 export function BuildWorkspaceCanyonRegion(World, RecipeId)
 {
     const Recipe = GetCanyonWorkspaceRecipe(RecipeId);
+    if (Recipe.kind === 'world')
+    {
+        const Seeded = SeedFrontierWorld(World);
+        return Seeded.center;
+    }
     let Mask = World.getMaskLayer(Recipe.maskId);
     if (!Mask)
     {
@@ -3834,7 +3845,7 @@ export function BuildWorkspaceCanyonRegion(World, RecipeId)
             maskLayerId: Mask.id,
             color: '#f08a5a',
             bounds: Bounds,
-            resolution: Recipe.kind === 'slot' ? 168 : 176,
+            resolution: Recipe.kind === 'slot' ? 224 : 256,
             baseElevation: Recipe.kind === 'slot' ? 6.0 : 8.0,
             slabThickness: 6.5,
             shorelineBevel: 0.0,
@@ -3855,6 +3866,771 @@ export function SeedCanyonTerrains(World)
     return { regions: [Grand, Slot] };
 }
 
+
+/*==========================================================================================================================================
+                                    FRONTIER WORLD · FULL-SCALE CONTINUOUS LANDSCAPE + PATH NETWORK
+==========================================================================================================================================*/
+// A complete 3×3 sub-world (7.2 km × 7.2 km) of adjacent, seam-stitched
+// TerrainRegions forming ONE continuous open landscape — alpine headwaters,
+// highland passes, mesa country, river grasslands, the Grand Canyon tile
+// (floor road + rim roads + switchback + volumetric tunnel), red desert,
+// savanna shore, slot country and a dune erg. Tiles taper to saddle plains
+// at their shared borders (workspace `bounds` falloff) and are blended with
+// the workspace's own StitchAdjacentRegionBorders; the outer perimeter
+// tapers through a long shoreline bevel into the ocean horizon — no square
+// cut-off chunks, and the world extends by adding more tiles.
+//
+// On top of the terrain sits a procedural path-network generator: gates are
+// found at the lowest passes on every shared border, destinations (summits,
+// fords, portals, slot entries, the arch) are detected from the evaluated
+// surface, and routes are walked over the heightfield with contour
+// deflection + meander, then emitted as native workspace `path`/`trail`
+// spline layers (grade-clamped in-evaluator, exported in
+// Region.runtime.traversablePaths). Everything is authored with workspace
+// layer types — no separate terrain generator anywhere.
+
+export const FRONTIER_WORLD_ORIGIN = { x: -9600, z: -8400 };
+export const FRONTIER_TILE_M = 2400;
+export const FRONTIER_TILE_RES = 256;
+export const FRONTIER_NETWORK_DEFAULTS = {
+    pathCount: 44, branching: 55, widthScale: 100, complexity: 45,
+    elevationLimit: 0, roughness: 25, connectivity: 100, altRoutes: true, seed: 20261216
+};
+
+const FRONTIER_TILE_KINDS = [
+    ['alpine', 'highland', 'mesa-country'],
+    ['grassland', 'canyon', 'desert'],
+    ['savanna', 'slot-country', 'dunes']
+];
+const FRONTIER_TILE_LABELS = {
+    'alpine': 'Alpine Headwaters', 'highland': 'Highland Passes', 'mesa-country': 'Mesa Country',
+    'grassland': 'River Grasslands', 'canyon': 'Grand Canyon', 'desert': 'Red Desert',
+    'savanna': 'Savanna Shores', 'slot-country': 'Slot Country', 'dunes': 'Dune Erg'
+};
+const FRONTIER_TILE_BASE = { alpine: 14, highland: 12, 'mesa-country': 10, grassland: 7, canyon: 8, desert: 8, savanna: 5, 'slot-country': 9, dunes: 6 };
+const FRONTIER_TILE_RELIEF = { alpine: 340, highland: 320, 'mesa-country': 300, grassland: 170, canyon: 340, desert: 270, savanna: 150, 'slot-country': 290, dunes: 230 };
+
+function FrontierRng(seed)
+{
+    let a = (seed >>> 0) || 1;
+    return () =>
+    {
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) | 0;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+const FrontierBoundsFalloff = (Distance = 650) => ({ mode: 'bounds', distance: Distance, edgeFloor: 0.0 });
+const FrontierTileId = (Row, Col) => `frontier-r${Row}c${Col}`;
+const FrontierTileAt = (Grid, Row, Col) => (Row >= 0 && Row < 3 && Col >= 0 && Col < 3) ? Grid[Row][Col] : null;
+
+// ---------------------------------------------------------------------------
+// Per-tile landform recipes (workspace archetypes, bounds-tapered)
+// ---------------------------------------------------------------------------
+function ApplyFrontierLandformTile(World, Region, Kind)
+{
+    const B = Region.bounds;
+    const Cx = B.x + B.width * 0.5, Cz = B.z + B.depth * 0.5;
+    const F = FrontierBoundsFalloff(650);
+    const Layers = [];
+    const Add = (Type, Opts) => { const L = CreateTerrainLayer(Type, Opts); L.frontierTileKind = Kind; Layers.push(L); return L; };
+    const Base = (Archetype, Name, Extra = {}) => Add('landform_primitive', {
+        name: Name, archetype: Archetype, coverageMode: 'full_terrain', combine: 'replace',
+        falloff: F, ...Extra
+    });
+    const Placed = (Archetype, Name, X, Z, RadiusM, HeightM, Extra = {}) => Add('landform_primitive', {
+        name: Name, archetype: Archetype, combine: 'smin', biomeOverride: Extra.biomeOverride || 'auto',
+        centerX: Math.round(X), centerZ: Math.round(Z), radiusM: RadiusM, heightM: HeightM,
+        falloff: FrontierBoundsFalloff(520), ...Extra
+    });
+
+    if (Kind === 'alpine')
+    {
+        Base('mountains', 'Alpine Massif', { heightM: 215, scaleFreq: 0.8, profileCurve: 1.45, ridgeSharpness: 0.6, fluteDepth: 0.4, asymmetry: 0.3, azimuthDeg: 24, detailRoughness: 0.26, seed: 5101 });
+        Placed('peaks', 'Granite Peak', Cx - 430, Cz - 380, 430, 245, { seed: 5103 });
+        Placed('peaks', 'Sister Peak', Cx + 540, Cz + 280, 380, 215, { seed: 5107 });
+        Placed('alpine_horn', 'The Horn', Cx + 120, Cz - 620, 300, 205, { seed: 5111 });
+    }
+    else if (Kind === 'highland')
+    {
+        Base('ridges', 'Highland Ridge Chain', { heightM: 190, scaleFreq: 1.05, ridgeSharpness: 0.8, azimuthDeg: 68, detailRoughness: 0.3, seed: 5201 });
+        Placed('alpine_horn', 'Sentinel Horn', Cx - 520, Cz - 300, 330, 225, { seed: 5203 });
+        Placed('peaks', 'Pass Peak', Cx + 480, Cz + 360, 390, 210, { seed: 5207 });
+        Placed('u_glacial_valley', 'Glacial U-Valley', Cx + 60, Cz - 80, 250, 55, { lengthM: 1300, azimuthDeg: 115, seed: 5211, combine: 'smax_sub' });
+    }
+    else if (Kind === 'mesa-country')
+    {
+        Base('flat_mesa', 'Mesa Plateau', { heightM: 160, footprintPower: 3.3, cliffSteepness: 0.88, talusApron: 0.5, strataSteps: 5, detailRoughness: 0.22, seed: 5301, biomeOverride: 'grand_canyon', centerX: Math.round(Cx), centerZ: Math.round(Cz), radiusM: 1500, lengthM: 1500 });
+        Placed('stepped_butte', 'Monument Butte', Cx - 480, Cz + 420, 320, 190, { seed: 5303, biomeOverride: 'grand_canyon' });
+        Placed('stepped_butte', 'Twin Buttes West', Cx - 700, Cz - 480, 260, 150, { seed: 5307, biomeOverride: 'grand_canyon' });
+        Placed('tilted_cuesta', 'Tilted Cuesta', Cx + 560, Cz - 380, 360, 140, { seed: 5311, biomeOverride: 'grand_canyon' });
+        Placed('slot_canyon', 'Mesa Slot Wash', Cx + 150, Cz + 150, 40, 80, { lengthM: 420, heightM: 80, azimuthDeg: 125, flatFloor: 0.24, meanderAmp: 0.5, wallOverhang: 0.6, seed: 5317, combine: 'smax_sub', biomeOverride: 'grand_canyon' });
+    }
+    else if (Kind === 'grassland')
+    {
+        Base('grasslands', 'River Grasslands', { heightM: 72, scaleFreq: 0.7, detailRoughness: 0.18, seed: 5401 });
+        Placed('hills', 'Meadow Knolls', Cx - 520, Cz - 420, 380, 80, { seed: 5403 });
+        Placed('hills', 'South Downs', Cx + 480, Cz + 460, 340, 70, { seed: 5407 });
+        Placed('alluvial_bench', 'River Bench', Cx + 120, Cz + 120, 420, 42, { seed: 5411 });
+    }
+    else if (Kind === 'desert')
+    {
+        Base('badlands', 'Red Badlands', { heightM: 150, scaleFreq: 1.15, fluteDepth: 0.7, detailRoughness: 0.4, seed: 5501 });
+        Placed('flat_mesa', 'Desert Mesa', Cx - 500, Cz - 520, 340, 175, { seed: 5503, biomeOverride: 'grand_canyon' });
+        Placed('stepped_butte', 'Desert Butte', Cx + 520, Cz + 420, 300, 160, { seed: 5507, biomeOverride: 'grand_canyon' });
+        Placed('slot_canyon', 'Desert Slot', Cx - 460, Cz - 490, 40, 30, { lengthM: 300, heightM: 30, azimuthDeg: 80, flatFloor: 0.22, meanderAmp: 0.55, wallOverhang: 0.6, seed: 5511, combine: 'smax_sub', biomeOverride: 'grand_canyon' });
+    }
+    else if (Kind === 'savanna')
+    {
+        Base('hills', 'Savanna Swells', { heightM: 58, scaleFreq: 0.75, detailRoughness: 0.2, seed: 5601 });
+        Placed('grasslands', 'Lake Meadow', Cx - 200, Cz + 260, 520, 40, { seed: 5603 });
+        Placed('alluvial_bench', 'East Bench', Cx + 620, Cz - 300, 360, 48, { seed: 5607 });
+    }
+    else if (Kind === 'dunes')
+    {
+        Base('dunes', 'Dune Erg', { heightM: 125, scaleFreq: 0.9, detailRoughness: 0.24, seed: 5701 });
+        Placed('dunes', 'Star Dune Massif', Cx + 420, Cz - 380, 520, 150, { lengthM: 760, azimuthDeg: 40, seed: 5703 });
+    }
+
+    Region.stack = Layers;
+    Region.sdf3DOps = [];
+    EvaluateTerrainRegion(World, Region);
+    return Region;
+}
+
+// ---------------------------------------------------------------------------
+// Border gates: lowest crossings on every shared tile border
+// ---------------------------------------------------------------------------
+function FrontierBorderGates(Grid)
+{
+    const Gates = [];
+    const H = (Reg, X, Z) => SampleWorkspaceRegionHeight(Reg, X, Z);
+    const ScanBorder = (Fixed, From, To, AlongX, A, B) =>
+    {
+        const Pts = [];
+        for (let T = From; T <= To; T += 20)
+        {
+            const Ha = AlongX ? H(A, Fixed - 40, T) : H(A, T, Fixed - 40);
+            const Hb = AlongX ? H(B, Fixed + 40, T) : H(B, T, Fixed + 40);
+            Pts.push([T, 0.5 * (Ha + Hb)]);
+        }
+        if (!Pts.length) return;
+        let MinI = 0;
+        for (let i = 1; i < Pts.length; i++) if (Pts[i][1] < Pts[MinI][1]) MinI = i;
+        const At = (P) => AlongX ? [Fixed, P[0]] : [P[0], Fixed];
+        Gates.push({ xz: At(Pts[MinI]), h: Pts[MinI][1], a: A, b: B });
+        let AltI = -1;
+        for (let i = 0; i < Pts.length; i++)
+            if (Math.abs(Pts[i][0] - Pts[MinI][0]) > 780 && (AltI < 0 || Pts[i][1] < Pts[AltI][1])) AltI = i;
+        if (AltI >= 0 && Pts[AltI][1] < Pts[MinI][1] + 40) Gates.push({ xz: At(Pts[AltI]), h: Pts[AltI][1], a: A, b: B });
+    };
+    for (let R = 0; R < 3; R++) for (let C = 0; C < 2; C++)
+    {
+        const A = Grid[R][C], B = Grid[R][C + 1];
+        ScanBorder(A.bounds.x + A.bounds.width, A.bounds.z + 130, A.bounds.z + A.bounds.depth - 130, true, A, B);
+    }
+    for (let R = 0; R < 2; R++) for (let C = 0; C < 3; C++)
+    {
+        const A = Grid[R][C], B = Grid[R + 1][C];
+        ScanBorder(A.bounds.z + A.bounds.depth, A.bounds.x + 130, A.bounds.x + A.bounds.width - 130, false, A, B);
+    }
+    return Gates;
+}
+
+function FrontierGateBetween(Gates, A, B)
+{
+    let Best = null, BestD = Infinity;
+    for (const G of Gates)
+    {
+        if (!((G.a === A && G.b === B) || (G.a === B && G.b === A))) continue;
+        const D = Math.hypot(G.xz[0] - (A.bounds.x + A.bounds.width * 0.5), G.xz[1] - (A.bounds.z + A.bounds.depth * 0.5));
+        if (D < BestD) { BestD = D; Best = G; }
+    }
+    return Best;
+}
+
+// ---------------------------------------------------------------------------
+// Contour-walking router: meanders, deflects off steep/elevated ground
+// ---------------------------------------------------------------------------
+function RouteFrontierWalker(Region, From, To, Opts = {})
+{
+    const B = Region.bounds;
+    const Rng = FrontierRng(Opts.seed || 777);
+    const Step = Opts.step || 34;
+    const Limit = Opts.maxGrade || 0.16;
+    const MeanderAmp = Opts.meanderAmp ?? 0.35;
+    const MeanderFreq = Opts.meanderFreq || 0.0042;
+    const Phase = Opts.phase || 0;
+    const H = (X, Z) => SampleWorkspaceRegionHeight(Region, X, Z);
+    const ClampPt = ([X, Z]) => [Clamp(X, B.x + 6, B.x + B.width - 6), Clamp(Z, B.z + 6, B.z + B.depth - 6)];
+    let Cur = ClampPt([From[0], From[1]]);
+    const ToC = ClampPt([To[0], To[1]]);
+    const Pts = [[Cur[0], Cur[1]]];
+    let Travel = 0, Guard = 0;
+    while (Guard++ < 3200)
+    {
+        const Dx = ToC[0] - Cur[0], Dz = ToC[1] - Cur[1];
+        const Rem = Math.hypot(Dx, Dz);
+        if (Rem < Step * 1.35) { Pts.push([ToC[0], ToC[1]]); break; }
+        const ToT = Math.atan2(Dz, Dx);
+        const Hdg = ToT + Math.sin(Travel * MeanderFreq + Phase) * MeanderAmp;
+        const Try = (A) => ClampPt([Cur[0] + Math.cos(A) * Step, Cur[1] + Math.sin(A) * Step]);
+        let Cand = Try(Hdg);
+        const HCur = H(Cur[0], Cur[1]);
+        const Grade = (H(Cand[0], Cand[1]) - HCur) / Step;
+        const ElevBad = (Opts.maxElevY || 0) > 0 && H(Cand[0], Cand[1]) > Opts.maxElevY && Rem > 240;
+        if ((Math.abs(Grade) > Limit * 1.3 || ElevBad) && Rem > 260)
+        {
+            let Best = null, BestScore = Infinity;
+            for (const Da of [0.9, -0.9, 1.7, -1.7, 2.6, -2.6])
+            {
+                const C2 = Try(ToT + Da);
+                const G2 = (H(C2[0], C2[1]) - HCur) / Step;
+                const Prog = Math.cos(Math.atan2(C2[1] - Cur[1], C2[0] - Cur[0]) - ToT);
+                const EB = (Opts.maxElevY || 0) > 0 && H(C2[0], C2[1]) > Opts.maxElevY;
+                const Score = Math.abs(G2) * 3 + (EB ? 9 : 0) + (Prog < 0.05 ? 7 * (0.05 - Prog) : 0)
+                    + Math.hypot(ToC[0] - C2[0], ToC[1] - C2[1]) * 0.0004;
+                if (Score < BestScore) { BestScore = Score; Best = C2; }
+            }
+            if (Best) Cand = Best;
+        }
+        Cur = Cand;
+        Pts.push([Cur[0], Cur[1]]);
+        Travel += Step;
+    }
+    if (Pts.length < 2 || Math.hypot(Pts[Pts.length - 1][0] - ToC[0], Pts[Pts.length - 1][1] - ToC[1]) > 1)
+        Pts.push([ToC[0], ToC[1]]);
+    // Resample to spacing, then apply seeded roughness jitter (interior only)
+    const Spacing = Opts.spacing || 52;
+    const Out = [Pts[0]];
+    for (let i = 1; i < Pts.length - 1; i++)
+    {
+        const Last = Out[Out.length - 1];
+        if (Math.hypot(Pts[i][0] - Last[0], Pts[i][1] - Last[1]) >= Spacing) Out.push(Pts[i]);
+    }
+    Out.push(Pts[Pts.length - 1]);
+    const Rough = Opts.roughness || 0;
+    if (Rough > 0)
+    {
+        for (let i = 1; i < Out.length - 1; i++)
+        {
+            const A = Out[i - 1], Bp = Out[i + 1];
+            let Px = Bp[0] - A[0], Pz = Bp[1] - A[1];
+            const M = Math.hypot(Px, Pz) || 1;
+            Px /= M; Pz /= M;
+            const J = (Rng() - 0.5) * 2 * Rough * 13;
+            Out[i] = [Clamp(Out[i][0] - Pz * J, B.x + 8, B.x + B.width - 8), Clamp(Out[i][1] + Px * J, B.z + 8, B.z + B.depth - 8)];
+        }
+    }
+    return Out;
+}
+
+function FrontierKnotYs(Region, PtsXZ, FloorMinY)
+{
+    return PtsXZ.map(([X, Z]) =>
+    {
+        const Y = Math.max(FloorMinY, SampleWorkspaceRegionHeight(Region, X, Z));
+        return [Math.round(X), Math.round(Z), Math.round(Y * 10) / 10];
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Rivers: chained across tiles through the border gates, flowing downhill
+// ---------------------------------------------------------------------------
+function FrontierRiverSegment(World, Region, FromXZ, ToXZ, Opts)
+{
+    const PtsXZ = RouteFrontierWalker(Region, FromXZ, ToXZ, {
+        seed: Opts.seed, step: 85, spacing: 135, maxGrade: 0.4,
+        meanderAmp: 0.5, meanderFreq: 0.0028, phase: Opts.seed % 7
+    });
+    const MinY = (Number(Region.baseElevation) || 6) + 5;
+    const Pts = [];
+    let PrevY = Infinity;
+    for (const [X, Z] of PtsXZ)
+    {
+        let Y = Math.max(MinY, SampleWorkspaceRegionHeight(Region, X, Z));
+        Y = Math.min(Y, PrevY + 5); // downstream-monotonic: the river only falls
+        Y = Math.max(MinY, Y);
+        PrevY = Y;
+        Pts.push([Math.round(X), Math.round(Z), Math.round(Y * 10) / 10]);
+    }
+    const Layer = CreateTerrainLayer('spline', {
+        name: Opts.name, splineMode: 'river', width: Opts.width || 95, amount: Opts.amount || 14,
+        bankSmooth: 0.55, meander: 0.05, seed: Opts.seed,
+        falloff: { mode: 'none', distance: 120, edgeFloor: 1 }, points: Pts
+    });
+    Layer.frontierRiver = true;
+    Region.stack.push(Layer);
+    return Layer;
+}
+
+function FrontierLowestInRect(Region, X0, X1, Z0, Z1)
+{
+    let Best = null, BestH = Infinity;
+    for (let Z = Z0; Z <= Z1; Z += 24) for (let X = X0; X <= X1; X += 24)
+    {
+        const H = SampleWorkspaceRegionHeight(Region, X, Z);
+        if (H < BestH) { BestH = H; Best = [X, Z]; }
+    }
+    return Best || [(X0 + X1) / 2, (Z0 + Z1) / 2];
+}
+
+function BuildFrontierRivers(World, Grid, Gates)
+{
+    const T = (R, C) => FrontierTileAt(Grid, R, C);
+    const GateXZ = (A, B) => { const G = FrontierGateBetween(Gates, A, B); return G ? G.xz : null; };
+    // Main river: alpine headwaters -> grasslands -> Grand Canyon -> red desert
+    {
+        const Alp = T(0, 0), Gra = T(1, 0), Can = T(1, 1), Des = T(1, 2);
+        const B = Alp.bounds;
+        const Source = FrontierLowestInRect(Alp, B.x + 500, B.x + 900, B.z + 400, B.z + 800);
+        const G1 = GateXZ(Alp, Gra), G2 = GateXZ(Gra, Can), G3 = GateXZ(Can, Des);
+        if (G1) FrontierRiverSegment(World, Alp, Source, G1, { name: 'Alpine Headwater River', seed: 6101, width: 85, amount: 14 });
+        if (G1 && G2) FrontierRiverSegment(World, Gra, G1, G2, { name: 'Grassland River', seed: 6107, width: 100, amount: 14 });
+        const CanRiver = Can.stack.find(L => L.splineMode === 'river');
+        if (G2 && CanRiver)
+        {
+            FrontierRiverSegment(World, Can, G2, [CanRiver.points[0][0], CanRiver.points[0][1]],
+                { name: 'Colorado River · West Approach', seed: 6113, width: 95, amount: 12 });
+        }
+        if (G3 && CanRiver)
+        {
+            const Last = CanRiver.points[CanRiver.points.length - 1];
+            FrontierRiverSegment(World, Can, [Last[0], Last[1]], G3,
+                { name: 'Colorado River · East Approach', seed: 6119, width: 95, amount: 12 });
+        }
+        if (G3)
+        {
+            const DB = Des.bounds;
+            const Sink = FrontierLowestInRect(Des, DB.x + DB.width - 320, DB.x + DB.width - 60, DB.z + 700, DB.z + 1700);
+            FrontierRiverSegment(World, Des, G3, Sink, { name: 'Desert Wash', seed: 6123, width: 72, amount: 9 });
+        }
+    }
+    // Savanna feeder into its lake
+    {
+        const Sav = T(2, 0), Gra = T(1, 0);
+        const G = GateXZ(Gra, Sav);
+        const B = Sav.bounds;
+        const LakeC = FrontierLowestInRect(Sav, B.x + 800, B.x + 1500, B.z + 1000, B.z + 1600);
+        if (G) FrontierRiverSegment(World, Sav, G, LakeC, { name: 'Savanna Feeder Stream', seed: 6131, width: 62, amount: 10 });
+        const LakeY = Math.max((Number(Sav.baseElevation) || 5) + 4, SampleWorkspaceRegionHeight(Sav, LakeC[0], LakeC[1]));
+        const Lake = CreateTerrainLayer('spline', {
+            name: 'Frontier Lake', splineMode: 'lake', width: 520, amount: 26, bankSmooth: 0.6, meander: 0.02, seed: 6137,
+            falloff: { mode: 'none', distance: 120, edgeFloor: 1 },
+            points: [[Math.round(LakeC[0]), Math.round(LakeC[1]), Math.round(LakeY * 10) / 10],
+                     [Math.round(LakeC[0]) + 24, Math.round(LakeC[1]), Math.round(LakeY * 10) / 10]]
+        });
+        Lake.frontierRiver = true;
+        Sav.stack.push(Lake);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Procedural path network: destinations + gates -> spanning routes + loops
+// ---------------------------------------------------------------------------
+const FRONTIER_SURFACE_DEFS = {
+    vehicle_road: { mode: 'path', width: 30, pathWidthM: 9, maxGrade: 0.12 },
+    two_track: { mode: 'path', width: 22, pathWidthM: 6, maxGrade: 0.16 },
+    canyon_wash: { mode: 'path', width: 20, pathWidthM: 5.5, maxGrade: 0.14 },
+    animal_trail: { mode: 'trail', width: 12, pathWidthM: 2.2, maxGrade: 0.30 },
+    switchback: { mode: 'trail', width: 14, pathWidthM: 2.4, maxGrade: 0.24 }
+};
+
+function FrontierTileSummit(Region)
+{
+    const Rt = Region.runtime, B = Region.bounds;
+    if (!Rt || !Rt.heights) return [B.x + B.width / 2, B.z + B.depth / 2];
+    const Margin = 260;
+    let BestI = -1, BestH = -Infinity;
+    for (let gz = 0; gz < Rt.nz; gz += 3)
+    {
+        const Wz = B.z + gz * Rt.stepZ;
+        if (Wz < B.z + Margin || Wz > B.z + B.depth - Margin) continue;
+        for (let gx = 0; gx < Rt.nx; gx += 3)
+        {
+            const Wx = B.x + gx * Rt.stepX;
+            if (Wx < B.x + Margin || Wx > B.x + B.width - Margin) continue;
+            const Idx = gz * Rt.nx + gx;
+            if (Rt.sdf2D[Idx] > 0) continue;
+            if (Rt.heights[Idx] > BestH) { BestH = Rt.heights[Idx]; BestI = Idx; }
+        }
+    }
+    if (BestI < 0) return [B.x + B.width / 2, B.z + B.depth / 2];
+    return [Math.round(B.x + (BestI % Rt.nx) * Rt.stepX), Math.round(B.z + Math.floor(BestI / Rt.nx) * Rt.stepZ)];
+}
+
+export function BuildFrontierPathNetwork(World, ControlsIn = {})
+{
+    const Tiles = World.frontierTiles;
+    const Grid = World.frontierGrid;
+    if (!Tiles || !Tiles.length || !Grid) return null;
+    const C = { ...FRONTIER_NETWORK_DEFAULTS, ...(ControlsIn || {}) };
+    const Rng = FrontierRng(C.seed || 20261216);
+
+    // Strip previous network, re-evaluate clean terrain, re-find gates
+    for (const T of Tiles)
+    {
+        T.stack = T.stack.filter(L => !L.frontierNetwork);
+        EvaluateTerrainRegion(World, T);
+    }
+    const Gates = FrontierBorderGates(Grid);
+    const GateByPair = new Map();
+    for (const G of Gates)
+    {
+        const Key = [G.a.id, G.b.id].sort().join('|');
+        if (!GateByPair.has(Key)) GateByPair.set(Key, []);
+        GateByPair.get(Key).push(G);
+    }
+
+    // --- Nodes ----------------------------------------------------------------
+    const Nodes = new Map();
+    const AddNode = (Id, X, Z, Tile, Kind, Label) =>
+    {
+        if (!Nodes.has(Id)) Nodes.set(Id, { id: Id, x: X, z: Z, tile: Tile, kind: Kind, label: Label });
+        return Nodes.get(Id);
+    };
+    Gates.forEach((G, I) => AddNode(`gate:${I}`, G.xz[0], G.xz[1], G.a, 'gate', 'Border Pass'));
+    const HubOf = new Map();
+    for (const T of Tiles)
+    {
+        const Kind = T.frontierTileKind || '';
+        const River = T.stack.find(L => L.splineMode === 'river' && L.points && L.points.length > 2);
+        if (River)
+        {
+            const Mid = River.points[Math.floor(River.points.length / 2)];
+            AddNode(`${T.id}:ford`, Mid[0], Mid[1], T, 'ford', 'River Ford');
+        }
+        else
+        {
+            const B = T.bounds;
+            const Low = FrontierLowestInRect(T, B.x + 500, B.x + B.width - 500, B.z + 500, B.z + B.depth - 500);
+            AddNode(`${T.id}:ford`, Low[0], Low[1], T, 'hub', 'Valley Hub');
+        }
+        HubOf.set(T.id, Nodes.get(`${T.id}:ford`));
+        const Sum = FrontierTileSummit(T);
+        const SummitLabel = { alpine: 'Alpine Summit', highland: 'Highland Summit', 'mesa-country': 'Mesa Top', canyon: 'Rim Overlook', desert: 'Desert Mesa Top', dunes: 'Star Dune Crest', 'slot-country': 'Slot Rim Overlook', grassland: 'Downs Summit', savanna: 'Savanna Kopje' }[Kind] || 'Summit';
+        AddNode(`${T.id}:summit`, Sum[0], Sum[1], T, 'summit', SummitLabel);
+        if (Kind === 'canyon')
+        {
+            const Tun = T.stack.find(L => L.splineMode === 'tunnel');
+            if (Tun && Tun.points && Tun.points.length >= 2)
+            {
+                AddNode('canyon:portalW', Tun.points[0][0], Tun.points[0][1], T, 'portal', 'Tunnel West Portal');
+                AddNode('canyon:portalE', Tun.points[Tun.points.length - 1][0], Tun.points[Tun.points.length - 1][1], T, 'portal', 'Tunnel East Portal');
+            }
+        }
+        if (Kind === 'slot-country')
+        {
+            const RiverS = T.stack.find(L => L.splineMode === 'river' && L.points && L.points.length > 2);
+            if (RiverS)
+            {
+                AddNode('slot:entrance', RiverS.points[0][0], RiverS.points[0][1], T, 'slot', 'Slot Entrance');
+                AddNode('slot:exit', RiverS.points[RiverS.points.length - 1][0], RiverS.points[RiverS.points.length - 1][1], T, 'slot', 'Slot Exit');
+            }
+            const Arch = T.stack.find(L => L.splineMode === 'arch3d' && L.points && L.points.length > 1);
+            if (Arch)
+            {
+                const Mid = Arch.points[Math.floor(Arch.points.length / 2)];
+                AddNode('slot:arch', Mid[0], Mid[1], T, 'arch', 'Natural Bridge Arch');
+            }
+        }
+        if (Kind === 'savanna')
+        {
+            const Lake = T.stack.find(L => L.splineMode === 'lake' && L.points && L.points.length);
+            if (Lake) AddNode(`${T.id}:shore`, Lake.points[0][0], Lake.points[0][1], T, 'shore', 'Lakeshore');
+        }
+    }
+
+    // --- Union-Find + edge routing ---------------------------------------------
+    const Parent = new Map();
+    const Find = (Id) => { let R = Id; while (Parent.get(R) !== R) R = Parent.get(R); return R; };
+    for (const Id of Nodes.keys()) Parent.set(Id, Id);
+    const Union = (A, B) => { const Ra = Find(A), Rb = Find(B); if (Ra !== Rb) Parent.set(Ra, Rb); };
+
+    // Tile adjacency path (BFS over gates) for cross-tile edges
+    const TileNeighbors = new Map();
+    for (const T of Tiles) TileNeighbors.set(T.id, []);
+    Gates.forEach((G, I) =>
+    {
+        TileNeighbors.get(G.a.id).push({ to: G.b.id, gate: I });
+        TileNeighbors.get(G.b.id).push({ to: G.a.id, gate: I });
+    });
+    const RouteTiles = (FromTileId, ToTileId) =>
+    {
+        if (FromTileId === ToTileId) return [FromTileId];
+        const Prev = new Map([[FromTileId, null]]);
+        const Queue = [FromTileId];
+        while (Queue.length)
+        {
+            const Cur = Queue.shift();
+            if (Cur === ToTileId) break;
+            for (const Nb of TileNeighbors.get(Cur) || [])
+                if (!Prev.has(Nb.to)) { Prev.set(Nb.to, Cur); Queue.push(Nb.to); }
+        }
+        if (!Prev.has(ToTileId)) return null;
+        const Path = [];
+        let Cur = ToTileId;
+        while (Cur) { Path.unshift(Cur); Cur = Prev.get(Cur); }
+        return Path;
+    };
+    const GateBetweenTiles = (AId, BId, NearXZ) =>
+    {
+        const Key = [AId, BId].sort().join('|');
+        const List = GateByPair.get(Key) || [];
+        let Best = null, BestD = Infinity;
+        for (const G of List)
+        {
+            const D = Math.hypot(G.xz[0] - NearXZ[0], G.xz[1] - NearXZ[1]);
+            if (D < BestD) { BestD = D; Best = G; }
+        }
+        return Best;
+    };
+
+    const ComplexityScale = 0.25 + (C.complexity / 100) * 1.5;
+    const WidthScale = (C.widthScale || 100) / 100;
+    const Stats = { edges: 0, segments: 0, nodes: Nodes.size, gates: Gates.length, bySurface: {}, totalLengthM: 0 };
+    const EdgeKeys = new Set();
+    let EdgeSeq = 0;
+
+    function RouteAndEmit(A, B)
+    {
+        const Key = [A.id, B.id].sort().join('|');
+        if (EdgeKeys.has(Key)) return false;
+        EdgeKeys.add(Key);
+        const TrailKind = (A.kind === 'summit' || B.kind === 'summit' || A.kind === 'arch' || B.kind === 'arch' || A.kind === 'shore' || B.kind === 'shore')
+            || ((A.kind === 'slot' || B.kind === 'slot') && A.tile === B.tile);
+        const WalkOpts = {
+            seed: (C.seed || 1) + EdgeSeq * 131,
+            phase: Rng() * Math.PI * 2,
+            maxGrade: TrailKind ? 0.3 : 0.16,
+            meanderAmp: (TrailKind ? 0.55 : 0.34) * ComplexityScale,
+            meanderFreq: TrailKind ? 0.006 : 0.0042,
+            roughness: (C.roughness || 0) / 100,
+            maxElevY: TrailKind ? 0 : (C.elevationLimit || 0)
+        };
+        // Segment route: A -> [border gates...] -> B, one walker run per tile
+        const TilePath = RouteTiles(A.tile.id, B.tile.id);
+        if (!TilePath) return false;
+        const Segments = [];
+        {
+            let Cursor = [A.x, A.z];
+            for (let i = 0; i < TilePath.length - 1; i++)
+            {
+                const G = GateBetweenTiles(TilePath[i], TilePath[i + 1], Cursor);
+                if (!G) return false;
+                Segments.push({ tile: Tiles.find(T => T.id === TilePath[i]), from: Cursor, to: G.xz });
+                Cursor = G.xz;
+            }
+            Segments.push({ tile: B.tile, from: Cursor, to: [B.x, B.z] });
+        }
+        // Classify + emit per tile segment
+        let TotalLen = 0, TotalRise = 0;
+        const Emitter = [];
+        for (const Seg of Segments)
+        {
+            if (!Seg.tile) continue;
+            const Pts = RouteFrontierWalker(Seg.tile, Seg.from, Seg.to, WalkOpts);
+            if (Pts.length < 2) continue;
+            let Len = 0;
+            for (let i = 1; i < Pts.length; i++) Len += Math.hypot(Pts[i][0] - Pts[i - 1][0], Pts[i][1] - Pts[i - 1][1]);
+            if (Len < 30) continue;
+            const H0 = SampleWorkspaceRegionHeight(Seg.tile, Pts[0][0], Pts[0][1]);
+            const H1 = SampleWorkspaceRegionHeight(Seg.tile, Pts[Pts.length - 1][0], Pts[Pts.length - 1][1]);
+            TotalLen += Len; TotalRise = Math.max(TotalRise, Math.abs(H1 - H0));
+            Emitter.push({ tile: Seg.tile, pts: Pts });
+        }
+        if (!Emitter.length) return false;
+        let Surface;
+        if (TrailKind)
+        {
+            const AvgGrade = TotalLen > 0 ? TotalRise / TotalLen : 0;
+            Surface = (A.kind === 'summit' || B.kind === 'summit') && AvgGrade > 0.13 ? 'switchback' : 'animal_trail';
+        }
+        else if (A.tile.frontierTileKind === 'dunes' || A.tile.frontierTileKind === 'desert'
+            || B.tile.frontierTileKind === 'dunes' || B.tile.frontierTileKind === 'desert')
+            Surface = TotalLen > 1500 ? 'two_track' : 'vehicle_road';
+        else Surface = TotalLen > 1900 ? 'two_track' : 'vehicle_road';
+        if (A.kind === 'portal' || B.kind === 'portal') Surface = 'vehicle_road';
+        const Def = FRONTIER_SURFACE_DEFS[Surface];
+        EdgeSeq++;
+        for (const Em of Emitter)
+        {
+            const Layer = CreateTerrainLayer('spline', {
+                name: `Net · ${A.label} → ${B.label}`,
+                splineMode: Def.mode, surfaceType: Surface,
+                width: Math.round(Def.width * WidthScale), pathWidthM: +(Def.pathWidthM * WidthScale).toFixed(1),
+                maxGrade: Def.maxGrade, meander: 0.04, bankSmooth: 0.62,
+                seed: (C.seed || 1) + EdgeSeq * 977,
+                falloff: { mode: 'none', distance: 120, edgeFloor: 1 },
+                points: FrontierKnotYs(Em.tile, Em.pts, (Number(Em.tile.baseElevation) || 6) + 2)
+            });
+            Layer.frontierNetwork = true;
+            Layer.frontierEdgeId = EdgeSeq;
+            Em.tile.stack.push(Layer);
+            Stats.segments++;
+        }
+        Stats.edges++;
+        Stats.totalLengthM += TotalLen;
+        Stats.bySurface[Surface] = (Stats.bySurface[Surface] || 0) + 1;
+        Union(A.id, B.id);
+        return true;
+    }
+
+    // Slot tile: hub at the slot entrance (the mid-slot ford is a destination,
+    // not a junction), plus explicit through-slot + arch trails.
+    if (Nodes.has('slot:entrance'))
+    {
+        const SlotTile = Nodes.get('slot:entrance').tile;
+        HubOf.set(SlotTile.id, Nodes.get('slot:entrance'));
+    }
+    const NodeList = [...Nodes.values()];
+    const Dist2 = (A, B) => Math.hypot(A.x - B.x, A.z - B.z);
+
+    // 1) Gate connectors: every pass links both neighbouring valley hubs
+    const GateNodes = NodeList.filter(N => N.kind === 'gate');
+    Gates.forEach((G, GI) =>
+    {
+        const GN = Nodes.get(`gate:${GI}`);
+        const HubA = HubOf.get(G.a.id), HubB = HubOf.get(G.b.id);
+        if (HubA) RouteAndEmit(GN, HubA);
+        if (HubB) RouteAndEmit(GN, HubB);
+    });
+
+    // 2) Spanning completion: nearest cross-component links until connectivity target
+    const AllPairs = [];
+    for (let i = 0; i < NodeList.length; i++) for (let j = i + 1; j < NodeList.length; j++)
+        AllPairs.push([Dist2(NodeList[i], NodeList[j]), NodeList[i], NodeList[j]]);
+    AllPairs.sort((P, Q) => P[0] - Q[0]);
+    const MainComponentSize = () =>
+    {
+        const Counts = new Map();
+        for (const N of NodeList) Counts.set(Find(N.id), (Counts.get(Find(N.id)) || 0) + 1);
+        return Math.max(0, ...Counts.values());
+    };
+    for (const [, A, B] of AllPairs)
+    {
+        if (MainComponentSize() / NodeList.length >= (C.connectivity || 100) / 100) break;
+        if (Find(A.id) !== Find(B.id)) RouteAndEmit(A, B);
+    }
+
+    // 3) Appliance spokes: every remaining destination reaches its tile hub
+    for (const N of NodeList)
+    {
+        if (N.kind === 'gate' || N.kind === 'hub' || N.kind === 'ford') continue;
+        const Hub = HubOf.get(N.tile.id);
+        if (Hub && Hub.id !== N.id) RouteAndEmit(N, Hub);
+    }
+
+    if (Nodes.has('slot:entrance') && Nodes.has('slot:exit')) RouteAndEmit(Nodes.get('slot:entrance'), Nodes.get('slot:exit'));
+    if (Nodes.has('slot:entrance') && Nodes.has('slot:arch')) RouteAndEmit(Nodes.get('slot:entrance'), Nodes.get('slot:arch'));
+
+    // 4) Alternative routes / loops until the Path Count target
+    if (C.altRoutes)
+    {
+        for (const [, A, B] of AllPairs)
+        {
+            if (Stats.edges >= (C.pathCount || 44)) break;
+            if (Find(A.id) === Find(B.id) && Rng() > (C.branching || 55) / 100 + 0.25) continue;
+            RouteAndEmit(A, B);
+        }
+    }
+
+    // Final evaluation + workspace border stitching
+    for (const T of Tiles) { EvaluateTerrainRegion(World, T); T.meshDirty = true; }
+    StitchAdjacentRegionBorders(World, Tiles);
+    World.frontierNetworkStats = Stats;
+    for (const T of Tiles)
+    {
+        const Net = T.stack.filter(L => L.frontierNetwork).length;
+        T.frontierNetworkStats = { segments: Net, paths: (T.runtime.traversablePaths || []).length };
+    }
+    return Stats;
+}
+
+// ---------------------------------------------------------------------------
+// Seed / rebuild the whole Frontier World (tiles + rivers + network)
+// ---------------------------------------------------------------------------
+export function SeedFrontierWorld(World, ControlsIn = null)
+{
+    const Grid = [];
+    const Tiles = [];
+    for (let R = 0; R < 3; R++)
+    {
+        Grid.push([]);
+        for (let C = 0; C < 3; C++)
+        {
+            const Kind = FRONTIER_TILE_KINDS[R][C];
+            const Id = FrontierTileId(R, C);
+            const Tx = FRONTIER_WORLD_ORIGIN.x + C * FRONTIER_TILE_M;
+            const Tz = FRONTIER_WORLD_ORIGIN.z + R * FRONTIER_TILE_M;
+            const MaskId = `mask-${Id}`;
+            let Mask = World.getMaskLayer(MaskId);
+            if (!Mask)
+            {
+                Mask = World.addMaskLayer({ id: MaskId, name: `Mask · Frontier ${FRONTIER_TILE_LABELS[Kind]}`, color: '#d8b26a' });
+                const X0 = Tx - (C > 0 ? 170 : 140), X1 = Tx + FRONTIER_TILE_M + (C < 2 ? 170 : 140);
+                const Z0 = Tz - (R > 0 ? 170 : 140), Z1 = Tz + FRONTIER_TILE_M + (R < 2 ? 170 : 140);
+                World.paintPolygonMeters(Mask, [[X0, Z0], [X1, Z0], [X1, Z1], [X0, Z1]], false, 0.04, 13000 + R * 10 + C);
+            }
+            let Region = World.getRegion(Id);
+            if (!Region)
+            {
+                Region = World.addTerrainRegion({
+                    id: Id,
+                    name: `Frontier ${R + 1}${C + 1} · ${FRONTIER_TILE_LABELS[Kind]}`,
+                    maskLayerId: Mask.id,
+                    color: '#e0a458',
+                    bounds: { x: Tx, z: Tz, width: FRONTIER_TILE_M, depth: FRONTIER_TILE_M },
+                    resolution: FRONTIER_TILE_RES,
+                    baseElevation: FRONTIER_TILE_BASE[Kind],
+                    slabThickness: 6.5,
+                    shorelineBevel: 60.0,
+                    maxRelief: FRONTIER_TILE_RELIEF[Kind],
+                    stack: []
+                });
+            }
+            Region.frontierTile = { row: R, col: C, kind: Kind, tileId: Id };
+            Region.frontierTileKind = Kind;
+            Grid[R].push(Region);
+            Tiles.push(Region);
+        }
+    }
+    World.frontierGrid = Grid;
+    World.frontierTiles = Tiles;
+
+    // Landform stage: dedicated canyon/slot builders on their tiles, workspace
+    // archetype recipes elsewhere. Canyon/slot landforms get bounds taper so
+    // the gorge/slot mouths open into saddle passes at the tile borders.
+    for (const T of Tiles)
+    {
+        const Kind = T.frontierTileKind;
+        if (Kind === 'canyon')
+        {
+            ApplyWorkspaceCanyonRecipe(World, T, 'grand-canyon');
+            for (const L of T.stack) if (L.type === 'landform_primitive') L.falloff = FrontierBoundsFalloff(650);
+        }
+        else if (Kind === 'slot-country')
+        {
+            ApplyWorkspaceCanyonRecipe(World, T, 'slot-canyon');
+            for (const L of T.stack) if (L.type === 'landform_primitive') L.falloff = FrontierBoundsFalloff(650);
+        }
+        else ApplyFrontierLandformTile(World, T, Kind);
+        EvaluateTerrainRegion(World, T);
+    }
+
+    // Rivers chained through the border gates, then stitch the sub-world
+    const Gates = FrontierBorderGates(Grid);
+    BuildFrontierRivers(World, Grid, Gates);
+    for (const T of Tiles) EvaluateTerrainRegion(World, T);
+    StitchAdjacentRegionBorders(World, Tiles);
+
+    // Procedural path network (evaluates + stitches again internally)
+    const Stats = BuildFrontierPathNetwork(World, ControlsIn || FRONTIER_NETWORK_DEFAULTS);
+    const Center = FrontierTileAt(Grid, 1, 1);
+    return { tiles: Tiles, grid: Grid, center: Center, gates: Gates, stats: Stats };
+}
 /**
  * Synchronizes a `GpuErosionEngine5079` instance from a `TerrainRegion`'s composable
  * simulation & stratigraphic stack layers plus studio seasonal climate controls.

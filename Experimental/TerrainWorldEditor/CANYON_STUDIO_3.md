@@ -70,6 +70,57 @@ After evaluation, `Region.runtime` carries:
 
 Both are serialised into project JSON and feed vehicle/animal runtimes.
 
+
+## Frontier World · full-scale continuous landscape (3×3 tiles)
+
+Recipe **`frontier-world`** (the default on load) builds a complete
+7.2 km × 7.2 km open landscape from nine adjacent, seam-stitched workspace
+regions — not a square sample tile:
+
+|  | West | Centre | East |
+| --- | --- | --- | --- |
+| **North** | Alpine Headwaters (`mountains` + peaks) | Highland Passes (`ridges` + horns) | Mesa Country (`flat_mesa` plateau + buttes) |
+| **Middle** | River Grasslands | **Grand Canyon** (floor road, rim roads, switchback, tunnel) | Red Desert (`badlands` + mesas) |
+| **South** | Savanna Shores + lake | Slot Country (volumetric slot + natural bridge) | Dune Erg |
+
+How continuity is achieved with workspace tools only:
+
+- Every tile's landforms carry **`bounds` falloff** (650 m), tapering relief
+  into saddle plains at shared borders; the outer perimeter tapers through a
+  60 m shoreline bevel into the ocean horizon — no cut-off cliff edges, no
+  floating chunk. Worst measured seam step: **4.7 m over 30 m**.
+- **`StitchAdjacentRegionBorders`** blends heights across every shared edge
+  (the same mechanism as the editor's sub-world partition), and masks
+  overlap across borders so terrain never drops to a skirt mid-world.
+- Rivers are chained tile-to-tile through the lowest border **gates**,
+  flowing downhill: alpine headwaters → grassland river → Colorado canyon
+  river → desert wash, plus a savanna feeder into its lake.
+- Grids run at **256² per tile (~9.4 m cells)**; Terrain 04 is now 256² and
+  Terrain 05 224² as well. The world extends by adding more tiles the same way.
+
+### Procedural path network
+
+`BuildFrontierPathNetwork` detects destinations per tile (summits, river
+fords, tunnel portals, slot entrance/exit, natural arch, lakeshore) and the
+lowest pass on every shared border, then walks contour-deflecting,
+meandering routes over the heightfield and emits them as native
+`path`/`trail` spline layers — grade-clamped by the evaluator and exported
+in `runtime.traversablePaths`. Default build: **73 routes, ~126 km** —
+vehicle roads, two-tracks, canyon wash tracks, switchbacks and animal
+trails, with loop/alternative routes (canyon floor vs rim+tunnel, parallel
+border passes) forming one connected graph across all nine tiles.
+
+Controls live in the **Canyon 3.0** inspector tab on any Frontier tile
+(seeded, deterministic): route count, branching density, width scale,
+route complexity (meander), vehicle elevation limit, road roughness,
+connectivity target, alternative-routes toggle, plus Rebuild Network /
+Rebuild Frontier World buttons. `BuildFrontierPathNetwork(World, controls)`
+is also directly callable from the stack module.
+
+Proof renders (workspace mesh extractor): `Proofs/frontier_world_aerial.png`
+(whole 7.2 km world, rivers/roads crossing every seam) and
+`Proofs/frontier_world_sheet.png` (per-tile aerials).
+
 ## Validate
 
 ```sh
